@@ -19,7 +19,9 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
 
     public let pid: Int32
     public let sessionId: String
-    public let name: String
+    /// A missing registry name has no native messaging address.
+    public let registryName: String?
+    public var name: String { registryName ?? "claude-\(pid)" }
     /// The registry's `kind` field: `interactive` for a terminal session, `bg`
     /// for one the daemon hosts (started in or moved to the background).
     public let kind: String
@@ -40,7 +42,7 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
     public init(
         pid: Int32,
         sessionId: String,
-        name: String,
+        name: String?,
         kind: String = "interactive",
         status: Status,
         cwd: String,
@@ -53,7 +55,9 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
     ) {
         self.pid = pid
         self.sessionId = sessionId
-        self.name = name
+        self.registryName = name.flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+        }
         self.kind = kind
         self.status = status
         self.cwd = cwd
@@ -74,6 +78,22 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
     public var statusText: String {
         guard status == .waiting, let waitingFor, !waitingFor.isEmpty else { return status.rawValue }
         return "\(status.rawValue): \(waitingFor)"
+    }
+
+    /// Prefer the shared mailbox address; otherwise show Claude's native @ mention.
+    public func rowNames(mailAddress: String?, transcriptTitle: String?) -> (primary: String, secondary: String?) {
+        let title = transcriptTitle.flatMap { $0.isEmpty ? nil : $0 }
+        guard let address = mailAddress.flatMap({ $0.isEmpty ? nil : $0 }) ?? registryName else {
+            return (title ?? name, nil)
+        }
+        let mention: String
+        if address.range(of: "[^a-zA-Z0-9_-]", options: .regularExpression) == nil {
+            mention = "@\(address)"
+        } else {
+            let escaped = address.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            mention = "@\"\(escaped)\""
+        }
+        return (mention, title == address || title == mention ? nil : title)
     }
 
     /// `~/projects/example-app` for display.
@@ -185,7 +205,7 @@ public enum ClaudeSessionParser {
         return ClaudeSession(
             pid: payload.pid,
             sessionId: payload.sessionId,
-            name: payload.name ?? "claude-\(payload.pid)",
+            name: payload.name,
             kind: payload.kind ?? "interactive",
             status: payload.status.flatMap(ClaudeSession.Status.init(rawValue:))
                 ?? .unknown,
@@ -330,9 +350,9 @@ private struct Lenient<Value: Decodable>: Decodable {
 public enum ClaudeSessionText {
     public static let separator = "  ·  "
 
-    public static func line(_ session: ClaudeSession) -> String {
+    public static func line(_ session: ClaudeSession, displayName: String? = nil) -> String {
         var parts = [
-            session.name,
+            displayName ?? session.name,
             session.displayKind,
             session.statusText,
             "pid \(session.pid)",
@@ -348,6 +368,6 @@ public enum ClaudeSessionText {
     /// One line per session, newline-terminated, in registry order
     /// (working first, then waiting, then the rest; newest first in each).
     public static func lines(_ sessions: [ClaudeSession]) -> String {
-        sessions.map(line).map { $0 + "\n" }.joined()
+        sessions.map { line($0) + "\n" }.joined()
     }
 }

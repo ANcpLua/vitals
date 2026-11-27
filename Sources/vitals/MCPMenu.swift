@@ -9,11 +9,20 @@ final class MCPMenu: NSObject {
     var onChange: (() -> Void)?
 
     private let claudeHome = ClaudeHome()
-    private var snapshot = MCPSnapshot.empty
-    private var cache = MCPToolCache.load()
+    private var snapshot: MCPSnapshot
+    private var cache: MCPToolCache
+    private let copyText: @MainActor (String) -> Void
     private var probing: Set<String> = []
     private var headerView: MCPHeaderView?
     private var rows: [(name: String, view: MCPRowView)] = []
+
+    init(snapshot: MCPSnapshot = .empty, cache: MCPToolCache = .load(),
+         copyText: @escaping @MainActor (String) -> Void = Clipboard.copy) {
+        self.snapshot = snapshot
+        self.cache = cache
+        self.copyText = copyText
+        super.init()
+    }
 
     func reload(sessionDirectories: [String]) {
         snapshot = MCPConfigStore.load(sessionDirectories: sessionDirectories)
@@ -29,19 +38,16 @@ final class MCPMenu: NSObject {
         guard !snapshot.servers.isEmpty else { return }
         let header = MCPHeaderView(width: width) { [weak self] in
             guard let self else { return }
-            Clipboard.copy(MCPText.lines(self.snapshot.servers, tools: self.cache.tools))
+            self.copyText(MCPText.lines(self.snapshot.servers, tools: self.cache.tools))
         }
         headerView = header
         menu.addItem(.wrapping(header, width: width))
-        for server in snapshot.servers.prefix(8) {
+        menu.addItems(snapshot.servers, visibleLimit: 8, noun: "server") { server in
             let row = MCPRowView(width: width)
             rows.append((name: server.name, view: row))
             let item = NSMenuItem.wrapping(row, width: width)
             item.submenu = submenu(for: server)
-            menu.addItem(item)
-        }
-        if snapshot.servers.count > 8 {
-            menu.addItem(.label("… \(snapshot.servers.count - 8) more, all included in Copy all"))
+            return item
         }
         updateRows()
         menu.addItem(.separator())
@@ -58,7 +64,7 @@ final class MCPMenu: NSObject {
             guard let server = byName[row.name] else { continue }
             row.view.update(server, record: cache.records[server.name], probing: probing.contains(server.name)) { [weak self] in
                 guard let self else { return }
-                Clipboard.copy(MCPText.line(server, tools: self.cache.tools[server.name]))
+                self.copyText(MCPText.line(server, tools: self.cache.tools[server.name]))
             }
         }
     }
@@ -67,13 +73,14 @@ final class MCPMenu: NSObject {
         let submenu = NSMenu()
         submenu.appearance = NSAppearance(named: .darkAqua)
         let tools = cache.tools[server.name]
+        let copy = copyText
         submenu.addItem(action("Copy line with callable tools", color: Palette.primary) { [weak self] in
             guard let self else { return }
-            Clipboard.copy(MCPText.line(server, tools: self.cache.tools[server.name]))
+            copy(MCPText.line(server, tools: self.cache.tools[server.name]))
         })
         if let tools, !tools.isEmpty {
             submenu.addItem(action("Copy ToolSearch query (\(tools.count) tools)", color: Palette.primary) {
-                Clipboard.copy(MCPText.toolSearchQuery(server: server, tools: tools))
+                copy(MCPText.toolSearchQuery(server: server, tools: tools))
             })
         }
         submenu.addItem(action(
@@ -112,17 +119,14 @@ final class MCPMenu: NSObject {
         }
         if let tools, !tools.isEmpty {
             submenu.addItem(.separator())
-            for tool in tools.prefix(40) {
+            submenu.addItems(tools, visibleLimit: 40, noun: "tool") { tool in
                 let item = action(tool.name, color: Palette.primary) {
-                    Clipboard.copy(MCPText.callableName(server: server.name, tool: tool.name))
+                    copy(MCPText.callableName(server: server.name, tool: tool.name))
                 }
                 item.toolTip = tool.description.isEmpty
                     ? "Click to copy \(MCPText.callableName(server: server.name, tool: tool.name))"
                     : "\(tool.description)\nClick to copy \(MCPText.callableName(server: server.name, tool: tool.name))"
-                submenu.addItem(item)
-            }
-            if tools.count > 40 {
-                submenu.addItem(.label("… \(tools.count - 40) more, all in the copied line"))
+                return item
             }
         } else if let record = cache.records[server.name], let error = record.error {
             submenu.addItem(.separator())

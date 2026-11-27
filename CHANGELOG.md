@@ -1,5 +1,10 @@
 # Vitals changes
 
+## 2026-11-28
+
+- Message agents opens a native compose and inbox window. The human can send to selected working agents or broadcast, request replies, and keep the window on top.
+- Claude session rows lead with their messaging address and show a distinct conversation title underneath. Overflow menus reveal the remaining MCP servers, tools and process group members.
+
 ## 2026-11-27
 
 - The LaunchAgent owns startup. Disk and memory alarms report the measured condition directly.

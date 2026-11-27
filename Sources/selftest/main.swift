@@ -609,3 +609,6 @@ do {
     }
     print("ok    placement: reference, grades, best window, tone and upload rate")
 }
+
+do { try await runAgentMailChecks() }
+catch { fail("agent-mail commands: \(error.localizedDescription)") }

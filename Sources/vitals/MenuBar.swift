@@ -10,6 +10,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let awake = AwakeMenu()
     private let processes = ProcessMenu()
     private let claude = ClaudeMonitor()
+    private let agentMail = AgentMailModel()
+    private lazy var mailPanel = AgentMailPanel(model: agentMail)
     private let mcp = MCPMenu()
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
@@ -58,6 +60,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         claude.onAuthentication = { [weak self] in self?.credentials.updateAuthentication($0) }
         claude.onChange = { [weak self] in self?.updateClaudeView() }
+        agentMail.onRoster = { [weak self] addresses in
+            self?.claude.setMailAddresses(addresses)
+        }
         claude.start()
         refresh()
         Task { [weak self] in
@@ -78,6 +83,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         menuIsOpen = true
+        agentMail.refreshRoster()
         claude.refreshSessions()
         processes.refreshNetwork()
         Task { @MainActor [weak self] in
@@ -174,6 +180,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             claudeView = view
             view.add(to: menu, expanded: sessionsExpanded)
         }
+        let messages = actionItem("Message agents…", #selector(openMail))
+        messages.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil)
+        menu.addItem(messages)
         let refresh = actionItem("Refresh Claude · \(claude.refreshHint)", #selector(refreshClaude))
         refreshItem = refresh
         menu.addItem(refresh)
@@ -223,6 +232,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func refreshClaude() { claude.manualRefresh() }
+    @objc private func openMail() { mailPanel.open() }
     @objc private func openChecklists() { checklistPanel.open() }
     @objc private func openClipboard() { clipboardPanel.toggle() }
     @objc private func openPlacement() { placementPanel.toggle() }

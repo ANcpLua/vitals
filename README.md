@@ -16,7 +16,14 @@ item, or add a line to steer the agent working on that list. **Activity** shows 
 changed each item and when. The agent updates the same list from the shell.
 Finish a list once everything is checked. You can reopen it later.
 
-**Claude sessions** shows running terminal and background sessions by title,
+**Message agents…** opens the human mailbox. Select one or several working Claude or
+Codex addresses, or choose **All working agents** for a broadcast. **Request a reply**
+keeps a question in each recipient's inbox until answered or expired. Open **Inbox**
+to read messages and reply as `@human`. **Keep on top** keeps the window above other
+apps. Messaging uses the local `~/.local/bin/agent-mail` installation.
+
+**Claude sessions** leads with the messaging address for registered sessions and the
+native Claude address when available. It shows the conversation title underneath,
 recent model calls, context size and prompt cache lifetime. **Needs you** means
 Claude Code reports a blocked turn. **Asks you** means the transcript appears to
 end with a question. Hover a session for details. The usage bars show the limits

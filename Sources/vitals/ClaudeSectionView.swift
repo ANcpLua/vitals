@@ -17,6 +17,8 @@ struct ClaudeSectionModel: Equatable {
     var autoFix: [Int32: AutoFixSession] = [:]
     /// By pid; RAM and CPU from the 2 s sample.
     var processes: [Int32: ProcessUsage] = [:]
+    /// Canonical agent-mail addresses by Claude session UUID, never by pid or title.
+    var mailAddresses: [String: String] = [:]
 
     static let usageRowHeight: CGFloat = 42
     static let messageHeight: CGFloat = 24
@@ -35,6 +37,11 @@ struct ClaudeSectionModel: Equatable {
 
     var hiddenSessionCount: Int {
         max(0, sessions.sessions.count - Self.maxSessionRows)
+    }
+
+    func rowNames(_ session: ClaudeSession) -> (primary: String, secondary: String?) {
+        session.rowNames(mailAddress: mailAddresses[session.sessionId.lowercased()],
+                         transcriptTitle: burns[session.pid]?.title)
     }
 
     func height(with details: [[SessionLine]]) -> CGFloat {
@@ -58,6 +65,9 @@ struct ClaudeSectionModel: Equatable {
     @MainActor
     func detailLines(_ session: ClaudeSession, width: CGFloat) -> [SessionLine] {
         var lines: [SessionLine] = []
+        if let title = rowNames(session).secondary {
+            lines.append(SessionLine(title, Palette.secondary))
+        }
         if let fix = autoFix[session.pid], let state = autoFixState(session) {
             lines.append(SessionLine(segments: [
                 .init(state.label, Palette.autoFix(state)),
@@ -69,6 +79,9 @@ struct ClaudeSectionModel: Equatable {
             if let bytes = usage?.footprintBytes { process += " · \(Format.megabytes(bytes))" }
             if let cpu = usage?.cpuPercent { process += " · \(String(format: "%.1f", cpu))% CPU" }
             lines.append(SessionLine(process, Palette.detail))
+        }
+        if caches[session.pid]?.main == nil {
+            lines.append(SessionLine("Cache timing unavailable", Palette.detail))
         }
         if let cache = caches[session.pid] {
             if let main = cache.main {
@@ -245,7 +258,9 @@ final class ClaudeSectionView: NSView {
         copyAllLabel.setAccessibilityLabel("Copy all Claude sessions")
         copyAllLabel.onClick = { [weak self] in
             guard let self else { return }
-            Clipboard.copy(ClaudeSessionText.lines(self.model.sessions.sessions))
+            Clipboard.copy(self.model.sessions.sessions.map {
+                ClaudeSessionText.line($0, displayName: self.model.rowNames($0).primary) + "\n"
+            }.joined())
         }
 
         addSubview(sectionLabel)
@@ -462,7 +477,7 @@ final class ClaudeSessionRowView: NSView {
 
         nameLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         nameLabel.textColor = Palette.primary
-        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.lineBreakMode = .byTruncatingMiddle
         turnLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
         turnLabel.alignment = .right
 
@@ -493,7 +508,8 @@ final class ClaudeSessionRowView: NSView {
 
     @objc private func copySession() {
         guard let session else { return }
-        Clipboard.copy(([ClaudeSessionText.line(session)] + lines.map(\.plain)).joined(separator: "\n"))
+        Clipboard.copy(([ClaudeSessionText.line(session, displayName: nameLabel.stringValue)] + lines.map(\.plain))
+            .joined(separator: "\n"))
         flash(self)
     }
 
@@ -537,9 +553,8 @@ final class ClaudeSessionRowView: NSView {
         case .done: color = Palette.mint
         case .unknown: color = Palette.secondary
         }
-        // Claude Code's own title tells two sessions in one directory apart;
-        // the registry name stays in the tooltip and the copied line.
-        nameLabel.stringValue = burn?.title ?? session.name
+        let names = model.rowNames(session)
+        nameLabel.stringValue = names.primary
         cwdLabel.stringValue = session.abbreviatedCwd()
         cwdLabel.textColor = Palette.detail
         turnLabel.stringValue = turn.rawValue
@@ -582,7 +597,7 @@ final class ClaudeSessionRowView: NSView {
             label.toolTip = line.plain
         }
 
-        toolTip = (burn?.title.map { "\($0)\n" } ?? "")
+        toolTip = "\(names.primary)\n" + (names.secondary.map { "\($0)\n" } ?? "")
             + "\(session.name) · pid \(session.pid) · \(session.cwd)\nsession \(session.sessionId)"
             + "\n\(session.displayKind) · \(session.statusText)"
             + (session.version.map { "\nClaude Code \($0)" } ?? "")

@@ -68,6 +68,14 @@ do {
         _ = NSApplication.shared
         try ChecklistPanel.selectionSelftest()
         Printer.out("PASS  checklist selection follows new lists and preserves drafts")
+    case "agent-mail-panel-selftest":
+        _ = NSApplication.shared
+        try AgentMailPanelChecks.run()
+        Printer.out("PASS  agent messages: selected recipients, broadcast, inbox and tracked replies")
+    case "menu-overflow-selftest":
+        _ = NSApplication.shared
+        try MenuInteractionChecks.run()
+        Printer.out("PASS  menu overflow actions and Placement shortcut")
     case "bar":
         if try handOffInstalledMenu() { exit(0) }
         let application = NSApplication.shared

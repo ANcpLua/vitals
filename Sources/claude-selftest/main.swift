@@ -373,6 +373,17 @@ do {
         updatedAt: registryNow,
         version: "2.1.261"
     )
+    let registeredNames = textSession.rowNames(mailAddress: "claude-example-d6", transcriptTitle: "Investigate build output")
+    expect(registeredNames.primary == "@claude-example-d6" && registeredNames.secondary == "Investigate build output",
+           "the mailbox address takes precedence over native name and transcript title")
+    let nativeNames = textSession.rowNames(mailAddress: nil, transcriptTitle: "ancplua-d6")
+    expect(nativeNames.primary == "@ancplua-d6" && nativeNames.secondary == nil, "show the native address once")
+    let spaced = registry.sessions.first { $0.pid == 3001 }?.rowNames(mailAddress: nil, transcriptTitle: nil)
+    expect(spaced?.primary == "@\"Setup health check\"", "quote multi-word native addresses")
+    expect(paddedStart?.rowNames(mailAddress: nil, transcriptTitle: nil).primary == "claude-7",
+           "an unnamed registry record has a plain display label")
+    expect(paddedStart?.rowNames(mailAddress: nil, transcriptTitle: "Untitled task").primary == "Untitled task",
+           "use a transcript title for an unnamed session without inventing an address")
     expect(
         ClaudeSessionText.line(textSession)
             == "ancplua-d6  ·  interactive  ·  busy  ·  pid 64779  ·  /Users/ancplua  ·  session 8fda8e42-ad9a-4e43-9a38-11f4af698120  ·  Claude Code 2.1.261",

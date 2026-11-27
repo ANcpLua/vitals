@@ -19,6 +19,7 @@ final class ClaudeMonitor {
     private var usageSuspended = false
 
     private var sessions = ClaudeSessionsSnapshot.empty
+    private var mailAddresses: [String: String] = [:]
     private var burns: [Int32: SessionBurn] = [:]
     private var caches: [Int32: SessionCache] = [:]
     private var autoFixSessions: [Int32: AutoFixSession] = [:]
@@ -32,6 +33,15 @@ final class ClaudeMonitor {
 
     var hasTelemetry: Bool { telemetry != nil }
     var sessionDirectories: [String] { sessions.sessions.map(\.cwd) }
+
+    func setMailAddresses(_ addresses: [String: String]) {
+        let normalized = addresses.reduce(into: [String: String]()) { result, entry in
+            if !entry.value.isEmpty { result[entry.key.lowercased()] = entry.value }
+        }
+        guard normalized != mailAddresses else { return }
+        mailAddresses = normalized
+        onChange?()
+    }
 
     var refreshHint: String {
         if refreshInFlight { return "Refreshing…" }
@@ -93,7 +103,8 @@ final class ClaudeMonitor {
             usage[process.pid] = ProcessUsage(cpuPercent: process.cpuPercent, footprintBytes: process.footprintBytes)
         }
         return ClaudeSectionModel(telemetry: telemetry, sessions: sessions, now: Date(),
-                                  burns: burns, caches: caches, autoFix: autoFix, processes: usage)
+                                  burns: burns, caches: caches, autoFix: autoFix, processes: usage,
+                                  mailAddresses: mailAddresses)
     }
 
     /// The menu reads the registry each visible tick. Transcript reads run

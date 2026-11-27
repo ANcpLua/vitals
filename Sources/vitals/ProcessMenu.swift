@@ -185,12 +185,7 @@ final class ProcessMenu: NSObject {
             item.submenu = actionMenu(for: group.root.pid)
         } else {
             let submenu = NSMenu()
-            for member in group.members.prefix(20) {
-                submenu.addItem(memberItem(member))
-            }
-            if group.members.count > 20 {
-                submenu.addItem(.label("… \(group.members.count - 20) more"))
-            }
+            submenu.addItems(group.members, visibleLimit: 20, noun: "member", makeItem: memberItem)
             item.submenu = submenu
         }
         return item
