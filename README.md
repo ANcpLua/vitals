@@ -6,12 +6,8 @@ you can edit while an agent works.
 
 ## Install
 
-From this checkout on macOS 13 or later with Swift 6 Command Line Tools, run
-`./install.sh`. It installs `~/Applications/Vitals.app`, runs it at login and links
-the CLI at `~/.local/bin/vitals`. Run `vitals snapshot` for a terminal view.
-On a Mac managed with the dotfiles, `chezmoi apply` updates the installation
-when needed and links the agent skills. The [setup guide](docs/agent-setup.md)
-covers a fresh Mac and credential recovery.
+Follow the [installation procedure](docs/agent-setup.md#install-on-a-new-mac) for a direct
+installation or a Mac managed by the dotfiles. Run `vitals snapshot` for a terminal view.
 
 ## Follow the work
 

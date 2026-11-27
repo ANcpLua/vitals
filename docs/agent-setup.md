@@ -10,7 +10,9 @@ git clone https://github.com/ANcpLua/vitals.git ~/RiderProjects/vitals
 cd ~/RiderProjects/vitals
 ```
 
-On a Mac managed by the dotfiles, `chezmoi apply` installs Vitals as needed and links its skills for agents. For a direct install or reinstall, run `./install.sh` from the checkout. It builds, validates and installs the app and restarts the LaunchAgent. Use the installer to restart with the lid closed and Stay awake active, since quitting clears the sleep override.
+On a Mac managed by the dotfiles, `chezmoi apply` sets up automatic updates from published main and links the skills for agents. The update schedule and status command are in `~/.local/share/chezmoi/README.md`.
+
+For a direct install or reinstall, run `./install.sh` from the checkout. It builds and validates `~/Applications/Vitals.app`, links the CLI at `~/.local/bin/vitals` and restarts the LaunchAgent. Use the installer to restart with the lid closed and Stay awake active, since quitting clears the sleep override.
 
 Verify the installed CLI and the LaunchAgent.
 
