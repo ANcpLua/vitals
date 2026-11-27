@@ -39,8 +39,8 @@ Use `vitals burn` for repeated transcript checks. Each `vitals claude` invocatio
 spends a usage-endpoint request that the menu and Claude Code also need.
 
 For runtime or installer changes, install the verified checkout with `./install.sh`
-and exercise the changed surface. With a closed lid, let the installer restart
-Vitals. **Quit Vitals** releases the lid-sleep override immediately.
+and exercise the changed surface. The [installation procedure](docs/agent-setup.md#install-on-a-new-mac)
+covers restarting with the lid closed.
 For docs-only changes, verify paths, commands and examples against source.
 Record user-visible changes under their date in [CHANGELOG.md](CHANGELOG.md), commit with a short
 subject, push to `main` and wait for CI. Stage just the files that belong to the

@@ -32,7 +32,7 @@ The snapshot should exit successfully and launchd should report `state = running
 | A valid registry unexpectedly contains no entries | Preserve both files in a private location before opening the menu or running `vitals keys`. A successful load can replace the recovery copy with the empty list. If the recovery copy contains the intended entries, move the empty `keys.json` aside and run `vitals keys restore`. |
 | The registry and recovery copy are missing or unusable | Preserve damaged files and restore from a Mac backup. If none is available, move damaged copies aside and run `vitals keys init`. Keep the Claude Code entry if used here, replace the example entry and register the remaining credentials. |
 
-Install a build that supports a new registry field before adding it. When a successful presence stamp is more than an hour old, the menu can rewrite the registry and its saved copy using the fields its build knows. To add, edit or remove entries, follow the [registration skill](../skills/vitals-keys/SKILL.md). The [schema](../schema/keys.schema.json) lists accepted fields and the [example registry](../examples/keys.example.json) shows each storage kind.
+Install a build that supports a new registry field before adding it. Versions through the November 15, 2026 build re-encoded the registry when stamping presence and could drop unfamiliar fields. The current writer updates the timestamps in the original JSON and preserves other fields.
 
 ## Restore local credentials
 
