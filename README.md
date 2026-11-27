@@ -53,7 +53,7 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 | System and processes | Read CPU, memory pressure and disk headroom. Inspect 60 seconds of CPU history for a process, or turn on per-process network rates. |
 | Stay awake | Hold the Mac awake always, with the lid closed or with an external display attached. Lid and display modes allow closed-lid operation with an external display. Always also allows it without one. |
 | MCP servers | Inspect Claude Code's servers and cached tool names. Open a server to change its state for a project. |
-| API keys | See credential presence and the latest authentication evidence. **Test local credentials** runs the configured provider checks. |
+| API keys | See credential presence and the latest authentication evidence. See [credential checks](docs/agent-setup.md#verify-results). |
 | Dotfiles | Open the submenu to check deployed files, Brewfile dependencies and whether the source checkout is clean and matches its upstream. **Check Again** refreshes the results. |
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
