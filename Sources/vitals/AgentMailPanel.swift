@@ -146,7 +146,7 @@ final class AgentMailPanel: NSPanel {
         title = "Message agents"
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
-        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .canJoinAllApplications]
         contentMinSize = NSSize(width: 660, height: 410)
         contentView = NSHostingView(rootView: AgentMailBrowser(model: model, setPinned: { [weak self] pin in
             self?.level = pin ? .floating : .normal
@@ -160,6 +160,9 @@ final class AgentMailPanel: NSPanel {
         model.refreshRoster()
         if model.showingInbox { model.readInbox() }
         makeKeyAndOrderFront(nil)
+        // A status-menu selection can leave the other application active.
+        // Raise the composer once at its current level; pinning remains independent.
+        orderFrontRegardless()
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

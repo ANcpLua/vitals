@@ -232,7 +232,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func refreshClaude() { claude.manualRefresh() }
-    @objc private func openMail() { mailPanel.open() }
+    @objc private func openMail() {
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.mailPanel.open() }
+        }
+    }
     @objc private func openChecklists() { checklistPanel.open() }
     @objc private func openClipboard() { clipboardPanel.toggle() }
     @objc private func openPlacement() { placementPanel.toggle() }
