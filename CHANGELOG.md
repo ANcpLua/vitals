@@ -5,7 +5,7 @@
 - The LaunchAgent owns startup. Disk and memory alarms report the measured condition directly.
 - The menu controller and CLI delegate to feature-specific components.
 - Progress checklists accept edits from the menu and shell. Agents can watch for human edits, and each list retains its latest 128 changes.
-- The Dotfiles submenu checks chezmoi deployment, Brewfile dependencies and the checkout against its upstream.
+- The Dotfiles row shows whether deployment, Brewfile dependencies and the checkout's upstream all match. Its submenu shows the individual results.
 - The installer tests and signs the new app before restarting the LaunchAgent. A chezmoi apply updates the app when needed and links both harnesses to the same skills.
 - Claude session rows separate turn status from usage and cache details. Unchanged transcript tails are reused between scans.
 - Clipboard search reuses row data, and image processing and history writes run off the main thread.

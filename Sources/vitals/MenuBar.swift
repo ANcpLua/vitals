@@ -80,6 +80,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menuIsOpen = true
         claude.refreshSessions()
         processes.refreshNetwork()
+        Task { @MainActor [weak self] in
+            guard let self, self.menuIsOpen else { return }
+            self.dotfiles.refreshIfNeeded()
+        }
     }
 
     func menuDidClose(_ menu: NSMenu) {
