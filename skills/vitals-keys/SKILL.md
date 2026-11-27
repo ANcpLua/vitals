@@ -26,5 +26,6 @@ credential in use.
 
 Run `vitals keys` again to check the edited entry. A reference can show
 `unchecked` for local presence and still have evidence from its remote job.
-For an explicitly requested provider test, registry recovery, or setting up
-workflow evidence, use the [credential setup guide](../../docs/agent-setup.md).
+When the task needs a live provider test, registry recovery or workflow evidence, use
+the [credential setup guide](../../docs/agent-setup.md). Live tests contact the provider
+and can renew a stored credential.
