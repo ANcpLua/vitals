@@ -44,11 +44,23 @@ public struct ClipboardEntry: Codable, Equatable, Sendable {
     /// non-blank line with runs of whitespace collapsed.
     public var title: String {
         if let image { return "Image \(image.dimensionText)" }
-        let line = text.split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
-        return line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var start = text.startIndex
+        while start < text.endIndex {
+            let end = text[start...].firstIndex(where: \.isNewline) ?? text.endIndex
+            let words = text[start..<end].split(whereSeparator: \.isWhitespace)
+            if !words.isEmpty { return words.joined(separator: " ") }
+            guard end < text.endIndex else { break }
+            start = text.index(after: end)
+        }
+        return ""
     }
 
     public var lineCount: Int { text.split(whereSeparator: \.isNewline).count }
+
+    /// Callers displaying a row can reuse its normalized title while searching.
+    public func matches(_ needle: String, title: @autoclosure () -> String) -> Bool {
+        text.localizedCaseInsensitiveContains(needle) || title().localizedCaseInsensitiveContains(needle)
+    }
 }
 
 /// Pure clipboard history: newest first, capped, no I/O. The monitor feeds
@@ -95,15 +107,16 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         guard Self.records(imageBytes: image.bytes), image.width > 0, image.height > 0 else { return self }
         var next = entries.filter { $0.image?.digest != image.digest }
         next.insert(ClipboardEntry(text: "", capturedAt: date, image: image), at: 0)
-        return ClipboardHistory(entries: Array(next.prefix(Self.limit))).trimmingImages()
+        // Evict excess images first. At both limits, dropping the oldest
+        // image already frees the slot, even when the oldest entry is text.
+        let capped = ClipboardHistory(entries: next).trimmingImages()
+        return ClipboardHistory(entries: Array(capped.entries.prefix(Self.limit)))
     }
 
     public func filtered(_ query: String) -> [ClipboardEntry] {
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return entries }
-        return entries.filter {
-            $0.text.localizedCaseInsensitiveContains(needle) || $0.title.localizedCaseInsensitiveContains(needle)
-        }
+        return entries.filter { $0.matches(needle, title: $0.title) }
     }
 
     /// Files the store may keep; everything else in the image folder is an

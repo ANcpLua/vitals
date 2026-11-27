@@ -1,0 +1,173 @@
+import Darwin
+import Foundation
+import VitalsCore
+
+/// Each list is one private JSON file. Locking its stable parent inode serializes
+/// read-modify-write operations even as atomic renames replace individual files.
+public struct ChecklistStore: Sendable {
+    public let directory: URL
+
+    public init(directory: URL? = nil) {
+        if let directory {
+            self.directory = directory
+        } else if let path = ProcessInfo.processInfo.environment["VITALS_CHECKLIST_DIR"], !path.isEmpty {
+            self.directory = URL(fileURLWithPath: path, isDirectory: true)
+        } else {
+            self.directory = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/Vitals/checklists", isDirectory: true)
+        }
+    }
+
+    public func lists() throws -> [WorkChecklist] {
+        try lists { $0 }
+    }
+
+    public func summaries() throws -> [ChecklistSummary] {
+        try lists(ChecklistSummary.init)
+    }
+
+    /// Project each checklist as it is read, so discovery can discard item and
+    /// audit histories immediately. Both clients use the same display order.
+    private func lists<Value>(_ value: (WorkChecklist) -> Value) throws -> [Value] {
+        try withLock(O_SHLOCK) { folder in
+            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            let lists = try files.filter { $0.pathExtension == "json" }.map { file in
+                let list = try read(file.deletingPathExtension().lastPathComponent, from: folder)
+                return (finished: list.finishedAt != nil, updatedAt: list.updatedAt, id: list.id, value: value(list))
+            }
+            return lists.sorted { lhs, rhs in
+                if lhs.finished != rhs.finished { return !lhs.finished }
+                if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+                return lhs.id < rhs.id
+            }.map(\.value)
+        }
+    }
+
+    public func load(_ id: String) throws -> WorkChecklist {
+        try withLock(O_SHLOCK) { try read(id, from: $0) }
+    }
+
+    public func create(title: String, workspace: String, actor: ChecklistActor) throws -> WorkChecklist {
+        let list = try WorkChecklist(title: title, workspace: workspace, actor: actor)
+        return try withLock(O_EXLOCK) { folder in
+            try write(list, to: folder)
+            return list
+        }
+    }
+
+    public func add(_ text: String, to id: String, actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.add(text, actor: actor) }
+    }
+
+    public func set(_ done: Bool, item itemID: String, in id: String, actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.set(done, item: itemID, actor: actor) }
+    }
+
+    public func finish(_ id: String, actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.finish(actor: actor) }
+    }
+
+    public func reopen(_ id: String, actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.reopen(actor: actor) }
+    }
+
+    /// A registration callback also requests a read. It closes the gap between
+    /// the caller's initial snapshot and asynchronous kernel event registration.
+    public func observe(on queue: DispatchQueue, _ changed: @escaping @Sendable () -> Void) throws -> DispatchSourceFileSystemObject {
+        let fd = try openDirectory()
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: queue
+        )
+        source.setRegistrationHandler(handler: changed)
+        source.setEventHandler(handler: changed)
+        source.setCancelHandler { Darwin.close(fd) }
+        source.resume()
+        return source
+    }
+
+    private func update(_ id: String, mutation: (inout WorkChecklist) throws -> Void) throws -> WorkChecklist {
+        try withLock(O_EXLOCK) { folder in
+            var list = try read(id, from: folder)
+            let revision = list.revision
+            try mutation(&list)
+            if list.revision != revision { try write(list, to: folder) }
+            return list
+        }
+    }
+
+    private func openDirectory(lock: Int32 = 0) throws -> Int32 {
+        let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | lock
+        var fd = Darwin.open(directory.path, flags)
+        if fd < 0, errno == ENOENT {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            fd = Darwin.open(directory.path, flags)
+        }
+        guard fd >= 0 else { throw Self.systemError() }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else {
+            let error = Self.systemError()
+            Darwin.close(fd)
+            throw error
+        }
+        guard info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700 else {
+            Darwin.close(fd)
+            throw ChecklistError.privateDirectory
+        }
+        return fd
+    }
+
+    private func withLock<T>(_ mode: Int32, body: (Int32) throws -> T) throws -> T {
+        let fd = try openDirectory(lock: mode)
+        defer { Darwin.close(fd) }
+        return try body(fd)
+    }
+
+    private func read(_ id: String, from folder: Int32) throws -> WorkChecklist {
+        guard let uuid = UUID(uuidString: id) else { throw ChecklistError.invalidID }
+        let canonical = uuid.uuidString.lowercased()
+        let fd = openat(folder, canonical + ".json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else {
+            if errno == ENOENT { throw ChecklistError.missingList }
+            throw Self.systemError()
+        }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw Self.systemError() }
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o777 == 0o600,
+              info.st_uid == geteuid() else { throw ChecklistError.invalidFile }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        let list = try decoder.decode(WorkChecklist.self, from: file.readToEnd() ?? Data())
+        guard list.formatVersion == 1, list.id == canonical, list.revision > 0, list.revision < Int.max,
+              list.audit.count == min(WorkChecklist.auditLimit, list.revision),
+              list.audit.enumerated().allSatisfy({ index, event in
+                  event.revision == list.revision - list.audit.count + index + 1
+              }) else { throw ChecklistError.invalidFile }
+        return list
+    }
+
+    private func write(_ list: WorkChecklist, to folder: Int32) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(list)
+
+        // The exclusive lock permits one fixed staging name. A process killed
+        // mid-write leaves at most one file, which the next writer reclaims.
+        let staging = ".pending"
+        if unlinkat(folder, staging, 0) != 0, errno != ENOENT { throw Self.systemError() }
+        let fd = openat(folder, staging, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Self.systemError() }
+        defer { unlinkat(folder, staging, 0) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try file.write(contentsOf: data)
+        try file.synchronize()
+        try file.close()
+        guard renameat(folder, staging, folder, list.id + ".json") == 0 else { throw Self.systemError() }
+    }
+
+    private static func systemError() -> NSError {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+}

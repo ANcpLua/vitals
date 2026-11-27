@@ -1,0 +1,237 @@
+"""Exercise the checklist CLI with independent processes sharing a temporary store."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+class ChecklistTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        home = root / 'home'
+        home.mkdir()
+        self.workspace = root / 'workspace with spaces'
+        self.workspace.mkdir()
+        self.store = home / 'checklists'
+        self.env = {
+            'HOME': str(home),
+            'PATH': os.defpath,
+            'VITALS_CHECKLIST_DIR': str(self.store),
+            'VITALS_CHECKLIST_ACTOR': 'Test agent',
+        }
+
+    def command(self, *args):
+        return [str(EXECUTABLE), 'checklist', *(str(arg) for arg in args)]
+
+    def invoke(self, *args, human=False):
+        env = self.env.copy()
+        if human:
+            env['VITALS_CHECKLIST_HUMAN'] = '1'
+        return subprocess.run(self.command(*args), cwd=self.workspace, env=env,
+                              capture_output=True, text=True, timeout=20)
+
+    def read(self, *args, human=False):
+        result = self.invoke(*args, human=human)
+        self.assertEqual(result.returncode, 0, f'{args}: {result.stderr}')
+        return json.loads(result.stdout)
+
+    def watch(self, *args):
+        proc = subprocess.Popen(self.command('watch', *args), cwd=self.workspace, env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+        def stop():
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=10)
+
+        self.addCleanup(stop)
+        return proc
+
+    def watch_result(self, proc):
+        output, error = proc.communicate(timeout=15)
+        self.assertEqual(proc.returncode, 0, error)
+        return json.loads(output)
+
+    def test_cli_round_trip_and_idempotent_edits(self):
+        self.assertEqual(self.read('list'), [])
+        title = 'Ship the menu update'
+        made = self.read('create', title)
+        key = made['id']
+        self.assertEqual(made['title'], title)
+        self.assertEqual(Path(made['workspace']).resolve(), self.workspace)
+        self.assertTrue(made['createdAt'])
+        self.assertTrue(made['updatedAt'])
+        self.assertEqual(made['items'], [])
+        self.assertEqual(made['audit'][-1]['actor'], {'name': 'Test agent', 'human': False})
+        self.assertEqual([entry['id'] for entry in self.read('list')], [key])
+
+        text = 'Verify the CLI output'
+        self.read('add', key, text, '--actor', 'Named contributor')
+        added = self.read('show', key)
+        item, = added['items']
+        self.assertEqual((item['text'], item['done']), (text, False))
+        self.assertEqual(added['audit'][-1]['actor'], {'name': 'Named contributor', 'human': False})
+        self.assertEqual(added['revision'], made['revision'] + 1)
+        previous = added
+        for verb, tail in [('check', [item['id']]), ('uncheck', [item['id']]),
+                           ('check', [item['id']]), ('finish', []), ('reopen', [])]:
+            with self.subTest(verb=verb, previous_revision=previous['revision']):
+                self.read(verb, key, *tail)
+                current = self.read('show', key)
+                self.assertEqual(current['revision'], previous['revision'] + 1)
+                self.assertEqual(len(current['audit']), len(previous['audit']) + 1)
+                if tail:
+                    self.assertEqual(current['items'][0]['done'], verb == 'check')
+                    self.assertEqual(current['audit'][-1]['itemID'], item['id'])
+                elif verb == 'finish':
+                    self.assertTrue(current['finishedAt'])
+                else:
+                    self.assertIsNone(current.get('finishedAt'))
+                self.read(verb, key, *tail)
+                unchanged = self.read('show', key)
+                self.assertEqual(unchanged['revision'], current['revision'])
+                self.assertEqual(unchanged['audit'], current['audit'])
+                previous = current
+        changes = self.read('changes', key, made['revision'])
+        self.assertEqual(changes['events'], previous['audit'][1:])
+        self.assertFalse(changes['historyPruned'])
+        self.assertEqual(changes['revision'], previous['revision'])
+        self.assertEqual(self.read('changes', key, previous['revision'])['events'], [])
+
+    def test_workspaces_and_finished_lists(self):
+        folder = self.workspace / 'release project'
+        folder.mkdir()
+        made = self.read('create', 'Release', '--workspace', folder)
+        key = made['id']
+        self.assertEqual(Path(made['workspace']).resolve(), folder)
+        active_id = self.read('create', 'Review')['id']
+        active = self.read('add', active_id, 'Read the release notes')
+        added = self.read('add', key, 'Build')
+        item = added['items'][0]['id']
+        self.assertNotEqual(self.invoke('finish', key).returncode, 0)
+        self.assertEqual(self.read('show', key), added)
+        self.read('check', key, item)
+        finished = self.read('finish', key)
+        summaries = self.read('list')
+        self.assertEqual([entry['id'] for entry in summaries], [active_id, key])
+        for summary, detail in zip(summaries, [active, finished]):
+            for field in ('title', 'workspace', 'updatedAt', 'revision'):
+                self.assertEqual(summary[field], detail[field], field)
+            self.assertEqual(summary.get('finishedAt'), detail.get('finishedAt'))
+            self.assertEqual(summary['itemCount'], len(detail['items']))
+            self.assertEqual(summary['completedCount'], sum(item['done'] for item in detail['items']))
+            self.assertNotIn('items', summary)
+            self.assertNotIn('audit', summary)
+        for args in [('add', key, 'Publish'), ('uncheck', key, item)]:
+            with self.subTest(args=args):
+                self.assertNotEqual(self.invoke(*args).returncode, 0)
+        self.assertEqual(self.read('show', key), finished)
+        self.read('reopen', key)
+        self.assertFalse(self.read('uncheck', key, item)['items'][0]['done'])
+
+    def test_watch_consumes_existing_or_future_human_edits(self):
+        made = self.read('create', 'Watch the user')
+        key, cursor = made['id'], made['revision']
+        proc = self.watch(key, cursor, '--human')
+        self.read('add', key, 'Agent edit')
+        self.read('create', 'Another checklist', human=True)
+        filtered = self.read('changes', key, cursor, '--human')
+        self.assertEqual(filtered['events'], [])
+        self.assertEqual(filtered['revision'], cursor + 1)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            proc.communicate(timeout=0.3)
+        human_edit = self.read('add', key, 'Human edit', '--actor', 'Reviewer', human=True)
+        item = human_edit['items'][-1]['id']
+        result = self.watch_result(proc)
+        self.assertEqual(result, self.read('changes', key, cursor, '--human'))
+        event, = result['events']
+        self.assertEqual(event['actor'], {'name': 'Reviewer', 'human': True})
+        self.assertEqual((event['action'], event['itemID'], event['text']), ('added', item, 'Human edit'))
+        self.assertTrue(event['date'])
+        self.assertEqual(event['revision'], result['revision'])
+        self.assertFalse(result['historyPruned'])
+        # A subscriber that registers after the write must also see the event.
+        self.assertEqual(self.watch_result(self.watch(key, cursor, '--human')), result)
+        self.assertEqual(len(self.watch_result(self.watch(key, cursor))['events']), 2)
+        # A resumed subscriber sees checks and unchecks in order, even if an
+        # agent writes again before the subscriber reads those human changes.
+        cursor = result['revision']
+        self.read('check', key, item, human=True)
+        self.read('uncheck', key, item, human=True)
+        last = self.read('add', key, 'Agent follow-up')
+        result = self.watch_result(self.watch(key, cursor, '--human'))
+        self.assertEqual(result['revision'], last['revision'])
+        self.assertEqual([(e['revision'], e['action'], e['itemID']) for e in result['events']],
+                         [(cursor + 1, 'checked', item), (cursor + 2, 'unchecked', item)])
+        self.assertEqual(self.read('changes', key, result['revision'], '--human')['events'], [])
+
+    def test_readers_reject_invalid_cursors(self):
+        made = self.read('create', 'Validate revision')
+        for verb in ('changes', 'watch'):
+            for cursor in (-1, 'invalid', made['revision'] + 1):
+                with self.subTest(verb=verb, cursor=cursor):
+                    result = self.invoke(verb, made['id'], cursor)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertTrue(result.stderr.strip())
+                    self.assertEqual(result.stdout, '')
+
+    def test_concurrent_edits_and_pruned_audit_cursor(self):
+        made = self.read('create', 'Concurrent work')
+        key, cursor = made['id'], made['revision']
+        labels = [f'Item {number}' for number in range(130)]
+
+        def add(label):
+            committed = self.read('add', key, label)
+            self.assertEqual(committed['audit'][-1]['text'], label)
+            return committed['revision']
+
+        with ThreadPoolExecutor(max_workers=8) as workers:
+            revisions = list(workers.map(add, labels))
+        self.assertCountEqual(revisions, range(cursor + 1, cursor + len(labels) + 1))
+        current = self.read('show', key)
+        self.assertCountEqual([item['text'] for item in current['items']], labels)
+        self.assertEqual(len({item['id'] for item in current['items']}), len(labels))
+        self.assertEqual(current['revision'], cursor + len(labels))
+        audit = current['audit']
+        latest = current['revision']
+        self.assertEqual([event['revision'] for event in audit], list(range(latest - 127, latest + 1)))
+        retained = self.read('changes', key, audit[0]['revision'] - 1)
+        self.assertEqual(retained['events'], audit)
+        self.assertFalse(retained['historyPruned'])
+        stale = self.read('changes', key, cursor, '--human')
+        self.assertTrue(stale['historyPruned'])
+        self.assertEqual(stale['revision'], latest)
+        self.assertEqual(stale['events'], [])
+        self.assertEqual(self.watch_result(self.watch(key, cursor, '--human')), stale)
+
+    def test_private_permissions_and_path_traversal(self):
+        made = self.read('create', 'Private checklist')
+        key = made['id']
+        self.read('add', key, 'Private item')
+        before = self.read('show', key)
+        alias = f'../{self.store.name}/{key}'
+        for bad_id in (alias, str(self.store / key)):
+            with self.subTest(identifier=bad_id):
+                self.assertNotEqual(self.invoke('show', bad_id).returncode, 0)
+                self.assertNotEqual(self.invoke('add', bad_id, 'Unexpected item').returncode, 0)
+        self.assertEqual(self.read('show', key), before)
+        entries = list(self.store.rglob('*'))
+        self.assertTrue(any(entry.is_file() for entry in entries))
+        for entry in [self.store, *entries]:
+            expected = 0o700 if entry.is_dir() else 0o600
+            self.assertEqual(stat.S_IMODE(entry.stat().st_mode), expected, entry)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2:
+        sys.exit('Usage: python3 scripts/test_checklist.py PATH_TO_VITALS')
+    EXECUTABLE = Path(sys.argv.pop()).resolve(strict=True)
+    unittest.main()

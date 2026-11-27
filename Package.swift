@@ -9,6 +9,7 @@ let package = Package(
         .target(name: "VitalsKernel", dependencies: ["VitalsCore"], resources: [.copy("credential_health.py")]),
         .target(
             name: "VitalsClaude",
+            dependencies: ["VitalsCore"],
             linkerSettings: [.linkedFramework("Security")]
         ),
         .target(name: "VitalsMCP", dependencies: ["VitalsClaude"]),

@@ -1,0 +1,240 @@
+import AppKit
+import VitalsCore
+
+private extension Snapshot {
+    var cpuFraction: Double { clamped((cpuPercent ?? 0) / (Double(max(cores, 1)) * 100)) }
+}
+
+extension NSStatusBarButton {
+    func updateTitle(_ snapshot: Snapshot) {
+        let cpuFraction = snapshot.cpuFraction
+        let availGiB = Double(snapshot.memory.available) / 1_073_741_824.0
+        let diskAvailableGB = Double(snapshot.disk.available) / 1_000_000_000.0
+        let diskFreeGB = Double(snapshot.disk.free) / 1_000_000_000.0
+        let ramState = switch snapshot.memory.pressure {
+        case .green: "RAM OK"
+        case .yellow: "RAM WARN"
+        case .red: "RAM CRIT"
+        }
+        let diskAvailable = diskAvailableGB >= 10
+            ? String(format: "%.0fG", diskAvailableGB)
+            : String(format: "%.1fG", diskAvailableGB)
+        let diskUsedFraction = snapshot.disk.total == 0
+            ? 0
+            : 1 - Double(snapshot.disk.available) / Double(snapshot.disk.total)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .medium)
+        let title = NSMutableAttributedString(
+            string: String(format: " %.0f%%", cpuFraction * 100),
+            attributes: [.foregroundColor: Palette.usage(cpuFraction), .font: font]
+        )
+        title.append(NSAttributedString(
+            string: "  ",
+            attributes: [.foregroundColor: Palette.secondary, .font: font]
+        ))
+        title.append(NSAttributedString(
+            string: ramState,
+            attributes: [.foregroundColor: Palette.pressure(snapshot.memory.pressure), .font: font]
+        ))
+        title.append(NSAttributedString(
+            string: "  ",
+            attributes: [.foregroundColor: Palette.secondary, .font: font]
+        ))
+        title.append(NSAttributedString(
+            string: "SSD \(diskAvailable)",
+            attributes: [.foregroundColor: Palette.usage(diskUsedFraction), .font: font]
+        ))
+        attributedTitle = title
+        toolTip = String(
+            format: "CPU %.0f%% · RAM pressure %@ · %.1f GiB available · %.1f GB SSD available · %.1f GB free now",
+            cpuFraction * 100,
+            snapshot.memory.pressure.rawValue,
+            availGiB,
+            diskAvailableGB,
+            diskFreeGB
+        )
+    }
+}
+
+private struct UsageRowModel {
+    let label: String
+    let fraction: Double
+    let detail: String
+}
+
+private struct UsageMenuModel {
+    let pressure: Pressure
+    let rows: [UsageRowModel]
+
+    init(snapshot: Snapshot) {
+        let cpuFraction = snapshot.cpuFraction
+        let memoryFraction = fraction(snapshot.memory.used, of: snapshot.memory.total)
+        let diskUsed = snapshot.disk.total >= snapshot.disk.available
+            ? snapshot.disk.total - snapshot.disk.available
+            : 0
+
+        pressure = snapshot.memory.pressure
+        rows = [
+            UsageRowModel(
+                label: "CPU",
+                fraction: cpuFraction,
+                detail: String(
+                    format: "%.0f%% · %.0f%% aggregate",
+                    cpuFraction * 100,
+                    snapshot.cpuPercent ?? 0
+                )
+            ),
+            UsageRowModel(
+                label: "Memory",
+                fraction: memoryFraction,
+                detail: "\(compactBytes(snapshot.memory.used)) used · \(compactBytes(snapshot.memory.available)) available"
+            ),
+            UsageRowModel(
+                label: "Disk",
+                fraction: fraction(diskUsed, of: snapshot.disk.total),
+                detail: "\(compactDiskBytes(snapshot.disk.available)) available · \(compactDiskBytes(snapshot.disk.free)) free now"
+            )
+        ]
+    }
+}
+
+@MainActor
+final class VitalsDashboardView: NSView {
+    private let sectionLabel = NSTextField(labelWithString: "SYSTEM HEALTH")
+    private let pressureBadge = NSTextField(labelWithString: "")
+    private let cpuRow = MetricBarView()
+    private let memoryRow = MetricBarView()
+    private let diskRow = MetricBarView()
+
+    init(snapshot: Snapshot) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 352, height: 164))
+
+        sectionLabel.font = NSFont.systemFont(ofSize: 10, weight: .bold)
+        sectionLabel.textColor = Palette.secondary
+
+        pressureBadge.font = NSFont.systemFont(ofSize: 9.5, weight: .bold)
+        pressureBadge.alignment = .center
+        pressureBadge.drawsBackground = true
+        pressureBadge.wantsLayer = true
+        pressureBadge.layer?.cornerRadius = 8
+        pressureBadge.layer?.masksToBounds = true
+
+        addSubview(sectionLabel)
+        addSubview(pressureBadge)
+        addSubview(cpuRow)
+        addSubview(memoryRow)
+        addSubview(diskRow)
+        update(snapshot)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    func update(_ snapshot: Snapshot) {
+        let model = UsageMenuModel(snapshot: snapshot)
+        for (view, row) in zip([cpuRow, memoryRow, diskRow], model.rows) {
+            view.update(
+                title: row.label,
+                detail: row.detail,
+                fraction: row.fraction,
+                color: Palette.usage(row.fraction)
+            )
+        }
+
+        let pressureColor = Palette.pressure(model.pressure)
+        pressureBadge.stringValue = model.pressure.rawValue.uppercased()
+        pressureBadge.textColor = pressureColor
+        pressureBadge.backgroundColor = pressureColor.withAlphaComponent(0.13)
+    }
+
+    override func layout() {
+        super.layout()
+        sectionLabel.frame = NSRect(x: 16, y: 141, width: bounds.width - 110, height: 14)
+        pressureBadge.frame = NSRect(x: bounds.width - 76, y: 137, width: 60, height: 17)
+        cpuRow.frame = NSRect(x: 16, y: 93, width: bounds.width - 32, height: 42)
+        memoryRow.frame = NSRect(x: 16, y: 49, width: bounds.width - 32, height: 42)
+        diskRow.frame = NSRect(x: 16, y: 5, width: bounds.width - 32, height: 42)
+    }
+}
+
+@MainActor
+final class MetricBarView: NSView {
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let detailLabel = NSTextField(labelWithString: "")
+    private let track = NSView()
+    private let fill = NSView()
+    private var progress = 0.0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+
+        titleLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        titleLabel.textColor = Palette.primary
+        titleLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        detailLabel.textColor = Palette.secondary
+        detailLabel.alignment = .right
+        detailLabel.lineBreakMode = .byTruncatingHead
+
+        track.wantsLayer = true
+        track.layer?.backgroundColor = Palette.track.cgColor
+        track.layer?.cornerRadius = 4
+        track.layer?.masksToBounds = true
+        fill.wantsLayer = true
+        fill.layer?.cornerRadius = 4
+        fill.layer?.masksToBounds = true
+
+        track.addSubview(fill)
+        addSubview(titleLabel)
+        addSubview(detailLabel)
+        addSubview(track)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    func update(title: String, detail: String, fraction: Double, color: NSColor) {
+        titleLabel.stringValue = title
+        detailLabel.stringValue = detail
+        progress = clamped(fraction)
+        fill.layer?.backgroundColor = color.cgColor
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let gap: CGFloat = 8
+        let minimumTitleWidth: CGFloat = 72
+        let measuredDetailWidth = (detailLabel.stringValue as NSString).size(
+            withAttributes: [.font: detailLabel.font as Any]
+        ).width + 12
+        let detailWidth = min(
+            ceil(measuredDetailWidth),
+            max(0, bounds.width - minimumTitleWidth - gap)
+        )
+        let titleWidth = max(0, bounds.width - detailWidth - gap)
+        titleLabel.frame = NSRect(x: 0, y: 22, width: titleWidth, height: 17)
+        detailLabel.frame = NSRect(
+            x: titleWidth + gap,
+            y: 22,
+            width: detailWidth,
+            height: 16
+        )
+        track.frame = NSRect(x: 0, y: 6, width: bounds.width, height: 8)
+        fill.frame = NSRect(x: 0, y: 0, width: track.bounds.width * progress, height: track.bounds.height)
+    }
+}
+
+private func clamped(_ value: Double) -> Double {
+    min(max(value, 0), 1)
+}
+
+private func fraction(_ numerator: UInt64, of denominator: UInt64) -> Double {
+    guard denominator > 0 else { return 0 }
+    return clamped(Double(numerator) / Double(denominator))
+}
+
+private func compactDiskBytes(_ bytes: UInt64) -> String {
+    String(format: "%.1f GB", Double(bytes) / 1_000_000_000.0)
+}

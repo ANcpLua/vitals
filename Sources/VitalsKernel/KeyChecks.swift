@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import VitalsCore
 
@@ -9,14 +10,17 @@ public enum KeyRegisterStore {
     }
 
     public static func load(from url: URL = url()) -> Result<KeyRegister?, MetricsError> {
-        let data: Data
-        do { data = try Data(contentsOf: url) }
-        catch {
-            let error = error as NSError
-            if error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoSuchFileError { return .success(nil) }
-            return .failure(.syscall(name: "read keys.json", code: Int32(error.code)))
+        do {
+            guard let data = try read(from: url) else { return .success(nil) }
+            return decode(data)
+        } catch {
+            return .failure(.syscall(name: "read keys.json", code: Int32((error as NSError).code)))
         }
-        return decode(data)
+    }
+
+    private static func read(from url: URL) throws -> Data? {
+        do { return try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
     }
 
     private static func decode(_ data: Data) -> Result<KeyRegister?, MetricsError> {
@@ -30,8 +34,60 @@ public enum KeyRegisterStore {
     }
 
     public static func save(_ register: KeyRegister, to url: URL = url()) throws {
-        try write(register, to: url)
-        try backup(from: url)
+        try withWriteLock(at: url, createDirectory: true) {
+            try write(register, to: url)
+            try backupCurrentRegistry(from: url)
+        }
+    }
+
+    /// Apply observations to the exact entries checked. Keep the on-disk JSON
+    /// as the source of metadata so a stamp preserves newer fields and kind aliases.
+    public static func stampPresence(_ register: KeyRegister, statuses: [KeyStatus], now: Date,
+                                     at url: URL) throws -> KeyRegister? {
+        guard statuses.map(\.entry) == register.keys,
+              let original = try read(from: url),
+              case let .success(current?) = decode(original), current == register else { return nil }
+        let present = statuses.indices.filter { statuses[$0].presence == .present }
+        let due = present.contains { index in
+            current.keys[index].verifiedAt.map { now.timeIntervalSince($0) >= 3_600 } ?? true
+        }
+        guard due else { return current }
+
+        guard var document = try JSONSerialization.jsonObject(with: original) as? [String: Any],
+              var entries = document["keys"] as? [[String: Any]], entries.count == current.keys.count else { return nil }
+        let formatter = ISO8601DateFormatter()
+        let timestamp = formatter.string(from: now)
+        guard let savedDate = formatter.date(from: timestamp) else { return nil }
+        var stamped = current
+        for index in present {
+            entries[index]["verifiedAt"] = timestamp
+            stamped.keys[index].verifiedAt = savedDate
+        }
+        document["keys"] = entries
+        let data = try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        guard case let .success(encoded?) = decode(data), encoded == stamped else { return nil }
+
+        do {
+            return try withWriteLock(at: url) {
+                let directory = url.deletingLastPathComponent()
+                let staging = directory.appendingPathComponent(".keys-\(UUID().uuidString).tmp")
+                let fd = Darwin.open(staging.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+                guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                defer { unlink(staging.path) }
+                let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                try file.write(contentsOf: data)
+                try file.close()
+
+                // Editors need not participate in Vitals' lock. Recheck the
+                // raw bytes after encoding and staging, just before the rename.
+                guard try read(from: url) == original else { return nil }
+                guard Darwin.rename(staging.path, url.path) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                try backupCurrentRegistry(from: url)
+                return stamped
+            }
+        } catch let error as POSIXError where error.code == .ENOENT { return nil }
     }
 
     public static func backupURL(for url: URL = url()) -> URL {
@@ -40,6 +96,10 @@ public enum KeyRegisterStore {
 
     /// Keep the complete validated registry, including fields a newer version may use.
     public static func backup(from url: URL = url()) throws {
+        try withWriteLock(at: url) { try backupCurrentRegistry(from: url) }
+    }
+
+    private static func backupCurrentRegistry(from url: URL) throws {
         let data = try Data(contentsOf: url)
         _ = try decode(data).get()
         let backup = backupURL(for: url)
@@ -51,33 +111,50 @@ public enum KeyRegisterStore {
     /// Creation must never replace an existing or unreadable registry, even during startup.
     @discardableResult
     public static func createExampleIfMissing(at url: URL = url()) throws -> Bool {
-        if try load(from: url).get() != nil { return false }
-        if FileManager.default.fileExists(atPath: backupURL(for: url).path) {
-            throw MetricsError.unexpected(name: "recovery copy exists; use vitals keys restore", value: 0)
+        try withWriteLock(at: url, createDirectory: true) {
+            if try load(from: url).get() != nil { return false }
+            if FileManager.default.fileExists(atPath: backupURL(for: url).path) {
+                throw MetricsError.unexpected(name: "recovery copy exists; use vitals keys restore", value: 0)
+            }
+            try write(.example, to: url, overwrite: false)
+            try backupCurrentRegistry(from: url)
+            return true
         }
-        try write(.example, to: url, overwrite: false)
-        try backup(from: url)
-        return true
     }
 
     /// Explicit recovery only. Preserve the damaged file and never replace a valid registry.
     public static func restore(from url: URL = url()) throws {
-        if case .success(.some) = load(from: url) {
-            throw MetricsError.unexpected(name: "registry is valid; refusing to replace it", value: 0)
+        try withWriteLock(at: url) {
+            if case .success(.some) = load(from: url) {
+                throw MetricsError.unexpected(name: "registry is valid; refusing to replace it", value: 0)
+            }
+            let data = try Data(contentsOf: backupURL(for: url))
+            _ = try decode(data).get()
+            if FileManager.default.fileExists(atPath: url.path) {
+                let damaged = url.deletingPathExtension().appendingPathExtension("damaged-\(UUID().uuidString).json")
+                try FileManager.default.copyItem(at: url, to: damaged)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: damaged.path)
+            }
+            try data.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         }
-        let data = try Data(contentsOf: backupURL(for: url))
-        _ = try decode(data).get()
-        if FileManager.default.fileExists(atPath: url.path) {
-            let damaged = url.deletingPathExtension().appendingPathExtension("damaged-\(UUID().uuidString).json")
-            try FileManager.default.copyItem(at: url, to: damaged)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: damaged.path)
+    }
+
+    /// Atomic replacement keeps single-file reads consistent. Lock the stable
+    /// parent directory for operations that also update the recovery copy.
+    private static func withWriteLock<T>(at url: URL, createDirectory: Bool = false,
+                                         _ body: () throws -> T) throws -> T {
+        let directory = url.deletingLastPathComponent()
+        if createDirectory {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        try data.write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_EXLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { Darwin.close(fd) }
+        return try body()
     }
 
     private static func write(_ register: KeyRegister, to url: URL, overwrite: Bool = true) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -123,13 +200,19 @@ public enum KeyChecks {
         }
     }
 
-    public static func check(_ register: KeyRegister, home: URL = FileManager.default.homeDirectoryForCurrentUser, localAuthentication: Bool = false) -> [KeyStatus] {
-        let remote = authentication(home: home, local: localAuthentication)
+    public static func check(_ register: KeyRegister, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                             localAuthentication: Bool = false, registryURL: URL? = nil) -> [KeyStatus] {
+        func usesHelper(_ entry: KeyEntry) -> Bool {
+            if entry.remoteChecks?.isEmpty == false { return true }
+            guard let local = entry.localCheck else { return false }
+            return local.provider != "claude"
+        }
+        let results = localAuthentication || register.keys.contains(where: usesHelper)
+            ? authentication(registry: registryURL ?? KeyRegisterStore.url(home: home), local: localAuthentication) : [:]
         return register.keys.map { entry in
-            let check = remote[entry.name]
-            let localPresence = presence(of: entry.storage, home: home)
-            return KeyStatus(entry: entry, presence: check?.presence.flatMap(KeyPresence.init(rawValue:)) ?? localPresence,
-                             authentication: check?.checks ?? (entry.remoteChecks?.isEmpty == false || entry.localCheck != nil
+            let check = results[entry.name]
+            return KeyStatus(entry: entry, presence: check?.presence.flatMap(KeyPresence.init(rawValue:)) ?? presence(of: entry.storage, home: home),
+                             authentication: check?.checks ?? (usesHelper(entry)
                                 ? [KeyAuthentication(label: "credential check", state: "unavailable", detail: "Check helper unavailable", checkedAt: "")] : []))
         }
     }
@@ -139,12 +222,11 @@ public enum KeyChecks {
         let presence: String?
     }
 
-    private static func authentication(home: URL, local: Bool) -> [String: AuthenticationResult] {
-        let script = Bundle.module.url(forResource: "credential_health", withExtension: "py")!
-        let python = home.appendingPathComponent(".local/bin/pytools").path
+    private static func authentication(registry: URL, local: Bool) -> [String: AuthenticationResult] {
+        guard let script = Bundle.module.url(forResource: "credential_health", withExtension: "py") else { return [:] }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: FileManager.default.isExecutableFile(atPath: python) ? python : "/usr/bin/python3")
-        process.arguments = [script.path, "--registry", KeyRegisterStore.url(home: home).path] + (local ? ["--local"] : [])
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = [script.path, "--registry", registry.path] + (local ? ["--local"] : [])
         process.standardError = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe

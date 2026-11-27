@@ -3,6 +3,7 @@
 import argparse
 import base64
 import datetime as dt
+import fcntl
 import hashlib
 import hmac
 import json
@@ -11,7 +12,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
-import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -193,16 +194,19 @@ def gh_api(path):
 
 def workflow_result(run, jobs, job_name, updated_at, now_seconds=None):
     current = time.time() if now_seconds is None else now_seconds
-    started = timestamp(run.get('run_started_at') or run.get('created_at'))
+    checked_at = run.get('run_started_at') or run.get('created_at')
+    started = timestamp(checked_at)
     if not started or started > current + 300:
         return result('unavailable', 'Invalid check timestamp')
     if started < updated_at or current - started > MAX_AGE:
-        return result('stale', 'Run a fresh check after credential changes')
+        return result('stale', 'Run a fresh check after credential changes', checkedAt=checked_at)
     if run.get('status') != 'completed':
-        return result('pending', 'Authentication check is running')
+        return result('pending', 'Authentication check is running', checkedAt=checked_at)
+    if jobs is None:
+        return result('unavailable', 'Authentication job metadata unavailable', checkedAt=checked_at)
     job = next((j for j in jobs if j.get('name') == job_name), None)
     if not job:
-        return result('unchecked', 'Authentication job not found')
+        return result('unchecked', 'Authentication job not found', checkedAt=checked_at)
     steps = job.get('steps', [])
     state = 'unavailable'
     for name, value in [('Credential rejected', 'invalid'), ('Credential scope mismatch', 'scopeMismatch'),
@@ -211,7 +215,7 @@ def workflow_result(run, jobs, job_name, updated_at, now_seconds=None):
             state = value
     if job.get('conclusion') == 'success' and any(s.get('name') == 'Credential accepted' and s.get('conclusion') == 'success' for s in steps):
         state = 'valid'
-    return result(state, 'GitHub Actions read-only check', checkedAt=run.get('run_started_at') or run['created_at'])
+    return result(state, 'GitHub Actions read-only check', checkedAt=checked_at)
 
 def remote_check(spec, memo):
     repo = spec.get('repository', '')
@@ -246,7 +250,7 @@ def remote_check(spec, memo):
     if not run:
         return dict(result('unchecked', 'No authentication run yet'), label=label), 'present'
     jobs = get('repos/' + repo + '/actions/runs/' + str(run['id']) + '/attempts/' + str(run.get('run_attempt', 1)) + '/jobs?per_page=100')
-    value = workflow_result(run, (jobs or {}).get('jobs', []), spec.get('job', ''), updated)
+    value = workflow_result(run, jobs.get('jobs') if isinstance(jobs, dict) else None, spec.get('job', ''), updated)
     return dict(value, label=label, url=run.get('html_url', '')), 'present'
 
 def keychain(service, account=None, password=True):
@@ -314,23 +318,48 @@ def local_fingerprint(spec):
                 metadata.append([name, 'absent'])
     return hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
 
-def check_registry(path, do_local=False):
-    lock_fd = None
-    if do_local:
-        import fcntl
-        lock_fd = os.open(str(Path(path).with_name('key-health.lock')), os.O_CREAT | os.O_RDWR, 0o600)
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            os.close(lock_fd)
-            lock_fd = None
-            do_local = False
-    entries = json.loads(Path(path).read_text())['keys']
-    cache_path = Path(path).with_name('key-health.json')
+def read_cache(path):
     try:
-        cache = json.loads(cache_path.read_text())
+        cache = json.loads(path.read_text())
     except (OSError, ValueError):
-        cache = {}
+        return {}
+    return cache if isinstance(cache, dict) else {}
+
+def cached_local_result(value, fingerprint):
+    if (not isinstance(value, dict) or not isinstance(value.get('state'), str) or value['state'] not in STATES
+            or not isinstance(value.get('detail'), str) or not isinstance(value.get('checkedAt'), str)):
+        return result('unchecked', 'Choose Test local credentials')
+    checked = timestamp(value['checkedAt'])
+    age = time.time() - checked
+    if not checked or age < -300 or age > MAX_AGE or value.get('fingerprint') != fingerprint:
+        return result('stale', 'Local credentials need a fresh check', checkedAt=value['checkedAt'])
+    return {key: value[key] for key in ('state', 'detail', 'checkedAt')}
+
+def probe_local(spec):
+    try:
+        return probe(spec['provider'], local_environment(spec))
+    except ProbeError as error:
+        return result(error.state, 'Local credential access unavailable')
+    except Exception:
+        return result('unavailable', 'Local credential check unavailable')
+
+def check_registry(path, do_local=False):
+    path = Path(path)
+    if not do_local:
+        return registry_results(path)
+    # A rotating refresh token has one writer, even across the CLI and menu processes.
+    fd = os.open(path.with_name('key-health.lock'), os.O_CREAT | os.O_RDWR, 0o600)
+    with os.fdopen(fd, 'r+') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return registry_results(path, local_busy=True)
+        return registry_results(path, do_local=True)
+
+def registry_results(path, do_local=False, local_busy=False):
+    entries = json.loads(path.read_text())['keys']
+    cache_path = path.with_name('key-health.json')
+    cache = {} if do_local or local_busy else read_cache(cache_path)
     memo, local_memo, output = {}, {}, {}
     for entry in entries:
         checks, remote_presence = [], []
@@ -340,30 +369,22 @@ def check_registry(path, do_local=False):
             remote_presence.append(presence)
         spec = entry.get('localCheck')
         if spec and spec.get('provider') != 'claude':
-            fingerprint = local_fingerprint(spec)
-            value = cache.get(entry['name'])
-            if do_local:
-                memo_key = json.dumps(spec, sort_keys=True)
-                if memo_key not in local_memo:
-                    try:
-                        local_memo[memo_key] = probe(spec['provider'], local_environment(spec))
-                    except ProbeError as error:
-                        local_memo[memo_key] = result(error.state, 'Local credential access unavailable')
-                    except Exception:
-                        local_memo[memo_key] = result('unavailable', 'Local credential check unavailable')
-                value = dict(local_memo[memo_key], fingerprint=local_fingerprint(spec))
+            if local_busy:
+                value = result('pending', 'Another local credential check is running')
+            elif do_local:
+                fingerprint = local_fingerprint(spec)
+                if fingerprint not in local_memo:
+                    local_memo[fingerprint] = dict(probe_local(spec), fingerprint=fingerprint)
+                value = local_memo[fingerprint]
                 cache[entry['name']] = value
-            if not value:
-                value = result('unchecked', 'Choose Test local credentials')
-            elif value.get('fingerprint') != fingerprint or time.time() - timestamp(value.get('checkedAt')) > MAX_AGE:
-                value = dict(value, state='stale', detail='Local credentials need a fresh check')
+            else:
+                value = cached_local_result(cache.get(entry['name']), local_fingerprint(spec))
             checks.insert(0, dict(value, label='local ' + spec['provider']))
         presence = None
         if entry.get('kind') == 'reference' and remote_presence:
             presence = 'missing' if 'missing' in remote_presence else 'present' if all(p == 'present' for p in remote_presence) else 'unchecked'
         output[entry['name']] = dict(checks=checks, presence=presence)
-    if do_local:
-        import tempfile
+    if do_local and (cache or cache_path.exists()):
         fd, tmp = tempfile.mkstemp(prefix='.key-health-', dir=cache_path.parent)
         try:
             with os.fdopen(fd, 'w') as f:
@@ -372,8 +393,6 @@ def check_registry(path, do_local=False):
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
-    if lock_fd is not None:
-        os.close(lock_fd)
     return output
 
 def main():

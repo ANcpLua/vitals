@@ -1,4 +1,5 @@
 import Foundation
+import os
 import VitalsClaude
 
 var failures: [String] = []
@@ -605,6 +606,81 @@ do {
         "a link made after the session started counts by its own date"
     )
     expect(PromptCacheParser.parse(request("z", at: t0, read: 10, write: 0), subagent: false, configured: 300)?.ttlSource == .setting, "configured ttl when nothing was written")
+
+    let scanRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("vitals-transcript-selftest-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: scanRoot) }
+    let home = ClaudeHome(root: scanRoot)
+    let session = ClaudeSession(pid: 21, sessionId: "session", name: "demo", status: .idle, cwd: repo.path,
+                                startedAt: t0, updatedAt: t0, version: nil)
+    let project = home.root.appendingPathComponent("projects/\(ClaudeTranscripts.slug(session.cwd))")
+    let agents = project.appendingPathComponent("session/subagents")
+    let nested = agents.appendingPathComponent("deeper")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    let main = project.appendingPathComponent("session.jsonl")
+    let direct = agents.appendingPathComponent("direct.jsonl")
+    let stale = agents.appendingPathComponent("stale.jsonl")
+    let deep = nested.appendingPathComponent("deep.jsonl")
+    try Data(#"{"description":"Run tests"}"#.utf8).write(to: agents.appendingPathComponent("direct.meta.json"))
+    let mainRequest = request("main", at: t0, read: 10, write: 0)
+    try Data(mainRequest.utf8).write(to: main)
+    try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: main.path)
+    let child = request("child", at: t0, read: 50, write: 0, sidechain: true)
+    for file in [direct, stale, deep] {
+        try Data(child.utf8).write(to: file)
+        let modified = file == stale ? t0.addingTimeInterval(-3600) : t0
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+    }
+    let reads = OSAllocatedUnfairLock(initialState: 0)
+    let scanner = SessionTranscriptScanner { file in
+        reads.withLock { $0 += 1 }
+        return ClaudeTranscripts.tail(file)
+    }
+    let first = scanner.scan([session], autoFix: [:], home: home, now: t0)
+    expect(first.burns.first?.counts.calls == 4 && first.burns.first?.lastContext == 12,
+           "burn includes every nested transcript and takes context from the main session")
+    expect(first.caches[session.pid]?.subagents.map(\.id) == ["direct"]
+           && first.caches[session.pid]?.subagents.first?.label == "Run tests" && reads.withLock { $0 } == 4,
+           "cache lists recent direct subagents and shares each transcript read with burn")
+    let settings = Data(#"{"promptCacheTtl":"5m"}"#.utf8)
+    try settings.write(to: home.settingsURL)
+    let configured = CacheTTLConfig.parse(settings: settings, environment: ProcessInfo.processInfo.environment)
+    let reconfigured = scanner.scan([session], autoFix: [:], home: home, now: t0)
+    expect(reconfigured.caches[session.pid]?.main?.ttl == configured.main
+           && reconfigured.caches[session.pid]?.main?.ttlSource == .setting && reads.withLock { $0 } == 4,
+           "a changed TTL setting updates quiet sessions without rereading their transcripts")
+    let aged = scanner.scan([session], autoFix: [:], home: home, now: t0.addingTimeInterval(3600))
+    expect(aged.burns.first?.counts.calls == 0 && aged.burns.first?.lastContext == 12
+           && aged.caches[session.pid]?.subagents.isEmpty == true && reads.withLock { $0 } == 4,
+           "quiet files age out of both windows without another transcript read")
+
+    // A rotated file can have the same length and modification time as its predecessor.
+    try Data(request("main", at: t0, read: 20, write: 0).utf8).write(to: main, options: .atomic)
+    try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: main.path)
+    let changed = scanner.scan([session], autoFix: [:], home: home, now: t0)
+    expect(changed.burns.first?.lastContext == 22 && changed.caches[session.pid]?.main?.recacheTokens == 22
+           && reads.withLock { $0 } == 5, "rotation refreshes both reports with one read of the changed file")
+    let writer = try FileHandle(forWritingTo: main)
+    try writer.seekToEnd()
+    try writer.write(contentsOf: Data(("\r\n" + request("main", at: t0, read: 30, write: 0)).utf8))
+    try writer.close()
+    let appended = scanner.scan([session], autoFix: [:], home: home, now: t0)
+    expect(appended.burns.first?.counts.calls == 4 && appended.burns.first?.lastContext == 32
+           && appended.caches[session.pid]?.main?.requests == 1 && appended.caches[session.pid]?.main?.recacheTokens == 32
+           && reads.withLock { $0 } == 6, "a streamed update after CRLF replaces the usage once in both reports")
+    try FileManager.default.removeItem(at: main)
+    let missing = scanner.scan([session], autoFix: [:], home: home, now: t0)
+    expect(missing.burns.first?.counts.calls == 3 && missing.burns.first?.lastContext == nil
+           && missing.caches[session.pid]?.main == nil, "remaining children supply burn when the main transcript disappears")
+    _ = scanner.scan([], autoFix: [:], home: home, now: t0)
+    _ = scanner.scan([session], autoFix: [:], home: home, now: t0)
+    expect(reads.withLock { $0 } == 9, "closing a session releases its cached transcripts")
+
+    let row = #"{"type":"ai-title","aiTitle":"Résumé"}"#
+    try Data(("ignored €\n" + row).utf8).write(to: main)
+    expect(ClaudeTranscripts.tail(main, bytes: row.utf8.count) == row
+           && ClaudeTranscripts.tail(main, bytes: row.utf8.count + 2) == row,
+           "byte-bounded tails keep a complete UTF-8 row at the boundary and after a split code point")
 }
 
 // Auto-fix sessions of the desktop app
@@ -661,6 +737,26 @@ do {
     expect(answered?.unanswered == false, "a human message ends the event")
     expect(AutoFixEvents.kinds("x\nFailing checks (1):\n> \"build\"") == ["CI failure"], "CI failure entry line")
     expect(AutoFixEvents.kinds("o/r PR #7 has merge conflicts with main.") == ["merge conflict"], "merge conflict sentence")
+
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-event-selftest-\(UUID().uuidString).jsonl")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data((log[0] + "\n" + log[1] + "\n" + log[2].dropLast()).utf8).write(to: file)
+    let writer = try FileHandle(forWritingTo: file)
+    defer { try? writer.close() }
+    try writer.seekToEnd()
+    var reader = AutoFixEventReader()
+    expect(reader.last(at: file)?.action == "pushed", "unfinished push result preserves the last complete action")
+    try writer.write(contentsOf: Data("}".utf8))
+    expect(reader.last(at: file)?.action == "pushed da8f1b6", "completed push result is visible before its newline")
+    try writer.write(contentsOf: Data(("\n" + log[3] + "\n").utf8))
+    expect(reader.last(at: file) == activity, "appended reply carries the event and push across reads")
+    try writer.truncate(atOffset: 0)
+    try writer.seek(toOffset: 0)
+    try writer.write(contentsOf: Data(String(repeating: "{}\n", count: 500).utf8))
+    expect(reader.last(at: file) == nil, "truncate and regrow discards the overwritten event")
+    try Data((log[0] + "\n").utf8).write(to: file, options: .atomic)
+    expect(reader.last(at: file)?.kinds == ["review comment"] && reader.last(at: file)?.action == "nothing",
+           "replacement transcript starts with fresh event state")
 }
 
 // Status incidents as the incident page shows them

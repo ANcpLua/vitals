@@ -1,0 +1,104 @@
+import Foundation
+
+/// Compact facts retained between scans. Message text and tool payloads are discarded after parsing.
+struct TranscriptTail: Sendable {
+    let facts: TranscriptFacts
+    let events: [TranscriptUsageEvent]
+    private let latestUsage: Date?
+    private static let usageKey = Data("\"usage\"".utf8)
+    private static let compactionMarker = Data("compact_boundary".utf8)
+    private static let factMarkers = ["\"ai-title\"", "\"assistant\"", "\"user\""].map { Data($0.utf8) }
+
+    init(_ text: String, includesFacts: Bool = true) {
+        var facts = TranscriptFacts()
+        var lastText: String?
+        var events: [TranscriptUsageEvent] = []
+        var latestUsage: Date?
+        for line in text.utf8.split(separator: 10) {
+            let data = Data(line)
+            guard data.range(of: Self.usageKey) != nil || data.range(of: Self.compactionMarker) != nil
+                    || (includesFacts && Self.factMarkers.contains { data.range(of: $0) != nil }),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { continue }
+            let type = object["type"] as? String
+            let sidechain = object["isSidechain"] as? Bool == true
+            let message = object["message"] as? [String: Any]
+            let usage = message?["usage"] as? [String: Any]
+            let counts = usage.map {
+                TokenCounts(calls: 1, input: $0["input_tokens"] as? Int ?? 0, output: $0["output_tokens"] as? Int ?? 0,
+                            cacheWrite: $0["cache_creation_input_tokens"] as? Int ?? 0, cacheRead: $0["cache_read_input_tokens"] as? Int ?? 0)
+            }
+
+            if includesFacts && !sidechain {
+                switch type {
+                case "ai-title":
+                    if let title = object["aiTitle"] as? String, !title.isEmpty { facts.title = title }
+                case "assistant":
+                    if let counts, counts.context > 0 { facts.lastContext = counts.context }
+                    for block in message?["content"] as? [[String: Any]] ?? [] {
+                        switch block["type"] as? String {
+                        case "text": lastText = block["text"] as? String
+                        case "tool_use": lastText = nil
+                        default: break
+                        }
+                    }
+                case "user":
+                    let content = message?["content"]
+                    if content is String || (content as? [[String: Any]])?.contains(where: { $0["type"] as? String == "text" }) == true {
+                        lastText = nil
+                    }
+                default: break
+                }
+            }
+
+            if type == "system", object["subtype"] as? String == "compact_boundary" {
+                events.append(.compaction(sidechain: sidechain))
+            } else if type == "assistant", let usage, let counts,
+                      let stamp = object["timestamp"] as? String, let at = ClaudeTranscripts.date(stamp) {
+                latestUsage = max(latestUsage ?? at, at)
+                let id = (message?["id"] as? String) ?? (object["requestId"] as? String)
+                let creation = usage["cache_creation"] as? [String: Any]
+                events.append(.request(TranscriptRequest(
+                    at: at, burnKey: id ?? (object["uuid"] as? String) ?? stamp, cacheKey: id ?? stamp,
+                    sidechain: sidechain, model: message?["model"] as? String, effort: object["effort"] as? String,
+                    speed: usage["speed"] as? String, version: object["version"] as? String, counts: counts,
+                    write1h: creation?["ephemeral_1h_input_tokens"] as? Int ?? 0,
+                    write5m: creation?["ephemeral_5m_input_tokens"] as? Int ?? 0
+                )))
+            }
+        }
+        facts.asksUser = lastText.map(TranscriptFacts.endsOnQuestion) ?? false
+        self.facts = facts
+        self.events = events
+        self.latestUsage = latestUsage
+    }
+
+    /// Streaming writes one row per block. Only the last observed usage for a message in the window counts.
+    func counts(since: Date) -> TokenCounts {
+        guard let latestUsage, latestUsage >= since else { return TokenCounts() }
+        var calls: [String: TokenCounts] = [:]
+        for case let .request(request) in events where request.at >= since {
+            calls[request.burnKey] = request.counts
+        }
+        return calls.values.reduce(TokenCounts(), +)
+    }
+}
+
+enum TranscriptUsageEvent: Sendable {
+    case compaction(sidechain: Bool)
+    case request(TranscriptRequest)
+}
+
+struct TranscriptRequest: Sendable {
+    let at: Date
+    let burnKey: String
+    let cacheKey: String
+    let sidechain: Bool
+    let model: String?
+    let effort: String?
+    let speed: String?
+    let version: String?
+    let counts: TokenCounts
+    let write1h: Int
+    let write5m: Int
+}

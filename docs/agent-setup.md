@@ -1,182 +1,92 @@
-# Set up Vitals without previous chat context
+# Set up or recover credential monitoring
 
-Use this procedure for a new Mac, an empty registry, reinstalling, lost
-configuration, or rebuilding local and remote credential monitoring. Finish each
-step's check before treating that part as configured.
+## Install on a new Mac
 
-## 1. Find or install the app
-
-Use an existing checkout when available; inspect its working tree before updating
-it. The usual checkout is `~/Developer/vitals`. If absent:
+Vitals requires macOS 13 or later and Swift 6. If `xcode-select -p` or `xcrun swift --version` fails, install the Command Line Tools with `xcode-select --install`. The credential helpers use the standard library in `/usr/bin/python3`. Use the existing checkout or clone Vitals on a new Mac.
 
 ```bash
-mkdir -p ~/Developer
-git clone https://github.com/ANcpLua/vitals.git ~/Developer/vitals
-cd ~/Developer/vitals
+mkdir -p ~/RiderProjects
+git clone https://github.com/ANcpLua/vitals.git ~/RiderProjects/vitals
+cd ~/RiderProjects/vitals
 ```
 
-The package requires macOS 13 or later and a Swift 6 toolchain. Check
-`xcode-select -p`, `xcrun swift --version`, and `python3 --version`. Install missing
-Command Line Tools through `xcode-select --install`. GitHub monitoring also needs
-`gh`; installing remote workflows needs `actionlint`. Use the machine's existing
-package manager for missing tools. These Python helpers use the standard library.
-On ANcpLua's Mac use `~/.local/bin/pytools` when present; elsewhere use the Command
-Line Tools Python. Leave any existing shared Python environment unchanged.
+On a Mac managed by the dotfiles, `chezmoi apply` installs Vitals as needed and links its skills for agents. For a direct install or reinstall, run `./install.sh` from the checkout. It builds, validates and installs the app and restarts the LaunchAgent. Use the installer to restart with the lid closed and Stay awake active, since quitting clears the sleep override.
+
+Verify the installed CLI and the LaunchAgent.
 
 ```bash
-./install.sh
-"$HOME/Applications/Vitals.app/Contents/MacOS/vitals" snapshot
+~/.local/bin/vitals snapshot
 launchctl print "gui/$(id -u)/dev.ancplua.vitals"
 ```
 
-The installer builds and signs the app and installs the LaunchAgent. It links the CLI
-as `~/.local/bin/vitals` and installs the `vitals-keys` skill into
-`~/.claude/skills`. It leaves the registry (step 2) and the credential files in
-place. With the lid closed and Stay awake active, use the installer to restart;
-normal Quit clears the sleep override.
+The snapshot should exit successfully and launchd should report `state = running`. The commands below assume `~/.local/bin` is on `PATH`.
 
-Done: the snapshot exits successfully and launchd reports Vitals running.
+## Recover the registry
 
-## 2. Recover or create the registry
+`~/.config/vitals/keys.json` records credential locations and check configuration. Vitals saves a validated, owner-only recovery copy alongside it as `keys.last-good.json`. Keep both on the Mac and include the directory and credential sources in your backups. A Git checkout restores the code and schema.
 
-The registry `~/.config/vitals/keys.json` lives only on the Mac. It names accounts,
-projects, repositories and where every credential is kept, and this repository is
-public, so nothing copies it here and no entry of it belongs in a commit.
-
-| State | Your action |
+| What you find | How to proceed |
 | --- | --- |
-| Valid registry | None. |
-| Neither registry nor recovery copy exists | Restore `~/.config/vitals` from the Mac's backup if there is one. Otherwise run `vitals keys init`: it writes the Claude Code entry and one example entry; keep the first, replace the second, and add the rest. |
-| Registry absent or corrupt, valid recovery copy | Run `vitals keys restore`. |
-| Both copies unusable | Preserve them and recover from a Mac backup. If no backup exists, set the damaged files aside and run `vitals keys init`. |
+| The registry has the expected entries | Run `vitals keys` to load it and update the recovery copy. |
+| The registry is missing or corrupt and the recovery copy is valid | Run `vitals keys restore`. It preserves a damaged original as `keys.damaged-<uuid>.json`. |
+| A valid registry unexpectedly contains no entries | Preserve both files in a private location before opening the menu or running `vitals keys`. A successful load can replace the recovery copy with the empty list. If the recovery copy contains the intended entries, move the empty `keys.json` aside and run `vitals keys restore`. |
+| The registry and recovery copy are missing or unusable | Preserve damaged files and restore from a Mac backup. If none is available, move damaged copies aside and run `vitals keys init`. Keep the Claude Code entry if used here, replace the example entry and register the remaining credentials. |
 
-Agents edit the registry following the `vitals-keys` skill. The schema is
-[`../schema/keys.schema.json`](../schema/keys.schema.json), and
-[`../examples/keys.example.json`](../examples/keys.example.json) shows one made-up
-entry of each kind. To remove an entry, delete it from the registry.
+Install a build that supports a new registry field before adding it. When a successful presence stamp is more than an hour old, the menu can rewrite the registry and its saved copy using the fields its build knows. To add, edit or remove entries, follow the [registration skill](../skills/vitals-keys/SKILL.md). The [schema](../schema/keys.schema.json) lists accepted fields and the [example registry](../examples/keys.example.json) shows each storage kind.
 
-The first successful `keys` load saves the validated, owner-only recovery copy.
-Missing credentials are expected on a new Mac; presence alone is not authentication.
+## Restore local credentials
 
-Done: `vitals keys` lists the entries this Mac needs. The registry is the index, not
-the credentials.
+Restore the values from Keychain, a protected file backup or the provider's login or token-creation flow. Keep credential files owner-only (`0600`) and keep values out of command arguments, logs, chat, Git and the registry. GitHub Actions exposes secret names and update times through its API. Recover the value from its original source if a local copy is needed.
 
-## 3. Restore credentials or complete the provider's login
+Configure each entry's `localCheck` for the provider and the actual location on this Mac. The filenames below are conventions. Paths in the entry select the files the check reads.
 
-Keep values in Keychain, owner-only credential files, or GitHub Actions secrets.
-Read or transfer them only as needed for the authorized setup/check; keep them out
-of terminal output, command arguments, chat, Git and the registry. Local credential
-files should have mode `0600`. The supported formats below come from
-`local_environment()` in `Sources/VitalsKernel/credential_health.py`.
-
-| Provider | Local location and format | Completion evidence |
+| Provider | What to restore and configure | Evidence of authentication |
 | --- | --- | --- |
-| Claude Code | Login through Claude Code; it maintains Keychain service `Claude Code-credentials`. | The app's existing usage poll succeeds. `keys check` does not add another Claude poll. |
-| Chrome Web Store | `~/.config/vitals/cws-client.json` has `client_id` and `client_secret`, either at the root or under `installed`/`web`; `cws-refresh-token.txt` contains the refresh token. | Local OAuth and Web Store scope accepted; remote job confirms item access. |
-| Microsoft Edge | `~/.config/vitals/store-secrets.env` defines `EDGE_API_KEY` and `EDGE_CLIENT_ID`. Local check options hold `EDGE_PRODUCT_ID` and an actual prior successful `EDGE_OPERATION_ID`. | Read-only GET of that publishing operation succeeds. A missing/expired operation or 404 is not proof of a bad credential; recover a real operation ID from the publishing workflow. |
-| Firefox AMO, file | The same env file defines nonempty `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`. Use literal `NAME=value` or `export NAME='value'` lines; shell expansion is not evaluated. | Signed profile request succeeds. An existing env file with empty assignments is insufficient. |
-| Firefox AMO, Keychain | Service `AMO API (addons.mozilla.org)`: account is the JWT issuer, password is the JWT secret. | The separate Keychain profile request succeeds. Both this and the file entry must be checked. |
-| Hosted MCP server behind Auth0 | Two Keychain items hold the refresh token and the client id of a hosted MCP login. The entry's local check options name them and the endpoints: `AUTH0_DOMAIN`, `MCP_URL`, `MCP_REFRESH_SERVICE`, `MCP_CLIENT_ID_SERVICE` and `MCP_KEYCHAIN_ACCOUNT`. | Refresh exchange and authenticated `server/discover` succeed. |
+| Claude Code (`claude`) | Sign in through Claude Code. It maintains the `Claude Code-credentials` Keychain item. Set `localCheck.provider` to `claude` to show usage evidence on the entry. | The menu reuses the existing Claude usage poll. |
+| Chrome Web Store (`chrome`) | Point `clientFile` at `~/.config/vitals/cws-client.json` with `client_id` and `client_secret` at the root or under `installed` or `web`. Point `refreshFile` at `~/.config/vitals/cws-refresh-token.txt`, containing the refresh token. | The local OAuth exchange confirms Web Store scope. Supply publisher and item IDs to check access to a specific item. |
+| Microsoft Edge (`edge`) | Set `envFile` to `~/.config/vitals/store-secrets.env` with `EDGE_API_KEY` and `EDGE_CLIENT_ID`. Put `EDGE_PRODUCT_ID` and a real previous `EDGE_OPERATION_ID` for that product in `options`. | A successful read of the publishing operation proves access. For an absent ID or HTTP 404, recover a known successful operation ID from the publishing workflow and retest. |
+| Firefox AMO (`amo`) | For a file entry, `envFile` supplies nonempty `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`. For a Keychain entry, set `keychainService` to its service, usually `AMO API (addons.mozilla.org)`. Its account is the issuer and its password is the secret. | A signed profile request succeeds for each configured source. Check both entries if you keep both copies. |
+| Hosted MCP with Auth0 (`auth0`) | Two Keychain items under the same account hold the refresh token and client ID. Set `AUTH0_DOMAIN`, `MCP_URL`, `MCP_REFRESH_SERVICE`, `MCP_CLIENT_ID_SERVICE` and `MCP_KEYCHAIN_ACCOUNT` in `options`. Use the tenant hostname and the HTTPS MCP endpoint. | With complete routing options, Vitals exchanges the token, saves any rotated refresh token to the named Keychain item, then makes an authenticated `server/discover` request. Set `MCP_PROTOCOL_VERSION` if the server requires a different revision. |
 
-The `auth0` check asks nothing until its options are complete, because a rotated
-refresh token is saved to the named Keychain item before the MCP request and would
-otherwise be lost. Check the helper's default protocol revision against the deployed
-server when diagnosing protocol errors; `MCP_PROTOCOL_VERSION` is an optional
-non-secret local check option.
+In an `envFile`, use literal assignments such as `NAME=value` or `export NAME='value'`. The helper parses quoted strings and comments without evaluating shell expressions.
 
-GitHub secret values cannot be downloaded through the secrets metadata API. If a
-credential cannot be restored from its existing vault/Keychain backup, use the
-provider's login or token-creation flow. Report the specific missing credential
-and continue independent setup; never label an unconfigured provider healthy.
+## Install remote checks
 
-## 4. Connect remote monitoring
+For public repositories monitored through GitHub Actions, install `gh` and `actionlint`. Run `gh auth status --hostname github.com` and, if needed, `gh auth login --hostname github.com`. Monitoring uses this login to read repository secret metadata and Actions results. Installing a workflow also requires permission to write the workflow file. Use local checks for private repositories.
 
-Check `gh auth status --hostname github.com`; if signed out, complete
-`gh auth login --hostname github.com`. The Mac's `gh` login needs access to
-repository secret metadata and Actions results. It is separate from the release
-token being tested inside CI. GitHub-hosted jobs keep provider values in GitHub;
-the Mac reads only names, update times and the dedicated job result.
+Each entry's `remoteChecks` names a `repository` (`owner/repo`), `workflow`, `job` and `secrets`. Use `credential-health.yml` for generated workflows. Vitals can read evidence from another named workflow that follows the same job and step conventions. Put secret names in `secrets` and non-secret literal values in `variables`. The generator merges entries for the same repository and job, ignoring case in repository names. Conflicting values, missing required inputs and reserved names prevent generation.
 
-Which repository gets which provider job is part of the registry: the
-`remoteChecks` of an entry. There is no second file. Entries that name the same
-repository and job count as one job.
-
-| Field of a remote check | Meaning |
+| Job | Inputs and evidence |
 | --- | --- |
-| `repository` | The monitored repository, as `owner/name`. |
-| `job` | `railway`, `github`, `chrome`, `amo` or `edge`. |
-| `secrets` | The GitHub Actions secret names the job reads: `RAILWAY_TOKEN`; `RELEASE_TOKEN` with repository write access; `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN`, `CWS_PUBLISHER_ID`; `AMO_JWT_ISSUER`, `AMO_JWT_SECRET`; `EDGE_API_KEY`, `EDGE_CLIENT_ID`. |
-| `workflow` | `credential-health.yml`. A check that names another workflow is read for its results but is not generated. |
-| `variables` | Non-secret values written into the workflow: `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` for `railway`, `EDGE_OPERATION_ID` for `edge`. A value kept as a repository secret is listed under `secrets` instead. |
+| `railway` | Use a project token in `RAILWAY_TOKEN`. Set `RAILWAY_PROJECT_ID` and `RAILWAY_ENVIRONMENT_ID` to the expected scope, confirmed against Railway. A scope mismatch identifies the wrong project or environment. Check account login and billing separately when diagnosing failures. |
+| `github` | `RELEASE_TOKEN` needs push permission in the target repository. |
+| `chrome` | Set `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN`. Include `CWS_PUBLISHER_ID` to check the item identified by `stores.chrome.id`. Without the publisher ID, success confirms OAuth scope only. |
+| `amo` | `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` authenticate a profile request. |
+| `edge` | Set `EDGE_API_KEY`, `EDGE_CLIENT_ID` and a previous successful `EDGE_OPERATION_ID` for `stores.edge.id`. |
 
-The script refuses a job that lacks what its probe needs, and a job that sets a name
-the workflow fills in itself (`CHECK_REPOSITORY`, `CWS_ITEM_ID`, `EDGE_PRODUCT_ID`).
-Two spellings of a repository that differ in case are one repository. Secrets and
-variables are written in name order, so the order of entries in the registry does
-not change a workflow.
+Every generated store job reads the target repository's root `store.config.json`, including AMO. Verify the Chrome and Edge IDs there for their respective jobs. The workflow supplies `CHECK_REPOSITORY`, `CWS_ITEM_ID` and `EDGE_PRODUCT_ID`. Leave those names out of the registry job inputs.
 
-The menu bar app rewrites the registry every hour from the fields it knows. Install
-the build that knows a field (`./install.sh`) before writing that field: an older
-build drops it at its next rewrite, from `keys.json` and from `keys.last-good.json`.
+Use `gh secret list --repo OWNER/REPO` to check names. Set a missing or replacement value with the secure prompt or protected stdin of `gh secret set SECRET_NAME --repo OWNER/REPO`.
 
-For Railway, use a **project token** for the project and environment the entry names,
-and verify those ids against Railway before creating a replacement. Account CLI
-login and project-token authentication are different paths. Diagnose billing
-separately from a token rejection. For store repositories, verify
-`store.config.json` has the Chrome/Edge product IDs and that the configured Edge
-operation IDs still identify real operations.
-
-List secret names with `gh secret list --repo OWNER/REPO`. For a needed replacement,
-use `gh secret set SECRET_NAME --repo OWNER/REPO` with its secure prompt or protected
-stdin. Retain existing secrets that already authenticate successfully.
-
-For new or changed monitoring, review the entries' remote checks, then:
+From the Vitals checkout, select a tested commit already pushed to GitHub. The generator requires its full 40-character SHA. If that commit is the current HEAD, validate all workflows with the following command.
 
 ```bash
 vitals_ref=$(git rev-parse HEAD)
-python3 scripts/install_health_workflows.py --ref "$vitals_ref"
-# After reviewing the generated configuration, for the authorized remote setup:
-python3 scripts/install_health_workflows.py --ref "$vitals_ref" --apply
+/usr/bin/python3 scripts/install_health_workflows.py --ref "$vitals_ref"
 ```
 
-The ref must be a pushed, tested, immutable Vitals commit. The first invocation
-only validates generated YAML with `actionlint`. `--apply` commits to each
-repository that has a `credential-health.yml` remote check and whose workflow file
-differs from the generated one, and prints `already current` for the others. The
-file belongs to the script: a hand-edited `credential-health.yml` is replaced. The
-commit carries the account's handle and its GitHub no-reply address, not the
-profile name or email. `--registry PATH` reads another file.
+Review the registry's target repositories, jobs and inputs before applying. The installer replaces any hand edits to the generated file, skips identical files and prints each new commit URL. Commits use the GitHub account's handle and no-reply address. To read a different registry, pass `--registry PATH`.
 
-Every workflow checks out Vitals at that ref. If the history of the Vitals
-repository is rewritten, that commit can disappear, and each monitored workflow
-then fails at its checkout step: run the script again with a ref that exists.
+```bash
+/usr/bin/python3 scripts/install_health_workflows.py --ref "$vitals_ref" --apply
+```
 
-Each workflow runs every six hours, on a change to that workflow, and on manual
-dispatch. To verify now, use `gh workflow run credential-health.yml --repo OWNER/REPO`,
-then inspect that run. Done: each expected provider job has a successful
-**Credential accepted** step. A listed secret, unrelated green build, skipped
-probe, or older success followed by a failing run is insufficient.
+The workflows run every six hours, when their file changes, and on manual dispatch. To verify immediately, run `gh workflow run credential-health.yml --repo OWNER/REPO` and inspect the new run. Each expected job should finish successfully with a successful **Credential accepted** step. If checkout fails because the pinned Vitals commit is unavailable, regenerate the workflows with a published, tested SHA.
 
-## 5. Verify and hand off
+## Verify results
 
-Run the installed `vitals keys` for presence and remote evidence, then
-`vitals keys check` for explicitly requested local authentication tests. In the
-menu, use **Re-check now** and **Test local credentials**; hover each row for the
-individual result, time and workflow link. Local Chrome scope-only success does
-not establish item access. Claude's latest usage result is available in the menu.
+Run `vitals keys` to check presence, GitHub metadata and remote evidence. The **API keys** menu lists entries while checks run and refreshes on opening if its last check was at least ten minutes ago. **Re-check now** fetches fresh metadata and results. Hover a row for its individual results, timestamps and workflow link.
 
-Checks become stale after 24 hours; a remote secret updated after the run also
-makes that result stale. Treat unavailable/rate-limited results as unknown rather
-than authenticated. Use existing usage polling for Claude, without repeated CLI
-polls. Entries must remain visible while slow checks run.
+Run `vitals keys check` or choose **Test local credentials** to test the configured local credentials. Vitals stores those results in the disposable `~/.config/vitals/key-health.json` cache. Local results go stale after 24 hours or when the check configuration or tracked file metadata changes. Retest explicitly after replacing a Keychain value. Remote evidence stays in memory and comes from the latest eligible default-branch run. A run older than 24 hours or started before a monitored secret changed is stale. Claude's authentication evidence comes from its normal usage poll in the menu.
 
-Done: the app runs, the intended registry is backed up, every configured check has
-current success evidence or an explicitly reported missing prerequisite/failure,
-and remote monitoring is scheduled. Report unresolved results individually; do not
-claim everything is authenticated when only file or secret presence was checked.
-
-Code and schema recovery comes from GitHub. Registry recovery uses the saved copy
-or the Mac's backup; the repository no longer carries a copy. Credential recovery
-needs Keychain/file backups or a new provider login. The disposable `key-health.json` cache can be rebuilt.
-Deleting the whole `.config/vitals` directory removes both registry copies, so
-include it and the credential sources in the Mac's normal backup plan.
+Finish by checking the installed app, the expected registry entries and recovery copy, and a current result for each configured source. Report any missing prerequisite, rejected credential, stale run or unavailable provider by entry so the next person knows what still needs attention.

@@ -113,48 +113,7 @@ public struct TranscriptFacts: Equatable, Sendable {
     }
 
     public static func read(_ text: String) -> TranscriptFacts {
-        var facts = TranscriptFacts()
-        var lastText: String?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            let isTitle = line.contains("\"ai-title\"")
-            let isAssistant = line.contains("\"assistant\"")
-            let isUser = line.contains("\"user\"")
-            guard isTitle || isAssistant || isUser,
-                  let data = line.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  object["isSidechain"] as? Bool != true
-            else { continue }
-            switch object["type"] as? String {
-            case "ai-title":
-                if let title = object["aiTitle"] as? String, !title.isEmpty { facts.title = title }
-            case "assistant":
-                guard let message = object["message"] as? [String: Any] else { continue }
-                if let usage = message["usage"] as? [String: Any] {
-                    let context = ((usage["input_tokens"] as? Int) ?? 0)
-                        + ((usage["cache_creation_input_tokens"] as? Int) ?? 0)
-                        + ((usage["cache_read_input_tokens"] as? Int) ?? 0)
-                    if context > 0 { facts.lastContext = context }
-                }
-                for block in (message["content"] as? [[String: Any]]) ?? [] {
-                    switch block["type"] as? String {
-                    case "text": lastText = block["text"] as? String
-                    case "tool_use": lastText = nil
-                    default: break
-                    }
-                }
-            case "user":
-                // A prompt from the user answers whatever was asked; a tool
-                // result is part of the same turn.
-                guard let message = object["message"] as? [String: Any] else { continue }
-                if message["content"] is String { lastText = nil; continue }
-                let blocks = (message["content"] as? [[String: Any]]) ?? []
-                if blocks.contains(where: { $0["type"] as? String == "text" }) { lastText = nil }
-            default:
-                continue
-            }
-        }
-        facts.asksUser = lastText.map(endsOnQuestion) ?? false
-        return facts
+        TranscriptTail(text).facts
     }
 
     /// The last paragraph outside code fences contains a question mark.
@@ -187,86 +146,39 @@ public enum ClaudeTranscripts {
         String(cwd.map { $0.isLetter || $0.isNumber ? $0 : "-" })
     }
 
-    /// The session's own transcript plus anything under its subagent
-    /// directory, when present.
-    public static func transcriptURLs(for session: ClaudeSession, home: ClaudeHome) -> [URL] {
-        let project = home.root.appendingPathComponent("projects/\(slug(session.cwd))")
-        var urls = [project.appendingPathComponent("\(session.sessionId).jsonl")]
-        let nested = project.appendingPathComponent(session.sessionId)
-        if let files = FileManager.default.enumerator(at: nested, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-            for case let file as URL in files where file.pathExtension == "jsonl" {
-                urls.append(file)
-            }
-        }
-        return urls.filter { FileManager.default.fileExists(atPath: $0.path) }
-    }
-
     /// Counts every assistant line at or after `since`, one call per message
     /// id: streaming writes one line per content block, all carrying the
     /// message's usage, and the last line carries the final numbers.
     public static func counts(in text: String, since: Date) -> TokenCounts {
-        var perMessage: [String: TokenCounts] = [:]
-        var order: [String] = []
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            guard line.contains("\"usage\""),
-                  let data = line.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  object["type"] as? String == "assistant",
-                  let stamp = object["timestamp"] as? String,
-                  let date = Self.date(stamp), date >= since,
-                  let message = object["message"] as? [String: Any],
-                  let usage = message["usage"] as? [String: Any]
-            else { continue }
-            let key = (message["id"] as? String) ?? (object["requestId"] as? String) ?? (object["uuid"] as? String) ?? stamp
-            if perMessage[key] == nil { order.append(key) }
-            perMessage[key] = TokenCounts(
-                calls: 1,
-                input: (usage["input_tokens"] as? Int) ?? 0,
-                output: (usage["output_tokens"] as? Int) ?? 0,
-                cacheWrite: (usage["cache_creation_input_tokens"] as? Int) ?? 0,
-                cacheRead: (usage["cache_read_input_tokens"] as? Int) ?? 0
-            )
-        }
-        return order.reduce(TokenCounts()) { $0 + perMessage[$1]! }
+        TranscriptTail(text, includesFacts: false).counts(since: since)
     }
 
-    /// Reads only the tail of each file: a day of agent work is megabytes,
-    /// the last 15 minutes fit in the last megabyte.
-    public static func counts(at urls: [URL], since: Date, tailBytes: Int = 1 << 20) -> TokenCounts {
-        urls.compactMap { tail($0, bytes: tailBytes) }.reduce(TokenCounts()) { $0 + counts(in: $1, since: since) }
-    }
-
-    /// The last `bytes` of a transcript, starting at a whole line.
-    public static func tail(_ url: URL, bytes: Int = 1 << 20) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    /// Read at most the last megabyte. Drop a partial first row before decoding UTF-8
+    /// so a cut inside a multibyte character cannot corrupt the following rows.
+    package static func tail(_ url: URL, bytes: Int = 1 << 20) -> String? {
+        guard bytes > 0, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
-        let start = size > UInt64(bytes) ? size - UInt64(bytes) : 0
-        try? handle.seek(toOffset: start)
-        guard let data = try? handle.readToEnd(), var text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return nil }
-        if start > 0, let newline = text.firstIndex(of: "\n") {
-            text = String(text[text.index(after: newline)...])
+        do {
+            let size = try handle.seekToEnd()
+            let start = size > UInt64(bytes) ? size - UInt64(bytes) : 0
+            // Include the preceding byte so a line starting exactly at the boundary survives.
+            try handle.seek(toOffset: start > 0 ? start - 1 : start)
+            guard let data = try handle.read(upToCount: bytes + (start > 0 ? 1 : 0)) else { return "" }
+            if start > 0 {
+                guard let newline = data.firstIndex(of: 10) else { return "" }
+                return String(decoding: data.suffix(from: newline + 1), as: UTF8.self)
+            }
+            return String(decoding: data, as: UTF8.self)
+        } catch {
+            return nil
         }
-        return text
     }
 
     public static func burn(
         for session: ClaudeSession, home: ClaudeHome, now: Date,
         window: TimeInterval = ClaudeBurn.window
     ) -> SessionBurn {
-        let since = now.addingTimeInterval(-window)
-        let urls = transcriptURLs(for: session, home: home)
-        let texts = urls.map { tail($0) }
-        let counted = texts.compactMap { $0 }.reduce(TokenCounts()) { $0 + counts(in: $1, since: since) }
-        // Title, latest context and the last turn come from the session's own
-        // transcript, never from a subagent's.
-        let main = urls.first?.lastPathComponent == "\(session.sessionId).jsonl" ? texts.first ?? nil : nil
-        let facts = main.map { TranscriptFacts.read($0) } ?? TranscriptFacts()
-        return SessionBurn(
-            pid: session.pid, name: session.name, cwd: session.cwd,
-            counts: counted, minutes: window / 60,
-            lastContext: facts.lastContext, title: facts.title, asksUser: facts.asksUser
-        )
+        SessionTranscriptScanner.burn(for: session, home: home, now: now, window: window)
     }
 
     static func date(_ stamp: String) -> Date? {

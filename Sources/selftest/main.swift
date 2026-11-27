@@ -316,6 +316,17 @@ print("ok    clipboard history: capped, deduped, secrets skipped, owner-only sto
 func picture(_ seed: Int, bytes: Int = 4_096) -> ClipboardImage {
     ClipboardImage(digest: String(format: "%064x", seed), width: 1_280, height: 720, bytes: bytes)
 }
+do {
+    let date = Date(timeIntervalSince1970: 0)
+    var mixed = ClipboardHistory.empty
+    for i in 0..<170 { mixed = mixed.adding("text \(i)", at: date) }
+    let texts = mixed.entries
+    for i in 0...30 { mixed = mixed.adding(picture(i), at: date) }
+    guard mixed.entries.count == 200, Array(mixed.entries.suffix(170)) == texts,
+          mixed.entries.prefix(30).compactMap(\.image) == (1...30).reversed().map({ picture($0) }) else {
+        fail("the 31st image must evict the oldest image and keep all 170 text entries")
+    }
+}
 var shots = ClipboardHistory.empty
 for i in 0..<(ClipboardHistory.imageLimit + 5) {
     shots = shots.adding(picture(i), at: Date(timeIntervalSince1970: Double(i)))
@@ -438,6 +449,56 @@ do {
           KeyChecks.presence(of: .file(path: keysDir.appendingPathComponent("nope").path), home: keysDir) == .missing else {
         fail("file presence follows the file")
     }
+
+    let fixture = """
+        {"version":4,"keys":[
+          {"name":"example","kind":"env","variable":"EXAMPLE","future":{"revision":1},
+           "localCheck":{"provider":"example","newOption":true}},
+          {"name":"example","kind":"file","path":"missing","verifiedAt":"2000-01-01T00:00:00Z"},
+          {"name":"recent","kind":"file","path":"recent","verifiedAt":"\(ISO8601DateFormatter().string(from: keysNow.addingTimeInterval(-10)))"}
+        ]}
+        """
+    try Data(fixture.utf8).write(to: keysURL)
+    guard let checked = try KeyRegisterStore.load(from: keysURL).get() else { fail("missing fixture") }
+    let statuses = zip(checked.keys, [KeyPresence.present, .missing, .present]).map {
+        KeyStatus(entry: $0.0, presence: $0.1)
+    }
+
+    // A newer client edited an unknown field while presence checks were running.
+    let edited = fixture.replacingOccurrences(of: #""revision":1"#, with: #""revision":2"#)
+    try Data(edited.utf8).write(to: keysURL, options: .atomic)
+    guard let stamped = try KeyRegisterStore.stampPresence(checked, statuses: statuses, now: keysNow, at: keysURL),
+          stamped.keys.map(\.verifiedAt) == [keysNow, checked.keys[1].verifiedAt, keysNow],
+          try KeyRegisterStore.load(from: keysURL).get() == stamped else {
+        fail("a due stamp must update all and only present entries, including when names repeat")
+    }
+    guard var expected = try JSONSerialization.jsonObject(with: Data(edited.utf8)) as? [String: Any],
+          var entries = expected["keys"] as? [[String: Any]] else { fail("invalid stamp fixture") }
+    for index in [0, 2] { entries[index]["verifiedAt"] = ISO8601DateFormatter().string(from: keysNow) }
+    expected["keys"] = entries
+    let saved = try Data(contentsOf: keysURL)
+    guard let savedObject = try JSONSerialization.jsonObject(with: saved) as? NSDictionary,
+          savedObject.isEqual(to: expected), try Data(contentsOf: backupURL) == saved else {
+        fail("presence stamping must preserve the full raw registry in the live and recovery copies")
+    }
+
+    let fresh = zip(stamped.keys, statuses).map { KeyStatus(entry: $0.0, presence: $0.1.presence) }
+    let formatted = saved + Data("\n".utf8)
+    try formatted.write(to: keysURL, options: .atomic)
+    guard try KeyRegisterStore.stampPresence(stamped, statuses: fresh, now: keysNow.addingTimeInterval(3_599), at: keysURL) == stamped,
+          try Data(contentsOf: keysURL) == formatted else { fail("a fresh presence stamp rewrote the registry") }
+    let changed = Data(edited.replacingOccurrences(of: #""variable":"EXAMPLE""#, with: #""variable":"REPLACED""#).utf8)
+    for replacement in [changed, Data("{".utf8)] {
+        try replacement.write(to: keysURL, options: .atomic)
+        guard try KeyRegisterStore.stampPresence(checked, statuses: statuses, now: keysNow, at: keysURL) == nil,
+              try Data(contentsOf: keysURL) == replacement, try Data(contentsOf: backupURL) == saved else {
+            fail("a stale check replaced edited registry bytes or its backup")
+        }
+    }
+    try FileManager.default.removeItem(at: keysURL)
+    guard try KeyRegisterStore.stampPresence(checked, statuses: statuses, now: keysNow, at: keysURL) == nil,
+          !FileManager.default.fileExists(atPath: keysURL.path),
+          try Data(contentsOf: backupURL) == saved else { fail("a stale check recreated a deleted registry") }
     try FileManager.default.removeItem(at: keysDir)
 } catch {
     fail("key register store: \(error)")
@@ -457,12 +518,11 @@ let keyStatuses = [
 guard Keys.summary(keyStatuses) == "2 registered · 1 present · 1 missing", Keys.summary([]) == "none registered" else {
     fail("key summary: \(Keys.summary(keyStatuses))")
 }
-let stampedRegister = Keys.stamped(KeyRegister.example, statuses: keyStatuses, now: keysNow)
-guard stampedRegister.keys[0].verifiedAt == keysNow, stampedRegister.keys[1].verifiedAt == nil else {
-    fail("only entries that passed get a verifiedAt stamp")
-}
-guard Keys.line(KeyStatus(entry: stampedRegister.keys[0], presence: .present), now: keysNow.addingTimeInterval(120)) == "Claude Code OAuth · keychain Claude Code-credentials · present · presence checked 2m ago" else {
-    fail("key line: \(Keys.line(KeyStatus(entry: stampedRegister.keys[0], presence: .present), now: keysNow.addingTimeInterval(120)))")
+var verifiedEntry = KeyRegister.example.keys[0]
+verifiedEntry.verifiedAt = keysNow
+let verifiedLine = Keys.line(KeyStatus(entry: verifiedEntry, presence: .present), now: keysNow.addingTimeInterval(120))
+guard verifiedLine == "Claude Code OAuth · keychain Claude Code-credentials · present · presence checked 2m ago" else {
+    fail("key line: \(verifiedLine)")
 }
 print("ok    key register: flat JSON round-trips, presence without values, verifiedAt only on pass")
 print("PASS  memoization verified: nothing re-read")

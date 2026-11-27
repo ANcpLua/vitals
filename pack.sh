@@ -1,20 +1,102 @@
 #!/usr/bin/env bash
+# Build into an isolated SwiftPM scratch directory. Only an explicit destination keeps the app.
 set -euo pipefail
-cd "$(dirname "$0")"
 
-output="${1:?output directory required}"
-scratch="$output/swift"
-app="$output/Vitals.app"
+source_digest() {
+    python3 - <<'PY'
+import hashlib
+from pathlib import Path
+inputs = [Path(name) for name in ('Package.swift', 'Package.resolved', 'Info.plist', 'PrivacyInfo.xcprivacy', 'pack.sh')]
+inputs.extend(path for path in Path('Sources').rglob('*')
+              if '__pycache__' not in path.parts and not any(part.startswith('.') for part in path.parts))
+digest = hashlib.sha256()
+for path in sorted(inputs):
+    if path.is_file():
+        digest.update(bytes(path) + b'\0' + hashlib.sha256(path.read_bytes()).digest())
+print(digest.hexdigest())
+PY
+}
 
-swift build --scratch-path "$scratch" -c release
-if [ -e "$app" ]; then
-    find "$app" -depth -delete
+# The stage is on the destination volume. Keep the old complete bundle at the
+# staging path until its caller confirms the new one works.
+publish_bundle() {
+    python3 - "$1" "$2" <<'PY'
+import ctypes
+import os
+import sys
+
+source, destination = map(os.fsencode, sys.argv[1:])
+if os.path.lexists(destination):
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renamex_np(source, destination, 2) != 0:  # RENAME_SWAP on macOS
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), os.fsdecode(destination))
+else:
+    os.rename(source, destination)
+PY
+}
+
+pack() (
+    local checks=no output=
+    case ${1:-check} in
+        check) checks=yes; output=${2:-} ;;
+        --help|-h) echo 'usage: pack.sh [check [output-directory] | output-directory]'; return ;;
+        *) output=$1 ;;
+    esac
+    if (( $# > 2 )) || [[ $checks == no && $# -ne 1 ]]; then
+        echo 'usage: pack.sh [check [output-directory] | output-directory]' >&2
+        return 2
+    fi
+
+    local stage app products digest
+    if [[ -n $output ]]; then
+        mkdir -p "$output"
+        output=$(cd "$output" && pwd -P)
+        stage=$(mktemp -d "$output/.vitals-pack.XXXXXXXX")
+    else
+        stage=$(mktemp -d "${TMPDIR:-/tmp}/vitals-pack.XXXXXXXX")
+    fi
+    # Resolve the directory before passing paths to SwiftPM and the CLI integration checks.
+    stage=$(cd "$stage" && pwd -P)
+    trap 'rm -rf "$stage"' EXIT
+    cd "$(dirname "${BASH_SOURCE[0]}")"
+    app="$stage/Vitals.app"
+    digest=$(source_digest)
+    # Keep release compilation within the shared Mac's memory budget.
+    swift build --jobs "${VITALS_BUILD_JOBS:-2}" --scratch-path "$stage/swift" -c release
+    products=$(swift build --scratch-path "$stage/swift" -c release --show-bin-path)
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp "$products/vitals" "$app/Contents/MacOS/vitals"
+    cp -R "$products/vitals_VitalsKernel.bundle" "$app/Contents/Resources/"
+    cp PrivacyInfo.xcprivacy "$app/Contents/Resources/"
+    plutil -insert VitalsSourceDigest -string "$digest" -o "$app/Contents/Info.plist" Info.plist
+    if [[ $(source_digest) != "$digest" ]]; then
+        echo 'Vitals build inputs changed during compilation. Run the build again.' >&2
+        return 1
+    fi
+    codesign --force --sign - "$app"
+    codesign --verify --deep --strict "$app"
+    if [[ $checks == yes ]]; then
+        export PYTHONDONTWRITEBYTECODE=1
+        plutil -lint Info.plist PrivacyInfo.xcprivacy launchd/dev.ancplua.vitals.plist
+        python3 scripts/test_credential_health.py
+        python3 scripts/test_example_registry.py
+        python3 scripts/test_health_workflows.py
+        python3 scripts/test_checklist.py "$app/Contents/MacOS/vitals"
+        python3 scripts/test_dotfiles.py "$app/Contents/MacOS/vitals"
+        "$products/selftest"
+        "$products/claude-selftest"
+        "$products/mcp-selftest"
+        "$app/Contents/MacOS/vitals" snapshot >/dev/null
+        "$app/Contents/MacOS/vitals" keys-menu-selftest
+        "$app/Contents/MacOS/vitals" checklist-menu-selftest
+    fi
+    if [[ -n $output ]]; then
+        publish_bundle "$app" "$output/Vitals.app"
+        echo "Built $output/Vitals.app"
+    fi
+)
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    pack "$@"
 fi
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$scratch/release/vitals" "$app/Contents/MacOS/vitals"
-cp -R "$scratch/release/vitals_VitalsKernel.bundle" "$app/Contents/Resources/"
-cp "Info.plist" "$app/Contents/Info.plist"
-cp "PrivacyInfo.xcprivacy" "$app/Contents/Resources/PrivacyInfo.xcprivacy"
-codesign --force --sign - "$app"
-
-echo "built $app"

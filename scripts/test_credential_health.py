@@ -2,6 +2,7 @@ import sys
 sys.dont_write_bytecode = True
 import importlib.util
 import json
+import fcntl
 from pathlib import Path
 import tempfile
 import unittest
@@ -27,6 +28,20 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(self.run_state(updated=h.timestamp('2026-09-24T00:30:00Z')), 'stale')
         self.assertEqual(self.run_state(run=dict(created_at='2026-09-22T00:00:00Z')), 'stale')
         self.assertEqual(self.run_state(run=dict(created_at='2026-09-25T00:00:00Z')), 'unavailable')
+
+    def test_stale_remote_result_shows_when_the_workflow_ran(self):
+        run = dict(status='completed', created_at='2026-09-24T00:00:00Z')
+        value = h.workflow_result(run, [], 'railway', 0, h.timestamp('2026-09-26T00:00:00Z'))
+        self.assertEqual(value['checkedAt'], run['created_at'])
+
+    def test_inaccessible_job_metadata_is_unavailable(self):
+        spec = dict(repository='example/repo', secrets=['EXAMPLE_TOKEN'], job='railway')
+        run = dict(id=1, event='schedule', status='completed', created_at=h.now())
+        answers = [{}, {'secrets': [{'name': 'EXAMPLE_TOKEN', 'updated_at': run['created_at']}]},
+                   {'workflow_runs': [run]}, None]
+        with patch.object(h, 'gh_api', side_effect=answers):
+            value, presence = h.remote_check(spec, {})
+        self.assertEqual((presence, value['state']), ('present', 'unavailable'))
 
     def test_latest_failure_and_pending_replace_old_success(self):
         jobs = [dict(name='railway', conclusion='failure', steps=[dict(name='Credential rejected', conclusion='failure')])]
@@ -119,6 +134,64 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(env['MCP_KEYCHAIN_ACCOUNT'], 'example')
         self.assertNotIn('MCP_URL', env, 'a routing option the entry does not set must not come from the env file')
         self.assertEqual(env['UNRELATED'], 'kept')
+
+
+class RegistryHealthTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.registry = Path(directory.name) / 'keys.json'
+        self.cache = self.registry.with_name('key-health.json')
+        self.lock = self.registry.with_name('key-health.lock')
+        self.spec = dict(provider='edge')
+        self.registry.write_text(json.dumps({'keys': [dict(name=name, kind='reference', localCheck=self.spec)
+                                                      for name in ('first', 'second')]}))
+
+    def test_explicit_check_replaces_orphans_and_shared_checks_run_once(self):
+        self.cache.write_text(json.dumps({'removed': {}}))
+        registry_bytes = self.registry.read_bytes()
+        with patch.object(h, 'local_environment', return_value={}) as read, \
+             patch.object(h, 'probe', return_value=h.result('valid', 'Example result')) as probe:
+            values = h.check_registry(self.registry, do_local=True)
+        read.assert_called_once_with(self.spec)
+        probe.assert_called_once()
+        self.assertEqual(values['second']['checks'][0]['state'], 'valid')
+        self.assertEqual(set(json.loads(self.cache.read_bytes())), {'first', 'second'})
+        self.assertEqual(self.cache.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.registry.read_bytes(), registry_bytes)
+
+    def test_passive_checks_report_original_date_without_writing_or_probing(self):
+        checked_at = '2001-01-01T00:00:00Z'
+        value = h.result('valid', 'Example result', fingerprint=h.local_fingerprint(self.spec), checkedAt=checked_at)
+        self.cache.write_text(json.dumps({'first': value}))
+        before = self.cache.read_bytes(), self.cache.stat().st_mtime_ns
+        with patch.object(h, 'local_environment') as read, patch.object(h, 'probe') as probe:
+            values = h.check_registry(self.registry)
+        read.assert_not_called()
+        probe.assert_not_called()
+        first = values['first']['checks'][0]
+        self.assertEqual((first['state'], first['checkedAt']), ('stale', checked_at))
+        self.assertEqual(values['second']['checks'][0]['state'], 'unchecked')
+        self.assertEqual((self.cache.read_bytes(), self.cache.stat().st_mtime_ns), before)
+        self.assertFalse(self.lock.exists())
+
+    def test_damaged_cache_does_not_hide_other_entries(self):
+        good = h.result('valid', 'Example result', fingerprint=h.local_fingerprint(self.spec))
+        for data, second_state in [(None, 'unchecked'), ({'first': [], 'second': good}, 'valid'),
+                                   ({'first': {'state': 'valid', 'detail': None}, 'second': good}, 'valid')]:
+            with self.subTest(data=data):
+                self.cache.write_text(json.dumps(data))
+                values = h.check_registry(self.registry)
+                self.assertEqual(values['first']['checks'][0]['state'], 'unchecked')
+                self.assertEqual(values['second']['checks'][0]['state'], second_state)
+
+    def test_simultaneous_local_request_reports_the_check_in_progress(self):
+        with self.lock.open('w') as lock, patch.object(h, 'local_environment') as read:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            values = h.check_registry(self.registry, do_local=True)
+        read.assert_not_called()
+        self.assertEqual(values['first']['checks'][0]['state'], 'pending')
+        self.assertFalse(self.cache.exists())
 
 if __name__ == '__main__':
     unittest.main()

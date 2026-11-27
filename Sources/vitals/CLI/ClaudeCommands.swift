@@ -1,0 +1,58 @@
+import Foundation
+import VitalsClaude
+import VitalsMCP
+
+enum ClaudeCommands {
+    static func telemetry() {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            let telemetry = await ClaudeTelemetryClient().fetch()
+            Printer.out("status    \(telemetry.health.label)  \(telemetry.health.detail)")
+            if let message = telemetry.usage.unavailableMessage { Printer.out("usage     \(message)") }
+            for row in telemetry.usage.rows {
+                Printer.out("usage     \(column(row.label, 22))\(row.detail)")
+            }
+            let sessions = ClaudeSessionStore.load()
+            Printer.out("sessions  \(sessions.sessions.count) local · \(sessions.summary)  (\(ClaudeHome().sessionsDirectory.path))")
+            for session in sessions.sessions {
+                let status = column(session.status.rawValue, 7)
+                let name = column(session.name, 20)
+                let age = column(Format.age(since: session.startedAt), 9)
+                Printer.out("  \(status) \(name) \(age) \(session.abbreviatedCwd())")
+            }
+            done.signal()
+        }
+        done.wait()
+    }
+
+    static func burn() {
+        let now = Date()
+        let home = ClaudeHome()
+        let sessions = ClaudeSessionStore.load(home: home).sessions
+        if sessions.isEmpty { Printer.out("session   none running") }
+        for session in sessions {
+            let burn = ClaudeTranscripts.burn(for: session, home: home, now: now)
+            Printer.out("session   \(column(session.name, 14)) pid \(session.pid)  \(burn.long) · \(session.abbreviatedCwd())")
+        }
+    }
+
+    static func mcp(refresh: Bool) {
+        let directories = ClaudeSessionStore.load().sessions.map(\.cwd)
+        let snapshot = MCPConfigStore.load(sessionDirectories: directories)
+        var cache = MCPToolCache.load()
+        if refresh {
+            for server in snapshot.servers where server.transport.isProbeable {
+                Printer.err("probing \(server.name) …")
+                cache.records[server.name] = MCPProbeRecord(result: MCPProbe.tools(of: server))
+            }
+            try? cache.save()
+        }
+        Printer.out("projects  \(snapshot.projects.joined(separator: ", "))")
+        Printer.out("servers   \(snapshot.servers.count) · \(cache.toolCount) cached tools")
+        Printer.out(MCPText.lines(snapshot.servers, tools: cache.tools))
+    }
+
+    private static func column(_ value: String, _ width: Int) -> String {
+        value.padding(toLength: width, withPad: " ", startingAt: 0)
+    }
+}

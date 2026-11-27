@@ -5,22 +5,27 @@ import VitalsKernel
 /// Floating panel for placing a hotspot or modem. Nothing is sent while it is
 /// closed: opening it starts the echo and the upload, Stop and Start pause and
 /// resume, and closing it (esc, the close button, clicking elsewhere) stops and
-/// releases everything: probe threads and sockets, the tone engine, the timer. The whole
-/// panel turns green, amber or red four times a second, and a tone rises with
-/// the quality so the device can be moved without looking at the screen.
+/// releases the probe, tone and timer. The live readout and tone convey quality
+/// from across the room. The controls stay on a neutral surface.
 @MainActor
 final class PlacementPanel: NSPanel {
     private let background = NSView()
-    private let wordLabel = NSTextField(labelWithString: "OFF")
-    private let rateLabel = NSTextField(labelWithString: "- Mbit/s")
+    private let titleLabel = NSTextField(labelWithString: "Hotspot placement")
+    private let speedLabel = NSTextField(labelWithString: "Upload speed")
+    private let wordLabel = NSTextField(labelWithString: "")
+    private let rateLabel = NSTextField(labelWithString: "")
     private let infoLabel = NSTextField(labelWithString: "")
+    private let historyLabel = NSTextField(labelWithString: "Upload history · \(trendSeconds) s")
+    private let bestLabel = NSTextField(labelWithString: "")
     private let trend = PlacementTrendView()
+    private let controlsBackground = NSView()
     private let startButton = NSButton(title: "Start", target: nil, action: nil)
     private let limitPopup = NSPopUpButton()
     private let volumeSlider = NSSlider(value: 0.4, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let toneLabel = NSTextField(labelWithString: "Tone")
     private let footerLabel = NSTextField(labelWithString: "")
-    private let hintLabel = NSTextField(labelWithString: "space starts and stops · esc closes")
+    private let stopLabel = NSTextField(labelWithString: "")
+    private let hintLabel = NSTextField(labelWithString: "")
 
     private var probe: PlacementProbe?
     private let tone = PlacementTone()
@@ -30,7 +35,6 @@ final class PlacementPanel: NSPanel {
     private var best = 0.0
     private var lostInSecond: [Bool] = []
     private var stopAt: Date?
-    private var openedAt = Date()
 
     private static let volumeKey = "placementVolume"
     private static let limitKey = "placementLimit"
@@ -43,7 +47,7 @@ final class PlacementPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
-        title = "Placement"
+        title = "Hotspot placement"
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isMovableByWindowBackground = true
@@ -70,7 +74,6 @@ final class PlacementPanel: NSPanel {
     }
 
     private func open() {
-        openedAt = Date()
         best = 0
         recent = []
         lostInSecond = []
@@ -83,11 +86,13 @@ final class PlacementPanel: NSPanel {
         probe.setUploading(true)
         stopAt = Date().addingTimeInterval(Placement.autoStopSeconds)
         self.probe = probe
+        apply(nil, uploading: true)
         place()
         makeKeyAndOrderFront(nil)
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(1_000 / Placement.hz))
+                do { try await Task.sleep(for: .milliseconds(1_000 / Placement.hz)) }
+                catch { return }
                 self?.tick()
             }
         }
@@ -120,7 +125,7 @@ final class PlacementPanel: NSPanel {
 
     override func keyDown(with event: NSEvent) {
         if event.charactersIgnoringModifiers == " " {
-            toggleUpload()
+            if !event.isARepeat { toggleUpload() }
         } else {
             super.keyDown(with: event)
         }
@@ -145,7 +150,10 @@ final class PlacementPanel: NSPanel {
         let limit = Placement.limits[max(0, limitPopup.indexOfSelectedItem)]
         UserDefaults.standard.set(limit, forKey: Self.limitKey)
         probe?.setLimit(mbit: limit)
+        // Samples from the previous ceiling cannot establish a best for the new one.
         best = 0
+        recent.removeAll(keepingCapacity: true)
+        uploadWindow.reset()
     }
 
     @objc private func volumeChanged() {
@@ -204,76 +212,98 @@ final class PlacementPanel: NSPanel {
     // MARK: Display
 
     private func apply(_ verdict: PlacementVerdict?, uploading: Bool, mbit: Double = 0, reading: PlacementProbe.Reading? = nil) {
-        let fill: NSColor
-        let ink: NSColor
+        let tint: NSColor
         switch verdict?.grade {
-        case .good?: (fill, ink) = (Palette.mint, .black)
-        case .fair?: (fill, ink) = (Palette.amber, .black)
-        case .poor?, .dropout?: (fill, ink) = (Palette.coral, .black)
-        case nil: (fill, ink) = (NSColor(srgbRed: 0.11, green: 0.11, blue: 0.13, alpha: 1), Palette.primary)
+        case .good?: tint = Palette.mint
+        case .fair?: tint = Palette.amber
+        case .poor?, .dropout?: tint = Palette.coral
+        case nil: tint = Palette.primary
         }
-        background.layer?.backgroundColor = fill.cgColor
-        let soft = ink.withAlphaComponent(0.7)
-        for label in [wordLabel, rateLabel] { label.textColor = ink }
-        for label in [infoLabel, footerLabel, hintLabel, toneLabel] { label.textColor = soft }
+        let tinted = verdict != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let ink: NSColor = tinted ? .black : Palette.primary
+        let detail = ink.withAlphaComponent(Palette.increaseContrast ? 1 : 0.83)
+        background.layer?.backgroundColor = tinted ? tint.cgColor : Self.neutral.cgColor
+        wordLabel.textColor = tinted ? ink : tint
+        rateLabel.textColor = ink
+        for label in [titleLabel, speedLabel, infoLabel, historyLabel, bestLabel] {
+            label.textColor = detail
+        }
+        for label in [toneLabel, footerLabel, stopLabel, hintLabel] {
+            label.textColor = Palette.detail
+        }
         trend.ink = ink
 
         switch verdict?.grade {
-        case .good?: wordLabel.stringValue = "GOOD"
-        case .fair?: wordLabel.stringValue = "FAIR"
-        case .poor?: wordLabel.stringValue = "POOR"
-        case .dropout?: wordLabel.stringValue = "DROPOUT"
-        case nil: wordLabel.stringValue = uploading ? "..." : "OFF"
+        case .good?: wordLabel.stringValue = "Good"
+        case .fair?: wordLabel.stringValue = "Fair"
+        case .poor?: wordLabel.stringValue = "Poor"
+        case .dropout?: wordLabel.stringValue = "Dropout"
+        case nil: wordLabel.stringValue = uploading ? "Measuring" : "Stopped"
         }
-        rateLabel.stringValue = uploading ? String(format: "%.1f Mbit/s", mbit) : "- Mbit/s"
-        let ping = reading?.pingMs.map { String(format: "ping %.0f ms", $0) } ?? "ping lost"
-        if !uploading {
-            infoLabel.stringValue = "Start, then turn and move the phone or modem slowly. \(reading == nil ? "" : ping)"
+        rateLabel.stringValue = uploading ? String(format: "%.1f Mbit/s", mbit) : "Idle"
+        let ping = lostInSecond.contains(true) || verdict?.grade == .dropout
+            ? "Ping lost in the last second"
+            : reading?.pingMs.map { String(format: "Ping %.0f ms", $0) } ?? "No ping sample"
+        if let error = reading?.error {
+            infoLabel.stringValue = "\(ping) · \(error)"
+        } else if uploading {
+            infoLabel.stringValue = ping
         } else {
-            let reference = Placement.reference(best: best, limitMbit: currentLimit)
-            infoLabel.stringValue = String(format: "best so far %.1f Mbit/s · ", reference) + ping
-                + (reading?.error.map { " · \($0)" } ?? "")
+            infoLabel.stringValue = reading == nil
+                ? "Start the upload, then move the hotspot slowly."
+                : "\(ping) · Move the hotspot and start again."
         }
+        infoLabel.toolTip = infoLabel.stringValue
+        bestLabel.stringValue = best > 0
+            ? String(format: "Best over %d s · %.1f Mbit/s", Placement.bestWindowSeconds, best)
+            : ""
+
         startButton.title = uploading ? "Stop" : "Start"
-        startButton.bezelColor = uploading ? nil : Palette.blue
+        startButton.setAccessibilityLabel(uploading ? "Stop upload" : "Start upload")
+        hintLabel.stringValue = uploading ? "Space to stop · Esc to close" : "Space to start · Esc to close"
         let used = Double(reading?.ackedBytes ?? 0) / 1_000_000
-        var footer = String(format: "%.0f MB uploaded", used)
+        footerLabel.stringValue = String(format: "%.0f MB uploaded", used)
         if uploading, let stopAt {
-            let left = max(0, Int(stopAt.timeIntervalSinceNow))
-            footer += String(format: " · about %.0f MB/min · stops by itself in %d:%02d", currentLimit * 7.5, left / 60, left % 60)
+            footerLabel.stringValue += String(format: " · %.0f MB/min at limit", currentLimit * 7.5)
+            let left = max(0, Int(ceil(stopAt.timeIntervalSinceNow)))
+            stopLabel.stringValue = String(format: "Auto-stop %d:%02d", left / 60, left % 60)
+        } else {
+            stopLabel.stringValue = ""
         }
-        footerLabel.stringValue = footer
         trend.update(values: recent, best: best, capacity: Self.trendSeconds * Placement.hz)
     }
 
+    private static let neutral = NSColor(srgbRed: 0.10, green: 0.11, blue: 0.13, alpha: 1)
+
     private func build() {
-        wordLabel.font = NSFont.systemFont(ofSize: 64, weight: .heavy)
-        wordLabel.alignment = .center
-        rateLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 30, weight: .bold)
-        rateLabel.alignment = .center
-        infoLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        infoLabel.alignment = .center
+        titleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        wordLabel.font = NSFont.systemFont(ofSize: 48, weight: .bold)
+        rateLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 28, weight: .semibold)
+        wordLabel.setAccessibilityLabel("Placement quality")
+        rateLabel.setAccessibilityLabel("Upload speed")
+        speedLabel.setAccessibilityElement(false)
+        for label in [speedLabel, infoLabel, historyLabel, bestLabel, toneLabel, footerLabel, stopLabel, hintLabel] {
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        }
+        speedLabel.alignment = .right
+        rateLabel.alignment = .right
         infoLabel.lineBreakMode = .byTruncatingTail
-        footerLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        hintLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        bestLabel.alignment = .right
+        stopLabel.alignment = .right
+        hintLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         hintLabel.alignment = .center
-        footerLabel.alignment = .center
-        footerLabel.lineBreakMode = .byTruncatingTail
-        footerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        toneLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
 
         startButton.target = self
         startButton.action = #selector(toggleUpload)
         startButton.bezelStyle = .rounded
         startButton.controlSize = .large
         startButton.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        startButton.keyEquivalent = ""
 
-        limitPopup.addItems(withTitles: Placement.limits.map { "limit \(Int($0)) Mbit/s" })
+        limitPopup.addItems(withTitles: Placement.limits.map { "Limit \(Int($0)) Mbit/s" })
         limitPopup.selectItem(at: Placement.limits.firstIndex(of: currentLimit) ?? 1)
         limitPopup.target = self
         limitPopup.action = #selector(limitChanged)
-        limitPopup.controlSize = .regular
+        limitPopup.setAccessibilityLabel("Upload limit")
 
         if UserDefaults.standard.object(forKey: Self.volumeKey) != nil {
             volumeSlider.doubleValue = UserDefaults.standard.double(forKey: Self.volumeKey)
@@ -281,37 +311,67 @@ final class PlacementPanel: NSPanel {
         volumeSlider.target = self
         volumeSlider.action = #selector(volumeChanged)
         volumeSlider.isContinuous = true
+        volumeSlider.setAccessibilityLabel("Quality tone volume")
+        toneLabel.setAccessibilityElement(false)
+        trend.setAccessibilityElement(true)
+        trend.setAccessibilityRole(.image)
+        trend.setAccessibilityLabel("Upload history for the last \(Self.trendSeconds) seconds")
 
         let controls = NSStackView(views: [startButton, limitPopup, toneLabel, volumeSlider])
         controls.orientation = .horizontal
-        controls.spacing = 10
+        controls.spacing = 12
         controls.alignment = .centerY
+        volumeSlider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        controlsBackground.wantsLayer = true
+        controlsBackground.layer?.backgroundColor = Self.neutral.cgColor
 
-        for view in [wordLabel, rateLabel, infoLabel, trend, controls, footerLabel, hintLabel] {
+        for view in [titleLabel, speedLabel, wordLabel, rateLabel, infoLabel, historyLabel, bestLabel, trend, controlsBackground] {
             view.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(view)
         }
-        let side: CGFloat = 18
+        for view in [controls, footerLabel, stopLabel, hintLabel] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            controlsBackground.addSubview(view)
+        }
+        let left = background.leadingAnchor
+        let right = background.trailingAnchor
+        let side: CGFloat = 22
         NSLayoutConstraint.activate([
-            wordLabel.topAnchor.constraint(equalTo: background.topAnchor, constant: 34),
-            wordLabel.centerXAnchor.constraint(equalTo: background.centerXAnchor),
-            rateLabel.topAnchor.constraint(equalTo: wordLabel.bottomAnchor, constant: 2),
-            rateLabel.centerXAnchor.constraint(equalTo: background.centerXAnchor),
-            infoLabel.topAnchor.constraint(equalTo: rateLabel.bottomAnchor, constant: 6),
-            infoLabel.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: side),
-            infoLabel.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -side),
-            trend.topAnchor.constraint(equalTo: infoLabel.bottomAnchor, constant: 12),
-            trend.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: side),
-            trend.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -side),
-            trend.heightAnchor.constraint(equalToConstant: 56),
-            controls.topAnchor.constraint(equalTo: trend.bottomAnchor, constant: 14),
-            controls.centerXAnchor.constraint(equalTo: background.centerXAnchor),
-            volumeSlider.widthAnchor.constraint(equalToConstant: 110),
-            hintLabel.topAnchor.constraint(equalTo: controls.bottomAnchor, constant: 10),
+            titleLabel.topAnchor.constraint(equalTo: background.topAnchor, constant: 30),
+            titleLabel.leadingAnchor.constraint(equalTo: left, constant: side),
+            speedLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+            speedLabel.trailingAnchor.constraint(equalTo: right, constant: -side),
+            wordLabel.leadingAnchor.constraint(equalTo: left, constant: side),
+            wordLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+            rateLabel.trailingAnchor.constraint(equalTo: right, constant: -side),
+            rateLabel.firstBaselineAnchor.constraint(equalTo: wordLabel.firstBaselineAnchor),
+            infoLabel.leadingAnchor.constraint(equalTo: left, constant: side),
+            infoLabel.trailingAnchor.constraint(equalTo: right, constant: -side),
+            infoLabel.topAnchor.constraint(equalTo: wordLabel.bottomAnchor, constant: 2),
+
+            historyLabel.leadingAnchor.constraint(equalTo: left, constant: side),
+            historyLabel.topAnchor.constraint(equalTo: infoLabel.bottomAnchor, constant: 18),
+            bestLabel.trailingAnchor.constraint(equalTo: right, constant: -side),
+            bestLabel.firstBaselineAnchor.constraint(equalTo: historyLabel.firstBaselineAnchor),
+            trend.leadingAnchor.constraint(equalTo: left, constant: side),
+            trend.trailingAnchor.constraint(equalTo: right, constant: -side),
+            trend.topAnchor.constraint(equalTo: historyLabel.bottomAnchor, constant: 6),
+            trend.bottomAnchor.constraint(equalTo: controlsBackground.topAnchor, constant: -14),
+
+            controlsBackground.heightAnchor.constraint(equalToConstant: 116),
+            controlsBackground.leadingAnchor.constraint(equalTo: left),
+            controlsBackground.trailingAnchor.constraint(equalTo: right),
+            controlsBackground.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            controls.leadingAnchor.constraint(equalTo: left, constant: side),
+            controls.trailingAnchor.constraint(equalTo: right, constant: -side),
+            controls.topAnchor.constraint(equalTo: controlsBackground.topAnchor, constant: 14),
+            startButton.widthAnchor.constraint(equalToConstant: 72),
+            footerLabel.leadingAnchor.constraint(equalTo: left, constant: side),
+            footerLabel.topAnchor.constraint(equalTo: controls.bottomAnchor, constant: 11),
+            stopLabel.trailingAnchor.constraint(equalTo: right, constant: -side),
+            stopLabel.firstBaselineAnchor.constraint(equalTo: footerLabel.firstBaselineAnchor),
             hintLabel.centerXAnchor.constraint(equalTo: background.centerXAnchor),
-            footerLabel.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: side),
-            footerLabel.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -side),
-            footerLabel.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -12)
+            hintLabel.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -12)
         ])
     }
 
@@ -326,13 +386,11 @@ final class PlacementPanel: NSPanel {
 
 /// Upload over the last 30 s with the best value as a dashed line.
 @MainActor
-final class PlacementTrendView: NSView {
+private final class PlacementTrendView: NSView {
     private var values: [Double?] = []
     private var best = 0.0
     private var capacity = 120
-    var ink: NSColor = Palette.primary {
-        didSet { needsDisplay = true }
-    }
+    var ink: NSColor = Palette.primary
 
     func update(values: [Double?], best: Double, capacity: Int) {
         self.values = values
@@ -343,21 +401,28 @@ final class PlacementTrendView: NSView {
 
     override var isOpaque: Bool { false }
 
+    override func accessibilityValue() -> Any? {
+        let samples = values.compactMap { $0 }
+        guard let low = samples.min(), let high = samples.max() else { return "No upload samples" }
+        return String(format: "From %.1f to %.1f megabits per second", low, high)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let top = max(1, values.compactMap { $0 }.max() ?? 0, best) * 1.1
-        let width = bounds.width
-        let height = bounds.height
-        let step = width / CGFloat(max(1, capacity - 1))
-        func x(_ index: Int) -> CGFloat { width - CGFloat(values.count - 1 - index) * step }
-        func y(_ value: Double) -> CGFloat { 2 + CGFloat(value / top) * (height - 4) }
+        let plot = bounds.insetBy(dx: 3, dy: 3)
+        let step = plot.width / CGFloat(max(1, capacity - 1))
+        func x(_ index: Int) -> CGFloat { plot.maxX - CGFloat(values.count - 1 - index) * step }
+        func y(_ value: Double) -> CGFloat { plot.minY + CGFloat(value / top) * plot.height }
 
+        ink.withAlphaComponent(Palette.increaseContrast ? 0.65 : 0.24).setFill()
+        NSRect(x: plot.minX, y: plot.minY, width: plot.width, height: 1).fill()
         if best > 0 {
             let line = NSBezierPath()
-            line.move(to: NSPoint(x: 0, y: y(best)))
-            line.line(to: NSPoint(x: width, y: y(best)))
+            line.move(to: NSPoint(x: plot.minX, y: y(best)))
+            line.line(to: NSPoint(x: plot.maxX, y: y(best)))
             line.setLineDash([4, 4], count: 2, phase: 0)
             line.lineWidth = 1
-            ink.withAlphaComponent(0.45).setStroke()
+            ink.withAlphaComponent(Palette.increaseContrast ? 0.85 : 0.55).setStroke()
             line.stroke()
         }
         let path = NSBezierPath()
@@ -375,5 +440,10 @@ final class PlacementTrendView: NSView {
         }
         ink.setStroke()
         path.stroke()
+        if let last = values.last, let value = last {
+            let point = NSRect(x: plot.maxX - 3, y: y(value) - 3, width: 6, height: 6)
+            ink.setFill()
+            NSBezierPath(ovalIn: point).fill()
+        }
     }
 }

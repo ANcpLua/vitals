@@ -1,26 +1,30 @@
 ---
 name: vitals-keys
-description: Vitals credential registry. Use when a key, token, secret, license or environment variable is created, received, set on a platform (Railway variable, GitHub secret), moved, renamed, replaced, or found missing or exposed.
+description: Find or register a credential location in Vitals when a key, token, license or platform secret is created, moved, renamed, replaced, missing or exposed.
 ---
 
-Vitals is the index of where every credential lives: `~/.config/vitals/keys.json`, printed by `vitals keys`. It holds names, locations and notes; the values stay in their files, Keychain items and platforms. One credential has one entry, and every agent takes its location and variable name from that entry.
+Run `vitals keys` to find the entry and its consumers. The local registry at
+`~/.config/vitals/keys.json` contains locations and check configuration.
+Keep credential values in their existing vault, Keychain, owner-only file or
+platform secret store. Keep the registry itself outside the public checkout.
 
-1. **Look first.** Run `vitals keys`. Done when you know whether the credential is registered. If it is, use its location and the variable name in its note.
-2. **Register** a new or changed credential by editing `keys.json` with the shapes below. Done when `vitals keys` lists the entry as `present`, or as `unchecked` for a reference.
+When registering or changing a credential, update its existing entry or add
+one if it is new. Choose the matching storage kind in the
+[registry example](../../examples/keys.example.json). Use the
+[schema](../../schema/keys.schema.json) for optional fields.
 
-## Entry shapes
+- Name the credential so another agent can find it. If code consumes it as an
+  environment variable, start the note with its spelling, e.g. `Use as EXAMPLE_API_KEY.`
+- List the other places that use the same value, including the service and
+  environment for a platform reference. Set `url` to the provider's management page.
+- When the consuming code renames a variable, update its deployment settings,
+  workflow, example environment and registry note together. Use placeholders in examples.
 
-Every entry has `name`, `kind` and a `note`. The note starts with the variable name agents must use, `Use as RESEND_API_KEY.`, then lists every other place the same value is set, so a replacement reaches all of them. `url` is where the key is created or revoked.
+For suspected exposure, establish where the value appeared. Public disclosure
+calls for rotation. Keep a working credential in use when the sighting was
+confined to a private file, repository or chat.
 
-- `"kind": "file", "path": …` is a value held on this Mac. Keep it as an owner-only file in `~/.config/vitals/`, written from stdin so the value stays out of command lines and chat.
-- `"kind": "keychain", "service": …, "account": …` is a Keychain item.
-- `"kind": "environment", "variable": …` is exported in the zsh rc files.
-- `"kind": "reference", "reference": …` is a place Vitals cannot check: variables on a platform, a GitHub Actions secret. Name the platform, project, service and environment. Point the note at the repo file that declares the variable names.
-
-Replace a key only when its value has been seen in a public place. A value that appeared in a file, a private repo or a chat stays in use.
-
-Monitoring fields (`remoteChecks`, `localCheck`) and recovery: `docs/agent-setup.md` in github.com/ANcpLua/vitals.
-
-## Variable names
-
-A variable name has one owner: the code that reads it. Platform config (`.railway/railway.ts`, workflow files) and `.env.example` follow that name, and example files carry placeholders. Rename the reader, every follower and the Vitals note in one change.
+Run `vitals keys` again to check the edited entry. A reference can show
+`unchecked` for local presence and still have evidence from its remote job.
+For an explicitly requested provider test, registry recovery, or setting up
+workflow evidence, use the [credential setup guide](../../docs/agent-setup.md).

@@ -1,0 +1,77 @@
+import AppKit
+import VitalsCore
+import VitalsKernel
+
+/// Owns the assertions for the lifetime of the app, including while the menu is closed.
+@MainActor
+final class AwakeMenu: NSObject {
+    nonisolated private static let modeKey = "awakeMode"
+
+    /// The headless CLI has no application bundle domain when invoked through its symlink.
+    nonisolated static var storedMode: AwakeMode {
+        let defaults = UserDefaults(suiteName: "dev.ancplua.vitals") ?? .standard
+        return AwakeMode(rawValue: defaults.string(forKey: modeKey) ?? "") ?? .off
+    }
+
+    private var mode = storedMode
+    private let assertions = AwakeAssertions()
+    private var context = PowerSampler.context()
+    private weak var menuItem: NSMenuItem?
+
+    func apply(_ context: PowerContext) {
+        self.context = context
+        let decision = Awake.decide(mode: mode, context: context)
+        assertions.apply(decision)
+        if let menuItem { update(menuItem, decision: decision) }
+    }
+
+    func release() {
+        assertions.releaseAll()
+    }
+
+    func item() -> NSMenuItem {
+        let item = NSMenuItem()
+        let submenu = NSMenu()
+        submenu.appearance = NSAppearance(named: .darkAqua)
+        for availableMode in AwakeMode.allCases {
+            let choice = NSMenuItem(title: availableMode.title, action: #selector(choose(_:)), keyEquivalent: "")
+            choice.target = self
+            choice.representedObject = availableMode.rawValue
+            choice.state = availableMode == mode ? .on : .off
+            choice.setTitle(availableMode.title, size: 12.5)
+            submenu.addItem(choice)
+        }
+        submenu.addItem(.separator())
+        submenu.addItem(.label("Lid and display modes prevent closed-lid sleep with an external display."))
+        submenu.addItem(.label("Always prevents closed-lid sleep with or without a display."))
+        submenu.addItem(.label("Use one lid-sleep controller at a time, Vitals or Clamshell.app."))
+        item.submenu = submenu
+        menuItem = item
+        update(item, decision: Awake.decide(mode: mode, context: context))
+        return item
+    }
+
+    private func update(_ item: NSMenuItem, decision: AwakeDecision) {
+        let holding = assertions.holdsSystem || assertions.holdsDisplay || assertions.overridesLidSleep
+        let title = "Stay awake · \(mode == .off ? "off" : decision.reason)"
+            + (assertions.lastError.map { " · \($0)" } ?? "")
+        let color: NSColor = assertions.lastError != nil
+            ? Palette.coral
+            : decision.warning ? Palette.amber : holding ? Palette.mint : Palette.primary
+        item.setTitle(title, color: color)
+        item.state = holding ? .on : .off
+        item.toolTip = "\(Awake.describe(context)) · system \(assertions.holdsSystem ? "held" : "free") · display \(assertions.holdsDisplay ? "held" : "free") · lid-close sleep \(assertions.overridesLidSleep ? "off" : "on")"
+    }
+
+    @objc private func choose(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = AwakeMode(rawValue: raw) else { return }
+        self.mode = mode
+        let defaults = UserDefaults(suiteName: "dev.ancplua.vitals") ?? .standard
+        defaults.set(raw, forKey: Self.modeKey)
+        for item in sender.menu?.items ?? [] {
+            guard let value = item.representedObject as? String else { continue }
+            item.state = value == raw ? .on : .off
+        }
+        apply(PowerSampler.context())
+    }
+}

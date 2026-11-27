@@ -137,27 +137,13 @@ public struct CacheTTLConfig: Equatable, Sendable {
             subagent: pick("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "subagentPromptCacheTtl")
         )
     }
-
-    public static func load(home: ClaudeHome = ClaudeHome(), environment: [String: String] = ProcessInfo.processInfo.environment) -> CacheTTLConfig {
-        parse(settings: try? Data(contentsOf: home.settingsURL), environment: environment)
-    }
 }
 
 public enum PromptCacheParser {
     private struct Request {
-        var at: Date
-        var model: String?
-        var effort: String?
-        var speed: String?
-        var version: String?
-        var input = 0
-        var write = 0
-        var read = 0
-        var write1h = 0
-        var write5m = 0
-        /// Events between the previous request and this one.
-        var marksBefore: Set<PromptCache.MissCause> = []
-        var total: Int { input + write + read }
+        let at: Date
+        let compactionBefore: Bool
+        var latest: TranscriptRequest
     }
 
     /// Below this many freshly written tokens a smaller cache read is a
@@ -166,55 +152,32 @@ public enum PromptCacheParser {
 
     /// Nil until the transcript has an assistant entry with usage.
     public static func parse(_ text: String, subagent: Bool, configured: TimeInterval? = nil) -> PromptCache? {
-        var requests: [String: Request] = [:]
-        var order: [String] = []
-        var pendingMarks: Set<PromptCache.MissCause> = []
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            let isCompaction = line.contains("compact_boundary")
-            guard line.contains("\"usage\"") || isCompaction,
-                  let data = line.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            else { continue }
-            if !subagent, object["isSidechain"] as? Bool == true { continue }
-            if isCompaction, object["type"] as? String == "system", object["subtype"] as? String == "compact_boundary" {
-                pendingMarks.insert(.compaction)
-                continue
+        parse(TranscriptTail(text, includesFacts: false), subagent: subagent, configured: configured)
+    }
+
+    static func parse(_ tail: TranscriptTail, subagent: Bool, configured: TimeInterval? = nil) -> PromptCache? {
+        var requests: [Request] = []
+        var indexByKey: [String: Int] = [:]
+        var pendingCompaction = false
+        for event in tail.events {
+            switch event {
+            case let .compaction(sidechain):
+                if subagent || !sidechain { pendingCompaction = true }
+            case let .request(request):
+                guard subagent || !request.sidechain, request.model != "<synthetic>",
+                      request.counts.context > 0 else { continue }
+                // A streaming update replaces the counters but keeps the request's
+                // original timestamp and compaction boundary.
+                if let index = indexByKey[request.cacheKey] {
+                    requests[index].latest = request
+                } else {
+                    indexByKey[request.cacheKey] = requests.count
+                    requests.append(Request(at: request.at, compactionBefore: pendingCompaction, latest: request))
+                    pendingCompaction = false
+                }
             }
-            guard object["type"] as? String == "assistant",
-                  let message = object["message"] as? [String: Any],
-                  let usage = message["usage"] as? [String: Any],
-                  message["model"] as? String != "<synthetic>",
-                  let stamp = object["timestamp"] as? String,
-                  let date = ClaudeTranscripts.date(stamp)
-            else { continue }
-            let creation = usage["cache_creation"] as? [String: Any] ?? [:]
-            var request = Request(
-                at: date,
-                model: message["model"] as? String,
-                effort: object["effort"] as? String,
-                speed: usage["speed"] as? String,
-                version: object["version"] as? String,
-                input: usage["input_tokens"] as? Int ?? 0,
-                write: usage["cache_creation_input_tokens"] as? Int ?? 0,
-                read: usage["cache_read_input_tokens"] as? Int ?? 0,
-                write1h: creation["ephemeral_1h_input_tokens"] as? Int ?? 0,
-                write5m: creation["ephemeral_5m_input_tokens"] as? Int ?? 0
-            )
-            guard request.total > 0 else { continue }
-            // Streaming writes one line per content block, all with the
-            // message's usage; the last one carries the final numbers.
-            let key = (message["id"] as? String) ?? (object["requestId"] as? String) ?? stamp
-            if let existing = requests[key] {
-                request.marksBefore = existing.marksBefore
-                request.at = existing.at
-            } else {
-                order.append(key)
-                request.marksBefore = pendingMarks
-                pendingMarks = []
-            }
-            requests[key] = request
         }
-        guard !order.isEmpty else { return nil }
+        guard let last = requests.last else { return nil }
 
         let fallback = configured ?? (subagent ? CacheTTLConfig.subagentDefault : CacheTTLConfig.mainDefault)
         var ttl: TimeInterval?
@@ -225,47 +188,47 @@ public enum PromptCacheParser {
         var read = 0
         var total = 0
         var previous: Request?
-        for key in order {
-            let request = requests[key]!
-            if let previous {
-                let previousTTL = ttl ?? fallback
-                if request.read < previous.total / 2, request.write + request.input >= missFloor {
-                    misses += 1
-                    missTokens += request.write
-                    lastMissAt = request.at
-                    lastMissCause = cause(request, after: previous, ttl: previousTTL)
-                }
+        for request in requests {
+            let latest = request.latest
+            let counts = latest.counts
+            if let previous, counts.cacheRead < previous.latest.counts.context / 2,
+               counts.cacheWrite + counts.input >= missFloor {
+                misses += 1
+                missTokens += counts.cacheWrite
+                lastMissAt = request.at
+                lastMissCause = cause(request, after: previous, ttl: ttl ?? fallback)
             }
-            if request.write1h > 0 || request.write5m > 0 {
-                ttl = request.write1h >= request.write5m ? 3_600 : 300
+            if latest.write1h > 0 || latest.write5m > 0 {
+                ttl = latest.write1h >= latest.write5m ? 3_600 : 300
             }
-            read += request.read
-            total += request.total
+            read += counts.cacheRead
+            total += counts.context
             previous = request
         }
-        let last = requests[order.last!]!
         return PromptCache(
             ttl: ttl ?? fallback,
             ttlSource: ttl != nil ? .observed : (configured != nil ? .setting : .standard),
             lastRequestAt: last.at,
-            requests: order.count,
+            requests: requests.count,
             misses: misses,
             missRecacheTokens: missTokens,
             lastMissAt: lastMissAt,
             lastMissCause: lastMissCause,
             hitRatio: total == 0 ? 0 : Double(read) / Double(total),
-            recacheTokens: last.total,
-            version: last.version
+            recacheTokens: last.latest.counts.context,
+            version: last.latest.version
         )
     }
 
     private static func cause(_ request: Request, after previous: Request, ttl: TimeInterval) -> PromptCache.MissCause? {
         if request.at.timeIntervalSince(previous.at) > ttl { return .expired }
-        if request.marksBefore.contains(.compaction) { return .compaction }
-        if let model = request.model, let before = previous.model, model != before { return .modelSwitch }
-        if let version = request.version, let before = previous.version, version != before { return .upgrade }
-        if request.speed == "fast", previous.speed != "fast" { return .fastMode }
-        if let effort = request.effort, let before = previous.effort, effort != before { return .effortChange }
+        if request.compactionBefore { return .compaction }
+        let current = request.latest
+        let prior = previous.latest
+        if let model = current.model, let before = prior.model, model != before { return .modelSwitch }
+        if let version = current.version, let before = prior.version, version != before { return .upgrade }
+        if current.speed == "fast", prior.speed != "fast" { return .fastMode }
+        if let effort = current.effort, let before = prior.effort, effort != before { return .effortChange }
         return nil
     }
 }
@@ -320,42 +283,7 @@ public enum PromptCacheScanner {
         }
     }
 
-    public static func scan(
-        _ session: ClaudeSession, home: ClaudeHome, config: CacheTTLConfig, now: Date
-    ) -> SessionCache {
-        let project = home.root.appendingPathComponent("projects/\(ClaudeTranscripts.slug(session.cwd))")
-        let main = ClaudeTranscripts.tail(project.appendingPathComponent("\(session.sessionId).jsonl"))
-            .flatMap { PromptCacheParser.parse($0, subagent: false, configured: config.main) }
-        var subagents: [SubagentCache] = []
-        let directory = project.appendingPathComponent("\(session.sessionId)/subagents")
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]
-        )) ?? []
-        for file in files where file.pathExtension == "jsonl" {
-            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            guard now.timeIntervalSince(modified) < subagentWindow,
-                  let text = ClaudeTranscripts.tail(file),
-                  let cache = PromptCacheParser.parse(text, subagent: true, configured: config.subagent)
-            else { continue }
-            let id = file.deletingPathExtension().lastPathComponent
-            subagents.append(SubagentCache(id: id, label: label(meta: directory.appendingPathComponent("\(id).meta.json"), id: id), cache: cache))
-        }
-        subagents.sort { $0.cache.lastRequestAt > $1.cache.lastRequestAt }
-        let instructionsEdited = edited(
-            instructionFiles(
-                home: home, cwd: session.cwd,
-                agentsFiles: agentsFilesLoaded(settings: try? Data(contentsOf: home.settingsURL))
-            ),
-            after: session.startedAt
-        )
-        return SessionCache(
-            main: main,
-            subagents: Array(subagents.prefix(maxSubagents)),
-            hint: PromptCacheText.hint(main, runningVersion: session.version, instructionsEdited: instructionsEdited, now: now)
-        )
-    }
-
-    private static func label(meta: URL, id: String) -> String {
+    static func label(meta: URL, id: String) -> String {
         guard let data = try? Data(contentsOf: meta),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return id }

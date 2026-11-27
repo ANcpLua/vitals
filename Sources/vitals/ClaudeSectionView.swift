@@ -18,16 +18,15 @@ struct ClaudeSectionModel: Equatable {
     /// By pid; RAM and CPU from the 2 s sample.
     var processes: [Int32: ProcessUsage] = [:]
 
-    static let usageRowHeight = 44.0
-    static let messageHeight = 34.0
-    static let headerHeight = 30.0
-    static let sessionsHeaderHeight = 22.0
-    static let sessionRowHeight = 22.0
-    static let detailLineHeight = 14.0
-    /// Width a detail line can use before it wraps to a second row.
-    static let detailWidth = 320.0 - 13
-    @MainActor static let detailFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-    static let bottomPadding = 6.0
+    static let usageRowHeight: CGFloat = 42
+    static let messageHeight: CGFloat = 24
+    static let headerHeight: CGFloat = 28
+    static let sessionsHeaderHeight: CGFloat = 36
+    static let sessionRowHeight: CGFloat = 37
+    static let moreHeight: CGFloat = 20
+    static let detailLineHeight: CGFloat = 14
+    @MainActor static let detailFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+    static let bottomPadding: CGFloat = 6
     static let maxSessionRows = 6
 
     var visibleSessions: [ClaudeSession] {
@@ -38,37 +37,16 @@ struct ClaudeSectionModel: Equatable {
         max(0, sessions.sessions.count - Self.maxSessionRows)
     }
 
-    /// Menu item views cannot resize while the menu is open, so the controller
-    /// re-renders when this changes.
-    @MainActor
-    var layoutSignature: String {
-        "\(telemetry.usage.rows.count)/\(visibleSessions.map { "\(detailRows($0))" }.joined(separator: ","))/\(hiddenSessionCount > 0)"
+    func height(with details: [[SessionLine]]) -> CGFloat {
+        let usageCount = telemetry.usage.rows.count
+        let usageHeight = usageCount == 0 ? Self.messageHeight : CGFloat(usageCount) * Self.usageRowHeight
+        return Self.headerHeight + usageHeight + Self.sessionsHeaderHeight
+            + details.reduce(0) { $0 + Self.rowHeight($1) }
+            + (hiddenSessionCount > 0 ? Self.moreHeight : 0) + Self.bottomPadding
     }
 
-    @MainActor
-    var height: CGFloat {
-        var height = Self.headerHeight
-        let usageRows = telemetry.usage.rows.count
-        height += usageRows > 0
-            ? Double(usageRows) * Self.usageRowHeight
-            : Self.messageHeight
-        height += Self.sessionsHeaderHeight
-        height += visibleSessions.reduce(0) { $0 + rowHeight($1) }
-        if hiddenSessionCount > 0 {
-            height += Self.sessionRowHeight
-        }
-        height += Self.bottomPadding
-        return height
-    }
-
-    @MainActor
-    func rowHeight(_ session: ClaudeSession) -> CGFloat {
-        Self.sessionRowHeight + Double(detailRows(session)) * Self.detailLineHeight
-    }
-
-    @MainActor
-    func detailRows(_ session: ClaudeSession) -> Int {
-        detailLines(session).reduce(0) { $0 + $1.rows }
+    static func rowHeight(_ lines: [SessionLine]) -> CGFloat {
+        sessionRowHeight + CGFloat(lines.reduce(0) { $0 + $1.rows }) * detailLineHeight
     }
 
     func autoFixState(_ session: ClaudeSession) -> AutoFixState? {
@@ -78,7 +56,7 @@ struct ClaudeSectionModel: Equatable {
     /// Lines under the registry line: auto-fix details, the prompt cache,
     /// one hint, one line per recent subagent.
     @MainActor
-    func detailLines(_ session: ClaudeSession) -> [SessionLine] {
+    func detailLines(_ session: ClaudeSession, width: CGFloat) -> [SessionLine] {
         var lines: [SessionLine] = []
         if let fix = autoFix[session.pid], let state = autoFixState(session) {
             lines.append(SessionLine(segments: [
@@ -87,29 +65,28 @@ struct ClaudeSectionModel: Equatable {
             ]))
             lines.append(SessionLine(AutoFix.checks(fix), Palette.detail))
             var process = AutoFix.event(fix.activity, now: now, working: state == .working) + " · pid \(session.pid)"
-            if let usage = processes[session.pid] {
-                process += " · \(Format.megabytes(usage.footprintBytes)) · \(String(format: "%.1f", usage.cpuPercent ?? 0))% CPU"
-            }
+            let usage = processes[session.pid]
+            if let bytes = usage?.footprintBytes { process += " · \(Format.megabytes(bytes))" }
+            if let cpu = usage?.cpuPercent { process += " · \(String(format: "%.1f", cpu))% CPU" }
             lines.append(SessionLine(process, Palette.detail))
         }
-        guard let cache = caches[session.pid], let main = cache.main else { return lines.map(Self.measured) }
-        lines.append(cacheLine(PromptCacheText.line(main, now: now), main))
-        if let hint = cache.hint {
-            lines.append(SessionLine(hint, Palette.detail))
+        if let cache = caches[session.pid] {
+            if let main = cache.main {
+                lines.append(cacheLine(PromptCacheText.line(main, now: now), main))
+            }
+            if let hint = cache.hint {
+                lines.append(SessionLine(hint, Palette.detail))
+            }
+            for subagent in cache.subagents {
+                lines.append(cacheLine(PromptCacheText.subagentLine(subagent, now: now), subagent.cache, indent: 10))
+            }
         }
-        for subagent in cache.subagents {
-            lines.append(cacheLine(PromptCacheText.subagentLine(subagent, now: now), subagent.cache, indent: 10))
+        for index in lines.indices {
+            let textWidth = (lines[index].plain as NSString).size(withAttributes: [.font: Self.detailFont]).width
+            // The text field cell has a two-point inset on each side.
+            lines[index].rows = textWidth > width - lines[index].indent - 4 ? 2 : 1
         }
-        return lines.map(Self.measured)
-    }
-
-    /// Long lines wrap to a second row instead of hiding their end.
-    @MainActor
-    private static func measured(_ line: SessionLine) -> SessionLine {
-        var line = line
-        let width = (line.plain as NSString).size(withAttributes: [.font: detailFont]).width
-        line.rows = width > detailWidth - line.indent ? 2 : 1
-        return line
+        return lines
     }
 
     /// Green while warm, yellow under a fifth of the TTL, red when cold.
@@ -127,19 +104,24 @@ struct ClaudeSectionModel: Equatable {
         } else {
             color = Palette.mint
         }
-        var segments: [SessionLine.Segment] = []
-        var run = ""
-        var runIsEmptyCell = false
-        for character in text {
-            let emptyCell = character == "░"
-            if emptyCell != runIsEmptyCell, !run.isEmpty {
-                segments.append(.init(run, runIsEmptyCell ? color.withAlphaComponent(0.3) : color))
-                run = ""
-            }
-            runIsEmptyCell = emptyCell
-            run.append(character)
+        // Tint just the state and its clock. The subagent name and the
+        // historical hit and miss counts are supporting text.
+        guard let mark = text.lastIndex(where: { $0 == "●" || $0 == "○" }) else {
+            return SessionLine(text, Palette.detail, indent: indent)
         }
-        segments.append(.init(run, runIsEmptyCell ? color.withAlphaComponent(0.3) : color))
+        let state = text[mark...]
+        let end = state.range(of: " · ")?.lowerBound ?? state.endIndex
+        var segments: [SessionLine.Segment] = [.init(String(text[..<mark]), Palette.detail)]
+        let clock = state[..<end]
+        if let first = clock.firstIndex(of: "░"), let last = clock.lastIndex(of: "░") {
+            let cells = first..<clock.index(after: last)
+            segments.append(.init(String(state[..<cells.lowerBound]), color))
+            segments.append(.init(String(state[cells]), color.withAlphaComponent(0.4)))
+            segments.append(.init(String(state[cells.upperBound..<end]), color))
+        } else {
+            segments.append(.init(String(state[..<end]), color))
+        }
+        segments.append(.init(String(state[end...]), Palette.detail))
         return SessionLine(segments: segments, indent: indent)
     }
 
@@ -210,23 +192,29 @@ struct SessionLine: Equatable {
 
 @MainActor
 final class ClaudeSectionView: NSView {
-    private let sectionLabel = NSTextField(labelWithString: "CLAUDE")
+    private static let horizontalInset: CGFloat = 16
+    private let contentWidth: CGFloat
+    private let sectionLabel = NSTextField(labelWithString: "Claude")
     private let statusBadge = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(labelWithString: "")
-    private let sessionsLabel = NSTextField(labelWithString: "SESSIONS")
+    private let sessionsLabel = NSTextField(labelWithString: "Sessions")
     private let sessionsDetail = NSTextField(labelWithString: "")
-    private let copyAllLabel = FlashLabel(text: "COPY ALL")
+    private let copyAllLabel = FlashLabel(text: "Copy all")
     private let moreLabel = NSTextField(labelWithString: "")
     private var usageRows: [MetricBarView] = []
     private var sessionRows: [ClaudeSessionRowView] = []
+    private var details: [[SessionLine]]
     private var model: ClaudeSectionModel
 
-    init(model: ClaudeSectionModel) {
+    init(model: ClaudeSectionModel, width: CGFloat = 352) {
         self.model = model
-        super.init(frame: NSRect(x: 0, y: 0, width: 352, height: model.height))
+        let contentWidth = width - Self.horizontalInset * 2
+        self.contentWidth = contentWidth
+        details = model.visibleSessions.map { model.detailLines($0, width: contentWidth) }
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: model.height(with: details)))
 
-        sectionLabel.font = NSFont.systemFont(ofSize: 10, weight: .bold)
-        sectionLabel.textColor = Palette.secondary
+        sectionLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        sectionLabel.textColor = Palette.primary
 
         statusBadge.font = NSFont.systemFont(ofSize: 9.5, weight: .bold)
         statusBadge.alignment = .center
@@ -235,20 +223,19 @@ final class ClaudeSectionView: NSView {
         statusBadge.layer?.cornerRadius = 8
         statusBadge.layer?.masksToBounds = true
 
-        messageLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        messageLabel.textColor = Palette.secondary
-        messageLabel.alignment = .center
+        messageLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        messageLabel.lineBreakMode = .byTruncatingTail
 
-        sessionsLabel.font = NSFont.systemFont(ofSize: 10, weight: .bold)
-        sessionsLabel.textColor = Palette.secondary
-        sessionsDetail.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-        sessionsDetail.textColor = Palette.secondary
-        sessionsDetail.alignment = .right
+        sessionsLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        sessionsLabel.textColor = Palette.primary
+        sessionsDetail.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        sessionsDetail.lineBreakMode = .byTruncatingTail
 
         moreLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         moreLabel.textColor = Palette.secondary
 
         copyAllLabel.toolTip = "Copy every session, including hidden ones, one line each"
+        copyAllLabel.setAccessibilityLabel("Copy all Claude sessions")
         copyAllLabel.onClick = { [weak self] in
             guard let self else { return }
             Clipboard.copy(ClaudeSessionText.lines(self.model.sessions.sessions))
@@ -269,13 +256,16 @@ final class ClaudeSectionView: NSView {
         return nil
     }
 
-    /// Returns `false` when the new model needs a different number of rows;
-    /// the caller must then rebuild the menu item.
+    /// A menu item cannot resize in place. Measure the new detail lines once
+    /// and reuse them for both drawing and layout.
     @discardableResult
     func update(_ model: ClaudeSectionModel) -> Bool {
-        let sameShape = model.layoutSignature == self.model.layoutSignature
+        let details = model.visibleSessions.map { model.detailLines($0, width: contentWidth) }
+        guard model.telemetry.usage.rows.count == usageRows.count,
+              details.count == sessionRows.count,
+              model.height(with: details) == frame.height else { return false }
         self.model = model
-        guard sameShape else { return false }
+        self.details = details
         apply()
         return true
     }
@@ -302,6 +292,9 @@ final class ClaudeSectionView: NSView {
         statusBadge.textColor = color
         statusBadge.backgroundColor = color.withAlphaComponent(0.13)
         statusBadge.toolTip = health.hoverText
+        statusBadge.setAccessibilityLabel("Claude service status")
+        statusBadge.setAccessibilityValue(health.label)
+        statusBadge.setAccessibilityHelp(health.hoverText)
 
         for (view, row) in zip(usageRows, model.telemetry.usage.rows) {
             view.update(
@@ -310,12 +303,20 @@ final class ClaudeSectionView: NSView {
                 fraction: row.fraction,
                 color: Palette.usage(row.fraction)
             )
+            view.setAccessibilityElement(true)
+            view.setAccessibilityRole(.progressIndicator)
+            view.setAccessibilityLabel(row.label)
+            view.setAccessibilityMinValue(0)
+            view.setAccessibilityMaxValue(1)
+            view.setAccessibilityValue(row.fraction)
+            view.setAccessibilityValueDescription(row.detail)
+            view.setAccessibilityChildren([])
         }
         if let unavailable = model.telemetry.usage.unavailableMessage {
             messageLabel.stringValue = unavailable
-            messageLabel.textColor = Palette.secondary
+            messageLabel.textColor = Palette.detail
             messageLabel.isHidden = false
-            messageLabel.toolTip = nil
+            messageLabel.toolTip = unavailable
         } else {
             messageLabel.isHidden = true
         }
@@ -324,15 +325,16 @@ final class ClaudeSectionView: NSView {
         let burns = model.burns
         let asking: (ClaudeSession) -> Bool = { burns[$0.pid]?.asksUser == true }
         sessionsDetail.stringValue = sessions.turnSummary(asking: asking)
+        sessionsDetail.toolTip = sessionsDetail.stringValue
         let turns = sessions.sessions.map { ClaudeSessionsSnapshot.turn($0.status, asksUser: asking($0)) }
         sessionsDetail.textColor = turns.contains(where: \.needsUser)
             ? Palette.amber
-            : sessions.busyCount > 0 ? Palette.blue : Palette.secondary
+            : sessions.busyCount > 0 ? Palette.blue : Palette.detail
         copyAllLabel.isHidden = sessions.sessions.isEmpty
-        for (view, session) in zip(sessionRows, model.visibleSessions) {
-            view.update(
+        for (index, session) in model.visibleSessions.enumerated() {
+            sessionRows[index].update(
                 session, now: model.now, burn: model.burns[session.pid],
-                lines: model.detailLines(session),
+                lines: details[index],
                 autoFix: model.autoFix[session.pid].flatMap { fix in model.autoFixState(session).map { (fix, $0) } },
                 cacheTooltip: model.cacheTooltip(session)
             )
@@ -347,65 +349,70 @@ final class ClaudeSectionView: NSView {
     override func layout() {
         super.layout()
         let width = bounds.width
-        let inset = 16.0
+        let inset = Self.horizontalInset
         let contentWidth = width - inset * 2
         var y = bounds.height - ClaudeSectionModel.headerHeight
 
-        sectionLabel.frame = NSRect(x: inset, y: y + 8, width: contentWidth - 116, height: 14)
-        statusBadge.frame = NSRect(x: width - 112, y: y + 4, width: 96, height: 17)
+        sectionLabel.frame = NSRect(x: inset, y: y + 5, width: contentWidth - 108, height: 20)
+        let statusWidth = statusBadge.intrinsicContentSize.width + 14
+        statusBadge.frame = NSRect(x: width - inset - statusWidth, y: y + 6, width: statusWidth, height: 16)
 
         if usageRows.isEmpty {
             y -= ClaudeSectionModel.messageHeight
-            messageLabel.frame = NSRect(x: inset, y: y, width: contentWidth, height: 34)
+            messageLabel.frame = NSRect(x: inset, y: y + 5, width: contentWidth, height: 16)
         } else {
             for row in usageRows {
                 y -= ClaudeSectionModel.usageRowHeight
-                row.frame = NSRect(x: inset, y: y + 2, width: contentWidth, height: 42)
+                row.frame = NSRect(x: inset, y: y, width: contentWidth, height: ClaudeSectionModel.usageRowHeight)
             }
         }
 
         y -= ClaudeSectionModel.sessionsHeaderHeight
-        let copyWidth = 66.0
-        sessionsLabel.frame = NSRect(x: inset, y: y + 2, width: 100, height: 14)
-        sessionsDetail.frame = NSRect(x: inset + 100, y: y + 2, width: contentWidth - 100 - copyWidth - 8, height: 14)
-        copyAllLabel.frame = NSRect(x: width - inset - copyWidth, y: y, width: copyWidth, height: 18)
+        let copyWidth: CGFloat = 58
+        sessionsLabel.frame = NSRect(x: inset, y: y + 15, width: contentWidth - copyWidth - 8, height: 18)
+        sessionsDetail.frame = NSRect(x: inset, y: y, width: contentWidth, height: 15)
+        copyAllLabel.frame = NSRect(x: width - inset - copyWidth, y: y + 15, width: copyWidth, height: 18)
 
-        for (row, session) in zip(sessionRows, model.visibleSessions) {
-            let height = model.rowHeight(session)
+        for (row, lines) in zip(sessionRows, details) {
+            let height = ClaudeSectionModel.rowHeight(lines)
             y -= height
             row.frame = NSRect(x: inset, y: y, width: contentWidth, height: height)
         }
         if model.hiddenSessionCount > 0 {
-            y -= ClaudeSectionModel.sessionRowHeight
-            moreLabel.frame = NSRect(x: inset + 16, y: y + 3, width: contentWidth - 16, height: 15)
+            y -= ClaudeSectionModel.moreHeight
+            moreLabel.frame = NSRect(x: inset, y: y + 2, width: contentWidth, height: 15)
         }
     }
 }
 
 @MainActor
 final class ClaudeSessionRowView: NSView {
-    private let dot = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
+    private let turnLabel = NSTextField(labelWithString: "")
     private let marker = NSTextField(labelWithString: "")
     private let cwdLabel = NSTextField(labelWithString: "")
-    private let ageLabel = NSTextField(labelWithString: "")
+    private let burnLabel = NSTextField(labelWithString: "")
     private var lineLabels: [NSTextField] = []
     private var lines: [SessionLine] = []
     private var session: ClaudeSession?
+    private var burn: SessionBurn?
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: 22))
+        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: ClaudeSectionModel.sessionRowHeight))
 
         wantsLayer = true
         layer?.cornerRadius = 5
         addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(copySession)))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityChildren([])
+        setAccessibilityHelp("Press to copy the session and its details")
 
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 3.5
-
-        nameLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        nameLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         nameLabel.textColor = Palette.primary
         nameLabel.lineBreakMode = .byTruncatingTail
+        turnLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        turnLabel.alignment = .right
 
         marker.font = NSFont.systemFont(ofSize: 9, weight: .bold)
         marker.alignment = .center
@@ -416,21 +423,16 @@ final class ClaudeSessionRowView: NSView {
         marker.isHidden = true
 
         cwdLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-        cwdLabel.textColor = Palette.secondary
         cwdLabel.lineBreakMode = .byTruncatingHead
 
-        ageLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
-        ageLabel.textColor = Palette.secondary
-        ageLabel.alignment = .right
-        // The end of the label carries calls and context; if it ever outgrows
-        // its width, the status word gives way, never the numbers.
-        ageLabel.lineBreakMode = .byTruncatingHead
+        burnLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        burnLabel.alignment = .right
 
-        addSubview(dot)
         addSubview(nameLabel)
+        addSubview(turnLabel)
         addSubview(marker)
         addSubview(cwdLabel)
-        addSubview(ageLabel)
+        addSubview(burnLabel)
     }
 
     required init?(coder: NSCoder) {
@@ -443,12 +445,38 @@ final class ClaudeSessionRowView: NSView {
         flash(self)
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        guard session != nil else { return false }
+        copySession()
+        return true
+    }
+
+    override func accessibilityValue() -> Any? {
+        guard let session else { return nil }
+        let spokenLines = lines.map {
+            $0.plain.replacingOccurrences(of: "●", with: "warm")
+                .replacingOccurrences(of: "○ ", with: "")
+                .replacingOccurrences(of: "[▓░]+ ", with: "", options: .regularExpression)
+        }
+        var summary = [turnLabel.stringValue, session.abbreviatedCwd()]
+        if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { summary.append(reason) }
+        if let burn {
+            summary.append(burn.long)
+            if burn.counts.calls == 0, let context = burn.lastContext, context > 0 {
+                summary.append("Last context \(ClaudeBurn.tokens(Double(context))) tokens")
+            }
+        }
+        if !marker.isHidden { summary.append(marker.stringValue) }
+        return (summary + spokenLines).joined(separator: "\n")
+    }
+
     func update(
         _ session: ClaudeSession, now: Date, burn: SessionBurn? = nil, lines: [SessionLine] = [],
         autoFix: (AutoFixSession, AutoFixState)? = nil, cacheTooltip: String? = nil
     ) {
         self.session = session
         self.lines = lines
+        self.burn = burn
         // The turn, not the session's age: working, needs you (a prompt blocks
         // it), asks you (the turn ended on a question) or done.
         let turn = ClaudeSessionsSnapshot.turn(session.status, asksUser: burn?.asksUser == true)
@@ -459,14 +487,15 @@ final class ClaudeSessionRowView: NSView {
         case .done: color = Palette.mint
         case .unknown: color = Palette.secondary
         }
-        dot.layer?.backgroundColor = color.cgColor
         // Claude Code's own title tells two sessions in one directory apart;
         // the registry name stays in the tooltip and the copied line.
         nameLabel.stringValue = burn?.title ?? session.name
         cwdLabel.stringValue = session.abbreviatedCwd()
-        let rate = burn.map(\.short).flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
-        ageLabel.stringValue = "\(turn.rawValue)\(rate)"
-        ageLabel.textColor = turn == .working ? Palette.blue : turn.needsUser ? Palette.amber : Palette.secondary
+        cwdLabel.textColor = Palette.detail
+        turnLabel.stringValue = turn.rawValue
+        turnLabel.textColor = color
+        burnLabel.stringValue = burn?.short ?? ""
+        burnLabel.textColor = Palette.detail
 
         if let autoFix {
             let (fix, state) = autoFix
@@ -510,7 +539,8 @@ final class ClaudeSessionRowView: NSView {
             + (session.version.map { "\nClaude Code \($0)" } ?? "")
             + (burn.map { "\n\($0.long)" } ?? "")
             + (cacheTooltip.map { "\n\($0)" } ?? "")
-            + "\nClick to copy these lines"
+            + "\nClick to copy the session record and detail lines"
+        setAccessibilityLabel(nameLabel.stringValue)
         needsLayout = true
     }
 
@@ -518,42 +548,36 @@ final class ClaudeSessionRowView: NSView {
         super.layout()
         let width = bounds.width
         let top = bounds.height - ClaudeSectionModel.sessionRowHeight
-        let ageWidth = min(
-            ceil((ageLabel.stringValue as NSString).size(withAttributes: [.font: ageLabel.font as Any]).width) + 4,
-            168
-        )
-        let nameWidth = min(
-            ceil((nameLabel.stringValue as NSString).size(
-                withAttributes: [.font: nameLabel.font as Any]
-            ).width) + 4,
-            marker.isHidden ? 165 : 130
-        )
-        dot.frame = NSRect(x: 0, y: top + 7.5, width: 7, height: 7)
-        nameLabel.frame = NSRect(x: 13, y: top + 3, width: nameWidth, height: 16)
-        var cwdX = 13 + nameWidth + 8
+        let gap: CGFloat = 8
+        let turnWidth = ceil(turnLabel.intrinsicContentSize.width)
+        nameLabel.frame = NSRect(x: 0, y: top + 14, width: max(0, width - turnWidth - gap), height: 18)
+        turnLabel.frame = NSRect(x: width - turnWidth, y: top + 15, width: turnWidth, height: 16)
+
+        var cwdX: CGFloat = 0
         if !marker.isHidden {
-            let markerWidth = ceil((marker.stringValue as NSString).size(withAttributes: [.font: marker.font as Any]).width) + 14
-            marker.frame = NSRect(x: cwdX - 2, y: top + 4, width: markerWidth, height: 14)
-            cwdX += markerWidth + 6
+            let markerWidth = min(ceil(marker.intrinsicContentSize.width) + 8, width / 3)
+            marker.frame = NSRect(x: 0, y: top + 1, width: markerWidth, height: 14)
+            cwdX = markerWidth + 4
         }
         cwdLabel.frame = NSRect(
             x: cwdX,
-            y: top + 3.5,
-            width: max(0, width - cwdX - ageWidth - 8),
+            y: top,
+            width: max(0, width - cwdX - burnLabel.intrinsicContentSize.width - gap),
             height: 15
         )
-        ageLabel.frame = NSRect(x: width - ageWidth, y: top + 3.5, width: ageWidth, height: 15)
+        let burnWidth = ceil(burnLabel.intrinsicContentSize.width)
+        burnLabel.frame = NSRect(x: width - burnWidth, y: top, width: burnWidth, height: 15)
         var y = top
         for (label, line) in zip(lineLabels, lines) {
             let height = CGFloat(line.rows) * ClaudeSectionModel.detailLineHeight
             y -= height
-            let x: CGFloat = 13 + line.indent
+            let x = line.indent
             label.frame = NSRect(x: x, y: y + 1, width: max(0, width - x), height: height)
         }
     }
 }
 
-/// Small clickable caption ("COPY ALL") that flashes on click.
+/// Clickable copy caption in the Claude and MCP sections.
 @MainActor
 final class FlashLabel: NSView {
     private let label: NSTextField
@@ -573,6 +597,10 @@ final class FlashLabel: NSView {
         label.layer?.cornerRadius = 9
         label.layer?.masksToBounds = true
         addSubview(label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(text)
+        setAccessibilityChildren([])
         addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clicked)))
     }
 
@@ -588,6 +616,12 @@ final class FlashLabel: NSView {
     @objc private func clicked() {
         onClick?()
         flash(self)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard onClick != nil else { return false }
+        clicked()
+        return true
     }
 }
 
@@ -655,7 +689,7 @@ enum SessionsPreview {
                         lastMissCause: cause, hitRatio: hit, recacheTokens: prompt, version: "2.1.292")
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let warm = session(41_001, "vitals sessions view", home + "/Developer/vitals", .busy, hours: 1)
+        let warm = session(41_001, "Sessions view", home + "/Projects/example", .busy, hours: 1)
         let waiting = session(41_005, "Nightly analyzer run", home + "/Projects/example", .waiting, hours: 2,
                               kind: "bg", waitingFor: "input needed")
         let expiring = session(41_002, "Rename the interfaces", home + "/Projects/example", .idle, hours: 5)
@@ -667,6 +701,13 @@ enum SessionsPreview {
             telemetry: telemetry,
             sessions: ClaudeSessionsSnapshot(sessions: [warm, waiting, expiring, cold, failing], capturedAt: now),
             now: now,
+            burns: [
+                warm.pid: SessionBurn(pid: warm.pid, name: warm.name, cwd: warm.cwd,
+                                      counts: TokenCounts(calls: 10, cacheRead: 3_500_000), minutes: 15,
+                                      title: "Track prompt cache changes in the menu"),
+                expiring.pid: SessionBurn(pid: expiring.pid, name: expiring.name, cwd: expiring.cwd,
+                                          counts: TokenCounts(), minutes: 15, lastContext: 180_000, asksUser: true)
+            ],
             caches: [
                 warm.pid: SessionCache(
                     main: cache(ttl: 3_600, ago: 22 * 60, requests: 48, hit: 0.91, prompt: 240_000),

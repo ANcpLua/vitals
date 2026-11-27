@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import VitalsCore
 
 // MARK: - Auto-fix pull requests of the Claude desktop app
 
@@ -131,12 +133,8 @@ public enum AutoFixMatch {
     /// counts as `claude` too.
     static func isClaude(_ arguments: [String]?) -> Bool {
         guard let executable = arguments?.first else { return arguments == nil }
-        let parts = executable.split(separator: "/")
-        guard let file = parts.last else { return false }
-        if file == "claude" { return true }
-        let numbers = file.split(separator: ".", omittingEmptySubsequences: false)
-        let isVersion = numbers.count > 1 && numbers.allSatisfy { !$0.isEmpty && $0.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }
-        return isVersion && parts.count >= 3 && parts[parts.count - 2] == "versions" && parts[parts.count - 3] == "claude"
+        guard let file = executable.split(separator: "/").last else { return false }
+        return ProcessName.display(kernelName: String(file), executablePath: executable) == "claude"
     }
 
     /// Unarchived records with an auto-fix PR, keyed by process. A session
@@ -334,17 +332,29 @@ public enum AutoFixEvents {
     }
 
     public static func last(in text: String) -> AutoFixActivity? {
+        var state = State()
+        for line in text.utf8.split(separator: 10) {
+            state.consume(Data(line))
+        }
+        return state.activity
+    }
+
+    fileprivate struct State: Sendable {
         var activity: AutoFixActivity?
-        var awaitingPushOutput = false
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+        private var awaitingPushOutput = false
+
+        private static let event = Data(marker.utf8)
+        private static let actions = ["\"human\"", "git push", "gh api", "gh pr comment", "gh pr review"].map { Data($0.utf8) }
+        private static let pushOutput = Data("->".utf8)
+
+        mutating func consume(_ data: Data) {
             let tracking = activity?.unanswered == true
-            guard line.contains(marker) || line.contains("\"kind\":\"human\"")
-                    || (tracking && (line.contains("git push") || line.contains("gh api") || line.contains("gh pr comment")
-                                     || line.contains("gh pr review") || (awaitingPushOutput && line.contains("->")))),
-                  let data = line.data(using: .utf8),
+            guard data.range(of: Self.event) != nil
+                    || (tracking && (Self.actions.contains { data.range(of: $0) != nil }
+                                     || (awaitingPushOutput && data.range(of: Self.pushOutput) != nil))),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let message = object["message"] as? [String: Any]
-            else { continue }
+            else { return }
             let blocks: [[String: Any]]
             if let content = message["content"] as? String {
                 blocks = [["type": "text", "text": content]]
@@ -380,16 +390,9 @@ public enum AutoFixEvents {
                     }
                 }
             default:
-                continue
+                break
             }
         }
-        return activity
-    }
-
-    /// Reads the whole transcript: an event can lie hours of work back.
-    public static func last(at url: URL) -> AutoFixActivity? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return last(in: String(decoding: data, as: UTF8.self))
     }
 
     /// `   4deb8d9..da8f1b6  branch -> branch` from `git push` output.
@@ -408,6 +411,82 @@ public enum AutoFixEvents {
     private static func resultText(_ content: Any?) -> String {
         if let text = content as? String { return text }
         return (content as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
+    }
+}
+
+/// One reader per live auto-fix transcript. The first pass includes old events.
+/// Subsequent passes resume from the last newline, carrying the push and reply state.
+public struct AutoFixEventReader: Sendable {
+    private var stamp: TranscriptRevision?
+    private var boundary: Int?
+    private var committedOffset: off_t = 0
+    private var committed = AutoFixEvents.State()
+    private var observed: AutoFixActivity?
+
+    public init() {}
+
+    public mutating func last(at url: URL) -> AutoFixActivity? {
+        guard let file = fopen(url.path, "rb") else {
+            self = Self()
+            return nil
+        }
+        defer { fclose(file) }
+        var info = stat()
+        guard fstat(fileno(file), &info) == 0, let current = TranscriptRevision(info) else { return nil }
+        if stamp == current { return observed }
+
+        if let stamp {
+            let appended = current.device == stamp.device && current.inode == stamp.inode
+                && current.size > stamp.size && Self.fingerprint(file, at: stamp.size) == boundary
+            if !appended { self = Self() }
+        }
+        guard fseeko(file, committedOffset, SEEK_SET) == 0 else { return nil }
+
+        var line: UnsafeMutablePointer<CChar>?
+        var capacity = 0
+        defer { free(line) }
+        var offset = committedOffset
+        while offset < current.size {
+            let read = getline(&line, &capacity, file)
+            guard read > 0, let line else {
+                self = Self()
+                return nil
+            }
+            // An append during the scan belongs to the next snapshot.
+            let count = min(read, Int(current.size - offset))
+            offset += off_t(count)
+            autoreleasepool {
+                let data = Data(bytesNoCopy: line, count: count, deallocator: .none)
+                if line[count - 1] == 0x0a {
+                    committed.consume(data)
+                    committedOffset = offset
+                    observed = committed.activity
+                } else {
+                    // A valid final object can be displayed before its writer adds LF.
+                    // Resume at its start so partial JSON is parsed when it completes.
+                    var provisional = committed
+                    provisional.consume(data)
+                    observed = provisional.activity
+                }
+            }
+        }
+        guard let signature = Self.fingerprint(file, at: current.size) else {
+            self = Self()
+            return nil
+        }
+        boundary = signature
+        stamp = current
+        return observed
+    }
+
+    // A file truncated and regrown between scans can keep its inode and look longer.
+    // Check a short stretch at the former end before reusing its event history.
+    private static func fingerprint(_ file: UnsafeMutablePointer<FILE>, at end: off_t) -> Int? {
+        let count = Int(min(end, 128))
+        guard fseeko(file, end - off_t(count), SEEK_SET) == 0 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: count)
+        guard fread(&bytes, 1, count, file) == count else { return nil }
+        return bytes.hashValue
     }
 }
 

@@ -208,16 +208,4 @@ public enum Keys {
         }
         return parts.joined(separator: " · ")
     }
-
-    /// The register with `verifiedAt` stamped on every entry whose check
-    /// passed; entries that did not pass keep their old stamp.
-    public static func stamped(_ register: KeyRegister, statuses: [KeyStatus], now: Date) -> KeyRegister {
-        var next = register
-        for index in next.keys.indices {
-            if statuses.first(where: { $0.entry.name == next.keys[index].name })?.presence == .present {
-                next.keys[index].verifiedAt = now
-            }
-        }
-        return next
-    }
 }

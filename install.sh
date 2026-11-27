@@ -1,35 +1,215 @@
 #!/usr/bin/env bash
-# Build Vitals.app, copy it to ~/Applications and (re)start the LaunchAgent.
-# Run again to update. Needs the Xcode Command Line Tools.
+# Deploy the checkout through launchd. The old app stays intact while the build and tests run.
 set -euo pipefail
 cd "$(dirname "$0")"
+source ./pack.sh
 
 label=dev.ancplua.vitals
-app="$HOME/Applications/Vitals.app"
+apps="$HOME/Applications"
+app="$apps/Vitals.app"
+binary="$app/Contents/MacOS/vitals"
+cli="$HOME/.local/bin/vitals"
 plist="$HOME/Library/LaunchAgents/$label.plist"
-
-bash pack.sh build
-mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents"
-rm -rf "$app"
-cp -R build/Vitals.app "$app"
-sed "s|{app}|$app|" "launchd/$label.plist" > "$plist"
 domain="gui/$(id -u)"
-launchctl bootout "$domain/$label" 2>/dev/null || true
-# bootout returns before the service is gone; bootstrapping too early fails
-# with "Input/output error".
-for _ in $(seq 1 50); do
-    launchctl print "$domain/$label" > /dev/null 2>&1 || break
-    sleep 0.1
-done
-launchctl bootstrap "$domain" "$plist"
-"$app/Contents/MacOS/vitals" snapshot > /dev/null
+service="$domain/$label"
 
-# What agents use: the CLI on PATH and the skill that tells them how to register
-# a credential. The registry itself stays on this Mac; nothing copies it here.
-mkdir -p "$HOME/.local/bin" "$HOME/.claude/skills/vitals-keys"
-ln -sf "$app/Contents/MacOS/vitals" "$HOME/.local/bin/vitals"
-cp skills/vitals-keys/SKILL.md "$HOME/.claude/skills/vitals-keys/SKILL.md"
-if [ ! -e "$HOME/.config/vitals/keys.json" ]; then
-    echo "no credential registry yet: \`vitals keys\` says whether to run \`vitals keys init\` or \`vitals keys restore\`"
+agent_plist() {
+    python3 - "$1" "$label" "$binary" "$plist" <<'PY'
+import plistlib
+import sys
+
+mode, label, binary, installed = sys.argv[1:]
+with open(f'launchd/{label}.plist', 'rb') as source:
+    desired = plistlib.load(source)
+desired['ProgramArguments'][0] = binary
+if mode == 'write':
+    plistlib.dump(desired, sys.stdout.buffer)
+elif mode == 'job':
+    print(installed, binary, *desired['ProgramArguments'], sep='\n')
+else:
+    try:
+        with open(installed, 'rb') as source:
+            current = plistlib.load(source)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        current = None
+    sys.exit(current != desired)
+PY
+}
+
+bundle_current() {
+    [[ -x "$binary" ]] &&
+        [[ $(plutil -extract VitalsSourceDigest raw -o - "$app/Contents/Info.plist" 2>/dev/null) == "$wanted_digest" ]] &&
+        codesign --verify --deep --strict "$app" 2>/dev/null
+}
+
+agent_loaded() { launchctl print "$service" >/dev/null 2>&1; }
+agent_field() {
+    launchctl print "$service" 2>/dev/null | awk -v field="\t$1 = " 'index($0, field) == 1 { print substr($0, length(field) + 1) }'
+}
+agent_matches() {
+    local job
+    job=$(launchctl print "$service" 2>/dev/null | awk '
+        sub(/^\tpath = /, "") { path = $0; next }
+        sub(/^\tprogram = /, "") { program = $0; next }
+        /^\targuments = \{$/ { in_args = 1; next }
+        /^\t\}$/ { in_args = 0 }
+        in_args && sub(/^\t\t/, "") { args = args "\n" $0 }
+        END { printf "%s\n%s%s\n", path, program, args }
+    ') || return 1
+    [[ $job == "$wanted_job" ]]
+}
+agent_running() {
+    launchctl print "$service" 2>/dev/null | awk '/^\tpid = [1-9][0-9]*$/ { found=1 } END { exit !found }'
+}
+
+install_current() {
+    bundle_current && agent_plist matches && [[ $(readlink "$cli") == "$binary" ]] && agent_matches && agent_running
+}
+
+unload_agent() {
+    if agent_loaded; then
+        launchctl bootout "$service" || return 1
+        # launchd can still report the outgoing service briefly after bootout.
+        for ((i=0; i<100; i++)); do
+            agent_loaded || return 0
+            sleep 0.1
+        done
+        echo "Timed out unloading $label" >&2
+        return 1
+    fi
+}
+
+wait_for_agent() {
+    for ((i=0; i<100; i++)); do
+        agent_running && return 0
+        sleep 0.1
+    done
+    echo "Timed out starting $label" >&2
+    return 1
+}
+
+mode=${1:-install}
+case $mode in
+    --status|--if-needed|install) ;;
+    --help|-h) echo 'usage: install.sh [--if-needed | --status]'; exit 0 ;;
+    *) echo 'usage: install.sh [--if-needed | --status]' >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || exit 2
+wanted_digest=$(source_digest)
+wanted_job=$(agent_plist job)
+if [[ $mode == --status ]]; then
+    if install_current; then echo current; else echo needs-install; fi
+    exit 0
 fi
-echo "installed $app · agent $label running"
+
+mkdir -p "$apps" "$(dirname "$plist")" "$(dirname "$cli")"
+lock="$apps/.vitals-install.lock"
+if ! shlock -p "$$" -f "$lock"; then
+    echo 'Another Vitals installation is in progress.' >&2
+    exit 75
+fi
+
+stage=
+plist_temp=
+app_changed=no
+plist_changed=no
+service_changed=no
+was_loaded=no
+previous_plist=
+previous_pid=
+restore() {
+    if [[ $app_changed == yes ]]; then
+        if [[ -e "$stage/Vitals.app" ]]; then
+            publish_bundle "$stage/Vitals.app" "$app" || return 1
+        else
+            mv "$app" "$stage/Vitals.app" || return 1
+        fi
+    fi
+    if [[ $plist_changed == yes ]]; then
+        if [[ -e "$stage/previous.plist" ]]; then
+            cp -p "$stage/previous.plist" "$plist_temp" && mv -f "$plist_temp" "$plist" || return 1
+        else
+            rm -f "$plist" || return 1
+        fi
+    fi
+    if [[ $service_changed == yes ]]; then
+        # A rejected launchctl operation can leave the original job running.
+        if [[ -n $previous_pid && $(agent_field pid) == "$previous_pid" && $(agent_field path) == "$previous_plist" ]]; then
+            return 0
+        fi
+        if [[ $previous_plist == "$plist" && $plist_changed == no ]] && agent_matches; then
+            launchctl kickstart -k "$service" && wait_for_agent || return 1
+        else
+            unload_agent || return 1
+            if [[ $was_loaded == yes ]]; then
+                launchctl bootstrap "$domain" "$previous_plist" && wait_for_agent || return 1
+            fi
+        fi
+    fi
+}
+
+cleanup() {
+    local status=$?
+    trap - EXIT
+    set +e
+    if [[ $status -ne 0 ]] && ! restore; then
+        echo "Restoring Vitals failed. Retained installer files at $stage" >&2
+    elif [[ -n $stage ]]; then
+        rm -rf "$stage"
+    fi
+    [[ -z $plist_temp ]] || rm -f "$plist_temp"
+    rm -f "$lock"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+if [[ $mode == --if-needed ]] && install_current; then
+    exit 0
+fi
+stage=$(mktemp -d "$apps/.vitals-install.XXXXXXXX")
+if [[ $mode == install ]] || ! bundle_current; then
+    pack check "$stage"
+    publish_bundle "$stage/Vitals.app" "$app"
+    app_changed=yes
+fi
+if agent_loaded; then
+    was_loaded=yes
+    previous_plist=$(agent_field path)
+    previous_pid=$(agent_field pid)
+fi
+if ! agent_plist matches; then
+    [[ ! -e "$plist" ]] || cp -p "$plist" "$stage/previous.plist"
+    plist_temp=$(mktemp "$(dirname "$plist")/.vitals-plist.XXXXXXXX")
+    agent_plist write > "$plist_temp"
+    mv -f "$plist_temp" "$plist"
+    plist_changed=yes
+fi
+if [[ $was_loaded == yes ]] && { [[ $plist_changed == yes ]] || ! agent_matches; }; then
+    service_changed=yes
+    unload_agent
+fi
+if ! agent_loaded; then
+    service_changed=yes
+    launchctl bootstrap "$domain" "$plist"
+elif [[ $app_changed == yes ]] || ! agent_running; then
+    service_changed=yes
+    # A launchd restart leaves the shared clamshell override armed during the handoff.
+    launchctl kickstart -k "$service"
+fi
+wait_for_agent
+if [[ $(readlink "$cli") != "$binary" ]]; then
+    python3 - "$binary" "$cli" <<'PY'
+import os
+import sys
+import tempfile
+
+binary, cli = sys.argv[1:]
+with tempfile.TemporaryDirectory(dir=os.path.dirname(cli)) as tmp:
+    link = os.path.join(tmp, 'vitals')
+    os.symlink(binary, link)
+    os.replace(link, cli)
+PY
+fi
+echo "Installed $app. LaunchAgent $label is running."
