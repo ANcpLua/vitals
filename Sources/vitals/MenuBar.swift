@@ -151,6 +151,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func render() {
+        let sessionsExpanded = menuIsOpen && claudeView?.sessionsExpanded == true
         clearMenu()
         let width = processes.width
         menu.minimumWidth = width
@@ -171,7 +172,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if let model = claude.model() {
             let view = ClaudeSectionView(model: model, width: width)
             claudeView = view
-            menu.addItem(.wrapping(view, width: width))
+            view.add(to: menu, expanded: sessionsExpanded)
         }
         let refresh = actionItem("Refresh Claude · \(claude.refreshHint)", #selector(refreshClaude))
         refreshItem = refresh

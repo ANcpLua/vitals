@@ -200,9 +200,12 @@ final class ClaudeSectionView: NSView {
     private let sessionsLabel = NSTextField(labelWithString: "Sessions")
     private let sessionsDetail = NSTextField(labelWithString: "")
     private let copyAllLabel = FlashLabel(text: "Copy all")
-    private let moreLabel = NSTextField(labelWithString: "")
+    private let moreButton = NSButton(title: "", target: nil, action: nil)
     private var usageRows: [MetricBarView] = []
     private var sessionRows: [ClaudeSessionRowView] = []
+    private weak var sectionItem: NSMenuItem?
+    private var remainingItems: [NSMenuItem] = []
+    private(set) var sessionsExpanded = false
     private var details: [[SessionLine]]
     private var model: ClaudeSectionModel
 
@@ -231,8 +234,12 @@ final class ClaudeSectionView: NSView {
         sessionsDetail.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         sessionsDetail.lineBreakMode = .byTruncatingTail
 
-        moreLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        moreLabel.textColor = Palette.secondary
+        moreButton.isBordered = false
+        moreButton.alignment = .left
+        moreButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        moreButton.contentTintColor = Palette.secondary
+        moreButton.target = self
+        moreButton.action = #selector(toggleRemainingSessions)
 
         copyAllLabel.toolTip = "Copy every session, including hidden ones, one line each"
         copyAllLabel.setAccessibilityLabel("Copy all Claude sessions")
@@ -247,13 +254,64 @@ final class ClaudeSectionView: NSView {
         addSubview(sessionsLabel)
         addSubview(sessionsDetail)
         addSubview(copyAllLabel)
-        addSubview(moreLabel)
+        addSubview(moreButton)
         rebuildRows()
         apply()
     }
 
     required init?(coder: NSCoder) {
         return nil
+    }
+
+    func add(to menu: NSMenu, expanded: Bool) {
+        let item = NSMenuItem.wrapping(self, width: frame.width)
+        menu.addItem(item)
+        sectionItem = item
+        sessionsExpanded = expanded
+        updateRemainingSessions()
+    }
+
+    @objc private func toggleRemainingSessions() {
+        sessionsExpanded.toggle()
+        updateRemainingSessions()
+    }
+
+    private func updateRemainingSessions() {
+        let count = model.hiddenSessionCount
+        moreButton.isHidden = count == 0
+        moreButton.title = sessionsExpanded ? "Show fewer sessions"
+            : "Show \(count) more \(count == 1 ? "session" : "sessions")"
+        moreButton.setAccessibilityExpanded(sessionsExpanded)
+
+        guard let sectionItem, let menu = sectionItem.menu else { return }
+        let remainingCount = sessionsExpanded ? count : 0
+        while remainingItems.count > remainingCount {
+            menu.removeItem(remainingItems.removeLast())
+        }
+        guard remainingCount > 0 else { return }
+
+        // Each additional session is its own menu item so AppKit can scroll a long list.
+        let firstIndex = menu.index(of: sectionItem) + 1
+        for (offset, session) in model.sessions.sessions.dropFirst(ClaudeSectionModel.maxSessionRows).enumerated() {
+            let lines = model.detailLines(session, width: contentWidth)
+            let height = ClaudeSectionModel.rowHeight(lines)
+            if offset < remainingItems.count, let row = remainingItems[offset].view as? ClaudeSessionRowView,
+               row.frame.height == height {
+                row.update(session, model: model, lines: lines)
+                continue
+            }
+            let row = ClaudeSessionRowView(horizontalInset: Self.horizontalInset)
+            row.frame.size.height = height
+            row.update(session, model: model, lines: lines)
+            let item = NSMenuItem.wrapping(row, width: frame.width)
+            if offset < remainingItems.count {
+                menu.removeItem(remainingItems[offset])
+                remainingItems[offset] = item
+            } else {
+                remainingItems.append(item)
+            }
+            menu.insertItem(item, at: firstIndex + offset)
+        }
     }
 
     /// A menu item cannot resize in place. Measure the new detail lines once
@@ -332,17 +390,9 @@ final class ClaudeSectionView: NSView {
             : sessions.busyCount > 0 ? Palette.blue : Palette.detail
         copyAllLabel.isHidden = sessions.sessions.isEmpty
         for (index, session) in model.visibleSessions.enumerated() {
-            sessionRows[index].update(
-                session, now: model.now, burn: model.burns[session.pid],
-                lines: details[index],
-                autoFix: model.autoFix[session.pid].flatMap { fix in model.autoFixState(session).map { (fix, $0) } },
-                cacheTooltip: model.cacheTooltip(session)
-            )
+            sessionRows[index].update(session, model: model, lines: details[index])
         }
-        moreLabel.stringValue = model.hiddenSessionCount > 0
-            ? "… \(model.hiddenSessionCount) more"
-            : ""
-        moreLabel.isHidden = model.hiddenSessionCount == 0
+        updateRemainingSessions()
         needsLayout = true
     }
 
@@ -380,13 +430,14 @@ final class ClaudeSectionView: NSView {
         }
         if model.hiddenSessionCount > 0 {
             y -= ClaudeSectionModel.moreHeight
-            moreLabel.frame = NSRect(x: inset, y: y + 2, width: contentWidth, height: 15)
+            moreButton.frame = NSRect(x: inset, y: y, width: contentWidth, height: ClaudeSectionModel.moreHeight)
         }
     }
 }
 
 @MainActor
 final class ClaudeSessionRowView: NSView {
+    private let horizontalInset: CGFloat
     private let nameLabel = NSTextField(labelWithString: "")
     private let turnLabel = NSTextField(labelWithString: "")
     private let marker = NSTextField(labelWithString: "")
@@ -397,7 +448,8 @@ final class ClaudeSessionRowView: NSView {
     private var session: ClaudeSession?
     private var burn: SessionBurn?
 
-    init() {
+    init(horizontalInset: CGFloat = 0) {
+        self.horizontalInset = horizontalInset
         super.init(frame: NSRect(x: 0, y: 0, width: 320, height: ClaudeSectionModel.sessionRowHeight))
 
         wantsLayer = true
@@ -470,10 +522,8 @@ final class ClaudeSessionRowView: NSView {
         return (summary + spokenLines).joined(separator: "\n")
     }
 
-    func update(
-        _ session: ClaudeSession, now: Date, burn: SessionBurn? = nil, lines: [SessionLine] = [],
-        autoFix: (AutoFixSession, AutoFixState)? = nil, cacheTooltip: String? = nil
-    ) {
+    func update(_ session: ClaudeSession, model: ClaudeSectionModel, lines: [SessionLine]) {
+        let burn = model.burns[session.pid]
         self.session = session
         self.lines = lines
         self.burn = burn
@@ -497,8 +547,7 @@ final class ClaudeSessionRowView: NSView {
         burnLabel.stringValue = burn?.short ?? ""
         burnLabel.textColor = Palette.detail
 
-        if let autoFix {
-            let (fix, state) = autoFix
+        if let fix = model.autoFix[session.pid], let state = model.autoFixState(session) {
             let stateColor = Palette.autoFix(state)
             marker.stringValue = AutoFix.marker(fix.pr)
             marker.textColor = stateColor
@@ -538,7 +587,7 @@ final class ClaudeSessionRowView: NSView {
             + "\n\(session.displayKind) · \(session.statusText)"
             + (session.version.map { "\nClaude Code \($0)" } ?? "")
             + (burn.map { "\n\($0.long)" } ?? "")
-            + (cacheTooltip.map { "\n\($0)" } ?? "")
+            + (model.cacheTooltip(session).map { "\n\($0)" } ?? "")
             + "\nClick to copy the session record and detail lines"
         setAccessibilityLabel(nameLabel.stringValue)
         needsLayout = true
@@ -546,33 +595,34 @@ final class ClaudeSessionRowView: NSView {
 
     override func layout() {
         super.layout()
-        let width = bounds.width
+        let content = bounds.insetBy(dx: horizontalInset, dy: 0)
+        let width = content.width
         let top = bounds.height - ClaudeSectionModel.sessionRowHeight
         let gap: CGFloat = 8
         let turnWidth = ceil(turnLabel.intrinsicContentSize.width)
-        nameLabel.frame = NSRect(x: 0, y: top + 14, width: max(0, width - turnWidth - gap), height: 18)
-        turnLabel.frame = NSRect(x: width - turnWidth, y: top + 15, width: turnWidth, height: 16)
+        nameLabel.frame = NSRect(x: content.minX, y: top + 14, width: max(0, width - turnWidth - gap), height: 18)
+        turnLabel.frame = NSRect(x: content.maxX - turnWidth, y: top + 15, width: turnWidth, height: 16)
 
         var cwdX: CGFloat = 0
         if !marker.isHidden {
             let markerWidth = min(ceil(marker.intrinsicContentSize.width) + 8, width / 3)
-            marker.frame = NSRect(x: 0, y: top + 1, width: markerWidth, height: 14)
+            marker.frame = NSRect(x: content.minX, y: top + 1, width: markerWidth, height: 14)
             cwdX = markerWidth + 4
         }
         cwdLabel.frame = NSRect(
-            x: cwdX,
+            x: content.minX + cwdX,
             y: top,
             width: max(0, width - cwdX - burnLabel.intrinsicContentSize.width - gap),
             height: 15
         )
         let burnWidth = ceil(burnLabel.intrinsicContentSize.width)
-        burnLabel.frame = NSRect(x: width - burnWidth, y: top, width: burnWidth, height: 15)
+        burnLabel.frame = NSRect(x: content.maxX - burnWidth, y: top, width: burnWidth, height: 15)
         var y = top
         for (label, line) in zip(lineLabels, lines) {
             let height = CGFloat(line.rows) * ClaudeSectionModel.detailLineHeight
             y -= height
             let x = line.indent
-            label.frame = NSRect(x: x, y: y + 1, width: max(0, width - x), height: height)
+            label.frame = NSRect(x: content.minX + x, y: y + 1, width: max(0, width - x), height: height)
         }
     }
 }
