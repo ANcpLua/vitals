@@ -35,9 +35,12 @@ The observer took 61 samples at ten-second intervals using Darwin's `PROC_PIDTAS
 | Later release fixture `270b551`, 23:16:23 | 10.196 | 1.699% | 14.032 | 50.703 | 277 | 1,696 |
 | Later release minus historical fixture | -0.365 (-3.45%) | -0.061 points | +0.750 (+5.65%) | -27.422 (-35.1%) | -82 (-22.8%) | -23 (-1.34%) |
 | Separate installed app `bf5e24c`, 22:53:54 | 12.729 | 2.121% | 61.673 | 48.828 | 202 | 3,133 |
+| Separate installed app `270b551` after relaunch, 23:42:24 | 19.778 | 3.296% | 59.204 | 89.844 | 2,733 | 12,530 |
 
 All three fixtures ran the release menu app after a 65-second warm-up. Each kept its status item hidden and its menu closed, sampled real system processes, polled an unchanged private pasteboard, and read the same synthetic session with a 209,408-byte transcript of 512 records. Each completed ten telemetry polls using fixed local service replies. Both post-overhaul fixtures used byte-identical copies of their signed installed executables.
 
-Across the historical, earlier overhaul and later release fixtures, average whole-machine CPU utilization was 10.9%, 14.0% and 16.1%, respectively. Median process counts were 534, 592 and 588. The separate installed `bf5e24c` observation left the checklist panel open on its selected list. Its host averaged 44.9% CPU utilization with a median of 570 processes.
+Across the historical, earlier overhaul and later release fixtures, average whole-machine CPU utilization was 10.9%, 14.0% and 16.1%, respectively. Median process counts were 534, 592 and 588.
+
+The two standalone observations used read-only monitoring of the running installations. Each kept the same process and signed executable throughout. The `bf5e24c` checklist panel stayed open on its selected list. The relaunched `270b551` app had been running for 14 minutes 49 seconds and was in the background at entry. Both boundary checks found one other window present, Placement and the checklist closed, and upload inactive. The earlier and later standalone windows averaged 44.9% and 18.9% whole-machine CPU utilization, with median process counts of 570 and 623.
 
 [Earlier changes](https://github.com/ANcpLua/vitals/blob/024f23d/CHANGELOG.md) · [Commit history](https://github.com/ANcpLua/vitals/commits/main/)
