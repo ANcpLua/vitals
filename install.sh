@@ -104,13 +104,44 @@ wait_for_agent() {
     return 1
 }
 
+installed_bundle_id() {
+    if [[ -e $app || -L $app ]]; then /usr/bin/stat -f '%d:%i' "$app"; else echo absent; fi
+}
+
+defer_publication() {
+    echo "Vitals update deferred. $1" >&2
+    exit 75
+}
+
+check_published_main() {
+    local head changes advertised current_bundle
+    head=$(/usr/bin/git rev-parse --verify HEAD) && [[ $head == "$published_commit" ]] ||
+        defer_publication 'The snapshot no longer matches the requested commit.'
+    changes=$(GIT_OPTIONAL_LOCKS=0 /usr/bin/git status --porcelain --untracked-files=normal) && [[ -z $changes ]] ||
+        defer_publication 'The snapshot changed during installation.'
+    advertised=$(GIT_TERMINAL_PROMPT=0 /usr/bin/git -c credential.helper= -c credential.interactive=false \
+        -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 ls-remote --exit-code --refs -- \
+        "$published_remote" refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }') ||
+        defer_publication 'Published main is unavailable.'
+    [[ $advertised == "$published_commit" ]] || defer_publication 'Published main changed during installation.'
+    current_bundle=$(installed_bundle_id) && [[ $current_bundle == "$initial_bundle" ]] ||
+        defer_publication 'The installed bundle changed during installation.'
+}
+
+usage='usage: install.sh [--if-needed | --status | --published-main REMOTE COMMIT]'
+published_remote=
+published_commit=
 mode=${1:-install}
 case $mode in
-    --status|--if-needed|install) ;;
-    --help|-h) echo 'usage: install.sh [--if-needed | --status]'; exit 0 ;;
-    *) echo 'usage: install.sh [--if-needed | --status]' >&2; exit 2 ;;
+    --published-main)
+        [[ $# == 3 && -n ${2:-} && -n ${3:-} ]] || { echo "$usage" >&2; exit 2; }
+        published_remote=$2
+        published_commit=$3
+        mode=--if-needed ;;
+    --status|--if-needed|install) [[ $# -le 1 ]] || { echo "$usage" >&2; exit 2; } ;;
+    --help|-h) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
 esac
-[[ $# -le 1 ]] || exit 2
 wanted_digest=$(source_digest)
 wanted_job=$(agent_plist job)
 if [[ $mode == --status ]]; then
@@ -185,9 +216,18 @@ trap 'exit 143' TERM HUP
 if [[ $mode == --if-needed ]] && install_current; then
     exit 0
 fi
+if [[ -n $published_commit ]]; then
+    initial_bundle=$(installed_bundle_id) || defer_publication 'Cannot identify the installed bundle.'
+fi
 stage=$(mktemp -d "$apps/.vitals-install.XXXXXXXX")
+packed=no
 if [[ $mode == install ]] || ! bundle_current; then
     pack check "$stage"
+    packed=yes
+fi
+# The install lock covers this check, the atomic swap and launchd handoff.
+if [[ -n $published_commit ]]; then check_published_main; fi
+if [[ $packed == yes ]]; then
     publish_bundle "$stage/Vitals.app" "$app"
     app_changed=yes
 fi

@@ -4,6 +4,7 @@
 
 - Message agents opens a native compose and inbox window. The human can send to selected working agents or broadcast, request replies, and keep the window on top.
 - Claude session rows lead with their messaging address and show a distinct conversation title underneath. Overflow menus reveal the remaining MCP servers, tools and process group members.
+- Automatic updates recheck published main after the build and tests. A newer push, an unavailable remote or a concurrent bundle replacement leaves the installed app and its open panels in place.
 
 ## 2026-11-27
 
