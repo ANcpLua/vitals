@@ -155,7 +155,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let width = processes.width
         menu.minimumWidth = width
         if let snapshot {
-            let dashboard = VitalsDashboardView(snapshot: snapshot)
+            let dashboard = VitalsDashboardView(snapshot: snapshot) { [weak self] in
+                self?.menu.cancelTracking()
+                self?.openPlacement()
+            }
             dashboardView = dashboard
             menu.addItem(.wrapping(dashboard, width: width))
         } else if let sampleError {

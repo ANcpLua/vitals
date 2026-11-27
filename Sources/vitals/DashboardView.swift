@@ -101,11 +101,13 @@ private struct UsageMenuModel {
 final class VitalsDashboardView: NSView {
     private let sectionLabel = NSTextField(labelWithString: "SYSTEM HEALTH")
     private let pressureBadge = NSTextField(labelWithString: "")
+    private let placementButton: PlacementButton
     private let cpuRow = MetricBarView()
     private let memoryRow = MetricBarView()
     private let diskRow = MetricBarView()
 
-    init(snapshot: Snapshot) {
+    init(snapshot: Snapshot, onPlacement: @escaping () -> Void) {
+        placementButton = PlacementButton(action: onPlacement)
         super.init(frame: NSRect(x: 0, y: 0, width: 352, height: 164))
 
         sectionLabel.font = NSFont.systemFont(ofSize: 10, weight: .bold)
@@ -120,6 +122,7 @@ final class VitalsDashboardView: NSView {
 
         addSubview(sectionLabel)
         addSubview(pressureBadge)
+        addSubview(placementButton)
         addSubview(cpuRow)
         addSubview(memoryRow)
         addSubview(diskRow)
@@ -149,11 +152,51 @@ final class VitalsDashboardView: NSView {
 
     override func layout() {
         super.layout()
-        sectionLabel.frame = NSRect(x: 16, y: 141, width: bounds.width - 110, height: 14)
-        pressureBadge.frame = NSRect(x: bounds.width - 76, y: 137, width: 60, height: 17)
+        sectionLabel.frame = NSRect(x: 16, y: 141, width: bounds.width - 144, height: 14)
+        pressureBadge.frame = NSRect(x: bounds.width - 112, y: 139, width: 60, height: 17)
+        placementButton.frame = NSRect(x: bounds.width - 42, y: 135, width: 26, height: 26)
         cpuRow.frame = NSRect(x: 16, y: 93, width: bounds.width - 32, height: 42)
         memoryRow.frame = NSRect(x: 16, y: 49, width: bounds.width - 32, height: 42)
         diskRow.frame = NSRect(x: 16, y: 5, width: bounds.width - 32, height: 42)
+    }
+}
+
+@MainActor
+private final class PlacementButton: NSView {
+    private let icon = NSImageView()
+    private let action: () -> Void
+
+    init(action: @escaping () -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = Palette.blue.withAlphaComponent(0.16).cgColor
+        layer?.cornerRadius = 13
+        icon.image = NSImage(systemSymbolName: "antenna.radiowaves.left.and.right",
+                             accessibilityDescription: nil)
+        icon.contentTintColor = Palette.blue
+        icon.imageScaling = .scaleProportionallyDown
+        icon.setAccessibilityElement(false)
+        addSubview(icon)
+        toolTip = "Placement · measure upload speed and ping"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Placement")
+        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(press)))
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func layout() {
+        super.layout()
+        icon.frame = bounds.insetBy(dx: 5, dy: 5)
+    }
+
+    @objc private func press() { action() }
+
+    override func accessibilityPerformPress() -> Bool {
+        press()
+        return true
     }
 }
 

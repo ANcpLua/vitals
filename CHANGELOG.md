@@ -10,7 +10,7 @@
 - Opening installed Vitals starts its registered menu. Background checks respect Quit until an update is needed, and open-lid installs refresh the registered app signature.
 - Claude session rows separate turn status from usage and cache details. Unchanged transcript tails are reused between scans.
 - Clipboard search reuses row data, and image processing and history writes run off the main thread.
-- The Placement panel shows current and best upload rates alongside ping and grade.
+- The blue antenna circle at the upper right of the menu opens Placement. The panel shows current and best upload rates alongside ping and grade.
 - Credential checks retain their original evidence timestamps and handle outdated or damaged local test cache entries.
 
 [Earlier changes](https://github.com/ANcpLua/vitals/blob/024f23d/CHANGELOG.md) · [Commit history](https://github.com/ANcpLua/vitals/commits/main/)

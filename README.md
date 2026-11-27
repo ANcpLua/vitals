@@ -34,7 +34,8 @@ stored with owner-only access under `~/Library/Application Support/Vitals`.
 
 ## Placement
 
-Open **Placement** while moving a hotspot or modem. The panel starts a capped upload
+Click the blue antenna circle at the upper right of the menu, or choose **Placement**,
+while moving a hotspot or modem. The panel starts a capped upload
 to Cloudflare and checks for lost pings. Color and tone tell you how the current spot
 compares with the best upload rate so far. Pick a limit from 5 to 50 Mbit/s and
 adjust the tone volume. Space pauses or resumes the upload. Escape or clicking
