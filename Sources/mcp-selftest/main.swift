@@ -97,20 +97,22 @@ expect(MCPProbe.findResponse(id: 2, in: sse).flatMap(MCPProbe.parseToolsResult)?
 expect(MCPProbe.findResponse(id: 2, in: "{\"id\":1}\nnot json\n") == nil, "wrong id must not match")
 
 // Cache round trip.
-let cacheURL = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mcp-selftest-\(UUID().uuidString)/mcp-tools.json")
-defer { try? FileManager.default.removeItem(at: cacheURL.deletingLastPathComponent()) }
-var cache = MCPToolCache()
-cache.records["a"] = MCPProbeRecord(tools: tools, error: nil, probedAt: now)
-cache.records["b"] = MCPProbeRecord(tools: [], error: "timeout", probedAt: now)
 do {
-    try cache.save(to: cacheURL)
-    let loaded = MCPToolCache.load(from: cacheURL)
-    expect(loaded == cache, "cache did not round-trip")
-    expect(loaded.tools.keys.sorted() == ["a"] && loaded.toolCount == 2, "failed probes must not count as tools")
-} catch {
-    failures.append("cache threw: \(error)")
+    let cacheURL = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mcp-selftest-\(UUID().uuidString)/mcp-tools.json")
+    defer { try? FileManager.default.removeItem(at: cacheURL.deletingLastPathComponent()) }
+    var cache = MCPToolCache()
+    cache.records["a"] = MCPProbeRecord(tools: tools, error: nil, probedAt: now)
+    cache.records["b"] = MCPProbeRecord(tools: [], error: "timeout", probedAt: now)
+    do {
+        try cache.save(to: cacheURL)
+        let loaded = MCPToolCache.load(from: cacheURL)
+        expect(loaded == cache, "cache did not round-trip")
+        expect(loaded.tools.keys.sorted() == ["a"] && loaded.toolCount == 2, "failed probes must not count as tools")
+    } catch {
+        failures.append("cache threw: \(error)")
+    }
+    expect(MCPToolCache.load(from: cacheURL.appendingPathComponent("missing")) == MCPToolCache(), "missing cache must load empty")
 }
-expect(MCPToolCache.load(from: cacheURL.appendingPathComponent("missing")) == MCPToolCache(), "missing cache must load empty")
 
 // Config path resolution.
 expect(ClaudeHome(environment: [:], homeDirectory: URL(fileURLWithPath: "/Users/x")).configFileURL.path == "/Users/x/.claude.json", "default ~/.claude.json path")
