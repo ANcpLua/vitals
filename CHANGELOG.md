@@ -22,17 +22,21 @@
 
 ### Menu app idle measurements
 
-Each window on November 27 UTC covered 600 awake seconds on the same 10-core Apple M4 with 16 GiB of RAM and macOS 27.2.1. The observer took 61 samples at ten-second intervals using Darwin's `PROC_PIDTASKINFO` and `proc_pid_rusage(RUSAGE_INFO_V0)`. Mean CPU is the change in user and system task time, converted with the Mach timebase and divided by elapsed time, with 100% equal to one core. Memory figures are medians. The wakeup columns give separate per-process counter increases.
+The overhaul landed in `1c2622e`. Its earlier measured snapshot was `bf5e24c`. The later installation, `270b551`, added agent messaging and menu overflow. `7524bd2` retained the same runtime build inputs. Each window on November 27, 2026 UTC (November 27 and 28 CET) covered 600 awake seconds on the same 10-core Apple M4 with 16 GiB of RAM and macOS 27.2.1.
+
+The observer took 61 samples at ten-second intervals using Darwin's `PROC_PIDTASKINFO` and `proc_pid_rusage(RUSAGE_INFO_V0)`. Mean CPU is the change in user and system task time, converted with the Mach timebase and divided by elapsed time, with 100% equal to one core. Memory figures are medians. The wakeup columns give separate per-process counter increases.
 
 | Process and UTC start | Task CPU (s) | Mean CPU | Physical footprint (MiB) | RSS (MiB) | Package-idle wakeups | Interrupt wakeups |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Historical fixture `024f23d`, 21:52:13 | 10.561 | 1.760% | 13.282 | 78.125 | 359 | 1,719 |
-| Final fixture `bf5e24c`, 22:40:06 | 7.467 | 1.244% | 14.063 | 71.406 | 407 | 1,721 |
-| Final minus historical fixture | -3.094 (-29.3%) | -0.516 points | +0.781 (+5.9%) | -6.719 (-8.6%) | +48 (+13.4%) | +2 (+0.12%) |
+| Earlier overhaul fixture `bf5e24c`, 22:40:06 | 7.467 | 1.244% | 14.063 | 71.406 | 407 | 1,721 |
+| Earlier overhaul minus historical fixture | -3.094 (-29.3%) | -0.516 points | +0.781 (+5.9%) | -6.719 (-8.6%) | +48 (+13.4%) | +2 (+0.12%) |
+| Later release fixture `270b551`, 23:16:23 | 10.196 | 1.699% | 14.032 | 50.703 | 277 | 1,696 |
+| Later release minus historical fixture | -0.365 (-3.45%) | -0.061 points | +0.750 (+5.65%) | -27.422 (-35.1%) | -82 (-22.8%) | -23 (-1.34%) |
 | Separate installed app `bf5e24c`, 22:53:54 | 12.729 | 2.121% | 61.673 | 48.828 | 202 | 3,133 |
 
-Both fixtures ran the release menu app after a 65-second warm-up. Each kept its status item hidden and its menu closed, sampled real system processes, polled an unchanged private pasteboard, and read the same synthetic session with a 209,408-byte transcript of 512 records. Each completed ten telemetry polls using fixed local service replies. The final fixture used a byte-identical copy of the signed installed executable.
+All three fixtures ran the release menu app after a 65-second warm-up. Each kept its status item hidden and its menu closed, sampled real system processes, polled an unchanged private pasteboard, and read the same synthetic session with a 209,408-byte transcript of 512 records. Each completed ten telemetry polls using fixed local service replies. Both post-overhaul fixtures used byte-identical copies of their signed installed executables.
 
-The separate installed observation left the existing checklist panel open on its selected list. Average whole-machine CPU utilization was 10.9% in the historical fixture window, 14.0% in the final fixture window and 44.9% in the installed window. The respective median process counts were 534, 592 and 570.
+Across the historical, earlier overhaul and later release fixtures, average whole-machine CPU utilization was 10.9%, 14.0% and 16.1%, respectively. Median process counts were 534, 592 and 588. The separate installed `bf5e24c` observation left the checklist panel open on its selected list. Its host averaged 44.9% CPU utilization with a median of 570 processes.
 
 [Earlier changes](https://github.com/ANcpLua/vitals/blob/024f23d/CHANGELOG.md) · [Commit history](https://github.com/ANcpLua/vitals/commits/main/)
