@@ -62,8 +62,20 @@ agent_running() {
     launchctl print "$service" 2>/dev/null | awk '/^\tpid = [1-9][0-9]*$/ { found=1 } END { exit !found }'
 }
 
+agent_running_or_quit() {
+    agent_running || [[ $(agent_field 'last exit code') == 0 ]]
+}
+
 install_current() {
-    bundle_current && agent_plist matches && [[ $(readlink "$cli") == "$binary" ]] && agent_matches && agent_running
+    bundle_current && agent_plist matches && [[ $(readlink "$cli") == "$binary" ]] && agent_matches && agent_running_or_quit
+}
+
+can_reload_signature() {
+    /usr/sbin/ioreg -r -c IOPMrootDomain -d 1 | awk '
+        /<class IOPMrootDomain,/ { root = 1 }
+        /"AppleClamshellState" = Yes/ { closed = 1 }
+        END { exit !(root && !closed) }
+    '
 }
 
 unload_agent() {
@@ -80,8 +92,12 @@ unload_agent() {
 }
 
 wait_for_agent() {
-    for ((i=0; i<100; i++)); do
-        agent_running && return 0
+    # A rejected spawn can briefly have a PID. Allow launchd its automatic retry.
+    local previous= pid
+    for ((i=0; i<200; i++)); do
+        pid=$(agent_field pid) || pid=
+        [[ -n $pid && $pid == "$previous" ]] && return 0
+        previous=$pid
         sleep 0.1
     done
     echo "Timed out starting $label" >&2
@@ -114,6 +130,7 @@ plist_temp=
 app_changed=no
 plist_changed=no
 service_changed=no
+reload_signature=no
 was_loaded=no
 previous_plist=
 previous_pid=
@@ -137,7 +154,7 @@ restore() {
         if [[ -n $previous_pid && $(agent_field pid) == "$previous_pid" && $(agent_field path) == "$previous_plist" ]]; then
             return 0
         fi
-        if [[ $previous_plist == "$plist" && $plist_changed == no ]] && agent_matches; then
+        if [[ $previous_plist == "$plist" && $plist_changed == no && $reload_signature == no ]] && agent_matches; then
             launchctl kickstart -k "$service" && wait_for_agent || return 1
         else
             unload_agent || return 1
@@ -179,6 +196,10 @@ if agent_loaded; then
     previous_plist=$(agent_field path)
     previous_pid=$(agent_field pid)
 fi
+if [[ $app_changed == yes ]] && can_reload_signature; then
+    # A loaded job can still carry the previous ad-hoc binary's cdhash requirement.
+    reload_signature=yes
+fi
 if ! agent_plist matches; then
     [[ ! -e "$plist" ]] || cp -p "$plist" "$stage/previous.plist"
     plist_temp=$(mktemp "$(dirname "$plist")/.vitals-plist.XXXXXXXX")
@@ -186,19 +207,19 @@ if ! agent_plist matches; then
     mv -f "$plist_temp" "$plist"
     plist_changed=yes
 fi
-if [[ $was_loaded == yes ]] && { [[ $plist_changed == yes ]] || ! agent_matches; }; then
+if [[ $was_loaded == yes ]] && { [[ $plist_changed == yes || $reload_signature == yes ]] || ! agent_matches; }; then
     service_changed=yes
     unload_agent
 fi
 if ! agent_loaded; then
     service_changed=yes
     launchctl bootstrap "$domain" "$plist"
-elif [[ $app_changed == yes ]] || ! agent_running; then
+elif [[ $app_changed == yes ]] || ! agent_running_or_quit; then
     service_changed=yes
     # A launchd restart leaves the shared clamshell override armed during the handoff.
     launchctl kickstart -k "$service"
 fi
-wait_for_agent
+if [[ $service_changed == yes ]]; then wait_for_agent; fi
 if [[ $(readlink "$cli") != "$binary" ]]; then
     python3 - "$binary" "$cli" <<'PY'
 import os
@@ -212,4 +233,4 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(cli)) as tmp:
     os.replace(link, cli)
 PY
 fi
-echo "Installed $app. LaunchAgent $label is running."
+echo "Installed $app. LaunchAgent $label is registered."

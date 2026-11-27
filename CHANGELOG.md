@@ -7,6 +7,7 @@
 - Progress checklists accept edits from the menu and shell. Agents can watch for human edits, and each list retains its latest 128 changes.
 - The Dotfiles row shows whether deployment, Brewfile dependencies and the checkout's upstream all match. Its submenu shows the individual results.
 - The installer tests and signs the new app before restarting the LaunchAgent. A Mac managed by the dotfiles follows published main automatically and links both harnesses to the same skills.
+- Opening installed Vitals starts its registered menu. Background checks respect Quit until an update is needed, and open-lid installs refresh the registered app signature.
 - Claude session rows separate turn status from usage and cache details. Unchanged transcript tails are reused between scans.
 - Clipboard search reuses row data, and image processing and history writes run off the main thread.
 - The Placement panel shows current and best upload rates alongside ping and grade.

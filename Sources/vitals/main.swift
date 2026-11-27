@@ -6,6 +6,40 @@ enum CommandError: Error {
     case failure(String)
 }
 
+/// Finder and the installed CLI open the same menu that runs at login.
+private func handOffInstalledMenu() throws -> Bool {
+    let label = "dev.ancplua.vitals"
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    let binary = home.appendingPathComponent("Applications/Vitals.app/Contents/MacOS/vitals")
+    guard Bundle.main.executableURL?.resolvingSymlinksInPath().path == binary.resolvingSymlinksInPath().path,
+          ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] != label else { return false }
+
+    func launchctl(_ arguments: [String]) -> String? {
+        let task = Process()
+        let output = Pipe()
+        task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        task.arguments = arguments
+        task.standardOutput = output
+        task.standardError = FileHandle.nullDevice
+        do { try task.run() } catch { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        return task.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
+    }
+
+    let service = "gui/\(getuid())/\(label)"
+    let plist = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
+    guard let job = launchctl(["print", service]),
+          job.contains("\n\tpath = \(plist.path)\n"),
+          job.contains("\n\tprogram = \(binary.path)\n"),
+          job.contains("\n\targuments = {\n\t\t\(binary.path)\n\t\tbar\n\t}\n"),
+          !job.contains("\n\tpid = \(getpid())\n") else { return false }
+    guard launchctl(["kickstart", service]) != nil else {
+        throw CommandError.failure("Could not start the installed Vitals LaunchAgent.")
+    }
+    return true
+}
+
 let input = CommandLine.arguments.dropFirst()
 let command = input.first ?? (isatty(STDIN_FILENO) != 0 ? "snapshot" : "bar")
 let arguments = Array(input.dropFirst())
@@ -35,6 +69,7 @@ do {
         try ChecklistPanel.selectionSelftest()
         Printer.out("PASS  checklist selection follows new lists and preserves drafts")
     case "bar":
+        if try handOffInstalledMenu() { exit(0) }
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
         let controller = MenuBarController()
