@@ -7,8 +7,8 @@ Run `vitals keys` to find the entry and its consumers. Edit the local registry a
 the path printed in the output. Put the credential value in its existing vault,
 Keychain, owner-only file or platform secret store.
 
-When registering or changing a credential, update its existing entry or add
-one if it is new. Choose the matching storage kind in the
+Update the existing entry when a credential changes so consumers share one location
+note. For a new credential, choose the matching storage kind in the
 [registry example](../../examples/keys.example.json). Use the
 [schema](../../schema/keys.schema.json) for optional fields.
 
@@ -19,9 +19,10 @@ one if it is new. Choose the matching storage kind in the
 - When the consuming code renames a variable, update its deployment settings,
   workflow, example environment and registry note together. Use placeholders in examples.
 
-For suspected exposure, establish where the value appeared. Public disclosure
-calls for rotation. Keep a working credential in use when the sighting was
-confined to a private file, repository or chat.
+For suspected exposure, establish who could access the value where it appeared. Public
+disclosure calls for rotation because anyone could have copied it. A sighting confined
+to a private file, repository or chat with the intended audience leaves the working
+credential in use.
 
 Run `vitals keys` again to check the edited entry. A reference can show
 `unchecked` for local presence and still have evidence from its remote job.

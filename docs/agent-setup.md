@@ -52,7 +52,7 @@ In an `envFile`, use literal assignments such as `NAME=value` or `export NAME='v
 
 ## Install remote checks
 
-For public repositories monitored through GitHub Actions, install `gh` and `actionlint`. Run `gh auth status --hostname github.com` and, if needed, `gh auth login --hostname github.com`. Monitoring uses this login to read repository secret metadata and Actions results. Installing a workflow also requires permission to write the workflow file. Use local checks for private repositories.
+For public repositories monitored through GitHub Actions, install `gh` and `actionlint`. Run `gh auth status --hostname github.com` and, if needed, `gh auth login --hostname github.com`. Monitoring uses this login to read repository secret metadata and Actions results. Installing a workflow also requires permission to write the workflow file. Use local checks for private repositories to avoid consuming paid runner minutes.
 
 Each entry's `remoteChecks` names a `repository` (`owner/repo`), `workflow`, `job` and `secrets`. Use `credential-health.yml` for generated workflows. Vitals can read evidence from another named workflow that follows the same job and step conventions. Put secret names in `secrets` and non-secret literal values in `variables`. The generator merges entries for the same repository and job, ignoring case in repository names. Conflicting values, missing required inputs and reserved names prevent generation.
 

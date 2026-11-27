@@ -1,8 +1,8 @@
 # Working on Vitals
 
 Vitals is a native macOS menu-bar app and CLI. For product behavior, start with the
-[README](README.md). The public checkout contains source and synthetic examples.
-Keep personal registry entries, clipboard contents, transcripts and checklist data on the Mac.
+[README](README.md). This checkout is public, so use synthetic fixtures and keep personal
+registry entries, clipboard contents, transcripts and checklist data on the Mac.
 
 | Task | Start here |
 | --- | --- |
@@ -13,9 +13,9 @@ Keep personal registry entries, clipboard contents, transcripts and checklist da
 
 ## Code
 
-[Package.swift](Package.swift) defines the modules and dependencies. Keep decisions that
-can be tested with sample data in `VitalsCore`, macOS readers and persistence in
-`VitalsKernel`, and Claude session/transcript and MCP behavior in their own modules.
+[Package.swift](Package.swift) defines the modules and dependencies. Keep decisions in
+`VitalsCore` so they can be tested with sample data. `VitalsKernel` owns macOS readers
+and persistence. Claude session/transcript and MCP behavior have their own modules.
 The app target wires these into the AppKit menu, panels and CLI. Start at
 [MenuBar.swift](Sources/vitals/MenuBar.swift) for menu composition or
 [main.swift](Sources/vitals/main.swift) for command routing. Prefer a submenu or
@@ -28,21 +28,23 @@ history so those checkouts keep working.
 
 ## Verify and ship
 
-Run `./pack.sh check` for the release build, bundle checks and selftests.
-The [CI workflow](.github/workflows/ci.yml) uses the same check on macOS.
-Selftests are plain executables so Command Line Tools suffice. Use
-`./pack.sh DIRECTORY` when you need to keep a signed app for inspection.
+The [public CI workflow](.github/workflows/ci.yml) runs `./pack.sh check` on macOS for
+each pushed revision. Use that command for a local release check. For a runtime or
+installer change, `./install.sh` runs the same full gate before installing the signed
+bundle. Exercise the changed surface through the installed app. For docs-only changes,
+verify the paths, commands and examples against source.
+
+Selftests are executables so Command Line Tools suffice. Use `./pack.sh DIRECTORY`
+when you need to keep a signed app for inspection.
 Run session or placement previews into a temporary directory. Session previews
 include local data in `live.png`.
 
 Use `vitals burn` for repeated transcript checks. Each `vitals claude` invocation
 spends a usage-endpoint request that the menu and Claude Code also need.
 
-For runtime or installer changes, install the verified checkout with `./install.sh`
-and exercise the changed surface. The [installation procedure](docs/agent-setup.md#install-on-a-new-mac)
-covers restarting with the lid closed.
-For docs-only changes, verify paths, commands and examples against source.
-Record user-visible changes under their date in [CHANGELOG.md](CHANGELOG.md), commit with a short
-subject, push to `main` and wait for CI. Stage just the files that belong to the
-change when agents share a checkout. Use plain text without emoji or em dashes in
-user-facing copy.
+Use the [installation procedure](docs/agent-setup.md#install-on-a-new-mac) to restart
+with the lid closed and retain the sleep assertion. Record user-visible changes by date
+in [CHANGELOG.md](CHANGELOG.md) so the deployed behavior can be traced to its release.
+Use short commit subjects and plain text without emoji or em dashes for consistent release
+copy. Stage your files by name in a shared checkout, push to `main`, and check the CI
+result for that commit.
