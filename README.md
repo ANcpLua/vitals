@@ -16,19 +16,29 @@ item, or add a line to steer the agent working on that list. **Activity** shows 
 changed each item and when. The agent updates the same list from the shell.
 Finish a list once everything is checked. You can reopen it later.
 
-**Message agents…** opens the human mailbox. Select one or several working Claude or
-Codex addresses, or choose **All working agents** for a broadcast. **Request a reply**
-keeps a question in each recipient's inbox until answered or expired. Open **Inbox**
-to read messages and reply as `@human`. **Keep on top** keeps the window above other
-apps. Messaging uses the local `~/.local/bin/agent-mail` installation.
+**Message agents…** opens the human mailbox. Select one or several working addresses,
+or choose **All working agents**. **Peer mail** uses the local agent-mail installation.
+**Request a reply** tracks the request until the recipient answers or it expires.
+Incoming messages appear in **Inbox**. **Keep on top** pins the window above other apps.
 
-**Claude sessions** leads with the messaging address for registered sessions and the
-native Claude address when available. It shows the conversation title underneath,
-recent model calls, context size and prompt cache lifetime. **Needs you** means
-Claude Code reports a blocked turn. **Asks you** means the transcript appears to
-end with a question. Hover a session for details. The usage bars show the limits
-reported by Anthropic. In the terminal, `vitals burn` summarizes recent calls from
-local transcripts and `vitals claude` also requests current usage.
+Choose **Human instruction** to queue your text in a selected Codex thread. Codex
+receives it on its next turn, or when you choose **Steer** in the active chat. For
+Claude Code, **Show chat routes** opens the Remote Control session list and identifies
+the chat where you can type your instruction.
+
+**Questions** shows the options a working Claude Code session or Codex chat has
+presented. **Poll other agents** requests their votes through agent-mail. Each
+option shows its vote count and the number of agents who received the poll.
+**Chat about this** sends a discussion message to all working agents. Answer the
+original question in the chat that asked it.
+
+**Agents** lists each working mailbox by its canonical @ address alongside tracked
+Claude sessions. Rows show the turn state and prompt-cache time when the harness
+reports it. **Needs you** marks a blocked turn. **Asks you** marks a pending question
+or a Claude turn that ended with one. Hover over a Claude session for recent model
+calls and context details. The usage bars show Anthropic's reported limits.
+In the terminal, `vitals burn` summarizes recent calls from local transcripts and
+`vitals claude` also requests current usage.
 
 ## Clipboard
 

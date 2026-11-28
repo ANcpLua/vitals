@@ -2,6 +2,9 @@
 
 ## 2026-11-28
 
+- Message agents can queue a human instruction in Codex and open Claude Code’s Remote Control session list. Peer mail and instructions each have their own draft.
+- The Questions tab shows pending Claude Code and Codex option questions. It collects votes from the other working agents and lets the human discuss a question with everyone.
+- Agent rows in the menu and composer share their address, question state and cache status. Vitals hides mail relay processes and observes session and mailbox changes while the relevant views are open.
 - Clipboard history can remove one text entry or image from the current search. Right-click the row or select it with the arrow keys and press ⌘⌫.
 - The checklist window uses a resizable sidebar, native item rows and an Activity disclosure. Clipboard selection and the Placement panel follow the system appearance.
 - Choosing Message agents brings the composer in front of the current app. Keep on top controls whether it stays there afterward.
