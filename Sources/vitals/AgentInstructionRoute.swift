@@ -39,6 +39,9 @@ struct AgentInstructionRoute: Identifiable {
                 let process = session.map { ", pid \($0.pid)" } ?? ""
                 guidance = "Choose \(label) in the Claude Code session list and type there. If absent, open its local chat in \(peer.cwd) (session \(peer.session)\(process)) and run /remote-control. Open the link that chat displays."
             }
+        } else if peer.harness == "cloud" {
+            url = nil
+            guidance = "Open the hosted chat for @\(peer.messagingName) and type your instruction there."
         } else {
             url = nil
             guidance = "Open \(peer.harness == "app" ? "Claude.app" : peer.harness) and type in the chat named \(peer.label) (@\(peer.messagingName))."

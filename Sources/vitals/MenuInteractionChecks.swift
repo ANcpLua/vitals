@@ -116,7 +116,7 @@ enum MenuInteractionChecks {
         let peers = [peer("reviewer", "claude", id.uppercased()), peer("codex-fixture", "codex", id),
                      peer("app", "app", ""), peer("app", "app", ""), peer("human", "human", ""),
                      peer("retired", "codex", "old", live: false), peer("inbox", "claude", "hidden"),
-                     peer("remote", "claude", "remote-session")]
+                     peer("remote", "claude", "remote-session"), peer("cloud-review", "cloud", "review")]
         let relay = ClaudeSession(pid: 17, sessionId: "hidden", name: "codex-fixture", status: .busy,
                                  cwd: "/fixture/.local/state/agent-mail", startedAt: now, updatedAt: now, version: nil)
         let model = ClaudeSectionModel(telemetry: telemetry,
@@ -124,8 +124,8 @@ enum MenuInteractionChecks {
             burns: sample.burns, caches: sample.caches, peers: peers, pendingQuestions: ["codex-fixture"],
             hiddenSessions: ["hidden"])
         let status = model.statusByPeerName
-        guard model.rows.count == sessions.count + 3,
-              Set(status.keys) == ["reviewer", "codex-fixture", "app", "remote"],
+        guard model.rows.count == sessions.count + 4,
+              Set(status.keys) == ["reviewer", "codex-fixture", "app", "remote", "cloud-review"],
               let first = model.rows.first, first.primary(title: model.title(first)) == "@reviewer",
               let cache = status["reviewer"], cache.turn == .working,
               cache.cacheText(at: now).contains("left"),
@@ -135,6 +135,8 @@ enum MenuInteractionChecks {
               codex.cacheText(at: now) == "Cache expiry not reported",
               let app = model.rows.first(where: { $0.peer?.name == "app" }),
               app.context.isEmpty, app.record(title: model.title(app)) == "@app",
+              let cloud = model.rows.first(where: { $0.peer?.harness == "cloud" }),
+              cloud.primary(title: nil) == "@cloud-review", cloud.context == "cloud",
               model.detailLines(app, width: 320).map(\.plain) == ["Cache expiry not reported"],
               model.rows[1].primary(title: nil) == sessions[1].name,
               model.status(model.rows[1]).turn == .needsYou,

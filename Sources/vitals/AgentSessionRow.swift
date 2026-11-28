@@ -24,14 +24,14 @@ struct AgentSessionRow: Equatable {
     /// CLI session listings only inspect argv in the worker directory.
     static func localRows(home: ClaudeHome, now: Date) -> [Self] {
         let sessions = ClaudeSessionStore.load(home: home, now: now).sessions
-        guard !sessions.isEmpty else { return [] }
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/agent-mail")
         var arguments: [Int32: [String]] = [:]
         for session in sessions where URL(fileURLWithPath: session.cwd).standardizedFileURL.path == directory.path {
             arguments[session.pid] = ProcessArguments.read(session.pid)
         }
         let hidden = relayIDs(sessions, arguments: arguments, directory: directory)
-        return merge(sessions, peers: RegisteredRoster.snapshot(), hiddenSessions: hidden).filter { $0.session != nil }
+        return merge(sessions, peers: RegisteredRoster.snapshot(), hiddenSessions: hidden)
+            .filter { $0.session != nil || $0.peer?.harness == "cloud" }
     }
 
     static func merge(_ sessions: [ClaudeSession], peers: [AgentMailPeer], hiddenSessions: Set<String>) -> [Self] {
@@ -82,7 +82,7 @@ struct AgentSessionRow: Equatable {
     var context: String {
         guard !addressOnly else { return "" }
         let harness = peer?.harness ?? "claude"
-        let folder = session?.abbreviatedCwd() ?? peer?.displayFolder ?? ""
+        let folder = peer?.harness == "cloud" ? "" : session?.abbreviatedCwd() ?? peer?.displayFolder ?? ""
         return [harness, folder].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

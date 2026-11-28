@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+- Vitals can connect to an authenticated hosted agents relay. It mirrors checklist and mailbox roster changes, forwards remote edits to the local checklist store, and shows live cloud mailboxes in the session list.
+
 - Agent rows lead with the session's messaging name, larger and in the turn's color. It is the Claude Code session name, which agent-mail now uses as the address. The original agent-mail address follows in small text after Claude's title, and the composer shows both. Polls keep addressing the original address, so a rename during a vote keeps its count.
 
 ## 2026-11-28

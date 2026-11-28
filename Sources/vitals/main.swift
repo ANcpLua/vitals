@@ -89,6 +89,18 @@ do {
         _ = NSApplication.shared
         try MenuInteractionChecks.run()
         Printer.out("PASS  menu overflow actions and Placement shortcut")
+    case "hosted-agents-selftest":
+        Task {
+            do {
+                try await HostedAgentsChecks.run()
+                Printer.out("PASS  hosted agents configuration, checklist identity and mail delivery")
+                exit(0)
+            } catch {
+                Printer.err(error.localizedDescription)
+                exit(1)
+            }
+        }
+        dispatchMain()
     case "bar":
         if try handOffInstalledMenu() { exit(0) }
         let application = NSApplication.shared

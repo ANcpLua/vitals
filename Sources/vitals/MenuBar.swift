@@ -11,6 +11,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let processes = ProcessMenu()
     private let claude = ClaudeMonitor()
     private let agentMail = AgentMailModel()
+    private var hostedAgents: HostedAgentsLink?
     private var mailPanel: AgentMailPanel?
     private var mcpDirectories: [String] = []
     private let mcp = MCPMenu()
@@ -75,6 +76,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             }
         }
         agentMail.onRoster = { [weak self] peers in self?.claude.setRoster(peers) }
+        if let configuration = HostedAgentsConfiguration.load() {
+            hostedAgents = HostedAgentsLink(configuration: configuration)
+            hostedAgents?.start()
+        }
         agentMail.questions.onPendingChange = { [weak self] in
             guard let self else { return }
             claude.setPendingQuestions(agentMail.questions.pendingAddresses)
@@ -277,6 +282,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func quit() {
+        hostedAgents?.stop()
         clipboard.poll()
         Task {
             await agentMail.questions.stopHandoffsForExit()

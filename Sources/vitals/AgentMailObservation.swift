@@ -26,12 +26,14 @@ struct MailDatabase: Sendable {
         guard result == SQLITE_OK, let db = connection else { return nil }
         sqlite3_busy_timeout(db, 250)
         guard sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK else { return nil }
+        let columns = Set(rows(db, "PRAGMA table_info(peers)")?.compactMap { $0.dropFirst().first } ?? [])
+        let address = columns.contains("address") && columns.contains("ref") ? "address,ref," : ""
         guard let peers = rows(db, """
             WITH leases AS (
-                SELECT id,name,label,cwd,until,active AND until>(julianday('now')-2440587.5)*86400 AS live
+                SELECT id,name,label,cwd,\(address)until,active AND until>(julianday('now')-2440587.5)*86400 AS live
                 FROM peers
             )
-            SELECT id,name,label,cwd,live,CASE WHEN live AND id<>'human:local' THEN until END
+            SELECT id,name,label,cwd,\(address)live,CASE WHEN live AND id<>'human:local' THEN until END
             FROM leases ORDER BY id
             """),
               let incoming = rows(db, """

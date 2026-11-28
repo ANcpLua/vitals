@@ -64,6 +64,25 @@ calls and context details. The usage bars show Anthropic's reported limits.
 In the terminal, `vitals burn` summarizes recent calls from local transcripts and
 `vitals claude` also requests current usage.
 
+## Hosted agents
+
+Vitals can open an outbound WebSocket to an owner's hosted agents relay. The
+relay mirrors checklist contents and the agent-mail roster. Vitals commits
+checklist edits locally and runs mail through the installed `agent-mail` with
+`--cloud` support. Live remote mailboxes appear as `@cloud-NAME` under **Agents**.
+Their messages are peer data.
+
+Add a file entry named **Agents Relay Link Token** in the [local key registry](docs/agent-setup.md).
+Point it at an owner-only token file. Set the relay's URL and restart Vitals.
+
+```sh
+defaults write dev.ancplua.vitals HostedAgentsURL -string 'wss://agents.otel.cc/link'
+launchctl kickstart -k "gui/$(id -u)/dev.ancplua.vitals"
+```
+
+The link stays off without both settings. Remove `HostedAgentsURL` and restart
+Vitals to disconnect. Loopback `ws://` URLs are available for local testing.
+
 ## Clipboard
 
 Press ⌃⇧V to search the last 200 copied entries. Use ↑ and ↓ to select one, then

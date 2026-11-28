@@ -68,6 +68,32 @@ public struct AgentMailClient: Sendable {
         try await call(["--human", "reply", "--", replyID], body: text)
     }
 
+    public enum CloudMail: Sendable {
+        case send(to: String, text: String, requestReply: Bool)
+        case read
+        case reply(id: String, text: String)
+    }
+
+    /// Preserve agent-mail's full JSON, including its peer-data notes and delivery receipts.
+    public func cloud(_ operation: CloudMail, chat: String, timeout: TimeInterval) async throws -> Data {
+        let arguments: [String]
+        let body: String?
+        switch operation {
+        case let .send(to, text, requestReply):
+            let flags = requestReply ? ["--request-reply"] : []
+            arguments = ["all", "@all"].contains(to) ? ["all"] + flags : ["send"] + flags + ["--", to]
+            body = text
+        case .read:
+            arguments = ["read"]
+            body = nil
+        case let .reply(id, text):
+            arguments = ["reply", "--", id]
+            body = text
+        }
+        try Task.checkCancellation()
+        return try await Self.blocking { try run(["--cloud", chat] + arguments, body: body, timeout: timeout) }
+    }
+
     private func call<Value: Decodable & Sendable>(_ arguments: [String], body: String? = nil) async throws -> Value {
         if let body, body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || body.utf8.count > 16_000 {
             throw AgentMailError.invalidMessage
@@ -83,7 +109,7 @@ public struct AgentMailClient: Sendable {
 
     // Anonymous files let the child read and write all three streams independently.
     // waitpid observes even a child that exited before the parent started waiting.
-    private func run(_ arguments: [String], body: String?, command: URL? = nil) throws -> Data {
+    private func run(_ arguments: [String], body: String?, command: URL? = nil, timeout: TimeInterval? = nil) throws -> Data {
         func scratch() throws -> UnsafeMutablePointer<FILE> {
             guard let file = tmpfile() else {
                 throw AgentMailError.failed("Could not open temporary agent-mail streams.")
@@ -105,11 +131,25 @@ public struct AgentMailClient: Sendable {
         let program = command ?? executable
         let pid = try spawn(program.path, arguments, input: fileno(input), output: fileno(output), diagnostic: fileno(diagnostic))
         var status: Int32 = 0
-        var waited: pid_t
-        repeat { waited = waitpid(pid, &status, 0) } while waited < 0 && errno == EINTR
+        var waited: pid_t = 0
+        var timedOut = false
+        if let timeout {
+            let exited = DispatchSemaphore(value: 0)
+            let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
+            source.setEventHandler { exited.signal() }
+            source.resume()
+            repeat { waited = waitpid(pid, &status, WNOHANG) } while waited < 0 && errno == EINTR
+            timedOut = waited == 0 && exited.wait(timeout: .now() + timeout) == .timedOut
+            source.cancel()
+            if timedOut { kill(pid, SIGKILL) }
+        }
+        if waited == 0 {
+            repeat { waited = waitpid(pid, &status, 0) } while waited < 0 && errno == EINTR
+        }
         guard waited == pid else {
             throw AgentMailError.failed("Could not confirm that agent-mail finished.")
         }
+        if timedOut { throw AgentMailError.failed("agent-mail timed out. Check the inbox before retrying.") }
         let signal = status & 0x7f
         let code = signal == 0 ? (status >> 8) & 0xff : 128 + signal
         if code != 0 {
