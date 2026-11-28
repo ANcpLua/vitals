@@ -54,9 +54,11 @@ tool call, index and local transcript path when available. A waiting agent can u
 to request separate advice from a working peer or a one-shot helper. Give the helper the
 question and relevant context, identify its answer under its own address, and let it exit.
 
-**Agents** lists each working mailbox by its canonical @ address alongside tracked
-Claude sessions. Rows show the turn state and prompt-cache time when the harness
-reports it. **Needs you** marks a blocked turn. **Asks you** marks a pending question
+**Agents** lists each working mailbox alongside tracked Claude sessions. A row leads with
+its @ address in the turn's color: for a Claude Code session that is the session name,
+which `/peers` and agent-mail share. The original `claude-<folder>-<hash>` address, which
+still reaches the same inbox, follows in small text under Claude's title for the session.
+Rows show the turn state and prompt-cache time when the harness reports it. **Needs you** marks a blocked turn. **Asks you** marks a pending question
 or a Claude turn that ended with one. Hover over a Claude session for recent model
 calls and context details. The usage bars show Anthropic's reported limits.
 In the terminal, `vitals burn` summarizes recent calls from local transcripts and

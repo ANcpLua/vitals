@@ -32,7 +32,7 @@ struct AgentInstructionRoute: Identifiable {
                let raw = record["remoteControlUrl"] as? String ?? record["sessionUrl"] as? String,
                let link = Self.remoteURL(raw) {
                 url = link
-                guidance = "Open Remote Control for @\(name) and type your instruction there."
+                guidance = "Open Remote Control for @\(peer.messagingName) and type your instruction there."
             } else {
                 url = URL(string: "https://claude.ai/code")
                 let label = session?.registryName ?? peer.label
@@ -41,7 +41,7 @@ struct AgentInstructionRoute: Identifiable {
             }
         } else {
             url = nil
-            guidance = "Open \(peer.harness == "app" ? "Claude.app" : peer.harness) and type in the chat named \(peer.label) (@\(name))."
+            guidance = "Open \(peer.harness == "app" ? "Claude.app" : peer.harness) and type in the chat named \(peer.label) (@\(peer.messagingName))."
         }
     }
 

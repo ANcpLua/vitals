@@ -51,6 +51,19 @@ func runAgentMailChecks() async throws {
     guard roster.count == 1, roster[0].id == "fixture-one", roster[0].label == "Build review",
           roster[0].harness == "codex", roster[0].session == "sample-session", roster[0].live,
           roster[0].cwd.count == 100005 else { throw MailCheckFailure("roster") }
+    // A roster from before agent-mail named sessions has no address; a newer one does.
+    let named = try JSONDecoder().decode([AgentMailPeer].self, from: Data(#"""
+    [{"name":"claude-example-0123456789","address":"onboarding","ref":"00cf40","aliases":["consoleapp1-56"],
+      "label":"onboarding","harness":"claude","session":"sample","live":true,"cwd":"/tmp"}]
+    """#.utf8))
+    guard roster[0].address.isEmpty, roster[0].aliases.isEmpty, roster[0].messagingName == "fixture-one",
+          let peer = named.first, peer.messagingName == "onboarding", peer.ref == "00cf40",
+          ["@onboarding", "Onboarding", "consoleapp1-56", "@claude-example-0123456789", "onboarding [00cf40]"]
+            .allSatisfy(peer.answers(to:)),
+          !peer.answers(to: "onboarding [ffffff]"), !peer.answers(to: "other"),
+          try JSONDecoder().decode(AgentMailPeer.self, from: JSONEncoder().encode(peer)) == peer else {
+        throw MailCheckFailure("session names")
+    }
     let messages = try await client.read()
     guard messages == [AgentMailMessage(from: "fixture-one", text: "plain"),
                        AgentMailMessage(from: "fixture-two", text: "question", replyID: "sample-id")] else {

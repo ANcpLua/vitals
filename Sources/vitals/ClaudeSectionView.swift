@@ -69,13 +69,17 @@ struct ClaudeSectionModel: Equatable {
 
     func title(_ row: AgentSessionRow) -> String? {
         // The person's rename first, then Claude's own title, so a renamed session can still be
-        // found by the name it had before.
+        // found by the name it had before. A name the top line already shows is left out.
+        let shown = row.peer.map { [$0.name, $0.messagingName].map { $0.lowercased() } } ?? []
+        func fresh(_ name: String) -> Bool {
+            !name.isEmpty && !shown.contains(name.split(whereSeparator: \.isWhitespace).joined(separator: "-").lowercased())
+        }
         if let pid = row.session?.pid, let burn = burns[pid] {
-            let names = [burn.customTitle, burn.title].compactMap { $0 }.filter { !$0.isEmpty }
+            let names = [burn.customTitle, burn.title].compactMap { $0 }.filter(fresh)
             let distinct = names.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             if !distinct.isEmpty { return distinct.joined(separator: " · ") }
         }
-        if let peer = row.peer, !peer.label.isEmpty, peer.label != peer.name { return peer.label }
+        if let peer = row.peer { return fresh(peer.label) ? peer.label : nil }
         return row.session?.registryName
     }
 
@@ -101,9 +105,15 @@ struct ClaudeSectionModel: Equatable {
         let cacheText = status.cacheText(at: now)
         if row.addressOnly { return [SessionLine(cacheText, Palette.detail)] }
         var lines: [SessionLine] = []
+        // Claude's title as a pointer, then the original address in the smallest text.
+        var names: [SessionLine.Segment] = []
         if let title = title(row), title != row.primary(title: title), title != row.peer?.name {
-            lines.append(SessionLine(title, Palette.secondary))
+            names.append(.init(title, Palette.secondary))
         }
+        if let original = row.originalAddress {
+            names.append(.init((names.isEmpty ? "" : " · ") + original, Palette.detail))
+        }
+        if !names.isEmpty { lines.append(SessionLine(segments: names)) }
         if let session = row.session {
             lines += sessionDetails(session)
         }
@@ -516,7 +526,8 @@ final class ClaudeSessionRowView: NSView {
         setAccessibilityChildren([])
         setAccessibilityHelp("Press to copy the session and its details")
 
-        nameLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        // The messaging name is the row's largest text, in its turn's color.
+        nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         nameLabel.textColor = Palette.primary
         nameLabel.lineBreakMode = .byTruncatingMiddle
         turnLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
@@ -598,6 +609,7 @@ final class ClaudeSessionRowView: NSView {
         case .unknown: color = Palette.secondary
         }
         nameLabel.stringValue = row.primary(title: model.title(row))
+        nameLabel.textColor = turn == .unknown ? Palette.primary : color
         cwdLabel.stringValue = row.context
         cwdLabel.textColor = Palette.detail
         turnLabel.stringValue = status.turnText

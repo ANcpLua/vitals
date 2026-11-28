@@ -67,9 +67,16 @@ struct AgentSessionRow: Equatable {
         return rows
     }
 
+    /// The one name for messaging: agent-mail's address for the session, which is its Claude Code name.
     func primary(title: String?) -> String {
-        if let peer { return "@" + peer.name }
+        if let peer { return "@" + peer.messagingName }
         return session?.registryName ?? title ?? session?.name ?? ""
+    }
+
+    /// The inbox's original address, kept beside the name for logs and handoffs that used it.
+    var originalAddress: String? {
+        guard let peer, peer.messagingName != peer.name else { return nil }
+        return "@" + peer.name
     }
 
     var context: String {

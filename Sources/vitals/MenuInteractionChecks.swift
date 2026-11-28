@@ -144,6 +144,22 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Agent identity, question or main-thread cache disagrees across menu surfaces.")
         }
 
+        // A renamed session: its name is the top line, Claude's title stays a pointer, and the
+        // original address follows in smaller text.
+        let renamed = AgentMailPeer(name: "claude-example-0123456789", label: "Onboarding guide", harness: "claude",
+                                    session: id, live: true, cwd: "/example", address: "Onboarding-guide", ref: "00cf40")
+        let named = ClaudeSectionModel(telemetry: telemetry,
+            sessions: ClaudeSessionsSnapshot(sessions: [sessions[0]], capturedAt: now), now: now,
+            burns: sample.burns, caches: sample.caches, peers: [renamed])
+        guard let row = named.rows.first, row.primary(title: named.title(row)) == "@Onboarding-guide",
+              row.originalAddress == "@claude-example-0123456789",
+              let names = named.detailLines(row, width: 320).first,
+              names.plain.hasSuffix("@claude-example-0123456789"),
+              !names.plain.lowercased().contains("onboarding"),
+              row.record(title: named.title(row)).hasPrefix("@Onboarding-guide") else {
+            throw CommandError.failure("A renamed session does not lead with its messaging name.")
+        }
+
         let controller = ClaudeMonitor()
         controller.setRoster(peers)
         controller.setPendingQuestions(["codex-fixture"])

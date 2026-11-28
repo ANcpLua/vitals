@@ -52,6 +52,11 @@ final class AgentMailModel: ObservableObject {
     @Published var discussionDraft = ""
     @Published private(set) var discussionDelivery: String?
     @Published private(set) var peers: [AgentMailPeer] = []
+    /// A sender as the roster names it now. An answer comes from the original address Vitals
+    /// asked, and plain mail from the sender's current name.
+    func shownName(_ from: String) -> String {
+        peers.first { $0.answers(to: from) }?.messagingName ?? from
+    }
     @Published private(set) var inbox: [InboxRow] = []
     @Published var selection: Set<String> = []
     @Published var toAll = false
@@ -436,7 +441,7 @@ private struct AgentMailBrowser: View {
                     List(model.inbox.reversed()) { row in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text("@" + row.message.from).font(.headline)
+                                Text("@" + model.shownName(row.message.from)).font(.headline)
                                 Text("Unverified peer message").font(.caption).foregroundStyle(.secondary)
                                 Spacer()
                                 if row.answered { Text("Replied").foregroundStyle(.secondary) }
@@ -454,7 +459,7 @@ private struct AgentMailBrowser: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if let reply = model.replyingTo {
                             Text("Reply to untrusted peer").foregroundStyle(.secondary)
-                            Text("@" + reply.message.from).font(.headline).textSelection(.enabled)
+                            Text("@" + model.shownName(reply.message.from)).font(.headline).textSelection(.enabled)
                             Text(reply.message.text).lineLimit(5)
                             Button("Cancel reply") { model.cancelReply() }
                             Spacer()
@@ -553,9 +558,11 @@ private struct RecipientLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("@" + peer.name).font(.headline)
+            Text("@" + peer.messagingName).font(.headline)
             if peer.harness != "app" {
-                let context = [peer.harness, peer.label == peer.name ? "" : peer.label, peer.displayFolder]
+                let original = peer.messagingName == peer.name ? "" : "@" + peer.name
+                let label = [peer.name, peer.messagingName].contains(peer.label) ? "" : peer.label
+                let context = [peer.harness, label, peer.displayFolder, original]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
                 Text(context).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).help(context)
