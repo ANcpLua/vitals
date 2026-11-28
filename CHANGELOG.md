@@ -2,6 +2,8 @@
 
 ## 2026-11-28
 
+- Clipboard history can remove one text entry or image from the current search. Right-click the row or select it with the arrow keys and press ⌘⌫.
+- The checklist window uses a resizable sidebar, native item rows and an Activity disclosure. Clipboard selection and the Placement panel follow the system appearance.
 - Choosing Message agents brings the composer in front of the current app. Keep on top controls whether it stays there afterward.
 - Message agents opens a native compose and inbox window. The human can send to selected working agents or broadcast, request replies, and keep the window on top.
 - Claude session rows lead with their messaging address and show a distinct conversation title underneath. Overflow menus reveal the remaining MCP servers, tools and process group members.
