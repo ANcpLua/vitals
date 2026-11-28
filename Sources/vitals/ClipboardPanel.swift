@@ -255,11 +255,12 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
 
     private func updateStatus() {
         let total = items.count
-        countLabel.stringValue = monitor.lastError ?? (query.isEmpty
+        let error = monitor.removalError ?? monitor.lastError
+        countLabel.stringValue = error ?? (query.isEmpty
             ? "\(total) \(total == 1 ? "entry" : "entries")"
             : "\(rows.count) of \(total)")
-        countLabel.toolTip = monitor.lastError
-        hintLabel.isHidden = monitor.lastError != nil
+        countLabel.toolTip = error
+        hintLabel.isHidden = error != nil
         removeButton.isEnabled = selectedItem != nil && removing == nil
         clearButton.isEnabled = total > 0
         emptyLabel.isHidden = !rows.isEmpty
@@ -302,8 +303,10 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         cancelCopy()
         select(row)
         let menu = NSMenu()
+        menu.autoenablesItems = false
         let item = menu.addItem(withTitle: "Remove", action: #selector(removeContextItem(_:)), keyEquivalent: "")
         item.target = self
+        item.isEnabled = removing == nil
         // The monitor can reorder results while the menu is tracking.
         item.representedObject = items[rows[row]]
         return menu
@@ -395,7 +398,7 @@ extension ClipboardPanel {
         guard board.setString("private fixture", forType: .string) else {
             throw CommandError.failure("Could not seed the private pasteboard.")
         }
-        let changeCount = board.changeCount
+        var changeCount = board.changeCount
         let date = Date(timeIntervalSince1970: 1)
         func picture(_ red: CGFloat) throws -> ClipboardEntry {
             let image = NSImage(size: NSSize(width: 2, height: 2), flipped: false) { bounds in
@@ -434,6 +437,19 @@ extension ClipboardPanel {
                 throw CommandError.failure("Could not create the table mouse event.")
             }
             return event
+        }
+
+        func flushMonitor() throws {
+            let deadline = Date(timeIntervalSinceNow: 5)
+            var flushed = false
+            Task {
+                await monitor.flush()
+                flushed = true
+            }
+            while !flushed, Date() < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+            guard flushed else { throw CommandError.failure("Clipboard writer did not finish.") }
         }
 
         func finishRemoval() throws {
@@ -475,18 +491,51 @@ extension ClipboardPanel {
         let index = try Data(contentsOf: url)
         let corrupt = Data("unreadable index".utf8)
         try corrupt.write(to: url)
-        panel.removeButton.performClick(nil)
-        try finishRemoval()
-        guard monitor.lastError != nil, try Data(contentsOf: url) == corrupt, panel.selectedItem?.entry == removed,
-              let digest = removed.image?.digest, ClipboardStore.imageData(digest: digest, in: folder) != nil else {
-            throw CommandError.failure("A failed removal changed the selected image or the damaged index.")
+        // Repair the synthetic index on the removal notification, before the
+        // already queued capture starts its own transaction.
+        let observer = monitor.onChange
+        var sawFailedRemoval = false
+        monitor.onChange = { [weak monitor] in
+            observer?()
+            guard !sawFailedRemoval, let message = monitor?.removalError,
+                  panel.countLabel.stringValue == message, (try? Data(contentsOf: url)) == corrupt else { return }
+            do {
+                try index.write(to: url)
+                sawFailedRemoval = true
+            } catch { return }
         }
-        try index.write(to: url)
+        defer { monitor.onChange = observer }
+        panel.removeButton.performClick(nil)
+        let secondClick = try mouse(.rightMouseDown, row: 0)
+        guard let busyMenu = panel.table.menu(for: secondClick) else {
+            throw CommandError.failure("The second row did not have a context menu.")
+        }
+        busyMenu.update()
+        guard busyMenu.item(at: 0)?.isEnabled == false else {
+            throw CommandError.failure("Remove was enabled while another removal was pending.")
+        }
+        let capture = "queued fixture"
+        board.clearContents()
+        guard board.setString(capture, forType: .string), monitor.poll() else {
+            throw CommandError.failure("Could not queue the capture behind Remove.")
+        }
+        changeCount = board.changeCount
+        try finishRemoval()
+        try flushMonitor()
+        monitor.onChange = observer
+        guard sawFailedRemoval, monitor.lastError == nil, let message = monitor.removalError,
+              panel.countLabel.stringValue == message,
+              let withCapture = try ClipboardStore.read(from: url),
+              withCapture.entries.first?.text == capture, Array(withCapture.entries.dropFirst()) == remaining.entries,
+              let digest = removed.image?.digest, ClipboardStore.imageData(digest: digest, in: folder) != nil else {
+            throw CommandError.failure("A queued capture hid the failed removal or changed its target.")
+        }
         // A selection change during tracking must not retarget the menu.
         panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         menu.performActionForItem(at: 0)
         try finishRemoval()
-        guard monitor.lastError == nil, try ClipboardStore.read(from: url) == remaining.removing(removed),
+        guard monitor.lastError == nil, monitor.removalError == nil,
+              try ClipboardStore.read(from: url) == withCapture.removing(removed),
               panel.selectedItem?.entry == kept, ClipboardStore.imageData(digest: digest, in: folder) == nil,
               let survivor = kept.image?.digest, ClipboardStore.imageData(digest: survivor, in: folder) != nil else {
             throw CommandError.failure("Contextual Remove did not persist and prune the right-clicked image.")
@@ -502,15 +551,8 @@ extension ClipboardPanel {
         while panel.isVisible, Date() < deadline {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
-        var flushed = false
-        Task {
-            await monitor.flush()
-            flushed = true
-        }
-        while !flushed, Date() < deadline {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-        }
-        guard flushed, !panel.isVisible, board.string(forType: .string) == texts[2].text else {
+        try flushMonitor()
+        guard !panel.isVisible, board.string(forType: .string) == texts[2].text else {
             throw CommandError.failure("One left click did not copy the clicked row and close the panel.")
         }
     }

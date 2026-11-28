@@ -17,6 +17,14 @@ enum MenuInteractionChecks {
     }
 
     private static func checkPlacement(_ snapshot: Snapshot) throws {
+        for (grade, tint) in [(PlacementGrade.good, Palette.mint), (PlacementGrade.fair, Palette.amber)] {
+            let neutral = PlacementPanel.readoutColors(for: grade, reduceMotion: true)
+            let colored = PlacementPanel.readoutColors(for: grade, reduceMotion: false)
+            guard neutral.ink == NSColor.labelColor, neutral.surface == NSColor.windowBackgroundColor,
+                  colored.ink == NSColor.black, colored.surface == tint else {
+                throw CommandError.failure("Placement lost its readable foreground or verdict background for \(grade).")
+            }
+        }
         var presses = 0
         let dashboard = VitalsDashboardView(snapshot: snapshot) { presses += 1 }
         dashboard.layoutSubtreeIfNeeded()

@@ -9,6 +9,7 @@ import VitalsKernel
 final class ClipboardMonitor {
     private(set) var history: ClipboardHistory
     private(set) var lastError: String?
+    private(set) var removalError: String?
     let imageFolder: URL
     var onChange: (@MainActor () -> Void)?
 
@@ -146,8 +147,19 @@ final class ClipboardMonitor {
         let task = Task {
             await previous?.value
             let (next, error) = await writer.apply(change, at: captured)
+            // An explicit Remove has its own outcome. Polling can already have
+            // queued another capture by the time the transaction returns.
+            let previousRemovalError = removalError
+            switch change {
+            case .remove:
+                removalError = error.map { "Could not remove entry. \($0)" }
+            case .clear where error == nil:
+                removalError = nil
+            default:
+                break
+            }
             let newError = action == latestAction ? error : lastError
-            guard history != next || lastError != newError else { return }
+            guard history != next || lastError != newError || previousRemovalError != removalError else { return }
             history = next
             lastError = newError
             onChange?()

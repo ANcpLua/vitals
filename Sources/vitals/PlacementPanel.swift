@@ -215,27 +215,31 @@ final class PlacementPanel: NSPanel {
 
     // MARK: Display
 
-    private func apply(_ verdict: PlacementVerdict?, uploading: Bool, mbit: Double = 0, reading: PlacementProbe.Reading? = nil) {
-        let tint: NSColor
-        switch verdict?.grade {
-        case .good?: tint = Palette.mint
-        case .fair?: tint = Palette.amber
-        case .poor?, .dropout?: tint = Palette.coral
-        case nil: tint = .labelColor
+    static func readoutColors(for grade: PlacementGrade?, reduceMotion: Bool) -> (surface: NSColor, ink: NSColor, detail: NSColor) {
+        guard let grade, !reduceMotion else {
+            return (.windowBackgroundColor, .labelColor, .secondaryLabelColor)
         }
-        let tinted = verdict != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let ink: NSColor = tinted ? .black : .labelColor
-        let detail = tinted ? ink.withAlphaComponent(Palette.increaseContrast ? 1 : 0.83) : .secondaryLabelColor
-        surface.fillColor = tinted ? tint : .windowBackgroundColor
-        wordLabel.textColor = tinted ? ink : tint
-        rateLabel.textColor = ink
+        let tint: NSColor
+        switch grade {
+        case .good: tint = Palette.mint
+        case .fair: tint = Palette.amber
+        case .poor, .dropout: tint = Palette.coral
+        }
+        return (tint, .black, NSColor.black.withAlphaComponent(Palette.increaseContrast ? 1 : 0.83))
+    }
+
+    private func apply(_ verdict: PlacementVerdict?, uploading: Bool, mbit: Double = 0, reading: PlacementProbe.Reading? = nil) {
+        let colors = Self.readoutColors(for: verdict?.grade, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        surface.fillColor = colors.surface
+        wordLabel.textColor = colors.ink
+        rateLabel.textColor = colors.ink
         for label in [titleLabel, speedLabel, infoLabel, historyLabel, bestLabel] {
-            label.textColor = detail
+            label.textColor = colors.detail
         }
         for label in [toneLabel, footerLabel, stopLabel, hintLabel] {
             label.textColor = .labelColor
         }
-        trend.ink = ink
+        trend.ink = colors.ink
 
         switch verdict?.grade {
         case .good?: wordLabel.stringValue = "Good"
