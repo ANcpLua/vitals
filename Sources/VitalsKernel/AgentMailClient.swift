@@ -7,7 +7,7 @@ public enum AgentMailError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .unavailable(let path): "Cannot launch agent-mail at \(path)."
+        case .unavailable(let path): "Cannot launch executable at \(path)."
         case .failed(let detail): detail
         case .invalidResponse: "agent-mail returned an unreadable response."
         case .invalidMessage: "Enter a message of 1 to 16,000 UTF-8 bytes."
@@ -22,8 +22,23 @@ public struct AgentMailClient: Sendable {
         self.executable = executable
     }
 
-    public func roster() async throws -> [AgentMailPeer] {
-        try await call(["list", "--json"])
+    // GUI launches commonly lack the shell's Homebrew PATH.
+    public static var codexExecutable: URL {
+        let paths = [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codex").path,
+                     "/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/Applications/Codex.app/Contents/Resources/codex"]
+        return URL(fileURLWithPath: paths.first(where: FileManager.default.isExecutableFile(atPath:)) ?? paths[1])
+    }
+
+    public func queueInstruction(thread: UUID, text: String, codex: URL) async throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              text.utf8.count <= 16_000 else { throw AgentMailError.invalidMessage }
+        guard !text.utf8.contains(0) else { throw AgentMailError.failed("Codex instructions cannot contain a null character.") }
+        let arguments = ["queue", "--thread", thread.uuidString.lowercased(), "--message", text]
+        _ = try await Self.blocking { try run(arguments, body: nil, command: codex) }
+    }
+
+    public func roster(snapshot: Bool = false) async throws -> [AgentMailPeer] {
+        try await call(snapshot ? ["list", "--json", "--snapshot"] : ["list", "--json"])
     }
 
     public func read() async throws -> [AgentMailMessage] {
@@ -62,7 +77,7 @@ public struct AgentMailClient: Sendable {
 
     // Anonymous files let the child read and write all three streams independently.
     // waitpid observes even a child that exited before the parent started waiting.
-    private func run(_ arguments: [String], body: String?) throws -> Data {
+    private func run(_ arguments: [String], body: String?, command: URL? = nil) throws -> Data {
         func scratch() throws -> UnsafeMutablePointer<FILE> {
             guard let file = tmpfile() else {
                 throw AgentMailError.failed("Could not open temporary agent-mail streams.")
@@ -81,7 +96,8 @@ public struct AgentMailClient: Sendable {
             try stream.write(contentsOf: Data(body.utf8))
             try stream.seek(toOffset: 0)
         }
-        let pid = try spawn(arguments, input: fileno(input), output: fileno(output), diagnostic: fileno(diagnostic))
+        let program = command ?? executable
+        let pid = try spawn(program.path, arguments, input: fileno(input), output: fileno(output), diagnostic: fileno(diagnostic))
         var status: Int32 = 0
         var waited: pid_t
         repeat { waited = waitpid(pid, &status, 0) } while waited < 0 && errno == EINTR
@@ -95,15 +111,14 @@ public struct AgentMailClient: Sendable {
             try stream.seek(toOffset: 0)
             let detail = String(decoding: try stream.read(upToCount: 2048) ?? Data(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            throw AgentMailError.failed(detail.isEmpty ? "agent-mail exited with status \(code)." : detail)
+            throw AgentMailError.failed(detail.isEmpty ? "\(program.lastPathComponent) exited with status \(code)." : detail)
         }
         let stream = FileHandle(fileDescriptor: fileno(output), closeOnDealloc: false)
         try stream.seek(toOffset: 0)
         return try stream.readToEnd() ?? Data()
     }
 
-    private func spawn(_ arguments: [String], input: Int32, output: Int32, diagnostic: Int32) throws -> pid_t {
-        let path = executable.path
+    private func spawn(_ path: String, _ arguments: [String], input: Int32, output: Int32, diagnostic: Int32) throws -> pid_t {
         var actions: posix_spawn_file_actions_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { throw AgentMailError.unavailable(path) }
         defer { posix_spawn_file_actions_destroy(&actions) }

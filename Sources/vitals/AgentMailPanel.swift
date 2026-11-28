@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
@@ -11,7 +12,32 @@ final class AgentMailModel: ObservableObject {
         var answered = false
     }
 
+    enum ComposeMode { case mail, instruction }
+
     private let client: AgentMailClient
+    private let database: MailDatabase
+    private let codex: URL
+    private let claudeHome: ClaudeHome
+    private var menuOpen = false
+    private var panelOpen = false
+    private var listAgain = false
+    private var readAgain = false
+    private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
+        if roster { self?.refreshRoster() }
+        if inbox { self?.readInbox() }
+    }
+    private var otherDraft = ""
+    @Published var mode = ComposeMode.mail {
+        didSet {
+            guard mode != oldValue else { return }
+            let previousDraft = draft
+            draft = otherDraft
+            otherDraft = previousDraft
+            delivery = nil
+            routes = []
+        }
+    }
+    @Published private(set) var routes: [AgentInstructionRoute] = []
     var onRoster: (([String: String]) -> Void)?
     @Published private(set) var peers: [AgentMailPeer] = []
     @Published private(set) var inbox: [InboxRow] = []
@@ -28,11 +54,50 @@ final class AgentMailModel: ObservableObject {
     @Published private(set) var inboxError: String?
     @Published private(set) var delivery: String?
 
-    init(client: AgentMailClient = AgentMailClient()) { self.client = client }
+    init(client: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
+         codex: URL = AgentMailClient.codexExecutable, claudeHome: ClaudeHome = ClaudeHome()) {
+        self.client = client
+        self.database = database
+        self.codex = codex
+        self.claudeHome = claudeHome
+    }
+
+    func setMenuOpen(_ open: Bool) {
+        guard open != menuOpen else { return }
+        menuOpen = open
+        updateObservation(opening: open, otherOpen: panelOpen)
+    }
+
+    func setPanelOpen(_ open: Bool) {
+        guard open != panelOpen else { return }
+        panelOpen = open
+        updateObservation(opening: open, otherOpen: menuOpen)
+    }
+
+    private func updateObservation(opening: Bool, otherOpen: Bool) {
+        if !otherOpen {
+            if opening { observation.start() } else { observation.stop() }
+        } else if opening {
+            refreshRoster()
+            readInbox()
+        }
+    }
 
     var working: [AgentMailPeer] {
         peers.filter { $0.live && $0.name != "human" }
     }
+    private var selectedPeers: [AgentMailPeer] {
+        working.filter { toAll || selection.contains($0.name) }
+    }
+
+    var hasChatRecipients: Bool {
+        mode == .instruction && selectedPeers.contains { $0.harness != "codex" }
+    }
+
+    func showChatRoutes() {
+        routes = AgentInstructionRoute.routes(for: selectedPeers, home: claudeHome)
+    }
+
     var canSend: Bool {
         !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && draft.utf8.count <= 16_000
@@ -40,12 +105,15 @@ final class AgentMailModel: ObservableObject {
     }
 
     func refreshRoster() {
-        guard !listing else { return }
+        guard !listing else { listAgain = true; return }
         listing = true
         Task {
-            defer { listing = false }
+            defer {
+                listing = false
+                if listAgain { listAgain = false; refreshRoster() }
+            }
             do {
-                let updated = try await client.roster()
+                let updated = try await client.roster(snapshot: true)
                 peers = updated
                 selection.formIntersection(working.map(\.name))
                 let addresses = updated.filter { $0.harness == "claude" && !$0.session.isEmpty }
@@ -57,26 +125,33 @@ final class AgentMailModel: ObservableObject {
     }
 
     func readInbox() {
-        guard !reading else { return }
+        guard !reading else { readAgain = true; return }
         reading = true
         Task {
-            defer { reading = false }
+            defer {
+                reading = false
+                if readAgain { readAgain = false; readInbox() }
+            }
             do {
-                while true {
-                    let batch = try await client.read()
-                    let prior = inbox.count
-                    for message in batch {
-                        if let key = message.replyID, inbox.contains(where: { $0.message.replyID == key }) { continue }
-                        inbox.append(InboxRow(message: message))
-                    }
-                    if batch.count < 4 || inbox.count == prior { break }
-                }
+                // --human read returns all pending records, including previously seen requests.
+                let batch = try await client.read()
+                appendMessages(batch)
                 inboxError = nil
             } catch { inboxError = error.localizedDescription }
         }
     }
 
+    private func appendMessages(_ batch: [AgentMailMessage]) {
+        var known = Set(inbox.compactMap { $0.message.replyID })
+        let fresh = batch.compactMap { message -> InboxRow? in
+            if let key = message.replyID, !known.insert(key).inserted { return nil }
+            return InboxRow(message: message)
+        }
+        if !fresh.isEmpty { inbox.append(contentsOf: fresh) }
+    }
+
     func beginReply(_ row: InboxRow) {
+        mode = .mail
         replyingTo = row
         delivery = nil
     }
@@ -92,8 +167,14 @@ final class AgentMailModel: ObservableObject {
         let targets = selection.sorted()
         sending = true
         delivery = nil
+        let instructions = mode == .instruction
+        let recipients = selectedPeers
         Task {
             defer { sending = false }
+            if instructions {
+                await sendInstruction(text, to: recipients)
+                return
+            }
             var accepted: [String] = []
             do {
                 if let reply {
@@ -130,6 +211,40 @@ final class AgentMailModel: ObservableObject {
         }
     }
 
+    private func sendInstruction(_ text: String, to recipients: [AgentMailPeer]) async {
+        // Snapshot "all" before the first await. A retry targets only the
+        // failures and manual routes, even if the roster changes mid-send.
+        toAll = false
+        selection = Set(recipients.map(\.name))
+        routes = AgentInstructionRoute.routes(for: recipients, home: claudeHome)
+        var results: [String] = []
+        var queued = Set<UUID>()
+        var attempted = Set<UUID>()
+        for peer in recipients where peer.harness == "codex" {
+            guard let thread = UUID(uuidString: peer.session) else {
+                results.append("@\(peer.name) has an invalid Codex thread ID.")
+                continue
+            }
+            if attempted.insert(thread).inserted {
+                do {
+                    try await client.queueInstruction(thread: thread, text: text, codex: codex)
+                    queued.insert(thread)
+                    results.append("Queued for @\(peer.name).")
+                } catch {
+                    results.append("@\(peer.name): \(error.localizedDescription)")
+                }
+            }
+            if queued.contains(thread) { selection.remove(peer.name) }
+        }
+        if !queued.isEmpty {
+            results.append("Codex will use queued text on the next turn. Choose Steer in Codex to deliver it during the active turn.")
+        }
+        delivery = results.joined(separator: " ")
+        if !recipients.isEmpty && recipients.allSatisfy({ peer in
+            peer.harness == "codex" && UUID(uuidString: peer.session).map(queued.contains) == true
+        }) { draft = "" }
+    }
+
     private func receiptSummary(_ names: [String]) -> String {
         if names.isEmpty { return "No inbox accepted the message." }
         return "Accepted by " + names.map { "@" + $0 }.joined(separator: ", ") + "."
@@ -157,12 +272,16 @@ final class AgentMailPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     func open() {
-        model.refreshRoster()
-        if model.showingInbox { model.readInbox() }
+        model.setPanelOpen(true)
         makeKeyAndOrderFront(nil)
         // A status-menu selection can leave the other application active.
         // Raise the composer once at its current level; pinning remains independent.
         orderFrontRegardless()
+    }
+
+    override func close() {
+        model.setPanelOpen(false)
+        super.close()
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -218,7 +337,7 @@ private struct AgentMailBrowser: View {
                     List(model.inbox.reversed()) { row in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text("@" + row.message.from).font(.headline)
+                                Text("Untrusted peer · @" + row.message.from).font(.headline)
                                 Spacer()
                                 if row.answered { Text("Replied").foregroundStyle(.secondary) }
                                 else {
@@ -234,7 +353,7 @@ private struct AgentMailBrowser: View {
                 HSplitView {
                     VStack(alignment: .leading, spacing: 8) {
                         if let reply = model.replyingTo {
-                            Text("Reply to").foregroundStyle(.secondary)
+                            Text("Reply to untrusted peer").foregroundStyle(.secondary)
                             Text("@" + reply.message.from).font(.headline).textSelection(.enabled)
                             Text(reply.message.text).lineLimit(5)
                             Button("Cancel reply") { model.cancelReply() }
@@ -265,7 +384,15 @@ private struct AgentMailBrowser: View {
                         }
                     }.frame(minWidth: 245, idealWidth: 320).padding(.trailing, 8)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("From @human").foregroundStyle(.secondary)
+                        if model.replyingTo == nil {
+                            Picker("Send as", selection: $model.mode) {
+                                Text("Peer mail").tag(AgentMailModel.ComposeMode.mail)
+                                Text("Human instruction").tag(AgentMailModel.ComposeMode.instruction)
+                            }.pickerStyle(.segmented)
+                        }
+                        Text(model.mode == .mail ? "Peer mail from @human · untrusted coordination data"
+                             : "Queue in Codex. For Claude, type in the selected chat.")
+                            .font(.callout).foregroundStyle(.secondary)
                         TextEditor(text: $model.draft)
                             .font(.body)
                             .accessibilityLabel("Message")
@@ -274,7 +401,8 @@ private struct AgentMailBrowser: View {
                             Text("Message exceeds 16,000 UTF-8 bytes.").foregroundStyle(.red)
                         }
                         HStack {
-                            if model.replyingTo == nil { Toggle("Request a reply", isOn: $model.requestReply) }
+                            if model.replyingTo == nil && model.mode == .mail { Toggle("Request a reply", isOn: $model.requestReply) }
+                            if model.hasChatRecipients { Button("Show chat routes") { model.showChatRoutes() } }
                             Spacer()
                             Button(model.sending ? "Sending…" : "Send") { model.send() }
                                 .keyboardShortcut(.return, modifiers: .command)
@@ -282,7 +410,17 @@ private struct AgentMailBrowser: View {
                         }
                     }.frame(minWidth: 260).padding(.leading, 8)
                 }.disabled(model.sending)
-                if let delivery = model.delivery { Text(delivery).font(.callout).textSelection(.enabled) }
+                if model.delivery != nil || !model.routes.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let delivery = model.delivery, !delivery.isEmpty { Text(delivery) }
+                            ForEach(model.routes) { route in
+                                Text(route.guidance)
+                                if let url = route.url { Link(route.linkTitle, destination: url) }
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: 105).font(.callout).textSelection(.enabled)
+                }
             }
         }.padding(16)
     }
