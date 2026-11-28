@@ -3,6 +3,10 @@ import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
+extension AgentMailPeer {
+    var displayFolder: String { (cwd as NSString).abbreviatingWithTildeInPath }
+}
+
 /// Roster identity and registry telemetry are independently optional sources.
 struct AgentSessionRow: Equatable {
     let peer: AgentMailPeer?
@@ -71,7 +75,7 @@ struct AgentSessionRow: Equatable {
     var context: String {
         guard !addressOnly else { return "" }
         let harness = peer?.harness ?? "claude"
-        let folder = session?.abbreviatedCwd() ?? peer?.cwd ?? ""
+        let folder = session?.abbreviatedCwd() ?? peer?.displayFolder ?? ""
         return [harness, folder].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

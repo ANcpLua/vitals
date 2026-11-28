@@ -107,7 +107,8 @@ enum MenuInteractionChecks {
         let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "TEST", detail: ""),
                                                usage: .unavailable("fixture"), capturedAt: now)
         func peer(_ name: String, _ harness: String, _ id: String, live: Bool = true) -> AgentMailPeer {
-            AgentMailPeer(name: name, label: "Review", harness: harness, session: id, live: live, cwd: "/example")
+            AgentMailPeer(name: name, label: "Review", harness: harness, session: id, live: live,
+                          cwd: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("example").path)
         }
         let sample = SessionsPreview.samples(now: now, telemetry: telemetry)
         let sessions = sample.rows.compactMap(\.session)
@@ -130,6 +131,7 @@ enum MenuInteractionChecks {
               cache.cacheText(at: now).contains("left"),
               cache.cacheText(at: now.addingTimeInterval(3600)).contains("cold"),
               let codex = status["codex-fixture"], codex.turn.needsUser, codex.pendingQuestion,
+              model.rows.first(where: { $0.peer?.name == "codex-fixture" })?.context == "codex · ~/example",
               codex.cacheText(at: now) == "Cache expiry not reported",
               let app = model.rows.first(where: { $0.peer?.name == "app" }),
               app.context.isEmpty, app.record(title: model.title(app)) == "@app",

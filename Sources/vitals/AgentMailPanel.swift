@@ -540,9 +540,10 @@ private struct RecipientLabel: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("@" + peer.name).font(.headline)
             if peer.harness != "app" {
-                let context = [peer.harness, peer.label == peer.name ? "" : peer.label, peer.cwd]
+                let context = [peer.harness, peer.label == peer.name ? "" : peer.label, peer.displayFolder]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
-                Text(context).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(context)
+                Text(context).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(context)
             }
             HStack(spacing: 6) {
                 Text(status?.turnText ?? "no question seen")

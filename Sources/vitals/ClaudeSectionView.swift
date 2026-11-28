@@ -525,7 +525,7 @@ final class ClaudeSessionRowView: NSView {
         marker.isHidden = true
 
         cwdLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-        cwdLabel.lineBreakMode = .byTruncatingHead
+        cwdLabel.lineBreakMode = .byTruncatingMiddle
 
         burnLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         burnLabel.alignment = .right
