@@ -490,6 +490,10 @@ do {
     let asked = TranscriptFacts.read([title, tool, result, say("Done.\n\nShould I push to GitHub?", context: 230_000)].joined(separator: "\n"))
     expect(asked == TranscriptFacts(title: "Ping command for upload test", lastContext: 230_000, asksUser: true),
            "a turn that ends on a question asks the user, got \(asked)")
+    let renamed = TranscriptFacts.read([title, j(["type": "custom-title", "customTitle": "upload-ping"]),
+                                        j(["type": "custom-title", "customTitle": "upload-ping-final"])].joined(separator: "\n"))
+    expect(renamed.title == "Ping command for upload test" && renamed.customTitle == "upload-ping-final",
+           "a /rename is kept next to Claude's own title, latest rename wins, got \(renamed)")
     let midQuestion = TranscriptFacts.read(say("Should I push? The repo is public."))
     expect(midQuestion.asksUser, "a question inside the last paragraph still asks")
     let done = TranscriptFacts.read([say("Is this right?\n\nIt is pushed and CI is green."), side].joined(separator: "\n"))

@@ -171,7 +171,7 @@ private struct SessionFiles {
         let counts = children.reduce(main?.tail.counts(since: since) ?? TokenCounts()) { $0 + $1.file.tail.counts(since: since) }
         let facts = main?.tail.facts ?? TranscriptFacts()
         return SessionBurn(pid: session.pid, name: session.name, cwd: session.cwd, counts: counts, minutes: window / 60,
-                           lastContext: facts.lastContext, title: facts.title, asksUser: facts.asksUser)
+                           lastContext: facts.lastContext, title: facts.title, customTitle: facts.customTitle, asksUser: facts.asksUser)
     }
 
     func cache(
@@ -234,6 +234,6 @@ private struct BurnWindow: Sendable {
             total = calls.values.reduce(total, +)
         }
         return SessionBurn(pid: burn.pid, name: burn.name, cwd: burn.cwd, counts: total, minutes: burn.minutes,
-                           lastContext: burn.lastContext, title: burn.title, asksUser: burn.asksUser)
+                           lastContext: burn.lastContext, title: burn.title, customTitle: burn.customTitle, asksUser: burn.asksUser)
     }
 }

@@ -7,7 +7,7 @@ struct TranscriptTail: Sendable {
     private let latestUsage: Date?
     private static let usageKey = Data("\"usage\"".utf8)
     private static let compactionMarker = Data("compact_boundary".utf8)
-    private static let factMarkers = ["\"ai-title\"", "\"assistant\"", "\"user\""].map { Data($0.utf8) }
+    private static let factMarkers = ["\"ai-title\"", "\"custom-title\"", "\"assistant\"", "\"user\""].map { Data($0.utf8) }
 
     init(_ text: String, includesFacts: Bool = true) {
         var facts = TranscriptFacts()
@@ -33,6 +33,8 @@ struct TranscriptTail: Sendable {
                 switch type {
                 case "ai-title":
                     if let title = object["aiTitle"] as? String, !title.isEmpty { facts.title = title }
+                case "custom-title":
+                    if let title = object["customTitle"] as? String, !title.isEmpty { facts.customTitle = title }
                 case "assistant":
                     if let counts, counts.context > 0 { facts.lastContext = counts.context }
                     for block in message?["content"] as? [[String: Any]] ?? [] {

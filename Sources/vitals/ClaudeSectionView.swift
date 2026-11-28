@@ -68,7 +68,13 @@ struct ClaudeSectionModel: Equatable {
     }
 
     func title(_ row: AgentSessionRow) -> String? {
-        if let pid = row.session?.pid, let title = burns[pid]?.title, !title.isEmpty { return title }
+        // The person's rename first, then Claude's own title, so a renamed session can still be
+        // found by the name it had before.
+        if let pid = row.session?.pid, let burn = burns[pid] {
+            let names = [burn.customTitle, burn.title].compactMap { $0 }.filter { !$0.isEmpty }
+            let distinct = names.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            if !distinct.isEmpty { return distinct.joined(separator: " · ") }
+        }
         if let peer = row.peer, !peer.label.isEmpty, peer.label != peer.name { return peer.label }
         return row.session?.registryName
     }

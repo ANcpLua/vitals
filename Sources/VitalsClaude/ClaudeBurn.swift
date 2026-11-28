@@ -47,12 +47,14 @@ public struct SessionBurn: Codable, Equatable, Sendable {
     /// Claude Code's own title for the session (`ai-title`), which tells two
     /// sessions in the same directory apart.
     public let title: String?
+    /// The name the person gave the session (`custom-title`), shown next to `title`.
+    public let customTitle: String?
     /// The last turn ended on text whose last paragraph asks something.
     public let asksUser: Bool?
 
     public init(
         pid: Int32, name: String, cwd: String, counts: TokenCounts, minutes: Double,
-        lastContext: Int? = nil, title: String? = nil, asksUser: Bool? = nil
+        lastContext: Int? = nil, title: String? = nil, customTitle: String? = nil, asksUser: Bool? = nil
     ) {
         self.pid = pid
         self.name = name
@@ -61,6 +63,7 @@ public struct SessionBurn: Codable, Equatable, Sendable {
         self.minutes = minutes
         self.lastContext = lastContext
         self.title = title
+        self.customTitle = customTitle
         self.asksUser = asksUser
     }
 
@@ -101,13 +104,16 @@ public enum ClaudeBurn {
 /// What the tail of a session's transcript says about where it stands.
 public struct TranscriptFacts: Equatable, Sendable {
     public var title: String?
+    /// The name the person gave the session with /rename (`custom-title`), the latest one.
+    public var customTitle: String?
     public var lastContext: Int?
     /// The last thing in the transcript is assistant text whose last
     /// paragraph contains a question mark: the turn ended on a question.
     public var asksUser = false
 
-    public init(title: String? = nil, lastContext: Int? = nil, asksUser: Bool = false) {
+    public init(title: String? = nil, customTitle: String? = nil, lastContext: Int? = nil, asksUser: Bool = false) {
         self.title = title
+        self.customTitle = customTitle
         self.lastContext = lastContext
         self.asksUser = asksUser
     }

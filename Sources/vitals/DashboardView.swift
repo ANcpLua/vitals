@@ -8,9 +8,7 @@ private extension Snapshot {
 extension NSStatusBarButton {
     func updateTitle(_ snapshot: Snapshot) {
         let cpuFraction = snapshot.cpuFraction
-        let availGiB = Double(snapshot.memory.available) / 1_073_741_824.0
         let diskAvailableGB = Double(snapshot.disk.available) / 1_000_000_000.0
-        let diskFreeGB = Double(snapshot.disk.free) / 1_000_000_000.0
         let ramState = switch snapshot.memory.pressure {
         case .green: "RAM OK"
         case .yellow: "RAM WARN"
@@ -44,14 +42,6 @@ extension NSStatusBarButton {
             attributes: [.foregroundColor: Palette.usage(diskUsedFraction), .font: font]
         ))
         attributedTitle = title
-        toolTip = String(
-            format: "CPU %.0f%% · RAM pressure %@ · %.1f GiB available · %.1f GB SSD available · %.1f GB free now",
-            cpuFraction * 100,
-            snapshot.memory.pressure.rawValue,
-            availGiB,
-            diskAvailableGB,
-            diskFreeGB
-        )
     }
 }
 
