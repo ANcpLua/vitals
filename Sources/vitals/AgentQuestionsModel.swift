@@ -45,6 +45,7 @@ final class AgentQuestionsModel: ObservableObject {
         paused = pause
         if pause {
             generation += 1
+            awaitingSnapshot = true
             roster = nil
             observation?.pause()
         }

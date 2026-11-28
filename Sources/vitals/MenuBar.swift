@@ -100,7 +100,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         menuIsOpen = true
-        claude.menuIsOpen = true
         agentMail.setMenuOpen(true)
         claude.refreshSessions()
         processes.refreshNetwork()
@@ -113,7 +112,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
         agentMail.setMenuOpen(false)
-        claude.menuIsOpen = false
         processes.endNetworkSampling()
         // AppKit is still tracking the selected item until this delegate method returns.
         Task { @MainActor [weak self] in

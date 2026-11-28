@@ -41,13 +41,15 @@ public struct AgentMailClient: Sendable {
         try await call(snapshot ? ["list", "--json", "--snapshot"] : ["list", "--json"])
     }
 
-    public func read() async throws -> [AgentMailMessage] {
-        try await call(["--human", "read"])
+    public func read(retainingReplies: Bool = false) async throws -> [AgentMailMessage] {
+        try await call(retainingReplies ? ["--human", "read", "--retain-replies"] : ["--human", "read"])
     }
 
-    public func send(to address: String, text: String, requestReply: Bool = false) async throws -> AgentMailReceipt {
+    public func send(to address: String, text: String, requestReply: Bool = false,
+                     deliveryKey: UUID? = nil) async throws -> AgentMailReceipt {
         var arguments = ["--human", "send"]
         if requestReply { arguments.append("--request-reply") }
+        if let deliveryKey { arguments += ["--delivery-key", deliveryKey.uuidString.lowercased()] }
         arguments += ["--", address.hasPrefix("@") ? address : "@\(address)"]
         return try await call(arguments, body: text)
     }

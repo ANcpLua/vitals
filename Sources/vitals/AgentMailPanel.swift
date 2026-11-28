@@ -43,6 +43,9 @@ final class AgentMailModel: ObservableObject {
     let questions: AgentQuestionsModel
     @Published var showingQuestions = false
     @Published var questionAddress: String?
+    @Published var discussion: AgentQuestion?
+    @Published var discussionDraft = ""
+    @Published private(set) var discussionDelivery: String?
     @Published private(set) var peers: [AgentMailPeer] = []
     @Published private(set) var inbox: [InboxRow] = []
     @Published var selection: Set<String> = []
@@ -102,14 +105,36 @@ final class AgentMailModel: ObservableObject {
     }
 
     func chat(about question: AgentQuestion) {
-        mode = .mail
-        replyingTo = nil
-        toAll = true
-        requestReply = false
-        showingInbox = false
-        showingQuestions = false
-        draft = "About @\(question.id.address)’s question “\(question.prompt)”\n" + draft
-        delivery = nil
+        discussion = question
+        discussionDraft = ""
+        discussionDelivery = nil
+    }
+
+    var discussionMessage: String {
+        guard let discussion else { return "" }
+        return "About @\(discussion.id.address)’s question “\(discussion.prompt)”\n" + discussionDraft
+    }
+
+    var canSendDiscussion: Bool {
+        discussion != nil && !sending && !working.isEmpty && discussionMessage.utf8.count <= 16_000
+            && !discussionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func sendDiscussion() {
+        guard canSendDiscussion else { return }
+        let text = discussionMessage
+        sending = true
+        Task {
+            defer { sending = false }
+            do {
+                let receipt = try await client.broadcast(text: text)
+                discussionDelivery = receiptSummary(receipt.acceptedByLocalInbox)
+                if !receipt.acceptedByLocalInbox.isEmpty {
+                    discussion = nil
+                    discussionDraft = ""
+                }
+            } catch { discussionDelivery = error.localizedDescription }
+        }
     }
 
     var working: [AgentMailPeer] {
@@ -162,7 +187,7 @@ final class AgentMailModel: ObservableObject {
             }
             do {
                 // --human read returns all pending records, including previously seen requests.
-                let batch = try await client.read()
+                let batch = try await client.read(retainingReplies: true)
                 appendMessages(batch)
                 inboxError = nil
             } catch { inboxError = error.localizedDescription }
@@ -170,9 +195,20 @@ final class AgentMailModel: ObservableObject {
     }
 
     private func appendMessages(_ batch: [AgentMailMessage]) {
+        struct ReplyKey: Hashable {
+            let from: String
+            let requestID: String
+            init?(_ message: AgentMailMessage) {
+                guard let id = message.inReplyTo else { return nil }
+                from = message.from
+                requestID = id
+            }
+        }
         var known = Set(inbox.compactMap { $0.message.replyID })
+        var received = Set(inbox.compactMap { ReplyKey($0.message) })
         let fresh = batch.compactMap { message -> InboxRow? in
             if let key = message.replyID, !known.insert(key).inserted { return nil }
+            if let key = ReplyKey(message), !received.insert(key).inserted { return nil }
             return InboxRow(message: message)
         }
         if !fresh.isEmpty {
@@ -376,6 +412,7 @@ private struct AgentMailBrowser: View {
             if model.showingQuestions {
                 AgentQuestionsView(questions: questions, address: $model.questionAddress, chat: model.chat)
                     .disabled(model.sending)
+                if let result = model.discussionDelivery, model.discussion == nil { Text(result).font(.callout) }
                 if let error = model.inboxError ?? model.listError { Text(error).foregroundStyle(.red) }
             } else if model.showingInbox {
                 if let error = model.inboxError { Text(error).foregroundStyle(.red) }
@@ -473,6 +510,27 @@ private struct AgentMailBrowser: View {
                 }
             }
         }.padding(16)
+            .sheet(item: $model.discussion) { question in
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Chat about this").font(.headline)
+                    Text("@\(question.id.address) · \(question.prompt)")
+                    TextEditor(text: $model.discussionDraft)
+                        .accessibilityLabel("Discussion message")
+                        .frame(minHeight: 75)
+                    if model.discussionMessage.utf8.count > 16_000 {
+                        Text("Message exceeds 16,000 UTF-8 bytes.").foregroundStyle(.red)
+                    }
+                    if let result = model.discussionDelivery { Text(result).font(.callout) }
+                    HStack {
+                        Spacer()
+                        Button("Cancel") { model.discussion = nil }.disabled(model.sending)
+                        Button("Send to all working agents") { model.sendDiscussion() }
+                            .disabled(!model.canSendDiscussion)
+                    }
+                }
+                .padding(16).frame(minWidth: 380)
+                .interactiveDismissDisabled(model.sending)
+            }
     }
 }
 

@@ -26,7 +26,7 @@ enum AgentMailPanelChecks {
                     ("queue-two","codex","10000000-0000-0000-0000-000000000003"),
                     ("malformed","codex","invalid")]:
                     out.append(dict(name=name, label=name, harness=kind, session=session, cwd="/work", live=True))
-        elif args == ["--human", "read"]:
+        elif args == ["--human", "read", "--retain-replies"]:
             out = [{"from":"first","text":"Verify this result","reply_id":"request"}]
         elif args[:2] in (["--human","all"],["--human","send"],["--human","reply"]):
             assert sys.stdin.read() == "Test body"
@@ -159,7 +159,7 @@ enum AgentMailPanelChecks {
         file = root / "state/mail.sqlite"
         args = sys.argv[1:]
         with (root/"calls").open("a") as f: f.write(json.dumps(args)+"\n")
-        assert args in (["list","--json","--snapshot"], ["--human","read"])
+        assert args in (["list","--json","--snapshot"], ["--human","read","--retain-replies"])
         out = []
         if file.exists():
             with sqlite3.connect(file) as conn:

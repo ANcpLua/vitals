@@ -50,10 +50,11 @@ enum AgentQuestionChecks {
             with (root/"question-sends").open("a") as f: print(name,file=f)
             if name == "worker" and not (root/"available").exists(): sys.exit(1)
             result = {"acceptedByLocalInbox":[name],"requestID":"ticket-"+name}
-        elif args == ["--human","read"]:
+        elif args == ["--human","read","--retain-replies"]:
             result = json.loads((root/"incoming.json").read_text())
         elif args == ["--human","all"]:
-            assert "Storage?" in sys.stdin.read()
+            body = sys.stdin.read()
+            assert "Storage?" in body and "Discuss the tradeoff." in body and "private draft" not in body
             result = {"acceptedByLocalInbox":["source","reader","worker"]}
         else: sys.exit(2)
         print(json.dumps(result))
@@ -108,11 +109,13 @@ enum AgentQuestionChecks {
         try wait("restore") { reopened.questions.pending == [q] }
         guard let restored = reopened.questions.ballots[q.id]?.poll, restored.accepted.count == 2,
               restored.count(for: 0) == 0, restored.count(for: 1) == 1 else { throw CommandError.failure("Vote persistence") }
+        reopened.mode = .instruction
+        reopened.draft = "private draft"
         reopened.chat(about: q)
-        reopened.draft += "Discuss the tradeoff."
-        reopened.send()
+        reopened.discussionDraft = "Discuss the tradeoff."
+        reopened.sendDiscussion()
         try wait("chat broadcast") { !reopened.sending }
-        guard reopened.delivery?.contains("@source") == true else { throw CommandError.failure("Chat omitted asker.") }
+        guard reopened.discussionDelivery?.contains("@source") == true, reopened.draft == "private draft", reopened.mode == .instruction else { throw CommandError.failure("Chat omitted asker.") }
         try answer.write(to: claude, options: .atomic)
         try wait("rotated and resolved") { reopened.questions.pending.isEmpty }
         reopened.questions.onReply(AgentMailMessage(from: "worker", text: "Small", inReplyTo: "ticket-worker"))
