@@ -51,6 +51,11 @@ struct AgentQuestionsView: View {
                             let accepted = ballot.poll.accepted.keys.sorted().map { "@" + $0 }
                             Text(accepted.isEmpty ? "No inbox has accepted this poll." : "Accepted by " + accepted.joined(separator: ", "))
                                 .font(.caption)
+                            ForEach(ballot.poll.accepted.keys.sorted(), id: \.self) { name in
+                                if let reply = ballot.poll.accepted[name]?.uncountedReply {
+                                    Text("Uncounted reply from @\(name): \(reply)").textSelection(.enabled)
+                                }
+                            }
                             ForEach(ballot.failures.keys.sorted(), id: \.self) { name in
                                 Text("@\(name): \(ballot.failures[name] ?? "")").foregroundStyle(.secondary)
                             }

@@ -11,6 +11,15 @@ final class AgentQuestionsModel: ObservableObject {
         // sessions whose local inbox did not previously accept the request.
         let targets: [AgentMailPeer]
         var failures: [String: String] = [:]
+        // Absent in older ballots. Allocate missing keys before the next send.
+        var deliveryKeys: [String: UUID]?
+
+        mutating func prepareDeliveries() -> [String: UUID] {
+            var keys = deliveryKeys ?? [:]
+            for peer in targets where keys[peer.name] == nil { keys[peer.name] = UUID() }
+            deliveryKeys = keys
+            return keys
+        }
     }
 
     @Published private(set) var pending: [AgentQuestion] = []
@@ -24,6 +33,7 @@ final class AgentQuestionsModel: ObservableObject {
     private var roster: [AgentMailPeer]?
     private let storage: URL
     private var restored = false
+    private var needsSave = false
     private var generation = 0
     private var awaitingSnapshot = true
     private var paused = false
@@ -55,7 +65,9 @@ final class AgentQuestionsModel: ObservableObject {
         guard !paused else { return }
         let live = peers.filter { $0.live && $0.name != "human" }.sorted { $0.name < $1.name }
         if !restored { load() }
+        if needsSave { _ = save() }
         guard roster != live else {
+            replay()
             observation?.refresh()
             return
         }
@@ -102,18 +114,18 @@ final class AgentQuestionsModel: ObservableObject {
         guard sending == nil, pending.contains(question), restored else { return }
         let targets = remaining(for: question)
         guard !targets.isEmpty else { return }
-        if ballots[question.id] == nil {
-            ballots[question.id] = Ballot(poll: QuestionPoll(question: question), targets: targets)
-        }
+        var ballot = ballots[question.id] ?? Ballot(poll: QuestionPoll(question: question), targets: targets)
+        let deliveryKeys = ballot.prepareDeliveries()
+        ballots[question.id] = ballot
         guard save() else { return }
         sending = question.id
         Task {
             defer { sending = nil; replay() }
             for peer in targets {
                 guard pending.contains(question) else { break }
-                guard remaining(for: question).contains(peer) else { continue }
+                guard remaining(for: question).contains(peer), let key = deliveryKeys[peer.name] else { continue }
                 do {
-                    let receipt = try await client.send(to: peer.name, text: question.ballot, requestReply: true)
+                    let receipt = try await client.send(to: peer.name, text: question.ballot, requestReply: true, deliveryKey: key)
                     ballots[question.id]?.poll.record(target: peer.name, receipt: receipt)
                     if receipt.acceptedByLocalInbox.contains(peer.name) {
                         ballots[question.id]?.failures[peer.name] = receipt.requestID?.isEmpty == false
@@ -133,15 +145,20 @@ final class AgentQuestionsModel: ObservableObject {
     /// during startup replay or before the corresponding send receipt arrives.
     func onReply(_ message: AgentMailMessage) {
         guard message.inReplyTo?.isEmpty == false else { return }
-        if awaitingSnapshot || sending != nil {
-            earlyReplies.append(message)
+        if needsSave { _ = save() }
+        if awaitingSnapshot || sending != nil || !restored {
+            deferReply(message)
         } else {
             ingest(message)
         }
     }
 
+    private func deferReply(_ message: AgentMailMessage) {
+        if !earlyReplies.contains(message) { earlyReplies.append(message) }
+    }
+
     private func replay() {
-        guard !awaitingSnapshot, sending == nil else { return }
+        guard restored, !awaitingSnapshot, sending == nil else { return }
         let messages = earlyReplies
         earlyReplies.removeAll()
         for message in messages { ingest(message) }
@@ -149,6 +166,15 @@ final class AgentQuestionsModel: ObservableObject {
 
     private func ingest(_ message: AgentMailMessage) {
         let matches = ballots.filter { $0.value.poll.matches(message) }
+        if matches.isEmpty {
+            // The server may have accepted a keyed send whose receipt was
+            // lost. Recheck against the server's request ID after a retry.
+            if pending.contains(where: { question in
+                guard let ballot = ballots[question.id] else { return false }
+                return ballot.deliveryKeys?[message.from] != nil && ballot.poll.accepted[message.from] == nil
+            }) { deferReply(message) }
+            return
+        }
         guard matches.count == 1, let (id, ballot) = matches.first, pending.contains(ballot.poll.question),
               ballots[id]?.poll.ingest(message) == true else { return }
         _ = save()
@@ -174,8 +200,10 @@ final class AgentQuestionsModel: ObservableObject {
             try JSONEncoder().encode(Array(ballots.values)).write(to: storage, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storage.path)
             storageError = nil
+            needsSave = false
             return true
         } catch {
+            needsSave = true
             storageError = "Could not save question polls. " + error.localizedDescription
             return false
         }

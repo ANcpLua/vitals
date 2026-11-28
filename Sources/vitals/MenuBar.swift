@@ -250,9 +250,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if mailPanel == nil { mailPanel = AgentMailPanel(model: agentMail) }
-                mailPanel?.open()
-                claude.refreshSessions()
+                if self.mailPanel == nil { self.mailPanel = AgentMailPanel(model: self.agentMail) }
+                self.mailPanel?.open()
+                self.claude.refreshSessions()
             }
         }
     }

@@ -180,6 +180,7 @@ public struct QuestionPoll: Codable, Equatable, Sendable {
     public struct Delivery: Codable, Equatable, Sendable {
         public let requestID: String?
         public fileprivate(set) var vote: Int?
+        public fileprivate(set) var uncountedReply: String?
     }
 
     public let question: AgentQuestion
@@ -199,13 +200,36 @@ public struct QuestionPoll: Codable, Equatable, Sendable {
 
     @discardableResult public mutating func ingest(_ message: AgentMailMessage) -> Bool {
         guard matches(message), accepted[message.from]?.vote == nil else { return false }
-        let choice = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let indices = question.options.indices.filter {
-            choice == String($0 + 1) || choice.caseInsensitiveCompare(question.options[$0].label) == .orderedSame
+        if let index = choice(in: message.text) {
+            accepted[message.from]?.vote = index
+            accepted[message.from]?.uncountedReply = nil
+            return true
         }
-        guard indices.count == 1 else { return false }
-        accepted[message.from]?.vote = indices[0]
+        guard accepted[message.from]?.uncountedReply == nil else { return false }
+        accepted[message.from]?.uncountedReply = message.text
         return true
+    }
+
+    private func choice(in reply: String) -> Int? {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var choices = Set([text])
+        var phrase = text
+        if phrase.last == "." || phrase.last == "!" { phrase.removeLast() }
+        choices.insert(phrase)
+        let prefixes = ["i prefer ", "i choose ", "i vote for ", "my vote is "]
+        if let prefix = prefixes.first(where: { phrase.hasPrefix($0) }) {
+            phrase = String(phrase.dropFirst(prefix.count))
+            choices.insert(phrase)
+        }
+        if phrase.hasPrefix("option ") {
+            choices.insert(String(phrase.dropFirst("option ".count)))
+        }
+        // Compare whole choices. Extra clauses and lists of alternatives
+        // require clarification. A numeric label can also collide with an ordinal.
+        let matches = question.options.indices.filter {
+            choices.contains(String($0 + 1)) || choices.contains(question.options[$0].label.lowercased())
+        }
+        return matches.count == 1 ? matches[0] : nil
     }
 
     public func count(for index: Int) -> Int { accepted.values.filter { $0.vote == index }.count }

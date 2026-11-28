@@ -17,7 +17,17 @@ final class QuestionObservation: @unchecked Sendable {
     private var peers: [AgentMailPeer] = []
     private var files: [String: URL] = [:]
     private var readers: [String: QuestionFileReader] = [:]
+    private struct FileWatch {
+        let source: DispatchSourceFileSystemObject
+        let descriptor: Int32
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    private var watches: [URL: FileWatch] = [:]
+    private var lastPublished: (generation: Int, questions: [AgentQuestion])?
     private var stream: FSEventStreamRef?
+    private var streamGeneration = 0
 
     init(projects: URL = ClaudeHome().root.appendingPathComponent("projects"),
          sessions: URL = QuestionObservation.codexSessions,
@@ -71,7 +81,11 @@ final class QuestionObservation: @unchecked Sendable {
 
     private final class Listener {
         weak var owner: QuestionObservation?
-        init(_ owner: QuestionObservation) { self.owner = owner }
+        let generation: Int
+        init(_ owner: QuestionObservation) {
+            self.owner = owner
+            generation = owner.streamGeneration
+        }
     }
 
     private func start() {
@@ -93,31 +107,36 @@ final class QuestionObservation: @unchecked Sendable {
             return ancestor.path
         })
         stream = FSEventStreamCreate(nil, { _, info, count, rawPaths, flags, _ in
-            guard let info, let owner = Unmanaged<Listener>.fromOpaque(info).takeUnretainedValue().owner else { return }
+            guard let info else { return }
+            let listener = Unmanaged<Listener>.fromOpaque(info).takeUnretainedValue()
+            guard let owner = listener.owner, listener.generation == owner.streamGeneration else { return }
             let paths = rawPaths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
             var discover = false
-            var relevant = false
+            var changed = Set<URL>()
             for i in 0..<count {
                 if flags[i] & UInt32(kFSEventStreamEventFlagRootChanged) != 0 {
+                    let revision = owner.streamGeneration
                     owner.queue.async {
+                        guard owner.streamGeneration == revision else { return }
                         owner.stop()
                         owner.start()
                         owner.snapshot(discover: true)
                     }
                     return
                 }
-                if flags[i] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
+                let loss = kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped
+                    | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagEventIdsWrapped
+                if flags[i] & UInt32(loss) != 0 {
                     discover = true
-                    relevant = true
-                    break
+                    continue
                 }
                 let path = String(cString: paths[i])
                 if owner.requiresDiscovery(path: path, flags: flags[i]) { discover = true }
-                if owner.files.values.contains(where: { $0.path == path || $0.path.hasPrefix(path + "/") }) {
-                    relevant = true
-                }
+                changed.formUnion(owner.files.values.filter { $0.path == path || $0.path.hasPrefix(path + "/") })
             }
-            if relevant || discover { owner.snapshot(discover: discover) }
+            if discover || !changed.isEmpty {
+                owner.snapshot(discover: discover, changed: discover ? nil : changed)
+            }
         }, &context, Array(roots) as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.15,
             FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot))
         if let stream {
@@ -154,6 +173,9 @@ final class QuestionObservation: @unchecked Sendable {
     deinit { stop() }
 
     private func stop() {
+        streamGeneration += 1
+        for watch in watches.values { watch.source.cancel() }
+        watches.removeAll()
         if let stream {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
@@ -162,7 +184,41 @@ final class QuestionObservation: @unchecked Sendable {
         }
     }
 
-    private func snapshot(discover: Bool) {
+    // Directory events discover paths. Vnode events also report writes while
+    // the harness keeps its transcript descriptor open.
+    private func watchFile(_ url: URL) {
+        var pathInfo = stat()
+        if let watch = watches[url], stat(url.path, &pathInfo) == 0,
+           watch.device == pathInfo.st_dev, watch.inode == pathInfo.st_ino { return }
+
+        watches.removeValue(forKey: url)?.source.cancel()
+        let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
+        guard fd >= 0 else { return } // FSEvents will announce creation.
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            close(fd)
+            return
+        }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
+            eventMask: [.write, .extend, .delete, .rename, .revoke], queue: queue)
+        watches[url] = FileWatch(source: source, descriptor: fd, device: info.st_dev, inode: info.st_ino)
+        source.setCancelHandler { close(fd) }
+        source.setRegistrationHandler { [weak self] in
+            // Registration is asynchronous. Catch writes between the
+            // initial snapshot and the kernel arming the source.
+            guard let self, watches[url]?.descriptor == fd else { return }
+            snapshot(discover: false, changed: [url])
+        }
+        source.setEventHandler { [weak self] in
+            guard let self, let watch = watches[url], watch.descriptor == fd else { return }
+            let replaced = !watch.source.data.intersection([.delete, .rename, .revoke]).isEmpty
+            if replaced { watches.removeValue(forKey: url)?.source.cancel() }
+            snapshot(discover: replaced, changed: replaced ? nil : [url])
+        }
+        source.resume()
+    }
+
+    private func snapshot(discover: Bool, changed: Set<URL>? = nil) {
         if discover {
             let codex = peers.filter { $0.harness == "codex" }
             var found: [String: URL] = [:]
@@ -183,12 +239,21 @@ final class QuestionObservation: @unchecked Sendable {
             readers = readers.filter { name, reader in
                 files[name] == found[name] && peers.contains(reader.peer)
             }
+            let wanted = Set(found.values)
+            for url in watches.keys where !wanted.contains(url) {
+                watches.removeValue(forKey: url)?.source.cancel()
+            }
             files = found
         }
 
         var questions: [AgentQuestion] = []
         for peer in peers {
             guard let url = files[peer.name] else { continue }
+            if let changed, !changed.contains(url) {
+                questions += readers[peer.name]?.pending ?? []
+                continue
+            }
+            watchFile(url)
             var reader = readers.removeValue(forKey: peer.name) ?? QuestionFileReader(peer: peer)
             do {
                 try reader.update(url)
@@ -198,6 +263,8 @@ final class QuestionObservation: @unchecked Sendable {
                 // On removal or replacement the next event starts a fresh reader.
             }
         }
+        guard lastPublished?.generation != generation || lastPublished?.questions != questions else { return }
+        lastPublished = (generation, questions)
         publish(generation, questions)
     }
 }

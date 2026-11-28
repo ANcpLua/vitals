@@ -211,10 +211,8 @@ final class AgentMailModel: ObservableObject {
             if let key = ReplyKey(message), !received.insert(key).inserted { return nil }
             return InboxRow(message: message)
         }
-        if !fresh.isEmpty {
-            inbox.append(contentsOf: fresh)
-            for row in fresh { questions.onReply(row.message) }
-        }
+        if !fresh.isEmpty { inbox.append(contentsOf: fresh) }
+        for message in batch { questions.onReply(message) }
     }
 
     func beginReply(_ row: InboxRow) {
