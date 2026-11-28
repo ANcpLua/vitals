@@ -64,7 +64,7 @@ struct ClaudeSectionModel: Equatable {
             ClaudeSessionsSnapshot.turn($0.status, asksUser: burns[$0.pid]?.asksUser == true)
         } ?? .unknown
         return AgentRowStatus(turn: pending ? .asksYou : turn, pendingQuestion: pending,
-                              cache: row.addressOnly ? nil : row.session.flatMap { caches[$0.pid]?.main }, addressOnly: row.addressOnly)
+                              cache: row.session.flatMap { caches[$0.pid]?.main })
     }
 
     func title(_ row: AgentSessionRow) -> String? {

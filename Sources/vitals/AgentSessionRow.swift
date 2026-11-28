@@ -68,10 +68,8 @@ struct AgentRowStatus: Equatable, Sendable {
     let turn: ClaudeSessionsSnapshot.Turn
     let pendingQuestion: Bool
     let cache: PromptCache?
-    let addressOnly: Bool
-
     var turnText: String {
-        addressOnly && !turn.needsUser ? "" : turn.rawValue
+        turn == .unknown ? "no question seen" : turn.rawValue
     }
 
     func cacheText(at now: Date) -> String {

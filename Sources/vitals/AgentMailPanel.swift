@@ -38,7 +38,8 @@ final class AgentMailModel: ObservableObject {
         }
     }
     @Published private(set) var routes: [AgentInstructionRoute] = []
-    var onRoster: (([String: String]) -> Void)?
+    var onRoster: (([AgentMailPeer]) -> Void)?
+    @Published private(set) var rowStatuses: [String: AgentRowStatus] = [:]
     @Published private(set) var peers: [AgentMailPeer] = []
     @Published private(set) var inbox: [InboxRow] = []
     @Published var selection: Set<String> = []
@@ -66,6 +67,10 @@ final class AgentMailModel: ObservableObject {
         guard open != menuOpen else { return }
         menuOpen = open
         updateObservation(opening: open, otherOpen: panelOpen)
+    }
+
+    func setRowStatuses(_ statuses: [String: AgentRowStatus]) {
+        if statuses != rowStatuses { rowStatuses = statuses }
     }
 
     func setPanelOpen(_ open: Bool) {
@@ -116,9 +121,7 @@ final class AgentMailModel: ObservableObject {
                 let updated = try await client.roster(snapshot: true)
                 peers = updated
                 selection.formIntersection(working.map(\.name))
-                let addresses = updated.filter { $0.harness == "claude" && !$0.session.isEmpty }
-                    .reduce(into: [String: String]()) { $0[$1.session] = $1.name }
-                onRoster?(addresses)
+                onRoster?(updated)
                 listError = nil
             } catch { listError = error.localizedDescription }
         }
@@ -337,7 +340,8 @@ private struct AgentMailBrowser: View {
                     List(model.inbox.reversed()) { row in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text("Untrusted peer · @" + row.message.from).font(.headline)
+                                Text("@" + row.message.from).font(.headline)
+                                Text("Unverified peer message").font(.caption).foregroundStyle(.secondary)
                                 Spacer()
                                 if row.answered { Text("Replied").foregroundStyle(.secondary) }
                                 else {
@@ -373,11 +377,7 @@ private struct AgentMailBrowser: View {
                                             else { model.selection.remove(peer.name) }
                                         }
                                     )) {
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text("@" + peer.name).font(.headline).lineLimit(2)
-                                            Text(peer.label == peer.name ? peer.harness : peer.label)
-                                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        }.padding(.vertical, 3)
+                                        RecipientLabel(peer: peer, status: model.rowStatuses[peer.name])
                                     }.toggleStyle(.checkbox).disabled(model.toAll)
                                 }
                             }
@@ -423,5 +423,36 @@ private struct AgentMailBrowser: View {
                 }
             }
         }.padding(16)
+    }
+}
+
+private struct RecipientLabel: View {
+    let peer: AgentMailPeer
+    let status: AgentRowStatus?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("@" + peer.name).font(.headline)
+            if peer.harness != "app" {
+                let context = [peer.harness, peer.label == peer.name ? "" : peer.label, peer.cwd]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                Text(context).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(context)
+            }
+            HStack(spacing: 6) {
+                Text(status?.turnText ?? "no question seen")
+                Text("·")
+                if let cache = status?.cache {
+                    TimelineView(.explicit([Date.now, cache.expiresAt])) { clock in
+                        if cache.isWarm(now: clock.date) {
+                            HStack(spacing: 3) {
+                                Text("Cache")
+                                Text(timerInterval: cache.lastRequestAt...cache.expiresAt, countsDown: true)
+                                    .monospacedDigit()
+                            }
+                        } else { Text("Cache expired") }
+                    }
+                } else { Text("Cache expiry not reported") }
+            }.font(.caption).foregroundStyle(.secondary)
+        }.padding(.vertical, 3)
     }
 }

@@ -59,11 +59,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             self.render()
         }
         claude.onAuthentication = { [weak self] in self?.credentials.updateAuthentication($0) }
-        claude.onChange = { [weak self] in self?.updateClaudeView() }
-        agentMail.onRoster = { [weak self] _ in
+        claude.onChange = { [weak self] in
             guard let self else { return }
-            claude.setRoster(agentMail.peers)
+            agentMail.setRowStatuses(claude.statusByPeerName)
+            updateClaudeView()
         }
+        agentMail.onRoster = { [weak self] peers in self?.claude.setRoster(peers) }
         claude.start()
         refresh()
         Task { [weak self] in
@@ -85,7 +86,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         menuIsOpen = true
         claude.menuIsOpen = true
-        agentMail.refreshRoster()
+        agentMail.setMenuOpen(true)
         claude.refreshSessions()
         processes.refreshNetwork()
         Task { @MainActor [weak self] in
@@ -96,6 +97,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
+        agentMail.setMenuOpen(false)
         claude.menuIsOpen = false
         processes.endNetworkSampling()
         // AppKit is still tracking the selected item until this delegate method returns.
