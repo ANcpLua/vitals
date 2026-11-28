@@ -40,6 +40,9 @@ final class AgentMailModel: ObservableObject {
     @Published private(set) var routes: [AgentInstructionRoute] = []
     var onRoster: (([AgentMailPeer]) -> Void)?
     @Published private(set) var rowStatuses: [String: AgentRowStatus] = [:]
+    let questions: AgentQuestionsModel
+    @Published var showingQuestions = false
+    @Published var questionAddress: String?
     @Published private(set) var peers: [AgentMailPeer] = []
     @Published private(set) var inbox: [InboxRow] = []
     @Published var selection: Set<String> = []
@@ -56,8 +59,10 @@ final class AgentMailModel: ObservableObject {
     @Published private(set) var delivery: String?
 
     init(client: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
-         codex: URL = AgentMailClient.codexExecutable, claudeHome: ClaudeHome = ClaudeHome()) {
+         codex: URL = AgentMailClient.codexExecutable, claudeHome: ClaudeHome = ClaudeHome(),
+         questions: AgentQuestionsModel? = nil) {
         self.client = client
+        self.questions = questions ?? AgentQuestionsModel(client: client)
         self.database = database
         self.codex = codex
         self.claudeHome = claudeHome
@@ -81,11 +86,30 @@ final class AgentMailModel: ObservableObject {
 
     private func updateObservation(opening: Bool, otherOpen: Bool) {
         if !otherOpen {
+            questions.setPaused(!opening)
             if opening { observation.start() } else { observation.stop() }
         } else if opening {
             refreshRoster()
             readInbox()
         }
+    }
+
+    func openQuestions(for address: String? = nil) {
+        questionAddress = address
+        showingInbox = false
+        showingQuestions = true
+        readInbox()
+    }
+
+    func chat(about question: AgentQuestion) {
+        mode = .mail
+        replyingTo = nil
+        toAll = true
+        requestReply = false
+        showingInbox = false
+        showingQuestions = false
+        draft = "About @\(question.id.address)’s question “\(question.prompt)”\n" + draft
+        delivery = nil
     }
 
     var working: [AgentMailPeer] {
@@ -120,6 +144,7 @@ final class AgentMailModel: ObservableObject {
             do {
                 let updated = try await client.roster(snapshot: true)
                 peers = updated
+                questions.update(peers: peers)
                 selection.formIntersection(working.map(\.name))
                 onRoster?(updated)
                 listError = nil
@@ -150,7 +175,10 @@ final class AgentMailModel: ObservableObject {
             if let key = message.replyID, !known.insert(key).inserted { return nil }
             return InboxRow(message: message)
         }
-        if !fresh.isEmpty { inbox.append(contentsOf: fresh) }
+        if !fresh.isEmpty {
+            inbox.append(contentsOf: fresh)
+            for row in fresh { questions.onReply(row.message) }
+        }
     }
 
     func beginReply(_ row: InboxRow) {
@@ -266,7 +294,7 @@ final class AgentMailPanel: NSPanel {
         hidesOnDeactivate = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .canJoinAllApplications]
         contentMinSize = NSSize(width: 660, height: 410)
-        contentView = NSHostingView(rootView: AgentMailBrowser(model: model, setPinned: { [weak self] pin in
+        contentView = NSHostingView(rootView: AgentMailBrowser(model: model, questions: model.questions, setPinned: { [weak self] pin in
             self?.level = pin ? .floating : .normal
         }))
         center()
@@ -309,29 +337,47 @@ private typealias MailViewState<Value> = SwiftUI.State<Value>
 
 private struct AgentMailBrowser: View {
     @ObservedObject var model: AgentMailModel
+    @ObservedObject var questions: AgentQuestionsModel
     let setPinned: (Bool) -> Void
     @MailViewState private var pinned = false
+
+    private var refreshLabel: String {
+        if model.showingQuestions { return "Refresh questions and replies" }
+        return model.showingInbox ? "Refresh inbox" : "Refresh recipients"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Picker("View", selection: $model.showingInbox) {
-                    Text("Compose").tag(false)
-                    Text("Inbox · \(model.inbox.count)").tag(true)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 220)
-                    .onChange(of: model.showingInbox) { showing in if showing { model.readInbox() } }
+                Picker("View", selection: Binding(get: {
+                    model.showingQuestions ? "questions" : (model.showingInbox ? "inbox" : "compose")
+                }, set: { view in
+                    model.questionAddress = nil
+                    model.showingQuestions = view == "questions"
+                    model.showingInbox = view == "inbox"
+                    if model.showingQuestions || model.showingInbox { model.readInbox() }
+                })) {
+                    Text("Compose").tag("compose")
+                    Text("Inbox · \(model.inbox.count)").tag("inbox")
+                    Text("Questions · \(questions.pending.count)").tag("questions")
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 330)
                 Spacer()
                 Toggle("Keep on top", isOn: $pinned)
                     .onChange(of: pinned) { setPinned($0) }
                 Button {
-                    if model.showingInbox { model.readInbox() } else { model.refreshRoster() }
+                    if model.showingQuestions { model.refreshRoster(); model.readInbox() }
+                    else if model.showingInbox { model.readInbox() } else { model.refreshRoster() }
                 } label: { Image(systemName: "arrow.clockwise") }
-                    .help(model.showingInbox ? "Refresh inbox" : "Refresh recipients")
-                    .accessibilityLabel(model.showingInbox ? "Refresh inbox" : "Refresh recipients")
+                    .help(refreshLabel)
+                    .accessibilityLabel(refreshLabel)
                     .disabled(model.showingInbox ? model.reading : model.listing)
             }
             Divider()
-            if model.showingInbox {
+            if model.showingQuestions {
+                AgentQuestionsView(questions: questions, address: $model.questionAddress, chat: model.chat)
+                    .disabled(model.sending)
+                if let error = model.inboxError ?? model.listError { Text(error).foregroundStyle(.red) }
+            } else if model.showingInbox {
                 if let error = model.inboxError { Text(error).foregroundStyle(.red) }
                 if model.inbox.isEmpty {
                     Text(model.reading ? "Checking inbox…" : "No messages received.").foregroundStyle(.secondary)
@@ -379,6 +425,10 @@ private struct AgentMailBrowser: View {
                                     )) {
                                         RecipientLabel(peer: peer, status: model.rowStatuses[peer.name])
                                     }.toggleStyle(.checkbox).disabled(model.toAll)
+                                    if model.rowStatuses[peer.name]?.pendingQuestion == true {
+                                        Button("View question") { model.openQuestions(for: peer.name) }
+                                            .buttonStyle(.link)
+                                    }
                                 }
                             }
                         }

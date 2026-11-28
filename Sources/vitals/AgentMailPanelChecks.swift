@@ -55,7 +55,7 @@ enum AgentMailPanelChecks {
         """#.write(to: codex, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codex.path)
         let home = ClaudeHome(root: directory.appendingPathComponent("claude"))
-        let model = AgentMailModel(client: AgentMailClient(executable: executable),
+        let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory,
                                    database: MailDatabase(url: directory.appendingPathComponent("mail.sqlite")),
                                    codex: codex, claudeHome: home)
         let panel = AgentMailPanel(model: model)
@@ -146,6 +146,7 @@ enum AgentMailPanelChecks {
         guard model.mode == .mail, model.draft.isEmpty else { throw CommandError.failure("Peer reply entered instruction mode.") }
         panel.close()
         try checkObservation(in: directory)
+        try AgentQuestionChecks.run(directory: directory)
     }
 
     private static func checkObservation(in directory: URL) throws {
@@ -180,7 +181,7 @@ enum AgentMailPanelChecks {
         print(json.dumps(out))
         """#.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let model = AgentMailModel(client: AgentMailClient(executable: executable), database: MailDatabase(url: db),
+        let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory, database: MailDatabase(url: db),
                                    codex: directory.appendingPathComponent("codex-fixture"), claudeHome: ClaudeHome(root: directory))
         let log = directory.appendingPathComponent("calls")
         func calls() -> Int { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").count }

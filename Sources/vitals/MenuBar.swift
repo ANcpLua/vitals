@@ -65,6 +65,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             updateClaudeView()
         }
         agentMail.onRoster = { [weak self] peers in self?.claude.setRoster(peers) }
+        agentMail.questions.onPendingChange = { [weak self] in
+            guard let self else { return }
+            claude.setPendingQuestions(agentMail.questions.pendingAddresses)
+        }
         claude.start()
         refresh()
         Task { [weak self] in

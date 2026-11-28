@@ -1,0 +1,203 @@
+import CoreServices
+import Darwin
+import Foundation
+import VitalsClaude
+import VitalsCore
+
+/// FSEvents covers descendants, including date directories and transcripts
+/// created after registration. Install the stream before taking the snapshot.
+final class QuestionObservation: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "Vitals.questions.transcripts", qos: .utility)
+    private let projects: URL
+    private let sessions: URL
+    private let publish: @Sendable (Int, [AgentQuestion]) -> Void
+
+    // All mutable state below is confined to queue.
+    private var generation = 0
+    private var peers: [AgentMailPeer] = []
+    private var files: [String: URL] = [:]
+    private var readers: [String: QuestionFileReader] = [:]
+    private var stream: FSEventStreamRef?
+
+    init(projects: URL = ClaudeHome().root.appendingPathComponent("projects"),
+         sessions: URL = QuestionObservation.codexSessions,
+         publish: @escaping @Sendable (Int, [AgentQuestion]) -> Void) {
+        self.projects = Self.physicalURL(projects)
+        self.sessions = Self.physicalURL(sessions)
+        self.publish = publish
+    }
+
+    // FSEvents reports physical paths, including /private/var on macOS.
+    private static func physicalURL(_ url: URL) -> URL {
+        if let path = realpath(url.path, nil) {
+            defer { free(path) }
+            return URL(fileURLWithPath: String(cString: path))
+        }
+        let parent = url.deletingLastPathComponent()
+        guard parent.path != url.path else { return url }
+        return physicalURL(parent).appendingPathComponent(url.lastPathComponent)
+    }
+
+    static var codexSessions: URL {
+        let override = ProcessInfo.processInfo.environment["CODEX_HOME"]
+        let root = override.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        return root.appendingPathComponent("sessions")
+    }
+
+    func update(peers: [AgentMailPeer], generation: Int) {
+        queue.async { [self] in
+            self.generation = generation
+            self.peers = peers.filter {
+                $0.live && $0.name != "human" && ["claude", "codex"].contains($0.harness)
+                    && !$0.session.isEmpty && !$0.session.contains("/") && ![".", ".."].contains($0.session)
+            }
+            if stream == nil { start() }
+            snapshot(discover: true)
+        }
+    }
+
+    func refresh() {
+        queue.async { [self] in
+            let restart = stream == nil
+            if restart { start() }
+            snapshot(discover: restart)
+        }
+    }
+
+    func pause() {
+        queue.async { [self] in stop() }
+    }
+
+    private final class Listener {
+        weak var owner: QuestionObservation?
+        init(_ owner: QuestionObservation) { self.owner = owner }
+    }
+
+    private func start() {
+        let listener = Listener(self)
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(listener).toOpaque(),
+            retain: { pointer in
+                guard let pointer else { return nil }
+                _ = Unmanaged<Listener>.fromOpaque(pointer).retain()
+                return pointer
+            }, release: { pointer in
+                if let pointer { Unmanaged<Listener>.fromOpaque(pointer).release() }
+            }, copyDescription: nil)
+        // Watch the nearest existing ancestors as either harness can start later.
+        let roots = Set([projects, sessions].map { url in
+            var ancestor = url.deletingLastPathComponent()
+            while !FileManager.default.fileExists(atPath: ancestor.path), ancestor.path != "/" {
+                ancestor = ancestor.deletingLastPathComponent()
+            }
+            return ancestor.path
+        })
+        stream = FSEventStreamCreate(nil, { _, info, count, rawPaths, flags, _ in
+            guard let info, let owner = Unmanaged<Listener>.fromOpaque(info).takeUnretainedValue().owner else { return }
+            let paths = rawPaths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
+            var discover = false
+            var relevant = false
+            for i in 0..<count {
+                if flags[i] & UInt32(kFSEventStreamEventFlagRootChanged) != 0 {
+                    owner.queue.async {
+                        owner.stop()
+                        owner.start()
+                        owner.snapshot(discover: true)
+                    }
+                    return
+                }
+                if flags[i] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
+                    discover = true
+                    relevant = true
+                    break
+                }
+                let path = String(cString: paths[i])
+                if owner.requiresDiscovery(path: path, flags: flags[i]) { discover = true }
+                if owner.files.values.contains(where: { $0.path == path || $0.path.hasPrefix(path + "/") }) {
+                    relevant = true
+                }
+            }
+            if relevant || discover { owner.snapshot(discover: discover) }
+        }, &context, Array(roots) as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.15,
+            FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot))
+        if let stream {
+            FSEventStreamSetDispatchQueue(stream, queue)
+            if !FSEventStreamStart(stream) {
+                FSEventStreamInvalidate(stream)
+                FSEventStreamRelease(stream)
+                self.stream = nil
+            }
+        }
+        withExtendedLifetime(listener) {}
+    }
+
+    private func requiresDiscovery(path: String, flags: FSEventStreamEventFlags) -> Bool {
+        guard peers.contains(where: { $0.harness == "codex" }),
+              path == sessions.path || path.hasPrefix(sessions.path + "/") || sessions.path.hasPrefix(path + "/")
+        else { return false }
+        if flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0 { return true }
+        guard let session = Self.rolloutSession(URL(fileURLWithPath: path)),
+              peers.contains(where: { $0.harness == "codex" && $0.session == session }) else { return false }
+        return !files.values.contains(where: { $0.path == path })
+            || flags & UInt32(kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed) != 0
+    }
+
+    private static func rolloutSession(_ file: URL) -> String? {
+        guard file.pathExtension == "jsonl" else { return nil }
+        let name = file.deletingPathExtension().lastPathComponent
+        // rollout-YYYY-MM-DDTHH-mm-ss-SESSION.jsonl
+        guard let stamp = name.range(of: #"^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-"#,
+                                     options: .regularExpression) else { return nil }
+        return String(name[stamp.upperBound...])
+    }
+
+    deinit { stop() }
+
+    private func stop() {
+        if let stream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            self.stream = nil
+        }
+    }
+
+    private func snapshot(discover: Bool) {
+        if discover {
+            let codex = peers.filter { $0.harness == "codex" }
+            var found: [String: URL] = [:]
+            if !codex.isEmpty, let entries = FileManager.default.enumerator(at: sessions, includingPropertiesForKeys: nil,
+                                                                            options: [.skipsHiddenFiles]) {
+                // Only inspect filenames during discovery. Only roster files are opened.
+                for case let file as URL in entries where file.lastPathComponent.hasPrefix("rollout-") {
+                    guard let session = Self.rolloutSession(file) else { continue }
+                    for peer in codex where peer.session == session {
+                        if found[peer.name].map({ $0.path < file.path }) ?? true { found[peer.name] = file }
+                    }
+                }
+            }
+            for peer in peers where peer.harness == "claude" {
+                found[peer.name] = projects.appendingPathComponent(ClaudeTranscripts.slug(peer.cwd))
+                    .appendingPathComponent(peer.session + ".jsonl")
+            }
+            readers = readers.filter { name, reader in
+                files[name] == found[name] && peers.contains(reader.peer)
+            }
+            files = found
+        }
+
+        var questions: [AgentQuestion] = []
+        for peer in peers {
+            guard let url = files[peer.name] else { continue }
+            var reader = readers.removeValue(forKey: peer.name) ?? QuestionFileReader(peer: peer)
+            do {
+                try reader.update(url)
+                questions += reader.pending
+                readers[peer.name] = reader
+            } catch {
+                // On removal or replacement the next event starts a fresh reader.
+            }
+        }
+        publish(generation, questions)
+    }
+}
