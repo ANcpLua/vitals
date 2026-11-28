@@ -33,7 +33,7 @@ public struct AgentMailClient: Sendable {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               text.utf8.count <= 16_000 else { throw AgentMailError.invalidMessage }
         guard !text.utf8.contains(0) else { throw AgentMailError.failed("Codex instructions cannot contain a null character.") }
-        let arguments = ["queue", "--thread", thread.uuidString.lowercased(), "--message", text]
+        let arguments = ["queue", "--thread", thread.uuidString.lowercased(), "--message=" + text]
         _ = try await Self.blocking { try run(arguments, body: nil, command: codex) }
     }
 

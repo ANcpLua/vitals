@@ -139,7 +139,7 @@ enum AgentMailPanelChecks {
         let attempts = try String(contentsOf: directory.appendingPathComponent("queues"), encoding: .utf8)
             .split(separator: "\n").map { try JSONDecoder().decode([String].self, from: Data($0.utf8)) }
         let threads = ["2", "3", "3"].map { "10000000-0000-0000-0000-00000000000" + $0 }
-        guard attempts == threads.map({ ["queue", "--thread", $0, "--message", text] }),
+        guard attempts == threads.map({ ["queue", "--thread", $0, "--message=" + text] }),
               try String(contentsOf: directory.appendingPathComponent("sends"), encoding: .utf8).split(separator: "\n").count == lines.count
         else { throw CommandError.failure("Instruction retry changed argv, repeated a success or sent peer mail.") }
         model.beginReply(model.inbox[0])
