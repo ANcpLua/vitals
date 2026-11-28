@@ -20,11 +20,16 @@ final class AgentMailModel: ObservableObject {
     private let claudeHome: ClaudeHome
     private var menuOpen = false
     private var panelOpen = false
+    private var observing = false
     private var listAgain = false
     private var readAgain = false
     private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
-        if roster { self?.refreshRoster() }
-        if inbox { self?.readInbox() }
+        guard let self else { return }
+        if menuOpen || panelOpen {
+            if roster { refreshRoster() }
+            if inbox { readInbox() }
+        }
+        if roster || inbox { questions.scheduleHandoffs() }
     }
     private var otherDraft = ""
     @Published var mode = ComposeMode.mail {
@@ -69,6 +74,7 @@ final class AgentMailModel: ObservableObject {
         self.database = database
         self.codex = codex
         self.claudeHome = claudeHome
+        self.questions.onHandoffWatchChange = { [weak self] in self?.synchronizeObservation() }
     }
 
     func setMenuOpen(_ open: Bool) {
@@ -90,11 +96,20 @@ final class AgentMailModel: ObservableObject {
     private func updateObservation(opening: Bool, otherOpen: Bool) {
         if !otherOpen {
             questions.setPaused(!opening)
-            if opening { observation.start() } else { observation.stop() }
+            let alreadyWatching = observing
+            synchronizeObservation()
+            if opening && alreadyWatching { refreshRoster(); readInbox() }
         } else if opening {
             refreshRoster()
             readInbox()
         }
+    }
+
+    private func synchronizeObservation() {
+        let needed = menuOpen || panelOpen || questions.needsHandoffWatch
+        guard observing != needed else { return }
+        observing = needed
+        if needed { observation.start() } else { observation.stop() }
     }
 
     func openQuestions(for address: String? = nil) {

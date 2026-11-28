@@ -56,6 +56,7 @@ do {
     case "mcp": ClaudeCommands.mcp(refresh: arguments.first == "refresh")
     case "keys": try KeysCommand.run(arguments.first)
     case "checklist": exit(ChecklistCommand.run(arguments))
+    case "poll-retry-advice": try PollRetryAdviceCommand.run(arguments)
     case "poll-status":
         Task { @MainActor in
             do { try await PollStatusCommand.run(arguments); exit(0) }
@@ -96,7 +97,7 @@ do {
         controller.start()
         withExtendedLifetime(controller) { application.run() }
     default:
-        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | burn | checklist | poll-status REQUEST_ID | dotfiles | keys [init|check|restore] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
+        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | burn | checklist | poll-status REQUEST_ID | poll-retry-advice REQUEST_ID | dotfiles | keys [init|check|restore] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
     }
 } catch let CommandError.usage(syntax) {
     Printer.err("usage: vitals \(syntax)")

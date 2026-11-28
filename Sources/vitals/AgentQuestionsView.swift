@@ -13,6 +13,10 @@ struct AgentQuestionsView: View {
 
     var body: some View {
         VStack(alignment: .leading) {
+            Toggle("Automatic Sol advice for idle voters", isOn: Binding(
+                get: { questions.automaticAdvice }, set: { questions.setAutomaticAdvice($0) }
+            ))
+            .help("Sends the matching JSONL question and options through your ChatGPT login to Sol 6.2 High / Ultrafast, once per idle, unanswered voter.")
             if let error = questions.storageError { Text(error).foregroundStyle(.red) }
             if let address {
                 HStack {
@@ -72,6 +76,22 @@ struct AgentQuestionsView: View {
                             }
                             ForEach(ballot.failures.keys.sorted(), id: \.self) { name in
                                 Text("@\(name): \(ballot.failures[name] ?? "")").foregroundStyle(.secondary)
+                            }
+                            ForEach((ballot.advice ?? [:]).keys.sorted(), id: \.self) { name in
+                                if let entry = ballot.advice?[name] {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("Independent Sol 6.2 advice for @\(name)").font(.subheadline.bold())
+                                        if entry.state == .running { Text("Consulting Sol…") }
+                                        if entry.state == .answered { Text(entry.choice ?? "Abstained").bold() }
+                                        if let detail = entry.detail { Text(detail).textSelection(.enabled) }
+                                        if entry.state == .failed, let target = ballot.targets.first(where: { $0.name == name }),
+                                           questions.automaticAdvice, questions.availability(of: target) == .idle,
+                                           ballot.poll.accepted[name]?.vote == nil, ballot.poll.accepted[name]?.uncountedReply == nil {
+                                            Button("Retry adviser") { Task { await questions.retryAdvice(requestID: entry.requestID) } }
+                                        }
+                                    }
+                                    .padding(.vertical, 3)
+                                }
                             }
                         }
                         HStack {

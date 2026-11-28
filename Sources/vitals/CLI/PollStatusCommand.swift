@@ -23,6 +23,7 @@ enum PollStatusCommand {
         let availability: AgentAvailability
         let vote: String?
         let uncountedReply: String?
+        let independentSolAdvice: AgentQuestionsModel.Advice?
     }
 
     static func status(for id: String, ballots: [AgentQuestionsModel.Ballot], roster: [AgentMailPeer],
@@ -42,7 +43,8 @@ enum PollStatusCommand {
             let presence = target.map { AgentAvailability(address: address, harness: $0.harness, session: $0.session, roster: roster) }
             let delivery = poll.accepted[address]
             let vote = delivery?.vote.flatMap { question.options.indices.contains($0) ? question.options[$0].label : nil }
-            return Recipient(address: address, availability: presence ?? .unknown, vote: vote, uncountedReply: delivery?.uncountedReply)
+            return Recipient(address: address, availability: presence ?? .unknown, vote: vote,
+                             uncountedReply: delivery?.uncountedReply, independentSolAdvice: ballot.advice?[address])
         }
         return Status(question: question, asker: AgentAvailability(address: q.address, harness: q.harness, session: q.session, roster: roster),
                       transcriptPath: QuestionObservation.transcriptURL(for: source, projects: projects, sessions: sessions)?.path,

@@ -2,6 +2,8 @@
 
 ## 2026-11-28
 
+- Questions can automatically consult a one-shot ChatGPT-backed Sol adviser when an original voter goes idle. The independent answer is saved and shown separately in Questions and `poll-status`.
+
 - Saved polls continue counting replies while the asker is idle, up to resolution of the original question. Questions shows idle askers and missing voters. The `poll-status` command reports their availability and the original question context for a handoff.
 
 - Message agents can queue a human instruction in Codex and open Claude Code’s Remote Control session list. Peer mail and instructions each have their own draft.

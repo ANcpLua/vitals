@@ -147,6 +147,7 @@ enum AgentMailPanelChecks {
         panel.close()
         try checkObservation(in: directory)
         try AgentQuestionChecks.run(directory: directory)
+        try IdleAdviceChecks.run(directory: directory)
     }
 
     private static func checkObservation(in directory: URL) throws {

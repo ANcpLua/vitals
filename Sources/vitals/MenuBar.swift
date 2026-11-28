@@ -79,7 +79,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             guard let self else { return }
             claude.setPendingQuestions(agentMail.questions.pendingAddresses)
         }
-        Task { await agentMail.questions.recoverSavedVotes() }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(retryPollAdvice(_:)),
+            name: PollRetryAdviceCommand.request, object: nil)
+        Task {
+            await agentMail.questions.recoverSavedVotes()
+            agentMail.questions.scheduleHandoffs()
+        }
         claude.start()
         refresh()
         Task { [weak self] in
@@ -261,9 +266,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func openClipboard() { clipboardPanel.toggle() }
     @objc private func openPlacement() { placementPanel.toggle() }
 
+    @objc private func retryPollAdvice(_ note: Notification) {
+        guard let token = note.object as? String, UUID(uuidString: token) != nil,
+              let id = note.userInfo?["requestID"] as? String, !id.isEmpty, id.utf8.count <= 256 else { return }
+        Task {
+            let accepted = await agentMail.questions.retryAdvice(requestID: id)
+            DistributedNotificationCenter.default().postNotificationName(PollRetryAdviceCommand.receipt, object: token,
+                userInfo: ["accepted": accepted], deliverImmediately: true)
+        }
+    }
+
     @objc private func quit() {
         clipboard.poll()
         Task {
+            await agentMail.questions.stopHandoffsForExit()
             await clipboard.flush()
             awake.release()
             NSApplication.shared.terminate(nil)
