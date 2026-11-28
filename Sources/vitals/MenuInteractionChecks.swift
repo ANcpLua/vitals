@@ -14,6 +14,7 @@ enum MenuInteractionChecks {
         try checkSessions()
         try checkAgentRows()
         try checkRegistryEvents()
+        try checkFirstRunBurn()
         try checkServersAndTools()
     }
 
@@ -217,15 +218,59 @@ enum MenuInteractionChecks {
         let beforeTranscript = transcriptChanges
         try Data("fixture".utf8).write(to: main)
         try awaitChange(after: beforeTranscript, transcriptsOnly: true)
+    }
 
-        let addresses = SessionAddresses(directory: directory.appendingPathComponent("cache"))
-        try addresses.replace(["DEMO": "canonical-address-for-long-fixture"])
-        let rows = AgentSessionRow.merge([session], peers: [], hiddenSessions: [], savedAddresses: addresses.load())
-        guard rows.first?.primary(title: nil) == "@canonical-address-for-long-fixture" else {
-            throw CommandError.failure("Offline listing lost the full roster address.")
+    private static func checkFirstRunBurn() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: home) }
+        let config = home.appendingPathComponent(".claude", isDirectory: true)
+        let registry = config.appendingPathComponent("sessions", isDirectory: true)
+        let bin = home.appendingPathComponent(".local/bin", isDirectory: true)
+        try fm.createDirectory(at: registry, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let entry: [String: Any] = [
+            "pid": pid, "sessionId": "example-id", "name": "Local chat", "cwd": home.path,
+            "startedAt": Int64(Date().timeIntervalSince1970 * 1000), "status": "idle"
+        ]
+        try JSONSerialization.data(withJSONObject: entry).write(to: registry.appendingPathComponent("\(pid).json"))
+
+        let mail = bin.appendingPathComponent("agent-mail")
+        let script = """
+        #!/bin/sh
+        [ "$#" -eq 3 ] && [ "$1" = list ] && [ "$2" = --json ] && [ "$3" = --snapshot ] || exit 64
+        exec /bin/cat "$HOME/registered.json"
+        """
+        try Data(script.utf8).write(to: mail)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: mail.path)
+        let registered = home.appendingPathComponent("registered.json")
+        func runBurn() throws -> String {
+            let process = Process()
+            process.executableURL = Bundle.main.executableURL
+            process.arguments = ["burn"]
+            process.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "CLAUDE_CONFIG_DIR": config.path]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { throw CommandError.failure("Fixture burn command failed.") }
+            return String(decoding: data, as: UTF8.self)
         }
-        try addresses.replace([:])
-        guard addresses.load().isEmpty else { throw CommandError.failure("Offline listing kept a removed address.") }
+
+        let peer = AgentMailPeer(name: "first-run-reviewer", label: "Review", harness: "claude",
+                                 session: "EXAMPLE-ID", live: true, cwd: home.path)
+        try JSONEncoder().encode([peer]).write(to: registered)
+        let first = try runBurn()
+        guard first.contains("session   @first-run-reviewer pid \(pid) ") else {
+            throw CommandError.failure("A fresh burn process did not resolve its registered address before menu startup.")
+        }
+        try Data("[]".utf8).write(to: registered)
+        let second = try runBurn()
+        guard second.contains("session   Local chat pid \(pid) "), !second.contains("@first-run-reviewer") else {
+            throw CommandError.failure("A fresh burn process retained an address removed from the roster.")
+        }
     }
 
     private static func checkServersAndTools() throws {

@@ -8,8 +8,6 @@ struct AgentSessionRow: Equatable {
     let peer: AgentMailPeer?
     let session: ClaudeSession?
 
-    var savedAddress: String? = nil
-
     var addressOnly: Bool { peer?.harness == "app" || peer?.name == "app" }
 
     static func relayIDs(_ sessions: [ClaudeSession], arguments: [Int32: [String]],
@@ -22,16 +20,17 @@ struct AgentSessionRow: Equatable {
     /// CLI session listings only inspect argv in the worker directory.
     static func localRows(home: ClaudeHome, now: Date) -> [Self] {
         let sessions = ClaudeSessionStore.load(home: home, now: now).sessions
+        guard !sessions.isEmpty else { return [] }
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/agent-mail")
         var arguments: [Int32: [String]] = [:]
         for session in sessions where URL(fileURLWithPath: session.cwd).standardizedFileURL.path == directory.path {
             arguments[session.pid] = ProcessArguments.read(session.pid)
         }
-        return merge(sessions, peers: [], hiddenSessions: relayIDs(sessions, arguments: arguments, directory: directory),
-                     savedAddresses: SessionAddresses().load())
+        let hidden = relayIDs(sessions, arguments: arguments, directory: directory)
+        return merge(sessions, peers: RegisteredRoster.snapshot(), hiddenSessions: hidden).filter { $0.session != nil }
     }
 
-    static func rosterIndex(_ peers: [AgentMailPeer]) -> (roster: [AgentMailPeer], claude: [String: AgentMailPeer]) {
+    static func merge(_ sessions: [ClaudeSession], peers: [AgentMailPeer], hiddenSessions: Set<String>) -> [Self] {
         let sorted = peers.filter { !$0.name.isEmpty && $0.name != "human" }.sorted {
             if $0.live != $1.live { return $0.live }
             return $0.name < $1.name
@@ -43,12 +42,7 @@ struct AgentSessionRow: Equatable {
             let key = peer.session.lowercased()
             if bySession[key] == nil { bySession[key] = peer }
         }
-        return (roster, bySession)
-    }
 
-    static func merge(_ sessions: [ClaudeSession], peers: [AgentMailPeer], hiddenSessions: Set<String>,
-                      savedAddresses: [String: String] = [:]) -> [Self] {
-        let (roster, bySession) = rosterIndex(peers)
         var ids = hiddenSessions
         var names = Set<String>()
         var rows: [Self] = []
@@ -57,7 +51,7 @@ struct AgentSessionRow: Equatable {
             guard id.isEmpty || ids.insert(id).inserted else { continue }
             let peer = bySession[id]
             if let peer, !names.insert(peer.name).inserted { continue }
-            rows.append(Self(peer: peer, session: session, savedAddress: savedAddresses[id]))
+            rows.append(Self(peer: peer, session: session))
         }
         var sessionsByHarness = ["claude": ids]
         for peer in roster where peer.live {
@@ -70,7 +64,7 @@ struct AgentSessionRow: Equatable {
     }
 
     func primary(title: String?) -> String {
-        if let address = peer?.name ?? savedAddress { return "@" + address }
+        if let peer { return "@" + peer.name }
         return session?.registryName ?? title ?? session?.name ?? ""
     }
 

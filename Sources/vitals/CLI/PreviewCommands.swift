@@ -29,7 +29,8 @@ enum PreviewCommands {
             caches: scan.transcripts.caches,
             autoFix: autoFix,
             processes: processes,
-            savedAddresses: SessionAddresses().load()
+            peers: RegisteredRoster.snapshot(),
+            hiddenSessions: scan.discovery.hidden
         )
         let liveURL = directory.appendingPathComponent("live.png")
         let samplesURL = directory.appendingPathComponent("samples.png")
