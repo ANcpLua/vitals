@@ -60,8 +60,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         claude.onAuthentication = { [weak self] in self?.credentials.updateAuthentication($0) }
         claude.onChange = { [weak self] in self?.updateClaudeView() }
-        agentMail.onRoster = { [weak self] addresses in
-            self?.claude.setMailAddresses(addresses)
+        agentMail.onRoster = { [weak self] _ in
+            guard let self else { return }
+            claude.setRoster(agentMail.peers)
         }
         claude.start()
         refresh()
@@ -83,6 +84,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         menuIsOpen = true
+        claude.menuIsOpen = true
         agentMail.refreshRoster()
         claude.refreshSessions()
         processes.refreshNetwork()
@@ -94,6 +96,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
+        claude.menuIsOpen = false
         processes.endNetworkSampling()
         // AppKit is still tracking the selected item until this delegate method returns.
         Task { @MainActor [weak self] in
@@ -124,7 +127,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.claude.processes = display.processes
                 self.statusItem.button?.updateTitle(display)
                 if self.menuIsOpen {
-                    self.claude.refreshSessions()
                     if let dashboardView = self.dashboardView {
                         dashboardView.update(display)
                         self.processes.update(display)
@@ -175,11 +177,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
-        if let model = claude.model() {
-            let view = ClaudeSectionView(model: model, width: width)
-            claudeView = view
-            view.add(to: menu, expanded: sessionsExpanded)
-        }
+        let view = ClaudeSectionView(model: claude.model(), width: width)
+        claudeView = view
+        view.add(to: menu, expanded: sessionsExpanded)
         let messages = actionItem("Message agents…", #selector(openMail))
         messages.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil)
         menu.addItem(messages)
@@ -208,8 +208,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func updateClaudeView() {
         guard menuIsOpen else { return }
         refreshItem?.setTitle("Refresh Claude · \(claude.refreshHint)")
-        guard let model = claude.model() else { return }
-        if claudeView?.update(model) != true { render() }
+        if claudeView?.update(claude.model()) != true { render() }
     }
 
     private func clipboardItem() -> NSMenuItem {

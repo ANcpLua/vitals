@@ -11,6 +11,8 @@ enum MenuInteractionChecks {
         try checkPlacement(snapshot)
         try checkMembers(snapshot)
         try checkSessions()
+        try checkAgentRows()
+        try checkRegistryEvents()
         try checkServersAndTools()
     }
 
@@ -64,25 +66,122 @@ enum MenuInteractionChecks {
         let now = Date()
         let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .unavailable, label: "TEST", detail: ""),
                                                usage: .unavailable("fixture"), capturedAt: now)
-        let sessions = (1...7).map { index in
+        let sessions = (1...6).map { index in
             ClaudeSession(pid: Int32(index), sessionId: "sample-\(index)", name: "Worker \(index)", status: .idle,
                           cwd: "/example", startedAt: now, updatedAt: now, version: nil)
         }
         let section = ClaudeSectionView(model: ClaudeSectionModel(
-            telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: sessions, capturedAt: now), now: now))
+            telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: sessions, capturedAt: now), now: now,
+            peers: [AgentMailPeer(name: "reviewer", label: "Review", harness: "codex", session: "thread",
+                                  live: true, cwd: "/example")], pendingQuestions: ["reviewer"]))
         let menu = NSMenu()
         section.add(to: menu, expanded: false)
         guard let button = section.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Show 1 more session" }) else {
             throw CommandError.failure("The seventh session has no expansion button.")
         }
         button.performClick(nil)
-        guard section.sessionsExpanded, menu.items.count == 2, button.title == "Show fewer sessions" else {
+        guard section.sessionsExpanded, menu.items.count == 2, button.title == "Show fewer sessions",
+              let row = menu.items.last?.view as? ClaudeSessionRowView, row.accessibilityLabel() == "@reviewer",
+              let value = row.accessibilityValue() as? String, value.contains("asks you"),
+              value.contains("Cache expiry not reported") else {
             throw CommandError.failure("Clicking Show 1 more session did not reveal the session.")
         }
         button.performClick(nil)
         guard !section.sessionsExpanded, menu.items.count == 1 else {
             throw CommandError.failure("Clicking Show fewer sessions did not collapse the session.")
         }
+    }
+
+    private static func checkAgentRows() throws {
+        let now = Date(timeIntervalSince1970: 100_000)
+        let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "TEST", detail: ""),
+                                               usage: .unavailable("fixture"), capturedAt: now)
+        func peer(_ name: String, _ harness: String, _ id: String, live: Bool = true) -> AgentMailPeer {
+            AgentMailPeer(name: name, label: "Review", harness: harness, session: id, live: live, cwd: "/example")
+        }
+        let sample = SessionsPreview.samples(now: now, telemetry: telemetry)
+        let sessions = sample.rows.compactMap(\.session)
+        let id = sessions[0].sessionId
+        let peers = [peer("reviewer", "claude", id.uppercased()), peer("codex-fixture", "codex", id),
+                     peer("app", "app", ""), peer("app", "app", ""), peer("human", "human", ""),
+                     peer("retired", "codex", "old", live: false), peer("inbox", "claude", "hidden"),
+                     peer("remote", "claude", "remote-session")]
+        let relay = ClaudeSession(pid: 17, sessionId: "hidden", name: "codex-fixture", status: .busy,
+                                 cwd: "/fixture/.local/state/agent-mail", startedAt: now, updatedAt: now, version: nil)
+        let model = ClaudeSectionModel(telemetry: telemetry,
+            sessions: ClaudeSessionsSnapshot(sessions: sessions + [sessions[0], relay], capturedAt: now), now: now,
+            burns: sample.burns, caches: sample.caches, peers: peers, pendingQuestions: ["codex-fixture"],
+            hiddenSessions: ["hidden"])
+        let status = model.statusByPeerName
+        guard model.rows.count == sessions.count + 3,
+              Set(status.keys) == ["reviewer", "codex-fixture", "app", "remote"],
+              let first = model.rows.first, first.primary(title: model.title(first)) == "@reviewer",
+              let cache = status["reviewer"], cache.turn == .working,
+              cache.cacheText(at: now).contains("left"),
+              cache.cacheText(at: now.addingTimeInterval(3600)).contains("cold"),
+              let codex = status["codex-fixture"], codex.turn.needsUser, codex.pendingQuestion,
+              codex.cacheText(at: now) == "Cache expiry not reported",
+              let app = model.rows.first(where: { $0.peer?.name == "app" }),
+              app.context.isEmpty, app.record(title: model.title(app)) == "@app",
+              model.detailLines(app, width: 320).map(\.plain) == ["Cache expiry not reported"],
+              model.rows[1].primary(title: nil) == sessions[1].name,
+              model.status(model.rows[1]).turn == .needsYou,
+              model.status(model.rows[2]).turn == .asksYou,
+              !model.detailLines(first, width: 320).contains(where: { $0.plain.contains("Explore desktop store") }),
+              model.cacheTooltip(sessions[0])?.contains("Explore desktop store") == true else {
+            throw CommandError.failure("Agent identity, question or main-thread cache disagrees across menu surfaces.")
+        }
+
+        let controller = ClaudeMonitor()
+        controller.setRoster(peers)
+        controller.setPendingQuestions(["codex-fixture"])
+        guard controller.statusByPeerName["codex-fixture"]?.turn == .asksYou else {
+            throw CommandError.failure("The composer could not read the pending question.")
+        }
+        controller.setPendingQuestions([])
+        guard controller.statusByPeerName["codex-fixture"]?.turn == .unknown else {
+            throw CommandError.failure("Clearing the scanner result left a stale question.")
+        }
+
+        let directory = URL(fileURLWithPath: "/fixture/.local/state/agent-mail")
+        let chat = ClaudeSession(pid: 8, sessionId: "fixture-id", name: "agent-mail inbox", status: .busy,
+                                 cwd: directory.path, startedAt: now, updatedAt: now, version: nil)
+        guard chat.isMailWorker(arguments: ["/bin/claude", "-p", "fixture"], directory: directory),
+              !chat.isMailWorker(arguments: ["/bin/claude", "--resume", "inbox"], directory: directory),
+              !chat.isMailWorker(arguments: ["/bin/claude", "--", "-p"], directory: directory),
+              !chat.isMailWorker(arguments: ["/bin/python", "-p"], directory: directory),
+              !chat.isMailWorker(arguments: nil, directory: directory),
+              !sessions[0].isMailWorker(arguments: ["claude", "-p"], directory: directory) else {
+            throw CommandError.failure("Inbox worker identification must match the launch mode and directory.")
+        }
+    }
+
+    private static func checkRegistryEvents() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("7.json")
+        try Data("before".utf8).write(to: file)
+        let observer = SessionRegistryObserver()
+        var changes = 0
+        func awaitChange(after previous: Int) throws {
+            let deadline = Date().addingTimeInterval(3)
+            while changes == previous, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            guard changes > previous else { throw CommandError.failure("Missing registry filesystem event.") }
+        }
+        observer.observe(directory: directory, pids: [7]) { changes += 1 }
+        try awaitChange(after: 0)
+        let registered = changes
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.write(contentsOf: Data("update".utf8))
+        try handle.close()
+        try awaitChange(after: registered)
+        let written = changes
+        try Data("replacement".utf8).write(to: file, options: .atomic)
+        try awaitChange(after: written)
+        withExtendedLifetime(observer) {}
     }
 
     private static func checkServersAndTools() throws {

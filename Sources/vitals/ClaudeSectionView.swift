@@ -1,12 +1,10 @@
 import AppKit
 import VitalsClaude
+import VitalsCore
 
-/// Everything the Claude section renders. Built from the network snapshot
-/// (status + usage, refreshed every 60s) and the local session registry
-/// (refreshed with the 2s system tick). Add future `.claude` data here.
 struct ClaudeSectionModel: Equatable {
     let telemetry: ClaudeTelemetrySnapshot
-    let sessions: ClaudeSessionsSnapshot
+    let rows: [AgentSessionRow]
     let now: Date
     /// By pid; tokens the session's transcript shows for the last 15 minutes
     /// and the subagents it started.
@@ -17,8 +15,21 @@ struct ClaudeSectionModel: Equatable {
     var autoFix: [Int32: AutoFixSession] = [:]
     /// By pid; RAM and CPU from the 2 s sample.
     var processes: [Int32: ProcessUsage] = [:]
-    /// Canonical agent-mail addresses by Claude session UUID, never by pid or title.
-    var mailAddresses: [String: String] = [:]
+    let pendingQuestions: Set<String>
+
+    init(telemetry: ClaudeTelemetrySnapshot, sessions: ClaudeSessionsSnapshot, now: Date,
+         burns: [Int32: SessionBurn] = [:], caches: [Int32: SessionCache] = [:],
+         autoFix: [Int32: AutoFixSession] = [:], processes: [Int32: ProcessUsage] = [:],
+         peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = []) {
+        self.telemetry = telemetry
+        self.rows = AgentSessionRow.merge(sessions.sessions, peers: peers, hiddenSessions: hiddenSessions)
+        self.now = now
+        self.burns = burns
+        self.caches = caches
+        self.autoFix = autoFix
+        self.processes = processes
+        self.pendingQuestions = pendingQuestions
+    }
 
     static let usageRowHeight: CGFloat = 42
     static let messageHeight: CGFloat = 24
@@ -31,17 +42,35 @@ struct ClaudeSectionModel: Equatable {
     static let bottomPadding: CGFloat = 6
     static let maxSessionRows = 6
 
-    var visibleSessions: [ClaudeSession] {
-        Array(sessions.sessions.prefix(Self.maxSessionRows))
+    var visibleSessions: [AgentSessionRow] {
+        Array(rows.prefix(Self.maxSessionRows))
     }
 
     var hiddenSessionCount: Int {
-        max(0, sessions.sessions.count - Self.maxSessionRows)
+        max(0, rows.count - Self.maxSessionRows)
     }
 
-    func rowNames(_ session: ClaudeSession) -> (primary: String, secondary: String?) {
-        session.rowNames(mailAddress: mailAddresses[session.sessionId.lowercased()],
-                         transcriptTitle: burns[session.pid]?.title)
+    var statusByPeerName: [String: AgentRowStatus] {
+        var result: [String: AgentRowStatus] = [:]
+        for row in rows {
+            if let name = row.peer?.name { result[name] = status(row) }
+        }
+        return result
+    }
+
+    func status(_ row: AgentSessionRow) -> AgentRowStatus {
+        let pending = row.peer.map { pendingQuestions.contains($0.name) } ?? false
+        let turn = row.session.map {
+            ClaudeSessionsSnapshot.turn($0.status, asksUser: burns[$0.pid]?.asksUser == true)
+        } ?? .unknown
+        return AgentRowStatus(turn: pending ? .asksYou : turn, pendingQuestion: pending,
+                              cache: row.addressOnly ? nil : row.session.flatMap { caches[$0.pid]?.main }, addressOnly: row.addressOnly)
+    }
+
+    func title(_ row: AgentSessionRow) -> String? {
+        if let pid = row.session?.pid, let title = burns[pid]?.title, !title.isEmpty { return title }
+        if let peer = row.peer, !peer.label.isEmpty, peer.label != peer.name { return peer.label }
+        return row.session?.registryName
     }
 
     func height(with details: [[SessionLine]]) -> CGFloat {
@@ -60,14 +89,36 @@ struct ClaudeSectionModel: Equatable {
         autoFix[session.pid].map { AutoFix.state($0, busy: session.status.isWorking) }
     }
 
-    /// Lines under the registry line: auto-fix details, the prompt cache,
-    /// one hint, one line per recent subagent.
     @MainActor
-    func detailLines(_ session: ClaudeSession, width: CGFloat) -> [SessionLine] {
+    func detailLines(_ row: AgentSessionRow, width: CGFloat) -> [SessionLine] {
+        let status = status(row)
+        let cacheText = status.cacheText(at: now)
+        if row.addressOnly { return [SessionLine(cacheText, Palette.detail)] }
         var lines: [SessionLine] = []
-        if let title = rowNames(session).secondary {
+        if let title = title(row), title != row.primary(title: title), title != row.peer?.name {
             lines.append(SessionLine(title, Palette.secondary))
         }
+        if let session = row.session {
+            lines += sessionDetails(session)
+        }
+        if let cache = status.cache {
+            lines.append(cacheLine(cacheText, cache))
+        } else {
+            lines.append(SessionLine(cacheText, Palette.detail))
+        }
+        if let pid = row.session?.pid, let hint = caches[pid]?.hint {
+            lines.append(SessionLine(hint, Palette.detail))
+        }
+        for index in lines.indices {
+            let textWidth = (lines[index].plain as NSString).size(withAttributes: [.font: Self.detailFont]).width
+            lines[index].rows = textWidth > width - 4 ? 2 : 1
+        }
+        return lines
+    }
+
+    @MainActor
+    private func sessionDetails(_ session: ClaudeSession) -> [SessionLine] {
+        var lines: [SessionLine] = []
         if let fix = autoFix[session.pid], let state = autoFixState(session) {
             lines.append(SessionLine(segments: [
                 .init(state.label, Palette.autoFix(state)),
@@ -80,25 +131,6 @@ struct ClaudeSectionModel: Equatable {
             if let cpu = usage?.cpuPercent { process += " · \(String(format: "%.1f", cpu))% CPU" }
             lines.append(SessionLine(process, Palette.detail))
         }
-        if caches[session.pid]?.main == nil {
-            lines.append(SessionLine("Cache timing unavailable", Palette.detail))
-        }
-        if let cache = caches[session.pid] {
-            if let main = cache.main {
-                lines.append(cacheLine(PromptCacheText.line(main, now: now), main))
-            }
-            if let hint = cache.hint {
-                lines.append(SessionLine(hint, Palette.detail))
-            }
-            for subagent in cache.subagents {
-                lines.append(cacheLine(PromptCacheText.subagentLine(subagent, now: now), subagent.cache, indent: 10))
-            }
-        }
-        for index in lines.indices {
-            let textWidth = (lines[index].plain as NSString).size(withAttributes: [.font: Self.detailFont]).width
-            // The text field cell has a two-point inset on each side.
-            lines[index].rows = textWidth > width - lines[index].indent - 4 ? 2 : 1
-        }
         return lines
     }
 
@@ -106,7 +138,7 @@ struct ClaudeSectionModel: Equatable {
     /// Differentiate Without Color adds the word as well. The bar's empty
     /// cells are dimmed: at this size "░" looks nearly solid.
     @MainActor
-    private func cacheLine(_ text: String, _ cache: PromptCache, indent: CGFloat = 0) -> SessionLine {
+    private func cacheLine(_ text: String, _ cache: PromptCache) -> SessionLine {
         let color: NSColor
         var text = text
         if !cache.isWarm(now: now) {
@@ -117,10 +149,9 @@ struct ClaudeSectionModel: Equatable {
         } else {
             color = Palette.mint
         }
-        // Tint just the state and its clock. The subagent name and the
-        // historical hit and miss counts are supporting text.
+        // Tint just the state and its clock. Keep historical counts legible.
         guard let mark = text.lastIndex(where: { $0 == "●" || $0 == "○" }) else {
-            return SessionLine(text, Palette.detail, indent: indent)
+            return SessionLine(text, Palette.detail)
         }
         let state = text[mark...]
         let end = state.range(of: " · ")?.lowerBound ?? state.endIndex
@@ -135,7 +166,7 @@ struct ClaudeSectionModel: Equatable {
             segments.append(.init(String(state[..<end]), color))
         }
         segments.append(.init(String(state[end...]), Palette.detail))
-        return SessionLine(segments: segments, indent: indent)
+        return SessionLine(segments: segments)
     }
 
     /// Hover text: effective TTL and where it came from, expiry, request counts.
@@ -152,6 +183,9 @@ struct ClaudeSectionModel: Equatable {
             + (main.isWarm(now: now) ? "expires \(clock)" : "went cold \(clock)")
             + "; \(main.requests) requests, hit \(Int((main.hitRatio * 100).rounded()))%, \(main.misses) misses"
         if main.missRecacheTokens > 0 { text += " re-paid \(PromptCacheText.kilo(main.missRecacheTokens))" }
+        for subagent in cache.subagents {
+            text += "\n" + PromptCacheText.subagentLine(subagent, now: now)
+        }
         if !cache.subagents.isEmpty { text += "\nsubagents get 5m unless subagentPromptCacheTtl says otherwise" }
         return text
     }
@@ -210,7 +244,7 @@ final class ClaudeSectionView: NSView {
     private let sectionLabel = NSTextField(labelWithString: "Claude")
     private let statusBadge = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(labelWithString: "")
-    private let sessionsLabel = NSTextField(labelWithString: "Sessions")
+    private let sessionsLabel = NSTextField(labelWithString: "Agents")
     private let sessionsDetail = NSTextField(labelWithString: "")
     private let copyAllLabel = FlashLabel(text: "Copy all")
     private let moreButton = NSButton(title: "", target: nil, action: nil)
@@ -254,12 +288,12 @@ final class ClaudeSectionView: NSView {
         moreButton.target = self
         moreButton.action = #selector(toggleRemainingSessions)
 
-        copyAllLabel.toolTip = "Copy every session, including hidden ones, one line each"
-        copyAllLabel.setAccessibilityLabel("Copy all Claude sessions")
+        copyAllLabel.toolTip = "Copy every agent, including hidden ones, one line each"
+        copyAllLabel.setAccessibilityLabel("Copy all agents")
         copyAllLabel.onClick = { [weak self] in
             guard let self else { return }
-            Clipboard.copy(self.model.sessions.sessions.map {
-                ClaudeSessionText.line($0, displayName: self.model.rowNames($0).primary) + "\n"
+            Clipboard.copy(self.model.rows.map {
+                $0.record(title: self.model.title($0)) + "\n"
             }.joined())
         }
 
@@ -307,7 +341,7 @@ final class ClaudeSectionView: NSView {
 
         // Each additional session is its own menu item so AppKit can scroll a long list.
         let firstIndex = menu.index(of: sectionItem) + 1
-        for (offset, session) in model.sessions.sessions.dropFirst(ClaudeSectionModel.maxSessionRows).enumerated() {
+        for (offset, session) in model.rows.dropFirst(ClaudeSectionModel.maxSessionRows).enumerated() {
             let lines = model.detailLines(session, width: contentWidth)
             let height = ClaudeSectionModel.rowHeight(lines)
             if offset < remainingItems.count, let row = remainingItems[offset].view as? ClaudeSessionRowView,
@@ -394,16 +428,16 @@ final class ClaudeSectionView: NSView {
             messageLabel.isHidden = true
         }
 
-        let sessions = model.sessions
-        let burns = model.burns
-        let asking: (ClaudeSession) -> Bool = { burns[$0.pid]?.asksUser == true }
-        sessionsDetail.stringValue = sessions.turnSummary(asking: asking)
+        let turns = model.rows.map { model.status($0) }.filter { !$0.turnText.isEmpty }.map(\.turn)
+        let counts = Dictionary(grouping: turns, by: { $0 })
+        let order: [ClaudeSessionsSnapshot.Turn] = [.working, .needsYou, .asksYou, .done, .unknown]
+        sessionsDetail.stringValue = model.rows.isEmpty ? "none running" : order.compactMap { turn in
+            counts[turn].map { "\($0.count) \(turn.rawValue)" }
+        }.joined(separator: " · ")
         sessionsDetail.toolTip = sessionsDetail.stringValue
-        let turns = sessions.sessions.map { ClaudeSessionsSnapshot.turn($0.status, asksUser: asking($0)) }
-        sessionsDetail.textColor = turns.contains(where: \.needsUser)
-            ? Palette.amber
-            : sessions.busyCount > 0 ? Palette.blue : Palette.detail
-        copyAllLabel.isHidden = sessions.sessions.isEmpty
+        sessionsDetail.textColor = turns.contains(where: \.needsUser) ? Palette.amber
+            : turns.contains(.working) ? Palette.blue : Palette.detail
+        copyAllLabel.isHidden = model.rows.isEmpty
         for (index, session) in model.visibleSessions.enumerated() {
             sessionRows[index].update(session, model: model, lines: details[index])
         }
@@ -460,7 +494,8 @@ final class ClaudeSessionRowView: NSView {
     private let burnLabel = NSTextField(labelWithString: "")
     private var lineLabels: [NSTextField] = []
     private var lines: [SessionLine] = []
-    private var session: ClaudeSession?
+    private var row: AgentSessionRow?
+    private var record = ""
     private var burn: SessionBurn?
 
     init(horizontalInset: CGFloat = 0) {
@@ -507,27 +542,27 @@ final class ClaudeSessionRowView: NSView {
     }
 
     @objc private func copySession() {
-        guard let session else { return }
-        Clipboard.copy(([ClaudeSessionText.line(session, displayName: nameLabel.stringValue)] + lines.map(\.plain))
+        guard row != nil else { return }
+        Clipboard.copy(([record] + lines.map(\.plain))
             .joined(separator: "\n"))
         flash(self)
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard session != nil else { return false }
+        guard row != nil else { return false }
         copySession()
         return true
     }
 
     override func accessibilityValue() -> Any? {
-        guard let session else { return nil }
+        guard let row else { return nil }
         let spokenLines = lines.map {
             $0.plain.replacingOccurrences(of: "●", with: "warm")
                 .replacingOccurrences(of: "○ ", with: "")
                 .replacingOccurrences(of: "[▓░]+ ", with: "", options: .regularExpression)
         }
-        var summary = [turnLabel.stringValue, session.abbreviatedCwd()]
-        if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { summary.append(reason) }
+        var summary = [turnLabel.stringValue, row.context].filter { !$0.isEmpty }
+        if let session = row.session, session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { summary.append(reason) }
         if let burn {
             summary.append(burn.long)
             if burn.counts.calls == 0, let context = burn.lastContext, context > 0 {
@@ -538,14 +573,17 @@ final class ClaudeSessionRowView: NSView {
         return (summary + spokenLines).joined(separator: "\n")
     }
 
-    func update(_ session: ClaudeSession, model: ClaudeSectionModel, lines: [SessionLine]) {
-        let burn = model.burns[session.pid]
-        self.session = session
+    func update(_ row: AgentSessionRow, model: ClaudeSectionModel, lines: [SessionLine]) {
+        let session = row.session
+        let burn = session.flatMap { model.burns[$0.pid] }
+        self.row = row
+        record = row.record(title: model.title(row))
         self.lines = lines
         self.burn = burn
         // The turn, not the session's age: working, needs you (a prompt blocks
         // it), asks you (the turn ended on a question) or done.
-        let turn = ClaudeSessionsSnapshot.turn(session.status, asksUser: burn?.asksUser == true)
+        let status = model.status(row)
+        let turn = status.turn
         let color: NSColor
         switch turn {
         case .working: color = Palette.blue
@@ -553,16 +591,15 @@ final class ClaudeSessionRowView: NSView {
         case .done: color = Palette.mint
         case .unknown: color = Palette.secondary
         }
-        let names = model.rowNames(session)
-        nameLabel.stringValue = names.primary
-        cwdLabel.stringValue = session.abbreviatedCwd()
+        nameLabel.stringValue = row.primary(title: model.title(row))
+        cwdLabel.stringValue = row.context
         cwdLabel.textColor = Palette.detail
-        turnLabel.stringValue = turn.rawValue
+        turnLabel.stringValue = status.turnText
         turnLabel.textColor = color
-        burnLabel.stringValue = burn?.short ?? ""
+        burnLabel.stringValue = row.addressOnly ? "" : (burn?.short ?? "")
         burnLabel.textColor = Palette.detail
 
-        if let fix = model.autoFix[session.pid], let state = model.autoFixState(session) {
+        if !row.addressOnly, let session, let fix = model.autoFix[session.pid], let state = model.autoFixState(session) {
             let stateColor = Palette.autoFix(state)
             marker.stringValue = AutoFix.marker(fix.pr)
             marker.textColor = stateColor
@@ -597,13 +634,17 @@ final class ClaudeSessionRowView: NSView {
             label.toolTip = line.plain
         }
 
-        toolTip = "\(names.primary)\n" + (names.secondary.map { "\($0)\n" } ?? "")
-            + "\(session.name) · pid \(session.pid) · \(session.cwd)\nsession \(session.sessionId)"
-            + "\n\(session.displayKind) · \(session.statusText)"
-            + (session.version.map { "\nClaude Code \($0)" } ?? "")
-            + (burn.map { "\n\($0.long)" } ?? "")
-            + (model.cacheTooltip(session).map { "\n\($0)" } ?? "")
-            + "\nClick to copy the session record and detail lines"
+        var hover = [nameLabel.stringValue]
+        if let session, !row.addressOnly {
+            hover += ["\(session.name) · pid \(session.pid) · \(session.cwd)", "session \(session.sessionId)",
+                      "\(session.displayKind) · \(session.statusText)"]
+            if let version = session.version { hover.append("Claude Code \(version)") }
+            if let burn { hover.append(burn.long) }
+            if let cache = model.cacheTooltip(session) { hover.append(cache) }
+        } else if !row.context.isEmpty {
+            hover.append(row.context)
+        }
+        toolTip = (hover + lines.map(\.plain) + ["Click to copy"]).joined(separator: "\n")
         setAccessibilityLabel(nameLabel.stringValue)
         needsLayout = true
     }
@@ -753,7 +794,7 @@ enum SessionsPreview {
                         missRecacheTokens: repaid, lastMissAt: misses > 0 ? now.addingTimeInterval(-ago - 900) : nil,
                         lastMissCause: cause, hitRatio: hit, recacheTokens: prompt, version: "2.1.292")
         }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = "/Users/example"
         let warm = session(41_001, "Sessions view", home + "/Projects/example", .busy, hours: 1)
         let waiting = session(41_005, "Nightly analyzer run", home + "/Projects/example", .waiting, hours: 2,
                               kind: "bg", waitingFor: "input needed")

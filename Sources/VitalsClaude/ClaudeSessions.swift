@@ -69,6 +69,12 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
         self.processStartedAt = processStartedAt
     }
 
+    public func isMailWorker(arguments: [String]?, directory: URL) -> Bool {
+        guard URL(fileURLWithPath: cwd).standardizedFileURL.path == directory.standardizedFileURL.path,
+              let arguments, AutoFixMatch.isClaude(arguments) else { return false }
+        return arguments.dropFirst().prefix(while: { $0 != "--" }).contains("-p")
+    }
+
     /// The kind as Claude Code's ListAgents words it.
     public var displayKind: String {
         kind == "bg" ? "background" : kind
@@ -279,9 +285,7 @@ public enum ClaudeSessionStore {
                   let data = try? Data(contentsOf: file),
                   case .some(.some(let session)) = (try? ClaudeSessionParser.parse(data)),
                   isAlive(session.pid),
-                  now.timeIntervalSince(session.updatedAt) < staleAfter
-                    || keeping.contains(session.pid)
-                    || isSameProcess(recorded: session.processStartedAt, actual: processStart(session.pid))
+                  isCurrent(session, now: now, staleAfter: staleAfter, keeping: keeping, processStart: processStart)
             else { continue }
             sessions.append(session)
         }
@@ -289,6 +293,14 @@ public enum ClaudeSessionStore {
             sessions: ClaudeSessionParser.sorted(sessions),
             capturedAt: now
         )
+    }
+
+    public static func isCurrent(
+        _ session: ClaudeSession, now: Date, staleAfter: TimeInterval = 86_400, keeping: Set<Int32>,
+        processStart: (Int32) -> Date? = processStartedAt
+    ) -> Bool {
+        now.timeIntervalSince(session.updatedAt) < staleAfter || keeping.contains(session.pid)
+            || isSameProcess(recorded: session.processStartedAt, actual: processStart(session.pid))
     }
 
     public static func processIsAlive(_ pid: Int32) -> Bool {

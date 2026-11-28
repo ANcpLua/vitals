@@ -15,7 +15,7 @@ enum PreviewCommands {
         let sample = try? SystemCommands.sample()
         let candidates = (sample?.processes ?? []).filter { $0.name == "claude" }.map(\.pid)
         let scan = ClaudeMonitor.scanSessions(candidates: candidates, root: ClaudeHome().root, now: now)
-        var autoFix = scan.autoFix
+        var autoFix = scan.transcripts.autoFix
         for (pid, fix) in autoFix { autoFix[pid]?.status = GitHubPullRequests.fetch(fix.pr, now: now) }
         var processes: [Int32: ProcessUsage] = [:]
         for process in sample?.processes ?? [] where autoFix[process.pid] != nil {
@@ -23,10 +23,10 @@ enum PreviewCommands {
         }
         let live = ClaudeSectionModel(
             telemetry: telemetry,
-            sessions: ClaudeSessionStore.load(now: now, keeping: Set(autoFix.keys)),
+            sessions: scan.sessions,
             now: now,
-            burns: Dictionary(uniqueKeysWithValues: scan.burns.map { ($0.pid, $0) }),
-            caches: scan.caches,
+            burns: scan.burns,
+            caches: scan.transcripts.caches,
             autoFix: autoFix,
             processes: processes
         )

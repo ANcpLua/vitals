@@ -6,6 +6,7 @@ import VitalsKernel
 @MainActor
 final class ClaudeMonitor {
     var processes: [ProcessView] = []
+    var menuIsOpen = false
     var onChange: (() -> Void)?
     var onAuthentication: ((ClaudeTelemetrySnapshot) -> Void)?
 
@@ -18,28 +19,31 @@ final class ClaudeMonitor {
     private var refreshInFlight = false
     private var usageSuspended = false
 
-    private var sessions = ClaudeSessionsSnapshot.empty
-    private var mailAddresses: [String: String] = [:]
-    private var burns: [Int32: SessionBurn] = [:]
-    private var caches: [Int32: SessionCache] = [:]
-    private var autoFixSessions: [Int32: AutoFixSession] = [:]
+    private var lastScan: Scan?
+    private var peers: [AgentMailPeer] = []
+    private var pendingQuestions: Set<String> = []
+    private let observer = SessionRegistryObserver()
+    private var registryDirty = true
+    private var registryEvent: Task<Void, Never>?
+    private var sessionTask: Task<Void, Never>?
     private var scanInFlight = false
-    private var sessionsScannedAt = Date.distantPast
-    private static let sessionScanInterval: TimeInterval = 30
-
     private var pullRequests: [String: PullRequestStatus] = [:]
     private var pullRequestsFetchedAt = Date.distantPast
     private var pullRequestFetchInFlight = false
 
     var hasTelemetry: Bool { telemetry != nil }
-    var sessionDirectories: [String] { sessions.sessions.map(\.cwd) }
+    var sessionDirectories: [String] { lastScan?.sessions.sessions.map(\.cwd) ?? [] }
 
-    func setMailAddresses(_ addresses: [String: String]) {
-        let normalized = addresses.reduce(into: [String: String]()) { result, entry in
-            if !entry.value.isEmpty { result[entry.key.lowercased()] = entry.value }
-        }
-        guard normalized != mailAddresses else { return }
-        mailAddresses = normalized
+    func setRoster(_ peers: [AgentMailPeer]) {
+        guard self.peers != peers else { return }
+        self.peers = peers
+        onChange?()
+    }
+
+    /// Replace the complete set on each question scanner update, including clears.
+    func setPendingQuestions(_ names: Set<String>) {
+        guard pendingQuestions != names else { return }
+        pendingQuestions = names
         onChange?()
     }
 
@@ -53,6 +57,18 @@ final class ClaudeMonitor {
     func start() {
         guard pollTask == nil else { return }
         refreshTelemetry()
+        refreshSessions()
+        sessionTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                // Liveness, rolling burn, desktop PR state and instruction edits also
+                // change without a registry event. Reuse the cached registry here.
+                guard let self else { return }
+                if menuIsOpen || Date().timeIntervalSince(lastScan?.scannedAt ?? .distantPast) >= 60 {
+                    scan()
+                }
+            }
+        }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
@@ -62,7 +78,11 @@ final class ClaudeMonitor {
         }
     }
 
-    deinit { pollTask?.cancel() }
+    deinit {
+        pollTask?.cancel()
+        sessionTask?.cancel()
+        registryEvent?.cancel()
+    }
 
     func manualRefresh() {
         usageSuspended = false
@@ -87,67 +107,126 @@ final class ClaudeMonitor {
             let decision = ClaudeAlerts.evaluate(snapshot: snapshot, previous: alertState)
             alertState = decision.state
             for alert in decision.triggered { Notifier.deliver(alert) }
-            refreshSessions()
             // Refresh can re-enable usage while a status-only poll is in flight.
             if !includeUsage && !usageSuspended { refreshTelemetry() }
             onChange?()
         }
     }
 
-    func model() -> ClaudeSectionModel? {
-        guard let telemetry else { return nil }
-        var autoFix = autoFixSessions
+    var statusByPeerName: [String: AgentRowStatus] { model().statusByPeerName }
+
+    func model() -> ClaudeSectionModel {
+        let telemetry = telemetry ?? ClaudeTelemetrySnapshot(
+            health: ClaudeHealth(level: .unavailable, label: "PENDING", detail: ""),
+            usage: .unavailable("Fetching usage…"), capturedAt: .distantPast)
+        var autoFix = lastScan?.transcripts.autoFix ?? [:]
         for (pid, fix) in autoFix { autoFix[pid]?.status = pullRequests[fix.pr.reference] }
         var usage: [Int32: ProcessUsage] = [:]
         for process in processes where autoFix[process.pid] != nil {
             usage[process.pid] = ProcessUsage(cpuPercent: process.cpuPercent, footprintBytes: process.footprintBytes)
         }
-        return ClaudeSectionModel(telemetry: telemetry, sessions: sessions, now: Date(),
-                                  burns: burns, caches: caches, autoFix: autoFix, processes: usage,
-                                  mailAddresses: mailAddresses)
+        return ClaudeSectionModel(telemetry: telemetry, sessions: lastScan?.sessions ?? .empty, now: Date(),
+                                  burns: lastScan?.burns ?? [:], caches: lastScan?.transcripts.caches ?? [:],
+                                  autoFix: autoFix, processes: usage,
+                                  peers: peers, pendingQuestions: pendingQuestions, hiddenSessions: lastScan?.hidden ?? [])
     }
 
-    /// The menu reads the registry each visible tick. Transcript reads run
-    /// separately so the cached results can be displayed immediately.
+    /// Also reconcile when opening the menu after sleep or a missing directory.
     func refreshSessions() {
-        let now = Date()
-        sessions = ClaudeSessionStore.load(home: home, now: now, keeping: Set(autoFixSessions.keys))
-        guard !scanInFlight, now.timeIntervalSince(sessionsScannedAt) >= Self.sessionScanInterval else { return }
+        registryDirty = true
+        scan()
+    }
+
+    private func registryChanged() {
+        registryDirty = true
+        guard registryEvent == nil else { return }
+        registryEvent = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            self?.registryEvent = nil
+            self?.scan()
+        }
+    }
+
+    private func scan() {
+        guard !scanInFlight else { return }
         scanInFlight = true
-        sessionsScannedAt = now
-        let root = home.root
+        let reload = registryDirty
+        let prior = lastScan
+        registryDirty = false
         let candidates = processes.filter { $0.name == "claude" }.map(\.pid)
-        let scan = Task.detached(priority: .utility) { [transcriptScanner] in
-            Self.scanSessions(candidates: candidates, root: root, now: now, scanner: transcriptScanner)
+        let scan = Task.detached(priority: .utility) { [home, transcriptScanner] in
+            Self.scanSessions(candidates: candidates, root: home.root, now: Date(),
+                              scanner: transcriptScanner, prior: prior, reloadRegistry: reload)
         }
         Task { [weak self] in
             let result = await scan.value
             guard let self else { return }
             scanInFlight = false
-            burns = Dictionary(uniqueKeysWithValues: result.burns.map { ($0.pid, $0) })
-            caches = result.caches
-            if autoFixSessions.keys != result.autoFix.keys {
-                sessions = ClaudeSessionStore.load(home: home, keeping: Set(result.autoFix.keys))
+            lastScan = result
+            observer.observe(directory: home.sessionsDirectory, pids: result.registry.map(\.pid)) { [weak self] in
+                self?.registryChanged()
             }
-            autoFixSessions = result.autoFix
             refreshPullRequests()
             onChange?()
+            if registryDirty, registryEvent == nil { self.scan() }
         }
     }
 
-    /// Also used by `vitals sessions-preview`.
+    struct Scan: Sendable {
+        let registry: [ClaudeSession]
+        let sessions: ClaudeSessionsSnapshot
+        let hidden: Set<String>
+        let transcripts: SessionTranscriptSnapshot
+        let scannedAt: Date
+        let burns: [Int32: SessionBurn]
+    }
+
     nonisolated static func scanSessions(
-        candidates: [Int32], root: URL, now: Date, scanner: SessionTranscriptScanner = SessionTranscriptScanner()
-    ) -> SessionTranscriptSnapshot {
+        candidates: [Int32], root: URL, now: Date, scanner: SessionTranscriptScanner = SessionTranscriptScanner(),
+        prior: Scan? = nil, reloadRegistry: Bool = true
+    ) -> Scan {
         let home = ClaudeHome(root: root)
-        let registry = ClaudeSessionStore.load(home: home, now: now, staleAfter: .infinity).sessions
+        let cached = reloadRegistry ? nil : prior?.registry
+        let registry = cached?.filter { ClaudeSessionStore.processIsAlive($0.pid) }
+            ?? ClaudeSessionStore.load(home: home, now: now, staleAfter: .infinity).sessions
+        // A registry status write can change row order and turn state without
+        // invalidating transcript facts. Keep bursty writes off the desktop
+        // record enumerator and the per-session transcript scanner.
+        if let prior, now.timeIntervalSince(prior.scannedAt) < 30, registry.count == prior.registry.count {
+            let previous = Dictionary(grouping: prior.registry, by: \.pid)
+            let sameProcesses = registry.allSatisfy { current in
+                guard let old = previous[current.pid]?.first else { return false }
+                return current.sessionId == old.sessionId && current.startedAt == old.startedAt
+                    && current.hostSessionId == old.hostSessionId && current.cwd == old.cwd
+            }
+            if sameProcesses {
+                let sessions = visible(registry, now: now, hidden: prior.hidden, fixes: prior.transcripts.autoFix)
+                return Scan(registry: registry, sessions: sessions, hidden: prior.hidden, transcripts: prior.transcripts,
+                            scannedAt: prior.scannedAt, burns: prior.burns)
+            }
+        }
         var arguments: [Int32: [String]] = [:]
         for pid in Set(candidates + registry.map(\.pid)) {
             arguments[pid] = ProcessArguments.read(pid)
         }
-        let autoFix = AutoFixMatch.sessions(records: DesktopSessionStore.load(), registry: registry, arguments: arguments)
-        let sessions = ClaudeSessionStore.load(home: home, now: now, keeping: Set(autoFix.keys)).sessions
-        return scanner.scan(sessions, autoFix: autoFix, home: home, now: now)
+        let fixes = AutoFixMatch.sessions(records: DesktopSessionStore.load(), registry: registry, arguments: arguments)
+        let mailDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/agent-mail")
+        let hidden = Set(registry.filter {
+            $0.isMailWorker(arguments: arguments[$0.pid], directory: mailDirectory)
+        }.map { $0.sessionId.lowercased() })
+        let sessions = visible(registry, now: now, hidden: hidden, fixes: fixes)
+        let transcripts = scanner.scan(sessions.sessions, autoFix: fixes, home: home, now: now)
+        let burns = transcripts.burns.reduce(into: [Int32: SessionBurn]()) { $0[$1.pid] = $1 }
+        return Scan(registry: registry, sessions: sessions, hidden: hidden, transcripts: transcripts, scannedAt: now, burns: burns)
+    }
+
+    private nonisolated static func visible(_ registry: [ClaudeSession], now: Date, hidden: Set<String>,
+                                            fixes: [Int32: AutoFixSession]) -> ClaudeSessionsSnapshot {
+        let keeping = Set(fixes.keys)
+        let sessions = registry.filter {
+            !hidden.contains($0.sessionId.lowercased()) && ClaudeSessionStore.isCurrent($0, now: now, keeping: keeping)
+        }
+        return ClaudeSessionsSnapshot(sessions: sessions, capturedAt: now)
     }
 
     private func refreshPullRequests() {
@@ -155,7 +234,8 @@ final class ClaudeMonitor {
         guard !pullRequestFetchInFlight,
               now.timeIntervalSince(pullRequestsFetchedAt) >= GitHubPullRequests.refreshInterval
         else { return }
-        let due = autoFixSessions.values.map(\.pr).filter { pullRequests[$0.reference]?.isFinal != true }
+        guard let lastScan else { return }
+        let due = lastScan.transcripts.autoFix.values.map(\.pr).filter { pullRequests[$0.reference]?.isFinal != true }
         guard !due.isEmpty else { return }
         pullRequestFetchInFlight = true
         pullRequestsFetchedAt = now
