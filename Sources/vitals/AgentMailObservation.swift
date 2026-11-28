@@ -14,6 +14,7 @@ struct MailDatabase: Sendable {
     struct Signature: Sendable {
         let roster: [[String]]
         let incoming: Set<String>
+        let nextExpiry: TimeInterval?
     }
 
     // Read a transactionally consistent projection. Exclude lease heartbeats,
@@ -25,15 +26,22 @@ struct MailDatabase: Sendable {
         guard result == SQLITE_OK, let db = connection else { return nil }
         sqlite3_busy_timeout(db, 250)
         guard sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK else { return nil }
-        guard let roster = rows(db, """
-            SELECT id,name,label,cwd,active AND until>(julianday('now')-2440587.5)*86400
-            FROM peers ORDER BY id
+        guard let peers = rows(db, """
+            WITH leases AS (
+                SELECT id,name,label,cwd,until,active AND until>(julianday('now')-2440587.5)*86400 AS live
+                FROM peers
+            )
+            SELECT id,name,label,cwd,live,CASE WHEN live AND id<>'human:local' THEN until END
+            FROM leases ORDER BY id
             """),
               let incoming = rows(db, """
             SELECT tag FROM mail WHERE recipient='human:local' AND (seen=0 OR reply_to IS NOT NULL)
               AND timestamp>=strftime('%s','now')-86400
             """) else { return nil }
-        return Signature(roster: roster, incoming: Set(incoming.compactMap(\.first)))
+        // Renewing a live peer can move the deadline without changing a displayed row.
+        let nextExpiry = peers.compactMap { $0.last.flatMap { TimeInterval($0) } }.min()
+        return Signature(roster: peers.map { Array($0.dropLast()) },
+                         incoming: Set(incoming.compactMap(\.first)), nextExpiry: nextExpiry)
     }
 
     private func rows(_ db: OpaquePointer, _ sql: String) -> [[String]]? {
@@ -62,6 +70,7 @@ final class AgentMailObservation {
     private let changed: (Bool, Bool) -> Void
     private var watches: [String: DispatchSourceFileSystemObject] = [:]
     private var pending: Task<Void, Never>?
+    private var expiryTimer: DispatchSourceTimer?
     private var dirty = false
     private var previous: MailDatabase.Signature?
     private var firstInspection = true
@@ -80,6 +89,7 @@ final class AgentMailObservation {
 
     func stop() {
         running = false
+        cancelExpiry()
         pending?.cancel()
         pending = nil
         watches.values.forEach { $0.cancel() }
@@ -104,9 +114,13 @@ final class AgentMailObservation {
                 if let snapshot {
                     let roster = snapshot.roster != previous?.roster
                     let inbox = previous == nil || !snapshot.incoming.isSubset(of: previous?.incoming ?? [])
+                    if snapshot.nextExpiry != previous?.nextExpiry || (expiryTimer == nil && snapshot.nextExpiry != nil) {
+                        scheduleExpiry(snapshot.nextExpiry)
+                    }
                     previous = snapshot
                     if roster || inbox { changed(roster, inbox) }
                 } else if firstInspection || (previous != nil && !FileManager.default.fileExists(atPath: database.url.path)) {
+                    cancelExpiry()
                     previous = nil
                     changed(true, true)
                 }
@@ -114,6 +128,28 @@ final class AgentMailObservation {
             } while dirty
             pending = nil
         }
+    }
+
+    private func cancelExpiry() {
+        expiryTimer?.cancel()
+        expiryTimer = nil
+    }
+
+    private func scheduleExpiry(_ expiry: TimeInterval?) {
+        cancelExpiry()
+        guard let expiry else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.running, self.previous?.nextExpiry == expiry else { return }
+                self.cancelExpiry()
+                self.schedule()
+            }
+        }
+        let delay = max(0, expiry - Date().timeIntervalSince1970)
+        timer.schedule(wallDeadline: .now() + delay)
+        expiryTimer = timer
+        timer.resume()
     }
 
     private func reconcileWatches() {
@@ -131,6 +167,7 @@ final class AgentMailObservation {
             if !wanted.contains(path) || stat(path, &current) != 0 || fstat(Int32(source.handle), &opened) != 0
                 || current.st_dev != opened.st_dev || current.st_ino != opened.st_ino {
                 if path == file.path {
+                    cancelExpiry()
                     previous = nil
                     firstInspection = true
                 }

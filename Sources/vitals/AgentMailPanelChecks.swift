@@ -154,7 +154,7 @@ enum AgentMailPanelChecks {
         let db = directory.appendingPathComponent("state/mail.sqlite")
         try #"""
         #!/usr/bin/python3
-        import json, pathlib, sqlite3, sys
+        import json, pathlib, sqlite3, sys, time
         root = pathlib.Path(__file__).parent
         file = root / "state/mail.sqlite"
         args = sys.argv[1:]
@@ -164,8 +164,8 @@ enum AgentMailPanelChecks {
         if file.exists():
             with sqlite3.connect(file) as conn:
                 if args[0] == "list":
-                    out = [dict(name=n,label=n,harness="app",session=n,live=True,cwd="/work")
-                           for n, in conn.execute("SELECT name FROM peers ORDER BY name")]
+                    out = [dict(name=n,label=n,harness="app",session=n,live=bool(active and until>time.time()),cwd="/work")
+                           for n, active, until in conn.execute("SELECT name,active,until FROM peers ORDER BY name")]
                 else:
                     conn.execute("UPDATE peers SET heartbeat=heartbeat+1")
                     for n, sender, body, tag, reply in conn.execute(
@@ -225,6 +225,22 @@ enum AgentMailPanelChecks {
             throw CommandError.failure("Heartbeat or inbox consumption launched helpers or duplicated pending requests.")
         }
 
+        // First shorten the distant lease, then renew it while it is still live.
+        // From the renewal through expiry there are no database writes.
+        let originalExpiry = Date().addingTimeInterval(1.6)
+        try execute(db, "UPDATE peers SET until=\(originalExpiry.timeIntervalSince1970)")
+        try settle()
+        let renewedExpiry = originalExpiry.addingTimeInterval(1.5)
+        try execute(db, "UPDATE peers SET until=\(renewedExpiry.timeIntervalSince1970)")
+        try wait { Date() >= originalExpiry.addingTimeInterval(0.2) }
+        guard model.working.map(\.name) == ["original"], calls() == baseline else {
+            throw CommandError.failure("Renewal of a live peer caused a helper call or an early disappearance.")
+        }
+        try wait { model.working.isEmpty && !model.listing }
+        guard Date() >= renewedExpiry, calls() == baseline + 1, model.peers.first?.live == false else {
+            throw CommandError.failure("Quiet lease expiry did not trigger one passive roster refresh.")
+        }
+
         let replacement = directory.appendingPathComponent("replacement.sqlite")
         try execute(replacement, schema + "UPDATE peers SET name='replacement';")
         _ = try FileManager.default.replaceItemAt(db, withItemAt: replacement)
@@ -242,13 +258,14 @@ enum AgentMailPanelChecks {
         }
         try execute(db, "UPDATE peers SET name='wal'")
         try wait { model.peers.first?.name == "wal" && !model.listing }
-        try execute(db, "UPDATE peers SET name='second-wal'")
+        let closingExpiry = Date().addingTimeInterval(1.2)
+        try execute(db, "UPDATE peers SET name='second-wal', until=\(closingExpiry.timeIntervalSince1970)")
         try wait { model.peers.first?.name == "second-wal" && !model.listing }
         model.setPanelOpen(false)
         try settle()
         let stopped = calls()
         try execute(db, "UPDATE peers SET name='closed'")
-        try settle()
+        try wait { Date() >= closingExpiry.addingTimeInterval(0.3) }
         guard calls() == stopped else { throw CommandError.failure("Mail observer outlived both surfaces.") }
     }
 
