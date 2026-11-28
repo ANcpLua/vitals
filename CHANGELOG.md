@@ -23,7 +23,7 @@
 
 ### Menu app idle measurements
 
-The overhaul landed in `1c2622e`. Its earlier measured snapshot was `bf5e24c`. The later installation, `270b551`, added agent messaging and menu overflow. `7524bd2` retained the same runtime build inputs. Each window on November 27, 2026 UTC (November 27 and 28 CET) covered 600 awake seconds on the same 10-core Apple M4 with 16 GiB of RAM and macOS 27.2.1.
+The overhaul landed in `1c2622e` and was first measured at `bf5e24c`. The messaging release `270b551` added agent messaging and menu overflow. The final measured release `fca20b4` brings the composer forward when it opens. Their runtime build inputs match `7524bd2` and `69bcabf`, respectively. Each window covered 600 awake seconds on the same 10-core Apple M4 with 16 GiB of RAM and macOS 27.2.1. All windows began November 27, 2026 UTC. The final fixture started at 23:59:39 that day and ended at 00:09:39 UTC on November 28.
 
 The observer took 61 samples at ten-second intervals using Darwin's `PROC_PIDTASKINFO` and `proc_pid_rusage(RUSAGE_INFO_V0)`. Mean CPU is the change in user and system task time, converted with the Mach timebase and divided by elapsed time, with 100% equal to one core. Memory figures are medians. The wakeup columns give separate per-process counter increases.
 
@@ -32,14 +32,16 @@ The observer took 61 samples at ten-second intervals using Darwin's `PROC_PIDTAS
 | Historical fixture `024f23d`, 21:52:13 | 10.561 | 1.760% | 13.282 | 78.125 | 359 | 1,719 |
 | Earlier overhaul fixture `bf5e24c`, 22:40:06 | 7.467 | 1.244% | 14.063 | 71.406 | 407 | 1,721 |
 | Earlier overhaul minus historical fixture | -3.094 (-29.3%) | -0.516 points | +0.781 (+5.9%) | -6.719 (-8.6%) | +48 (+13.4%) | +2 (+0.12%) |
-| Later release fixture `270b551`, 23:16:23 | 10.196 | 1.699% | 14.032 | 50.703 | 277 | 1,696 |
-| Later release minus historical fixture | -0.365 (-3.45%) | -0.061 points | +0.750 (+5.65%) | -27.422 (-35.1%) | -82 (-22.8%) | -23 (-1.34%) |
+| Messaging release fixture `270b551`, 23:16:23 | 10.196 | 1.699% | 14.032 | 50.703 | 277 | 1,696 |
+| Messaging release minus historical fixture | -0.365 (-3.45%) | -0.061 points | +0.750 (+5.65%) | -27.422 (-35.1%) | -82 (-22.8%) | -23 (-1.34%) |
+| Final release fixture `fca20b4`, 23:59:39 | 8.377 | 1.396% | 13.532 | 64.750 | 174 | 1,736 |
+| Final release minus historical fixture | -2.184 (-20.68%) | -0.364 points | +0.250 (+1.88%) | -13.375 (-17.12%) | -185 (-51.53%) | +17 (+0.99%) |
 | Separate installed app `bf5e24c`, 22:53:54 | 12.729 | 2.121% | 61.673 | 48.828 | 202 | 3,133 |
 | Separate installed app `270b551` after relaunch, 23:42:24 | 19.778 | 3.296% | 59.204 | 89.844 | 2,733 | 12,530 |
 
-All three fixtures ran the release menu app after a 65-second warm-up. Each kept its status item hidden and its menu closed, sampled real system processes, polled an unchanged private pasteboard, and read the same synthetic session with a 209,408-byte transcript of 512 records. Each completed ten telemetry polls using fixed local service replies. Both post-overhaul fixtures used byte-identical copies of their signed installed executables.
+All four fixtures ran the release menu app after a 65-second warm-up. Each kept its status item hidden and its menu closed, sampled real system processes, polled an unchanged private pasteboard, and read the same synthetic session with a 209,408-byte transcript of 512 records. Each completed ten telemetry polls using fixed local service replies. The three post-overhaul fixtures used byte-identical copies of their signed installed executables.
 
-Across the historical, earlier overhaul and later release fixtures, average whole-machine CPU utilization was 10.9%, 14.0% and 16.1%, respectively. Median process counts were 534, 592 and 588.
+Average whole-machine CPU utilization was 10.9% for the historical fixture, 14.0% for the earlier overhaul, 16.1% for the messaging release and 25.4% for the final release. Median process counts in the same order were 534, 592, 588 and 568.
 
 The two standalone observations used read-only monitoring of the running installations. Each kept the same process and signed executable throughout. The `bf5e24c` checklist panel stayed open on its selected list. The relaunched `270b551` app had been running for 14 minutes 49 seconds and was in the background at entry. Both boundary checks found one other window present, Placement and the checklist closed, and upload inactive. The earlier and later standalone windows averaged 44.9% and 18.9% whole-machine CPU utilization, with median process counts of 570 and 623.
 
