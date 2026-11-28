@@ -3,18 +3,19 @@ import VitalsCore
 
 /// Floating, non-activating search panel over the clipboard history. Typing
 /// lands in the search field without bringing Vitals to the front, so the
-/// app you paste into keeps focus. Return or a click copies the entry and
+/// app you paste into keeps focus. Return or the row’s Copy button copies the entry and
 /// closes the panel; Escape or clicking elsewhere closes it.
 @MainActor
 final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let monitor: ClipboardMonitor
     private let thumbnails: ClipboardThumbnails
     private let searchField = NSSearchField()
-    private let table = NSTableView()
+    private let table = ClipboardTableView()
     private let scroll = NSScrollView()
     private let countLabel = NSTextField(labelWithString: "")
-    private let hintLabel = NSTextField(labelWithString: "↑↓ select · ↩ copy · ⌘V paste")
+    private let hintLabel = NSTextField(labelWithString: "↩ copy · ⌘⌫ remove")
     private let emptyLabel = NSTextField(labelWithString: "")
+    private let removeButton = NSButton(title: "Remove", target: nil, action: nil)
     private let clearButton = NSButton(title: "Clear history", target: nil, action: nil)
     private var items: [ClipboardItem] = []
     private var rows: [Int] = []
@@ -22,7 +23,9 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
     private var recentSearches: [String: [Int]] = [:]
     private var opening: Task<Void, Never>?
     private var copying: Task<Void, Never>?
+    private var removing: ClipboardEntry?
     private static let column = NSUserInterfaceItemIdentifier("entry")
+    private static let copyColumn = NSUserInterfaceItemIdentifier("copy")
 
     init(monitor: ClipboardMonitor) {
         self.monitor = monitor
@@ -40,7 +43,6 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        appearance = NSAppearance(named: .darkAqua)
         minSize = NSSize(width: 360, height: 220)
 
         let effect = NSVisualEffectView()
@@ -58,6 +60,14 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.keyCode == 51, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
+            if !event.isARepeat { removeSelection() }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     func toggle() {
         if isVisible || opening != nil {
@@ -98,12 +108,16 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         searchField.placeholderString = "Search clipboard"
         searchField.font = NSFont.systemFont(ofSize: 14)
         searchField.delegate = self
-        searchField.focusRingType = .none
         searchField.sendsSearchStringImmediately = true
 
         let column = NSTableColumn(identifier: Self.column)
         column.resizingMask = .autoresizingMask
+        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         table.addTableColumn(column)
+        let copyColumn = NSTableColumn(identifier: Self.copyColumn)
+        copyColumn.width = 60
+        copyColumn.resizingMask = []
+        table.addTableColumn(copyColumn)
         table.headerView = nil
         table.backgroundColor = .clear
         table.intercellSpacing = NSSize(width: 0, height: 2)
@@ -112,8 +126,12 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         table.dataSource = self
         table.delegate = self
         table.target = self
-        table.action = #selector(rowClicked)
-        table.refusesFirstResponder = true
+        table.doubleAction = #selector(rowClicked)
+        table.onReturn = { [weak self] in
+            guard let self else { return }
+            self.choose(self.table.selectedRow)
+        }
+        table.onDelete = { [weak self] in self?.removeSelection() }
 
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -121,19 +139,24 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         scroll.autohidesScrollers = true
 
         countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        countLabel.textColor = Palette.secondary
+        countLabel.textColor = .secondaryLabelColor
         countLabel.lineBreakMode = .byTruncatingTail
         hintLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        hintLabel.textColor = Palette.secondary
+        hintLabel.textColor = .secondaryLabelColor
         hintLabel.alignment = .right
         emptyLabel.font = NSFont.systemFont(ofSize: 13)
-        emptyLabel.textColor = Palette.secondary
+        emptyLabel.textColor = .secondaryLabelColor
         clearButton.target = self
         clearButton.action = #selector(clearHistory)
-        clearButton.bezelStyle = .accessoryBarAction
-        clearButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        removeButton.target = self
+        removeButton.action = #selector(removeSelection)
+        removeButton.toolTip = "Remove the selected entry (⌘⌫)"
+        for button in [removeButton, clearButton] {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+        }
 
-        for view in [searchField, scroll, emptyLabel, countLabel, hintLabel, clearButton] {
+        for view in [searchField, scroll, emptyLabel, countLabel, hintLabel, removeButton, clearButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(view)
         }
@@ -153,7 +176,9 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
             countLabel.centerYAnchor.constraint(equalTo: clearButton.centerYAnchor),
             countLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
             hintLabel.centerYAnchor.constraint(equalTo: clearButton.centerYAnchor),
-            hintLabel.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -12),
+            removeButton.centerYAnchor.constraint(equalTo: clearButton.centerYAnchor),
+            removeButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -6),
+            hintLabel.trailingAnchor.constraint(equalTo: removeButton.leadingAnchor, constant: -10),
             countLabel.trailingAnchor.constraint(lessThanOrEqualTo: hintLabel.leadingAnchor, constant: -8)
         ])
     }
@@ -177,22 +202,18 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
     }
 
     private func refreshHistory(keepingSelection: Bool) {
-        let selected = keepingSelection ? selectedItem?.entry : nil
+        let oldRow = table.selectedRow
+        let previous = keepingSelection ? rows.map { items[$0].entry } : []
         items = monitor.history.entries.map(ClipboardItem.init)
         recentSearches.removeAll()
         query = searchField.stringValue.trimmingCharacters(in: .whitespaces)
         rows = matches(for: query)
         table.reloadData()
-        updateStatus()
-        // Re-copying the selected entry updates its timestamp and position.
-        let index = selected.flatMap { old in
-            rows.firstIndex { index in
-                let entry = items[index].entry
-                if let image = old.image { return entry.image?.digest == image.digest }
-                return entry.image == nil && entry.text == old.text
-            }
+        let visible = rows.map { items[$0].entry }
+        if let row = ClipboardHistory.selection(afterReload: visible, previously: previous, selectedRow: oldRow) {
+            select(row)
         }
-        select(index ?? 0)
+        updateStatus()
     }
 
     private func matches(for query: String) -> [Int] {
@@ -226,7 +247,11 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
             table.removeRows(at: removed, withAnimation: [])
             table.insertRows(at: inserted, withAnimation: [])
             table.endUpdates()
-            select(selected.flatMap { rows.firstIndex(of: $0) } ?? 0)
+            if let selected {
+                select(rows.firstIndex(where: { $0 >= selected }) ?? rows.count - 1)
+            } else {
+                select(0)
+            }
         }
         updateStatus()
     }
@@ -238,6 +263,7 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
             : "\(rows.count) of \(total)")
         countLabel.toolTip = monitor.lastError
         hintLabel.isHidden = monitor.lastError != nil
+        removeButton.isEnabled = selectedItem != nil && removing == nil
         clearButton.isEnabled = total > 0
         emptyLabel.isHidden = !rows.isEmpty
         emptyLabel.stringValue = total == 0 ? "Clipboard history is empty" : "No matching entries"
@@ -251,8 +277,9 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
 
     private func choose(_ row: Int) {
         guard row >= 0, row < rows.count else { return }
-        copying?.cancel()
         let entry = items[rows[row]].entry
+        guard removing?.hasSameContent(as: entry) != true else { return }
+        copying?.cancel()
         if entry.image != nil { countLabel.stringValue = "Copying image…" }
         copying = Task {
             let copied = await monitor.copy(entry)
@@ -271,6 +298,23 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
 
     @objc private func rowClicked() {
         choose(table.clickedRow)
+    }
+
+    @objc private func copyClicked(_ sender: NSButton) {
+        choose(table.row(for: sender))
+    }
+
+    @objc private func removeSelection() {
+        guard removing == nil, let entry = selectedItem?.entry else { return }
+        cancelCopy()
+        removing = entry
+        updateStatus()
+        let removal = monitor.remove(entry)
+        Task {
+            await removal.value
+            removing = nil
+            updateStatus()
+        }
     }
 
     @objc private func clearHistory() {
@@ -314,15 +358,22 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if tableColumn?.identifier == Self.copyColumn {
+            if let view = tableView.makeView(withIdentifier: Self.copyColumn, owner: nil) { return view }
+            let button = NSButton(title: "Copy", target: self, action: #selector(copyClicked(_:)))
+            button.identifier = Self.copyColumn
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            return button
+        }
         let view = tableView.makeView(withIdentifier: Self.column, owner: nil) as? ClipboardRowView
             ?? ClipboardRowView(identifier: Self.column)
         view.update(items[rows[row]], thumbnails: thumbnails)
         return view
     }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        let view = ClipboardTableRowView()
-        return view
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        removeButton.isEnabled = selectedItem != nil && removing == nil
     }
 }
 
@@ -342,11 +393,27 @@ private final class ClipboardItem {
     }
 }
 
-private final class ClipboardTableRowView: NSTableRowView {
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none else { return }
-        Palette.blue.withAlphaComponent(0.35).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 0), xRadius: 6, yRadius: 6).fill()
+private final class ClipboardTableView: NSTableView {
+    var onReturn: (() -> Void)?
+    var onDelete: (() -> Void)?
+
+    override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
+        if responder is NSButton { return true }
+        return super.validateProposedFirstResponder(responder, for: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        switch event.keyCode {
+        case 36, 76: onReturn?() // Return or keypad Enter
+        case 51, 117: // Backspace or forward Delete
+            if !event.isARepeat { onDelete?() }
+        case 53: window?.orderOut(nil)
+        default: super.keyDown(with: event)
+        }
     }
 }
 
@@ -369,11 +436,11 @@ private final class ClipboardRowView: NSTableCellView {
         thumbnail.layer?.masksToBounds = true
         addSubview(thumbnail)
         titleLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-        titleLabel.textColor = Palette.primary
+        titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         metaLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
-        metaLabel.textColor = Palette.secondary
+        metaLabel.textColor = .secondaryLabelColor
         metaLabel.alignment = .right
         addSubview(titleLabel)
         addSubview(metaLabel)

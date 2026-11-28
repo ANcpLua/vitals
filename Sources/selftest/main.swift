@@ -379,10 +379,42 @@ do {
     guard fileMode == 0o600, folderMode == 0o700 else {
         fail("copied images must be owner-only, got \(String(fileMode, radix: 8)) in \(String(folderMode, radix: 8))")
     }
-    ClipboardStore.prune(keeping: [kept], in: folder)
-    guard ClipboardStore.imageData(digest: kept, in: folder) != nil,
+    let date = Date(timeIntervalSince1970: 10)
+    let history = loaded
+        .adding(ClipboardImage(digest: kept, width: 1, height: 1, bytes: 12), at: date)
+        .adding("match\nolder", at: date)
+        .adding(ClipboardImage(digest: dropped, width: 1, height: 1, bytes: 15), at: date)
+        .adding("match\nselected", at: date)
+    try ClipboardStore.save(history, to: legacyURL)
+    let visible = history.filtered("match")
+    let latest = try ClipboardStore.update(at: legacyURL) { $0.adding("match\nconcurrent", at: date) }
+    let removed = try ClipboardStore.update(at: legacyURL) { $0.removing(visible[0]) }
+    guard removed.entries == latest.entries.filter({ $0.text != visible[0].text }),
+          ClipboardHistory.selection(afterReload: removed.filtered("match"), previously: visible, selectedRow: 0) == 1,
+          ClipboardHistory.selection(afterReload: [visible[0]], previously: visible, selectedRow: 1) == 0,
+          ClipboardHistory.selection(afterReload: [], previously: visible, selectedRow: 0) == nil else {
+        fail("filtered deletion must preserve the concurrent copy and select the nearest surviving match")
+    }
+
+    let selectedImage = history.entries[1]
+    let index = try Data(contentsOf: legacyURL)
+    let corrupt = Data("damaged synthetic index".utf8)
+    try corrupt.write(to: legacyURL)
+    do {
+        _ = try ClipboardStore.update(at: legacyURL, removingImage: dropped) { $0.removing(selectedImage) }
+        fail("deletion must fail on a damaged index")
+    } catch {}
+    guard try Data(contentsOf: legacyURL) == corrupt,
+          ClipboardStore.imageData(digest: dropped, in: folder) != nil else {
+        fail("a failed removal must preserve the index and its images")
+    }
+    try index.write(to: legacyURL)
+    let pruned = try ClipboardStore.update(at: legacyURL, removingImage: dropped) { $0.removing(selectedImage) }
+    guard pruned.entries == removed.entries.filter({ $0.image?.digest != dropped }),
+          pruned.removing(selectedImage) == pruned, try ClipboardStore.read(from: legacyURL) == pruned,
+          ClipboardStore.imageData(digest: kept, in: folder) != nil,
           ClipboardStore.imageData(digest: dropped, in: folder) == nil else {
-        fail("prune must delete unreferenced images and keep referenced ones")
+        fail("a committed removal must survive reload and prune only unreferenced images")
     }
     try FileManager.default.removeItem(at: legacyURL.deletingLastPathComponent())
 } catch {

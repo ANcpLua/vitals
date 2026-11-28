@@ -40,6 +40,12 @@ public struct ClipboardEntry: Codable, Equatable, Sendable {
         self.image = image
     }
 
+    /// The same logical row survives recopying and index date rounding.
+    public func hasSameContent(as other: ClipboardEntry) -> Bool {
+        if let image { return other.image?.digest == image.digest }
+        return other.image == nil && text == other.text
+    }
+
     /// The list row: an image is named by its size, a text by its first
     /// non-blank line with runs of whitespace collapsed.
     public var title: String {
@@ -111,6 +117,30 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         // image already frees the slot, even when the oldest entry is text.
         let capped = ClipboardHistory(entries: next).trimmingImages()
         return ClipboardHistory(entries: Array(capped.entries.prefix(Self.limit)))
+    }
+
+    public func removing(_ entry: ClipboardEntry) -> ClipboardHistory {
+        guard let index = entries.firstIndex(where: { $0.hasSameContent(as: entry) }) else { return self }
+        var next = self
+        next.entries.remove(at: index)
+        return next
+    }
+
+    /// Restore selection within the visible results across a reload. A writer
+    /// may have inserted or moved rows in the same transaction as the removal.
+    public static func selection(afterReload visible: [ClipboardEntry], previously: [ClipboardEntry],
+                                 selectedRow: Int) -> Int? {
+        guard !visible.isEmpty else { return nil }
+        guard previously.indices.contains(selectedRow) else { return 0 }
+        for distance in 0..<previously.count {
+            let next = selectedRow + distance
+            if previously.indices.contains(next),
+               let index = visible.firstIndex(where: { $0.hasSameContent(as: previously[next]) }) { return index }
+            let previous = selectedRow - distance
+            if distance > 0, previously.indices.contains(previous),
+               let index = visible.firstIndex(where: { $0.hasSameContent(as: previously[previous]) }) { return index }
+        }
+        return min(selectedRow, visible.count - 1)
     }
 
     public func filtered(_ query: String) -> [ClipboardEntry] {

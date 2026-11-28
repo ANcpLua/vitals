@@ -104,6 +104,11 @@ final class ClipboardMonitor {
         return true
     }
 
+    func remove(_ entry: ClipboardEntry) -> Task<Void, Never> {
+        poll()
+        return submit(.remove(entry))
+    }
+
     func clear() {
         poll()
         submit(.clear)
@@ -132,12 +137,13 @@ final class ClipboardMonitor {
         return false
     }
 
-    private func submit(_ change: ClipboardChange) {
+    @discardableResult
+    private func submit(_ change: ClipboardChange) -> Task<Void, Never> {
         let captured = Date()
         let previous = pending
         latestAction += 1
         let action = latestAction
-        pending = Task {
+        let task = Task {
             await previous?.value
             let (next, error) = await writer.apply(change, at: captured)
             let newError = action == latestAction ? error : lastError
@@ -146,12 +152,15 @@ final class ClipboardMonitor {
             lastError = newError
             onChange?()
         }
+        pending = task
+        return task
     }
 }
 
 private enum ClipboardChange: Sendable {
     case text(String)
     case picture(Data, isPNG: Bool)
+    case remove(ClipboardEntry)
     case clear
     case refresh
 }
@@ -181,6 +190,7 @@ private actor ClipboardWriter {
     }
 
     func apply(_ change: ClipboardChange, at date: Date) -> (ClipboardHistory, String?) {
+        var removal: ClipboardEntry?
         switch change {
         case .text(let text):
             additions = additions.adding(text, at: date)
@@ -192,6 +202,8 @@ private actor ClipboardWriter {
         case .clear:
             additions = .empty
             cleared = true
+        case .remove(let entry):
+            removal = entry
         case .refresh:
             break
         }
@@ -199,11 +211,16 @@ private actor ClipboardWriter {
         let digests = additions.imageDigests
         images = images.filter { digests.contains($0.key) }
         do {
-            history = try ClipboardStore.update(at: url) { current in
-                for data in images.values {
+            history = try ClipboardStore.update(at: url, removingImage: removal?.image?.digest) { current in
+                var next = applyingAdditions(to: current)
+                if let removal {
+                    next = next.removing(removal)
+                }
+                for digest in next.imageDigests {
+                    guard let data = images[digest] else { continue }
                     try ClipboardStore.writeImage(data, in: imageFolder)
                 }
-                return applyingAdditions(to: current)
+                return next
             }
             additions = .empty
             images.removeAll()

@@ -9,6 +9,7 @@ import VitalsKernel
 /// from across the room. The controls stay on a neutral surface.
 @MainActor
 final class PlacementPanel: NSPanel {
+    private let surface = NSBox()
     private let background = NSView()
     private let titleLabel = NSTextField(labelWithString: "Hotspot placement")
     private let speedLabel = NSTextField(labelWithString: "Upload speed")
@@ -18,7 +19,7 @@ final class PlacementPanel: NSPanel {
     private let historyLabel = NSTextField(labelWithString: "Upload history · \(trendSeconds) s")
     private let bestLabel = NSTextField(labelWithString: "")
     private let trend = PlacementTrendView()
-    private let controlsBackground = NSView()
+    private let controlsBackground = NSVisualEffectView()
     private let startButton = NSButton(title: "Start", target: nil, action: nil)
     private let limitPopup = NSPopUpButton()
     private let volumeSlider = NSSlider(value: 0.4, minValue: 0, maxValue: 1, target: nil, action: nil)
@@ -55,9 +56,12 @@ final class PlacementPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        appearance = NSAppearance(named: .darkAqua)
-        background.wantsLayer = true
-        contentView = background
+        surface.boxType = .custom
+        surface.borderType = .noBorder
+        surface.titlePosition = .noTitle
+        surface.contentViewMargins = .zero
+        surface.contentView = background
+        contentView = surface
         build()
         apply(nil, uploading: false)
     }
@@ -200,7 +204,7 @@ final class PlacementPanel: NSPanel {
         recent = values
         stopAt = verdict == nil ? nil : Date().addingTimeInterval(Placement.autoStopSeconds)
         apply(verdict, uploading: verdict != nil, mbit: mbit, reading: nil)
-        let view = background
+        let view = surface
         view.frame = NSRect(origin: .zero, size: frame.size)
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw CocoaError(.fileWriteUnknown) }
@@ -217,19 +221,19 @@ final class PlacementPanel: NSPanel {
         case .good?: tint = Palette.mint
         case .fair?: tint = Palette.amber
         case .poor?, .dropout?: tint = Palette.coral
-        case nil: tint = Palette.primary
+        case nil: tint = .labelColor
         }
         let tinted = verdict != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let ink: NSColor = tinted ? .black : Palette.primary
-        let detail = ink.withAlphaComponent(Palette.increaseContrast ? 1 : 0.83)
-        background.layer?.backgroundColor = tinted ? tint.cgColor : Self.neutral.cgColor
+        let ink: NSColor = tinted ? .black : .labelColor
+        let detail = tinted ? ink.withAlphaComponent(Palette.increaseContrast ? 1 : 0.83) : .secondaryLabelColor
+        surface.fillColor = tinted ? tint : .windowBackgroundColor
         wordLabel.textColor = tinted ? ink : tint
         rateLabel.textColor = ink
         for label in [titleLabel, speedLabel, infoLabel, historyLabel, bestLabel] {
             label.textColor = detail
         }
         for label in [toneLabel, footerLabel, stopLabel, hintLabel] {
-            label.textColor = Palette.detail
+            label.textColor = .labelColor
         }
         trend.ink = ink
 
@@ -272,8 +276,6 @@ final class PlacementPanel: NSPanel {
         }
         trend.update(values: recent, best: best, capacity: Self.trendSeconds * Placement.hz)
     }
-
-    private static let neutral = NSColor(srgbRed: 0.10, green: 0.11, blue: 0.13, alpha: 1)
 
     private func build() {
         titleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
@@ -322,8 +324,8 @@ final class PlacementPanel: NSPanel {
         controls.spacing = 12
         controls.alignment = .centerY
         volumeSlider.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        controlsBackground.wantsLayer = true
-        controlsBackground.layer?.backgroundColor = Self.neutral.cgColor
+        controlsBackground.material = .windowBackground
+        controlsBackground.blendingMode = .behindWindow
 
         for view in [titleLabel, speedLabel, wordLabel, rateLabel, infoLabel, historyLabel, bestLabel, trend, controlsBackground] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -390,7 +392,7 @@ private final class PlacementTrendView: NSView {
     private var values: [Double?] = []
     private var best = 0.0
     private var capacity = 120
-    var ink: NSColor = Palette.primary
+    var ink: NSColor = .labelColor
 
     func update(values: [Double?], best: Double, capacity: Int) {
         self.values = values

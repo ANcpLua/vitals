@@ -49,14 +49,23 @@ public enum ClipboardStore {
 
     /// Apply the edit to the latest published history. The same lock covers
     /// PNG creation by the edit, the index rename and removal of evicted PNGs.
-    public static func update(at url: URL, _ mutation: (ClipboardHistory) throws -> ClipboardHistory) throws -> ClipboardHistory {
+    public static func update(at url: URL, removingImage digest: String? = nil,
+                              _ mutation: (ClipboardHistory) throws -> ClipboardHistory) throws -> ClipboardHistory {
         try withLock(for: url) {
             let previous = try read(from: url) ?? .empty
             let next = try mutation(previous)
             if next != previous {
                 try write(next, to: url)
-                if !previous.imageDigests.isSubset(of: next.imageDigests) {
-                    prune(keeping: next.imageDigests, in: imagesURL(for: url))
+            }
+            if !previous.imageDigests.isSubset(of: next.imageDigests) {
+                prune(keeping: next.imageDigests, in: imagesURL(for: url))
+            } else if let digest, validDigest(digest), !next.imageDigests.contains(digest) {
+                // A failed index write may have already created this PNG.
+                let folder = imagesURL(for: url)
+                let directory = open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+                if directory >= 0 {
+                    unlinkat(directory, "\(digest).png", 0)
+                    close(directory)
                 }
             }
             return next

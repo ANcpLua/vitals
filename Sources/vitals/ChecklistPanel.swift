@@ -183,7 +183,7 @@ private struct ChecklistBrowser: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
+            HSplitView {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
                         model.creating = true
@@ -207,8 +207,7 @@ private struct ChecklistBrowser: View {
                     }
                     .listStyle(.sidebar)
                 }
-                .frame(width: 190)
-                Divider()
+                .frame(minWidth: 150, idealWidth: 190, maxWidth: 290)
                 Group {
                     if let list = model.lists.first(where: { $0.id == model.selection }),
                        !model.creating {
@@ -223,7 +222,7 @@ private struct ChecklistBrowser: View {
                         Spacer()
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
             }
             if let error = model.loadError {
                 Divider()
@@ -359,52 +358,38 @@ private struct ChecklistDetail: View {
                     Button("Reopen") { model.save { try $0.reopen(list.id, actor: .user) } }
                 }
             }
-            Picker("View", selection: $showsActivity) {
-                Text("Items").tag(false)
-                Text("Activity").tag(true)
+            List {
+                Section("Items") {
+                    if list.items.isEmpty {
+                        Text("No items yet").foregroundStyle(.secondary)
+                    }
+                    ForEach(list.items, id: \.id) { item in
+                        Toggle(item.text, isOn: Binding(
+                            get: { item.done },
+                            set: { done in model.save { try $0.set(done, item: item.id, in: list.id, actor: .user) } }
+                        ))
+                        .toggleStyle(.checkbox)
+                        .disabled(list.finishedAt != nil)
+                    }
+                }
+                DisclosureGroup("Activity", isExpanded: $showsActivity) {
+                    if list.audit.isEmpty {
+                        Text("No recent activity").foregroundStyle(.secondary)
+                    } else {
+                        activity
+                    }
+                }
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
+            .listStyle(.inset)
 
-            if showsActivity {
-                if list.audit.isEmpty {
-                    Text("No recent activity").foregroundStyle(.secondary)
-                    Spacer()
-                } else {
-                    activity
-                }
-            } else {
-                if list.items.isEmpty {
-                    Text("No items yet").foregroundStyle(.secondary)
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 10) {
-                            ForEach(list.items, id: \.id) { item in
-                                if list.finishedAt == nil {
-                                    Toggle(isOn: Binding(
-                                        get: { item.done },
-                                        set: { done in model.save { try $0.set(done, item: item.id, in: list.id, actor: .user) } }
-                                    )) { Text(item.text) }
-                                    .toggleStyle(.checkbox)
-                                } else {
-                                    Label(item.text, systemImage: item.done ? "checkmark.square" : "square")
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                if list.finishedAt == nil {
-                    Divider()
-                    HStack {
-                        TextField("Add an item", text: $newItem)
-                            .textFieldStyle(.roundedBorder)
-                            .focused($focusesItem)
-                            .onSubmit(add)
-                        Button("Add", action: add)
-                            .disabled(newItem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
+            if list.finishedAt == nil {
+                HStack {
+                    TextField("Add an item", text: $newItem)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($focusesItem)
+                        .onSubmit(add)
+                    Button("Add", action: add)
+                        .disabled(newItem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
@@ -413,20 +398,15 @@ private struct ChecklistDetail: View {
     }
 
     private var activity: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(list.audit.reversed(), id: \.revision) { event in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Label("\(event.actor.name) · \(event.action.capitalized)",
-                              systemImage: event.actor.human ? "person" : "terminal")
-                            .fontWeight(.medium)
-                        if let text = event.text { Text(text) }
-                        Text(event.date, format: .dateTime.year().month().day().hour().minute().second())
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Divider()
-                }
+        ForEach(list.audit.reversed(), id: \.revision) { event in
+            VStack(alignment: .leading, spacing: 3) {
+                Label("\(event.actor.name) · \(event.action.capitalized)",
+                      systemImage: event.actor.human ? "person" : "terminal")
+                    .fontWeight(.medium)
+                if let text = event.text { Text(text) }
+                Text(event.date, format: .dateTime.year().month().day().hour().minute().second())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
