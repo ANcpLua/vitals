@@ -1,9 +1,10 @@
 import AppKit
 import VitalsCore
+import VitalsKernel
 
 /// Floating, non-activating search panel over the clipboard history. Typing
 /// lands in the search field without bringing Vitals to the front, so the
-/// app you paste into keeps focus. Return or the row’s Copy button copies the entry and
+/// app you paste into keeps focus. Return or a click copies the entry and
 /// closes the panel; Escape or clicking elsewhere closes it.
 @MainActor
 final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
@@ -25,7 +26,6 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
     private var copying: Task<Void, Never>?
     private var removing: ClipboardEntry?
     private static let column = NSUserInterfaceItemIdentifier("entry")
-    private static let copyColumn = NSUserInterfaceItemIdentifier("copy")
 
     init(monitor: ClipboardMonitor) {
         self.monitor = monitor
@@ -112,12 +112,7 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
 
         let column = NSTableColumn(identifier: Self.column)
         column.resizingMask = .autoresizingMask
-        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         table.addTableColumn(column)
-        let copyColumn = NSTableColumn(identifier: Self.copyColumn)
-        copyColumn.width = 60
-        copyColumn.resizingMask = []
-        table.addTableColumn(copyColumn)
         table.headerView = nil
         table.backgroundColor = .clear
         table.intercellSpacing = NSSize(width: 0, height: 2)
@@ -126,7 +121,9 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         table.dataSource = self
         table.delegate = self
         table.target = self
-        table.doubleAction = #selector(rowClicked)
+        table.action = #selector(rowClicked)
+        table.contextMenuForRow = { [weak self] row in self?.removalMenu(for: row) }
+        table.toolTip = "Click to copy. Right-click to select and remove."
         table.onReturn = { [weak self] in
             guard let self else { return }
             self.choose(self.table.selectedRow)
@@ -300,12 +297,29 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         choose(table.clickedRow)
     }
 
-    @objc private func copyClicked(_ sender: NSButton) {
-        choose(table.row(for: sender))
+    private func removalMenu(for row: Int) -> NSMenu? {
+        guard rows.indices.contains(row) else { return nil }
+        cancelCopy()
+        select(row)
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "Remove", action: #selector(removeContextItem(_:)), keyEquivalent: "")
+        item.target = self
+        // The monitor can reorder results while the menu is tracking.
+        item.representedObject = items[rows[row]]
+        return menu
+    }
+
+    @objc private func removeContextItem(_ sender: NSMenuItem) {
+        guard let item = sender.representedObject as? ClipboardItem else { return }
+        remove(item.entry)
     }
 
     @objc private func removeSelection() {
-        guard removing == nil, let entry = selectedItem?.entry else { return }
+        if let entry = selectedItem?.entry { remove(entry) }
+    }
+
+    private func remove(_ entry: ClipboardEntry) {
+        guard removing == nil else { return }
         cancelCopy()
         removing = entry
         updateStatus()
@@ -358,14 +372,6 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        if tableColumn?.identifier == Self.copyColumn {
-            if let view = tableView.makeView(withIdentifier: Self.copyColumn, owner: nil) { return view }
-            let button = NSButton(title: "Copy", target: self, action: #selector(copyClicked(_:)))
-            button.identifier = Self.copyColumn
-            button.bezelStyle = .rounded
-            button.controlSize = .small
-            return button
-        }
         let view = tableView.makeView(withIdentifier: Self.column, owner: nil) as? ClipboardRowView
             ?? ClipboardRowView(identifier: Self.column)
         view.update(items[rows[row]], thumbnails: thumbnails)
@@ -374,6 +380,139 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         removeButton.isEnabled = selectedItem != nil && removing == nil
+    }
+}
+
+extension ClipboardPanel {
+    /// Drive the installed panel with an isolated index and a private pasteboard.
+    static func removalSelftest() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("clipboard.json")
+        let folder = ClipboardStore.imagesURL(for: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        guard board.setString("private fixture", forType: .string) else {
+            throw CommandError.failure("Could not seed the private pasteboard.")
+        }
+        let changeCount = board.changeCount
+        let date = Date(timeIntervalSince1970: 1)
+        func picture(_ red: CGFloat) throws -> ClipboardEntry {
+            let image = NSImage(size: NSSize(width: 2, height: 2), flipped: false) { bounds in
+                NSColor(srgbRed: red, green: 0, blue: 0, alpha: 1).setFill()
+                bounds.fill()
+                return true
+            }
+            guard let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+                throw CommandError.failure("Could not create the clipboard fixture PNG.")
+            }
+            let digest = try ClipboardStore.writeImage(png, in: folder)
+            return ClipboardEntry(text: "", capturedAt: date,
+                                  image: ClipboardImage(digest: digest, width: 2, height: 2, bytes: png.count))
+        }
+        let kept = try picture(0)
+        let removed = try picture(1)
+        let texts = ["match first", "match second", "match last"].map { ClipboardEntry(text: $0, capturedAt: date) }
+        let history = ClipboardHistory(entries: [texts[0], kept, texts[1], removed, texts[2]])
+        try ClipboardStore.save(history, to: url)
+        let monitor = ClipboardMonitor(url: url, pasteboard: board)
+        let panel = ClipboardPanel(monitor: monitor)
+        panel.alphaValue = 0
+        panel.refreshHistory(keepingSelection: false)
+        panel.orderFront(nil)
+        defer { panel.orderOut(nil) }
+        panel.contentView?.layoutSubtreeIfNeeded()
+
+        func mouse(_ type: NSEvent.EventType, row: Int) throws -> NSEvent {
+            let rect = panel.table.rect(ofRow: row)
+            let point = panel.table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: panel.windowNumber, context: nil,
+                                                 eventNumber: 1, clickCount: 1, pressure: 1) else {
+                throw CommandError.failure("Could not create the table mouse event.")
+            }
+            return event
+        }
+
+        func finishRemoval() throws {
+            guard panel.removing != nil else { throw CommandError.failure("The table did not submit a removal.") }
+            let deadline = Date(timeIntervalSinceNow: 5)
+            while panel.removing != nil, Date() < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+            guard panel.removing == nil, board.changeCount == changeCount else {
+                throw CommandError.failure("Removing a row stalled or wrote to the pasteboard.")
+            }
+        }
+
+        panel.searchField.stringValue = "match"
+        panel.updateSearch()
+        _ = panel.control(panel.searchField, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:)))
+        guard let delete = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                            windowNumber: panel.windowNumber, context: nil, characters: "\u{7f}",
+                                            charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51) else {
+            throw CommandError.failure("Could not create the Delete event.")
+        }
+        guard panel.performKeyEquivalent(with: delete) else {
+            throw CommandError.failure("Command-Delete did not handle the selected result.")
+        }
+        try finishRemoval()
+        let remaining = history.removing(texts[1])
+        guard try ClipboardStore.read(from: url) == remaining, panel.selectedItem?.entry == texts[2] else {
+            throw CommandError.failure("Filtered Delete lost the surviving text selection or changed another row.")
+        }
+
+        panel.searchField.stringValue = "Image"
+        panel.updateSearch()
+        panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let click = try mouse(.rightMouseDown, row: 1)
+        guard let menu = panel.table.menu(for: click), menu.item(at: 0)?.title == "Remove",
+              panel.selectedItem?.entry == removed else {
+            throw CommandError.failure("Right-click did not select the filtered image and offer Remove.")
+        }
+        let index = try Data(contentsOf: url)
+        let corrupt = Data("unreadable index".utf8)
+        try corrupt.write(to: url)
+        panel.removeButton.performClick(nil)
+        try finishRemoval()
+        guard monitor.lastError != nil, try Data(contentsOf: url) == corrupt, panel.selectedItem?.entry == removed,
+              let digest = removed.image?.digest, ClipboardStore.imageData(digest: digest, in: folder) != nil else {
+            throw CommandError.failure("A failed removal changed the selected image or the damaged index.")
+        }
+        try index.write(to: url)
+        // A selection change during tracking must not retarget the menu.
+        panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        menu.performActionForItem(at: 0)
+        try finishRemoval()
+        guard monitor.lastError == nil, try ClipboardStore.read(from: url) == remaining.removing(removed),
+              panel.selectedItem?.entry == kept, ClipboardStore.imageData(digest: digest, in: folder) == nil,
+              let survivor = kept.image?.digest, ClipboardStore.imageData(digest: survivor, in: folder) != nil else {
+            throw CommandError.failure("Contextual Remove did not persist and prune the right-clicked image.")
+        }
+
+        panel.searchField.stringValue = "match"
+        panel.updateSearch()
+        panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let down = try mouse(.leftMouseDown, row: 1)
+        NSApp.postEvent(try mouse(.leftMouseUp, row: 1), atStart: true)
+        panel.table.mouseDown(with: down)
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while panel.isVisible, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        var flushed = false
+        Task {
+            await monitor.flush()
+            flushed = true
+        }
+        while !flushed, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        guard flushed, !panel.isVisible, board.string(forType: .string) == texts[2].text else {
+            throw CommandError.failure("One left click did not copy the clicked row and close the panel.")
+        }
     }
 }
 
@@ -397,9 +536,21 @@ private final class ClipboardTableView: NSTableView {
     var onReturn: (() -> Void)?
     var onDelete: (() -> Void)?
 
-    override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
-        if responder is NSButton { return true }
-        return super.validateProposedFirstResponder(responder, for: event)
+    var contextMenuForRow: ((Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        return contextMenuForRow?(row(at: point))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            if let menu = menu(for: event) {
+                NSMenu.popUpContextMenu(menu, with: event, for: self)
+            }
+            return
+        }
+        super.mouseDown(with: event)
     }
 
     override func keyDown(with event: NSEvent) {

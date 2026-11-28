@@ -64,6 +64,10 @@ do {
         _ = NSApplication.shared
         try CredentialMenu.keysLoadingSelftest()
         Printer.out("PASS  existing registry stays visible while credential checks run")
+    case "clipboard-panel-selftest":
+        _ = NSApplication.shared
+        try ClipboardPanel.removalSelftest()
+        Printer.out("PASS  filtered clipboard removal, retry, selection and image pruning")
     case "checklist-menu-selftest":
         _ = NSApplication.shared
         try ChecklistPanel.selectionSelftest()

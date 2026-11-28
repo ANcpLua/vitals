@@ -89,6 +89,7 @@ pack() (
         "$products/mcp-selftest"
         "$app/Contents/MacOS/vitals" snapshot >/dev/null
         "$app/Contents/MacOS/vitals" keys-menu-selftest
+        "$app/Contents/MacOS/vitals" clipboard-panel-selftest
         "$app/Contents/MacOS/vitals" checklist-menu-selftest
         "$app/Contents/MacOS/vitals" agent-mail-panel-selftest
         "$app/Contents/MacOS/vitals" menu-overflow-selftest
