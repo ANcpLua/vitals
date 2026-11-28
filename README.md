@@ -28,9 +28,19 @@ the chat where you can type your instruction.
 
 **Questions** shows the options a working Claude Code session or Codex chat has
 presented. **Poll other agents** requests their votes through agent-mail. Each
-option shows its vote count and the number of agents who received the poll.
+option shows its vote count and the number of inboxes that accepted the poll. An existing poll
+keeps counting matching replies while its asker is idle and its question is still open in the
+original session transcript. Questions shows the asker's availability and the agents still
+expected to answer. Vitals replays retained votes for saved polls when it starts.
 **Chat about this** sends a discussion message to all working agents. Answer the
 original question in the chat that asked it.
+
+For coordination from a chat, run `vitals poll-status REQUEST_ID` with one of the poll's
+delivery request IDs. The JSON contains the saved tally, each original recipient's vote and
+current mailbox availability (`working`, `idle`, or `unknown`), and the question's session,
+tool call, index and local transcript path when available. A waiting agent can use these fields
+to request separate advice from a working peer or a one-shot helper. Give the helper the
+question and relevant context, identify its answer under its own address, and let it exit.
 
 **Agents** lists each working mailbox by its canonical @ address alongside tracked
 Claude sessions. Rows show the turn state and prompt-cache time when the harness

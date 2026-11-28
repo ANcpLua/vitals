@@ -44,6 +44,8 @@ enum AgentQuestionChecks {
         if args in (["list", "--json"], ["list", "--json", "--snapshot"]):
             result = [dict(name=n, label=n, cwd="/work", harness=h, session=n, live=n!="idle")
                       for n,h in [("source","claude"),("reader","codex"),("worker","claude"),("human","human"),("idle","claude")]]
+            if (root/"idle-asker").exists(): result[0]["live"] = False
+            if (root/"expired-asker").exists(): result = [row for row in result if row["name"] != "source"]
         elif args[:2] == ["--human","send"]:
             assert "--request-reply" in args and args[-2] == "--"
             name = args[-1][1:]
@@ -61,7 +63,7 @@ enum AgentQuestionChecks {
             assert deliveries[str(key)] == name
             if name == "worker" and not (root/"available").exists(): sys.exit(1)
             result = {"acceptedByLocalInbox":[name],"requestID":"ticket-"+name}
-        elif args == ["--human","read","--retain-replies"]:
+        elif args in (["--human","read","--retain-replies"], ["--human","read","--replies-only"]):
             result = json.loads((root/"incoming.json").read_text())
         elif args == ["--human","all"]:
             body = sys.stdin.read()
@@ -108,6 +110,7 @@ enum AgentQuestionChecks {
         }
 
         try Data().write(to: directory.appendingPathComponent("available"))
+        try Data().write(to: directory.appendingPathComponent("idle-asker"))
         let retry = model(client: client, directory: directory)
         retry.refreshRoster()
         try wait("restore delivery keys") { retry.questions.pending == [q] }
@@ -141,6 +144,7 @@ enum AgentQuestionChecks {
             throw CommandError.failure("Missing stored poll fixture.")
         }
         legacy[0].removeValue(forKey: "deliveryKeys")
+        legacy[0].removeValue(forKey: "askerCwd")
         let legacyData = try JSONSerialization.data(withJSONObject: legacy)
         guard var migrated = try JSONDecoder().decode([AgentQuestionsModel.Ballot].self, from: legacyData).first else {
             throw CommandError.failure("Legacy ballot could not be read.")
@@ -154,13 +158,42 @@ enum AgentQuestionChecks {
         reopened.readInbox()
         try wait("retained replies before snapshot") { !reopened.reading }
         reopened.refreshRoster()
-        try wait("restore and replay") { reopened.questions.ballots[q.id]?.poll.count(for: 1) == 1 }
+        try wait("restore and count retained Blue-equivalent vote with idle asker") {
+            reopened.questions.pending == [q] && reopened.questions.ballots[q.id]?.poll.count(for: 1) == 1
+        }
+        guard reopened.questions.availability(of: q) == .idle, reopened.questions.remaining(for: q).isEmpty,
+              let idleBallot = reopened.questions.ballots[q.id] else { throw CommandError.failure("Idle asker state") }
+        let status = try PollStatusCommand.status(for: "ticket-reader", ballots: [idleBallot], roster: reopened.peers,
+            projects: directory.appendingPathComponent("projects"), sessions: directory.appendingPathComponent("sessions"))
+        guard status.asker == .idle, status.accepted == 2, status.options.map(\.votes) == [1, 1],
+              status.transcriptPath == claude.path, status.question.id.call == "use" else {
+            throw CommandError.failure("Idle poll status or handoff context")
+        }
         reopened.readInbox()
         try wait("replayed duplicate") { !reopened.reading }
         guard let restored = reopened.questions.ballots[q.id]?.poll, restored.accepted.count == 2,
               restored.count(for: 0) == 1, restored.count(for: 1) == 1,
               restored.accepted["reader"]?.uncountedReply == nil else { throw CommandError.failure("Vote persistence") }
         try voteForms(q)
+        try Data().write(to: directory.appendingPathComponent("expired-asker"))
+        let expired = model(client: client, directory: directory)
+        expired.refreshRoster()
+        try wait("saved asker after registration expiry") { expired.questions.pending == [q] }
+        guard expired.questions.availability(of: q) == .unknown else { throw CommandError.failure("Expired roster state") }
+        func recoveredReaderVote() throws -> Int? {
+            try legacyData.write(to: storage, options: .atomic)
+            let recovery = model(client: client, directory: directory)
+            var done = false
+            Task { await recovery.questions.recoverSavedVotes(); done = true }
+            try wait("startup recovery without a menu") { done }
+            let saved = try JSONDecoder().decode([AgentQuestionsModel.Ballot].self, from: Data(contentsOf: storage))
+            return saved.first?.poll.accepted["reader"]?.vote
+        }
+        guard try recoveredReaderVote() == 1 else { throw CommandError.failure("Legacy startup recovery after roster expiry") }
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("idle-asker"))
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("expired-asker"))
+        reopened.refreshRoster()
+        try wait("asker working again") { reopened.working.contains { $0.name == "source" } }
         reopened.mode = .instruction
         reopened.draft = "private draft"
         reopened.chat(about: q)
@@ -172,6 +205,7 @@ enum AgentQuestionChecks {
         try wait("rotated and resolved") { reopened.questions.pending.isEmpty }
         reopened.questions.onReply(AgentMailMessage(from: "worker", text: "Small", inReplyTo: "ticket-worker"))
         guard reopened.questions.ballots[q.id]?.poll.count(for: 0) == 1 else { throw CommandError.failure("Late vote") }
+        guard try recoveredReaderVote() == nil else { throw CommandError.failure("Counted a retained reply after explicit resolution") }
         try codex(directory: directory, model: reopened)
     }
 

@@ -20,6 +20,20 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Availability belongs to an exact mailbox session. A reused display name
+/// or a different session cannot take over its outstanding vote.
+public enum AgentAvailability: String, Codable, Sendable {
+    case working, idle, unknown
+
+    public init(address: String, harness: String, session: String, roster: [AgentMailPeer]) {
+        if let peer = roster.first(where: { $0.name == address && $0.harness == harness && $0.session == session }) {
+            self = peer.live ? .working : .idle
+        } else {
+            self = .unknown
+        }
+    }
+}
+
 public struct AgentMailMessage: Codable, Equatable, Sendable {
     public let from: String
     public let text: String

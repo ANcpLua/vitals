@@ -58,10 +58,7 @@ final class QuestionObservation: @unchecked Sendable {
     func update(peers: [AgentMailPeer], generation: Int) {
         queue.async { [self] in
             self.generation = generation
-            self.peers = peers.filter {
-                $0.live && $0.name != "human" && ["claude", "codex"].contains($0.harness)
-                    && !$0.session.isEmpty && !$0.session.contains("/") && ![".", ".."].contains($0.session)
-            }
+            self.peers = Self.valid(peers)
             if stream == nil { start() }
             snapshot(discover: true)
         }
@@ -151,6 +148,9 @@ final class QuestionObservation: @unchecked Sendable {
     }
 
     private func requiresDiscovery(path: String, flags: FSEventStreamEventFlags) -> Bool {
+        if path.hasPrefix(projects.path + "/"), peers.contains(where: {
+            $0.harness == "claude" && $0.cwd.isEmpty && path.hasSuffix("/" + $0.session + ".jsonl")
+        }) { return true }
         guard peers.contains(where: { $0.harness == "codex" }),
               path == sessions.path || path.hasPrefix(sessions.path + "/") || sessions.path.hasPrefix(path + "/")
         else { return false }
@@ -218,24 +218,67 @@ final class QuestionObservation: @unchecked Sendable {
         source.resume()
     }
 
-    private func snapshot(discover: Bool, changed: Set<URL>? = nil) {
-        if discover {
-            let codex = peers.filter { $0.harness == "codex" }
-            var found: [String: URL] = [:]
-            if !codex.isEmpty, let entries = FileManager.default.enumerator(at: sessions, includingPropertiesForKeys: nil,
-                                                                            options: [.skipsHiddenFiles]) {
-                // Only inspect filenames during discovery. Only roster files are opened.
-                for case let file as URL in entries where file.lastPathComponent.hasPrefix("rollout-") {
-                    guard let session = Self.rolloutSession(file) else { continue }
-                    for peer in codex where peer.session == session {
-                        if found[peer.name].map({ $0.path < file.path }) ?? true { found[peer.name] = file }
-                    }
+    private static func valid(_ peers: [AgentMailPeer]) -> [AgentMailPeer] {
+        peers.filter {
+            $0.name != "human" && ["claude", "codex"].contains($0.harness)
+                && !$0.session.isEmpty && !$0.session.contains("/") && ![".", ".."].contains($0.session)
+        }
+    }
+
+    private static func discoverFiles(for peers: [AgentMailPeer], projects: URL, sessions: URL) -> [String: URL] {
+        let codex = peers.filter { $0.harness == "codex" }
+        var found: [String: URL] = [:]
+        if !codex.isEmpty, let entries = FileManager.default.enumerator(at: sessions, includingPropertiesForKeys: nil,
+                                                                        options: [.skipsHiddenFiles]) {
+            // Only inspect filenames during discovery. Only roster files are opened.
+            for case let file as URL in entries where file.lastPathComponent.hasPrefix("rollout-") {
+                guard let session = rolloutSession(file) else { continue }
+                for peer in codex where peer.session == session {
+                    if found[peer.name].map({ $0.path < file.path }) ?? true { found[peer.name] = file }
                 }
             }
-            for peer in peers where peer.harness == "claude" {
-                found[peer.name] = projects.appendingPathComponent(ClaudeTranscripts.slug(peer.cwd))
-                    .appendingPathComponent(peer.session + ".jsonl")
+        }
+        var projectFolders: [URL]?
+        for peer in peers where peer.harness == "claude" {
+            let leaf = peer.session + ".jsonl"
+            if !peer.cwd.isEmpty {
+                found[peer.name] = projects.appendingPathComponent(ClaudeTranscripts.slug(peer.cwd)).appendingPathComponent(leaf)
+            } else {
+                // A legacy ballot can outlive its roster row. Match only its exact
+                // session filename and decline ambiguous locations.
+                if projectFolders == nil {
+                    projectFolders = (try? FileManager.default.contentsOfDirectory(at: projects,
+                        includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+                }
+                let candidates = (projectFolders ?? []).map { $0.appendingPathComponent(leaf) }
+                    .filter { FileManager.default.fileExists(atPath: $0.path) }
+                if candidates.count == 1 { found[peer.name] = candidates[0] }
             }
+        }
+        return found
+    }
+
+    static func transcriptURL(for source: AgentMailPeer, projects: URL, sessions: URL) -> URL? {
+        guard let file = discoverFiles(for: valid([source]), projects: projects, sessions: sessions)[source.name],
+              FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return file
+    }
+
+    /// One local replay at launch. Does not install watchers or read other sessions.
+    static func unresolved(in sources: [AgentMailPeer], projects: URL, sessions: URL) -> [AgentQuestion] {
+        let peers = valid(sources)
+        let files = discoverFiles(for: peers, projects: projects, sessions: sessions)
+        return peers.flatMap { peer -> [AgentQuestion] in
+            guard let url = files[peer.name] else { return [] }
+            var reader = QuestionFileReader(peer: peer)
+            do { try reader.update(url); return reader.pending }
+            catch { return [] }
+        }
+    }
+
+    private func snapshot(discover: Bool, changed: Set<URL>? = nil) {
+        if discover {
+            let found = Self.discoverFiles(for: peers, projects: projects, sessions: sessions)
             readers = readers.filter { name, reader in
                 files[name] == found[name] && peers.contains(reader.peer)
             }

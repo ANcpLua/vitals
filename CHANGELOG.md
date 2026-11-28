@@ -2,6 +2,8 @@
 
 ## 2026-11-28
 
+- Saved polls continue counting replies while the asker is idle, up to resolution of the original question. Questions shows idle askers and missing voters. The `poll-status` command reports their availability and the original question context for a handoff.
+
 - Message agents can queue a human instruction in Codex and open Claude Code’s Remote Control session list. Peer mail and instructions each have their own draft.
 - The Questions tab shows pending Claude Code and Codex option questions. It collects votes from the other working agents and lets the human discuss a question with everyone.
 - Agent rows in the menu and composer share their address, question state and cache status. Vitals hides mail relay processes and observes session and mailbox changes while the relevant views are open.

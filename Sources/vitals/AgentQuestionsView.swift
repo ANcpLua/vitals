@@ -28,7 +28,14 @@ struct AgentQuestionsView: View {
                 List(visible) { question in
                     let ballot = questions.ballots[question.id]
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("@" + question.id.address).font(.headline)
+                        HStack {
+                            Text("@" + question.id.address).font(.headline)
+                            let presence = questions.availability(of: question)
+                            if presence != .working {
+                                Text(presence == .idle ? "Asker idle" : "Asker not registered")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                         if let header = question.header { Text(header).font(.subheadline) }
                         Text(question.prompt).textSelection(.enabled)
                         ForEach(question.options.indices, id: \.self) { index in
@@ -51,6 +58,13 @@ struct AgentQuestionsView: View {
                             let accepted = ballot.poll.accepted.keys.sorted().map { "@" + $0 }
                             Text(accepted.isEmpty ? "No inbox has accepted this poll." : "Accepted by " + accepted.joined(separator: ", "))
                                 .font(.caption)
+                            ForEach(ballot.targets.filter { target in
+                                guard let delivery = ballot.poll.accepted[target.name] else { return false }
+                                return delivery.vote == nil && delivery.uncountedReply == nil
+                            }) { target in
+                                Text("Awaiting @\(target.name) · \(questions.availability(of: target).rawValue)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             ForEach(ballot.poll.accepted.keys.sorted(), id: \.self) { name in
                                 if let reply = ballot.poll.accepted[name]?.uncountedReply {
                                     Text("Uncounted reply from @\(name): \(reply)").textSelection(.enabled)

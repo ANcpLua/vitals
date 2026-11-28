@@ -79,6 +79,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             guard let self else { return }
             claude.setPendingQuestions(agentMail.questions.pendingAddresses)
         }
+        Task { await agentMail.questions.recoverSavedVotes() }
         claude.start()
         refresh()
         Task { [weak self] in

@@ -45,6 +45,10 @@ public struct AgentMailClient: Sendable {
         try await call(retainingReplies ? ["--human", "read", "--retain-replies"] : ["--human", "read"])
     }
 
+    public func pollReplies() async throws -> [AgentMailMessage] {
+        try await call(["--human", "read", "--replies-only"])
+    }
+
     public func send(to address: String, text: String, requestReply: Bool = false,
                      deliveryKey: UUID? = nil) async throws -> AgentMailReceipt {
         var arguments = ["--human", "send"]
