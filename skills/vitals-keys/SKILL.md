@@ -5,17 +5,22 @@ description: Find or register a credential location in Vitals when a key, token,
 
 Run `vitals keys` to find the entry and its consumers. Edit the local registry at
 the path printed in the output. Put the credential value in its existing vault,
-Keychain, owner-only file or platform secret store.
+Keychain, owner-only file or platform secret store. Pasted values can persist in
+chat transcripts.
 
 Update the existing entry when a credential changes so consumers share one location
-note. For a new credential, choose the matching storage kind in the
+note. When rotating a credential shared through an owner-only file, replace its
+value at the registered path so each consumer can read the replacement.
+For a new credential, choose the matching storage kind in the
 [registry example](../../examples/keys.example.json). Use the
 [schema](../../schema/keys.schema.json) for optional fields.
 
 - Name the credential so another agent can find it. If code consumes it as an
   environment variable, start the note with its spelling, e.g. `Use as EXAMPLE_API_KEY.`
 - List the other places that use the same value, including the service and
-  environment for a platform reference. Set `url` to the provider's management page.
+  environment for a platform reference. Set `url` to the provider's management
+  page. Use that page when revocation is needed so the provider invalidates the
+  credential.
 - When the consuming code renames a variable, update its deployment settings,
   workflow, example environment and registry note together. Use placeholders in examples.
 
