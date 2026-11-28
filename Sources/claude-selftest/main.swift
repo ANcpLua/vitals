@@ -660,6 +660,9 @@ do {
     expect(reconfigured.caches[session.pid]?.main?.ttl == configured.main
            && reconfigured.caches[session.pid]?.main?.ttlSource == .setting && reads.withLock { $0 } == 4,
            "a changed TTL setting updates quiet sessions without rereading their transcripts")
+    let expired = first.burns(at: t0.addingTimeInterval(ClaudeBurn.window + 1))[session.pid]
+    expect(expired?.counts.calls == 0 && expired?.lastContext == 12 && reads.withLock { $0 } == 4,
+           "the clock ages quiet burn counters without reading the filesystem")
     let aged = scanner.scan([session], autoFix: [:], home: home, now: t0.addingTimeInterval(3600))
     expect(aged.burns.first?.counts.calls == 0 && aged.burns.first?.lastContext == 12
            && aged.caches[session.pid]?.subagents.isEmpty == true && reads.withLock { $0 } == 4,

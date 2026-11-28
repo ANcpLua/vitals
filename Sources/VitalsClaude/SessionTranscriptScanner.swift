@@ -6,6 +6,16 @@ public struct SessionTranscriptSnapshot: Sendable {
     public let burns: [SessionBurn]
     public let caches: [Int32: SessionCache]
     public let autoFix: [Int32: AutoFixSession]
+    fileprivate let windows: [Int32: BurnWindow]
+
+    /// Reproject only windowed request counters. No paths or transcript text are read.
+    public func burns(at now: Date) -> [Int32: SessionBurn] {
+        var result: [Int32: SessionBurn] = [:]
+        for burn in burns {
+            result[burn.pid] = windows[burn.pid]?.project(burn, now: now) ?? burn
+        }
+        return result
+    }
 }
 
 /// One reader for the monitor's lifetime. Quiet transcripts keep their parsed facts while the
@@ -29,10 +39,12 @@ public final class SessionTranscriptScanner: Sendable {
         return state.withLock { state in
             var current = State()
             var burns: [SessionBurn] = []
+            var windows: [Int32: BurnWindow] = [:]
             var caches: [Int32: SessionCache] = [:]
             var fixes = autoFix
             for session in sessions {
                 let files = current.load(session, home: home, previous: state, readTail: readTail)
+                windows[session.pid] = BurnWindow(files: files, now: now)
                 burns.append(files.burn(for: session, now: now, window: ClaudeBurn.window))
                 caches[session.pid] = files.cache(for: session, home: home, agentsFiles: agentsFiles, now: now) { file, subagent in
                     let configured = subagent ? ttl.subagent : ttl.main
@@ -46,7 +58,7 @@ public final class SessionTranscriptScanner: Sendable {
                 }
             }
             state = current
-            return SessionTranscriptSnapshot(burns: burns, caches: caches, autoFix: fixes)
+            return SessionTranscriptSnapshot(burns: burns, caches: caches, autoFix: fixes, windows: windows)
         }
     }
 
@@ -183,5 +195,45 @@ private struct SessionFiles {
         let hint = PromptCacheText.hint(mainCache, runningVersion: session.version,
                                         instructionsEdited: PromptCacheScanner.edited(instructions, after: session.startedAt), now: now)
         return SessionCache(main: mainCache, subagents: subagents, hint: hint)
+    }
+}
+
+
+private struct BurnWindow: Sendable {
+    private struct Call: Sendable {
+        let at: Date
+        let key: String
+        let counts: TokenCounts
+    }
+
+    private let files: [[Call]]
+    private let firstExpiry: Date
+    private let lastExpiry: Date
+
+    init(files: SessionFiles, now: Date) {
+        let since = now.addingTimeInterval(-ClaudeBurn.window)
+        let tails = [files.main].compactMap { $0 } + files.children.map(\.file)
+        self.files = tails.map { file in
+            file.tail.events.compactMap {
+                guard case let .request(request) = $0, request.at >= since else { return nil }
+                return Call(at: request.at, key: request.burnKey, counts: request.counts)
+            }
+        }
+        let times = self.files.joined().map(\.at)
+        firstExpiry = times.min()?.addingTimeInterval(ClaudeBurn.window) ?? .distantFuture
+        lastExpiry = times.max()?.addingTimeInterval(ClaudeBurn.window) ?? .distantPast
+    }
+
+    func project(_ burn: SessionBurn, now: Date) -> SessionBurn {
+        guard now > firstExpiry else { return burn }
+        let since = now.addingTimeInterval(-ClaudeBurn.window)
+        var total = TokenCounts()
+        for file in files where now <= lastExpiry {
+            var calls: [String: TokenCounts] = [:]
+            for call in file where call.at >= since { calls[call.key] = call.counts }
+            total = calls.values.reduce(total, +)
+        }
+        return SessionBurn(pid: burn.pid, name: burn.name, cwd: burn.cwd, counts: total, minutes: burn.minutes,
+                           lastContext: burn.lastContext, title: burn.title, asksUser: burn.asksUser)
     }
 }

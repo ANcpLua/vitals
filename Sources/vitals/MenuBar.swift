@@ -11,7 +11,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let processes = ProcessMenu()
     private let claude = ClaudeMonitor()
     private let agentMail = AgentMailModel()
-    private lazy var mailPanel = AgentMailPanel(model: agentMail)
+    private var mailPanel: AgentMailPanel?
+    private var mcpDirectories: [String] = []
     private let mcp = MCPMenu()
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
@@ -58,11 +59,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             guard let self, self.menuIsOpen else { return }
             self.render()
         }
+        claude.isVisible = { [weak self] in self?.menuIsOpen == true || self?.mailPanel?.isVisible == true }
         claude.onAuthentication = { [weak self] in self?.credentials.updateAuthentication($0) }
         claude.onChange = { [weak self] in
             guard let self else { return }
             agentMail.setRowStatuses(claude.statusByPeerName)
-            updateClaudeView()
+            guard menuIsOpen else { return }
+            let directories = claude.sessionDirectories
+            if directories != mcpDirectories {
+                mcpDirectories = directories
+                mcp.reload(sessionDirectories: directories)
+                render()
+            } else {
+                updateClaudeView()
+            }
         }
         agentMail.onRoster = { [weak self] peers in self?.claude.setRoster(peers) }
         agentMail.questions.onPendingChange = { [weak self] in
@@ -83,7 +93,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard !menuIsOpen else { return }
         credentials.refresh()
-        mcp.reload(sessionDirectories: claude.sessionDirectories)
+        mcpDirectories = claude.sessionDirectories
+        mcp.reload(sessionDirectories: mcpDirectories)
         render()
     }
 
@@ -239,7 +250,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func refreshClaude() { claude.manualRefresh() }
     @objc private func openMail() {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
-            MainActor.assumeIsolated { self?.mailPanel.open() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if mailPanel == nil { mailPanel = AgentMailPanel(model: agentMail) }
+                mailPanel?.open()
+                claude.refreshSessions()
+            }
         }
     }
     @objc private func openChecklists() { checklistPanel.open() }

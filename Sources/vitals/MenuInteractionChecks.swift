@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import VitalsClaude
 import VitalsCore
 import VitalsMCP
@@ -168,18 +169,41 @@ enum MenuInteractionChecks {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("7.json")
-        try Data("before".utf8).write(to: file)
-        let observer = SessionRegistryObserver()
-        var changes = 0
-        func awaitChange(after previous: Int) throws {
-            let deadline = Date().addingTimeInterval(3)
-            while changes == previous, Date() < deadline {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-            }
-            guard changes > previous else { throw CommandError.failure("Missing registry filesystem event.") }
+        let home = ClaudeHome(root: directory)
+        let file = home.sessionsDirectory.appendingPathComponent("7.json")
+        let session = ClaudeSession(pid: 7, sessionId: "demo", name: "local", status: .idle, cwd: directory.path,
+                                    startedAt: .distantPast, updatedAt: .distantPast, version: nil)
+        let scope = SessionEventPaths(home: home, desktop: directory.appendingPathComponent("desktop"),
+                                      sessions: [session], fixes: [:])
+        let project = directory.appendingPathComponent("projects/\(ClaudeTranscripts.slug(session.cwd))")
+        let main = project.appendingPathComponent("demo.jsonl")
+        guard scope.requiresDiscovery(for: file.path) == true,
+              scope.requiresDiscovery(for: main.path) == false,
+              scope.requiresDiscovery(for: project.appendingPathComponent("demo/subagents/worker.jsonl").path) == false,
+              scope.requiresDiscovery(for: project.appendingPathComponent("old.jsonl").path) == nil else {
+            throw CommandError.failure("Session observation included unrelated history or missed a live input.")
         }
-        observer.observe(directory: directory, pids: [7]) { changes += 1 }
+
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let observer = SessionRegistryObserver()
+        defer { observer.stop() }
+        var changes = 0
+        var transcriptChanges = 0
+        func awaitChange(after previous: Int, transcriptsOnly: Bool = false) throws {
+            let deadline = Date().addingTimeInterval(6)
+            while (transcriptsOnly ? transcriptChanges : changes) == previous, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            guard (transcriptsOnly ? transcriptChanges : changes) > previous else {
+                throw CommandError.failure("Missing session filesystem event.")
+            }
+        }
+        observer.observe(scope, since: FSEventsGetCurrentEventId()) { discovery in
+            changes += 1
+            if !discovery { transcriptChanges += 1 }
+        }
+        try FileManager.default.createDirectory(at: home.sessionsDirectory, withIntermediateDirectories: true)
+        try Data("before".utf8).write(to: file)
         try awaitChange(after: 0)
         let registered = changes
         let handle = try FileHandle(forWritingTo: file)
@@ -189,7 +213,19 @@ enum MenuInteractionChecks {
         let written = changes
         try Data("replacement".utf8).write(to: file, options: .atomic)
         try awaitChange(after: written)
-        withExtendedLifetime(observer) {}
+
+        let beforeTranscript = transcriptChanges
+        try Data("fixture".utf8).write(to: main)
+        try awaitChange(after: beforeTranscript, transcriptsOnly: true)
+
+        let addresses = SessionAddresses(directory: directory.appendingPathComponent("cache"))
+        try addresses.replace(["DEMO": "canonical-address-for-long-fixture"])
+        let rows = AgentSessionRow.merge([session], peers: [], hiddenSessions: [], savedAddresses: addresses.load())
+        guard rows.first?.primary(title: nil) == "@canonical-address-for-long-fixture" else {
+            throw CommandError.failure("Offline listing lost the full roster address.")
+        }
+        try addresses.replace([:])
+        guard addresses.load().isEmpty else { throw CommandError.failure("Offline listing kept a removed address.") }
     }
 
     private static func checkServersAndTools() throws {

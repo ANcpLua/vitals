@@ -1,35 +1,160 @@
+import CoreServices
 import Darwin
 import Foundation
+import VitalsClaude
 
-/// Directory events catch atomic replacement. File events catch in-place registry writes.
+/// FileEvents reports individual paths, including creations below a missing directory.
+struct SessionEventPaths: Equatable, Sendable {
+    var discoveryTrees: Set<String> = []
+    var transcriptTrees: Set<String> = []
+    var files: Set<String> = []
+
+    init(home: ClaudeHome, desktop: URL, sessions: [ClaudeSession], fixes: [Int32: AutoFixSession]) {
+        discoveryTrees = Self.paths([home.sessionsDirectory, desktop])
+        var inputs = [home.settingsURL]
+        var nested: [URL] = []
+        for session in sessions {
+            let project = home.root.appendingPathComponent("projects/\(ClaudeTranscripts.slug(session.cwd))")
+            nested.append(project.appendingPathComponent(session.sessionId))
+            inputs.append(project.appendingPathComponent("\(session.sessionId).jsonl"))
+            if let id = fixes[session.pid]?.cliSessionId { inputs.append(project.appendingPathComponent("\(id).jsonl")) }
+            inputs += PromptCacheScanner.instructionFiles(home: home, cwd: session.cwd, agentsFiles: true)
+        }
+        files = Self.paths(inputs)
+        transcriptTrees = Self.paths(nested)
+    }
+
+    private static func paths(_ urls: [URL]) -> Set<String> {
+        func physical(_ url: URL) -> String {
+            if let path = realpath(url.path, nil) {
+                defer { free(path) }
+                return String(cString: path)
+            }
+            let parent = url.deletingLastPathComponent()
+            guard parent.path != url.path else { return url.path }
+            return (physical(parent) as NSString).appendingPathComponent(url.lastPathComponent)
+        }
+        return Set(urls.flatMap { [$0.standardizedFileURL.path, physical($0.standardizedFileURL)] })
+    }
+
+    /// nil means an unrelated sibling changed. An ancestor rename invalidates its descendants.
+    func requiresDiscovery(for path: String) -> Bool? {
+        func covers(_ tree: String) -> Bool {
+            path == tree || path.hasPrefix(tree + "/") || tree.hasPrefix(path + "/")
+        }
+        if discoveryTrees.contains(where: covers) { return true }
+        if transcriptTrees.contains(where: covers) || files.contains(path)
+            || files.contains(where: { $0.hasPrefix(path + "/") }) { return false }
+        return nil
+    }
+
+    var roots: [String] {
+        let directories = discoveryTrees.union(transcriptTrees).union(files.map {
+            URL(fileURLWithPath: $0).deletingLastPathComponent().path
+        })
+        var roots: [String] = []
+        for path in directories {
+            var url = URL(fileURLWithPath: path, isDirectory: true)
+            while url.path != "/", !FileManager.default.fileExists(atPath: url.path) {
+                url.deleteLastPathComponent()
+            }
+            roots.append(url.path)
+        }
+        // FSEvents already observes descendants. Avoid overlapping streams of events.
+        let unique = Set(roots)
+        return unique.filter { path in
+            !unique.contains { $0 != path && (path.hasPrefix($0 + "/") || $0 == "/") }
+        }.sorted()
+    }
+}
+
 @MainActor
 final class SessionRegistryObserver {
-    private var sources: [URL: DispatchSourceFileSystemObject] = [:]
+    private final class ActiveStream {
+        let ref: FSEventStreamRef
+        init(_ ref: FSEventStreamRef) { self.ref = ref }
+        deinit {
+            FSEventStreamStop(ref)
+            FSEventStreamInvalidate(ref)
+            FSEventStreamRelease(ref)
+        }
+    }
 
-    func observe(directory: URL, pids: [Int32], changed: @escaping @MainActor @Sendable () -> Void) {
-        let urls = Set([directory] + pids.map { directory.appendingPathComponent("\($0).json") })
-        for url in sources.keys where !urls.contains(url) {
-            sources.removeValue(forKey: url)?.cancel()
+    private var stream: ActiveStream?
+    var isObserving: Bool { stream != nil }
+    private var paths: SessionEventPaths?
+    private var roots: [String] = []
+
+    private let queue = DispatchQueue(label: "Vitals.session-files", qos: .utility)
+
+    private final class Handler: Sendable {
+        let paths: SessionEventPaths
+        let receive: @MainActor @Sendable (Bool, Bool) -> Void
+
+        init(paths: SessionEventPaths, receive: @escaping @MainActor @Sendable (Bool, Bool) -> Void) {
+            self.paths = paths
+            self.receive = receive
         }
-        for url in urls where sources[url] == nil {
-            let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
-            guard fd >= 0 else { continue }
-            let source = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: .main
-            )
-            sources[url] = source
-            source.setRegistrationHandler { MainActor.assumeIsolated { changed() } }
-            source.setEventHandler { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, let current = self.sources[url], Int32(current.handle) == fd else { return }
-                    if !current.data.intersection([.rename, .delete, .revoke]).isEmpty {
-                        self.sources.removeValue(forKey: url)?.cancel()
+    }
+
+    func observe(_ paths: SessionEventPaths, since: FSEventStreamEventId,
+                 changed: @escaping @MainActor @Sendable (Bool) -> Void) {
+        let roots = paths.roots
+        guard self.paths != paths || self.roots != roots || stream == nil else { return }
+        stop()
+        self.paths = paths
+        self.roots = roots
+        let handler = Handler(paths: paths) { [weak self] discovery, lost in
+            if lost { self?.paths = nil }
+            changed(discovery)
+        }
+        guard let created = Self.create(handler: handler, roots: roots, since: since) else { return }
+        FSEventStreamSetDispatchQueue(created, queue)
+        if FSEventStreamStart(created) {
+            stream = ActiveStream(created)
+        } else {
+            FSEventStreamInvalidate(created)
+            FSEventStreamRelease(created)
+        }
+    }
+
+    private nonisolated static func create(handler: Handler, roots: [String],
+                                           since: FSEventStreamEventId) -> FSEventStreamRef? {
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(handler).toOpaque(),
+            retain: { pointer in
+                guard let pointer else { return nil }
+                _ = Unmanaged<Handler>.fromOpaque(pointer).retain()
+                return pointer
+            }, release: { pointer in
+                if let pointer { Unmanaged<Handler>.fromOpaque(pointer).release() }
+            }, copyDescription: nil)
+        let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot)
+        return withExtendedLifetime(handler) {
+            FSEventStreamCreate(nil, { _, info, count, rawPaths, flags, _ in
+                guard let info else { return }
+                let handler = Unmanaged<Handler>.fromOpaque(info).takeUnretainedValue()
+                let names = rawPaths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
+                var discovery: Bool?
+                var lost = false
+                for index in 0..<count {
+                    if flags[index] & UInt32(kFSEventStreamEventFlagHistoryDone) != 0 { continue }
+                    if flags[index] & UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged) != 0 {
+                        lost = true
+                        discovery = true
+                        break
                     }
-                    changed()
+                    if let match = handler.paths.requiresDiscovery(for: String(cString: names[index])) {
+                        discovery = discovery == true || match
+                    }
                 }
-            }
-            source.setCancelHandler { close(fd) }
-            source.resume()
+                if let discovery {
+                    DispatchQueue.main.async { [lost] in handler.receive(discovery, lost) }
+                }
+            }, &context, roots as CFArray, since, 0.3, flags)
         }
+    }
+
+    func stop() {
+        stream = nil
     }
 }

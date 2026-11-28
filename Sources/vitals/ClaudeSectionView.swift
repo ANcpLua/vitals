@@ -20,9 +20,10 @@ struct ClaudeSectionModel: Equatable {
     init(telemetry: ClaudeTelemetrySnapshot, sessions: ClaudeSessionsSnapshot, now: Date,
          burns: [Int32: SessionBurn] = [:], caches: [Int32: SessionCache] = [:],
          autoFix: [Int32: AutoFixSession] = [:], processes: [Int32: ProcessUsage] = [:],
-         peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = []) {
+         peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = [],
+         savedAddresses: [String: String] = [:]) {
         self.telemetry = telemetry
-        self.rows = AgentSessionRow.merge(sessions.sessions, peers: peers, hiddenSessions: hiddenSessions)
+        self.rows = AgentSessionRow.merge(sessions.sessions, peers: peers, hiddenSessions: hiddenSessions, savedAddresses: savedAddresses)
         self.now = now
         self.burns = burns
         self.caches = caches

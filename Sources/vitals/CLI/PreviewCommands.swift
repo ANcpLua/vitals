@@ -23,12 +23,13 @@ enum PreviewCommands {
         }
         let live = ClaudeSectionModel(
             telemetry: telemetry,
-            sessions: scan.sessions,
+            sessions: scan.discovery.sessions,
             now: now,
-            burns: scan.burns,
+            burns: scan.transcripts.burns(at: now),
             caches: scan.transcripts.caches,
             autoFix: autoFix,
-            processes: processes
+            processes: processes,
+            savedAddresses: SessionAddresses().load()
         )
         let liveURL = directory.appendingPathComponent("live.png")
         let samplesURL = directory.appendingPathComponent("samples.png")

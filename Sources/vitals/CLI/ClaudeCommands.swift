@@ -12,13 +12,16 @@ enum ClaudeCommands {
             for row in telemetry.usage.rows {
                 Printer.out("usage     \(column(row.label, 22))\(row.detail)")
             }
-            let sessions = ClaudeSessionStore.load()
+            let now = Date()
+            let rows = AgentSessionRow.localRows(home: ClaudeHome(), now: now)
+            let sessions = ClaudeSessionsSnapshot(sessions: rows.compactMap(\.session), capturedAt: now)
             Printer.out("sessions  \(sessions.sessions.count) local · \(sessions.summary)  (\(ClaudeHome().sessionsDirectory.path))")
-            for session in sessions.sessions {
+            for row in rows {
+                guard let session = row.session else { continue }
                 let status = column(session.status.rawValue, 7)
-                let name = column(session.name, 20)
+                let name = row.primary(title: nil)
                 let age = column(Format.age(since: session.startedAt), 9)
-                Printer.out("  \(status) \(name) \(age) \(session.abbreviatedCwd())")
+                Printer.out("  \(name) \(status) \(age) \(session.abbreviatedCwd())")
             }
             done.signal()
         }
@@ -28,11 +31,12 @@ enum ClaudeCommands {
     static func burn() {
         let now = Date()
         let home = ClaudeHome()
-        let sessions = ClaudeSessionStore.load(home: home).sessions
-        if sessions.isEmpty { Printer.out("session   none running") }
-        for session in sessions {
+        let rows = AgentSessionRow.localRows(home: home, now: now)
+        if rows.isEmpty { Printer.out("session   none running") }
+        for row in rows {
+            guard let session = row.session else { continue }
             let burn = ClaudeTranscripts.burn(for: session, home: home, now: now)
-            Printer.out("session   \(column(session.name, 14)) pid \(session.pid)  \(burn.long) · \(session.abbreviatedCwd())")
+            Printer.out("session   \(row.primary(title: burn.title)) pid \(session.pid)  \(burn.long) · \(session.abbreviatedCwd())")
         }
     }
 
