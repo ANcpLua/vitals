@@ -37,15 +37,17 @@ final class HostedAgentsControl {
     var enabled: Bool { defaults.bool(forKey: Self.enabledPreference) }
     var title: String { "Hosted agents · \(state.label)" }
 
-    init(defaults: UserDefaults = .standard,
-         loadConfiguration: (() -> HostedAgentsConfiguration?)? = nil,
-         makeLink: @escaping (HostedAgentsConfiguration) -> any HostedAgentsLinkControl = {
-             HostedAgentsLink(configuration: $0)
-         }) {
-        self.defaults = defaults
-        self.loadConfiguration = loadConfiguration ?? {
+    convenience init() {
+        let defaults = UserDefaults.standard
+        self.init(defaults: defaults, loadConfiguration: {
             HostedAgentsConfiguration.load(endpoint: defaults.string(forKey: HostedAgentsConfiguration.urlPreference))
-        }
+        }, makeLink: { HostedAgentsLink(configuration: $0) })
+    }
+
+    init(defaults: UserDefaults, loadConfiguration: @escaping () -> HostedAgentsConfiguration?,
+         makeLink: @escaping (HostedAgentsConfiguration) -> any HostedAgentsLinkControl) {
+        self.defaults = defaults
+        self.loadConfiguration = loadConfiguration
         self.makeLink = makeLink
     }
 
