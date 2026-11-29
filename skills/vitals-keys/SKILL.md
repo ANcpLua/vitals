@@ -1,12 +1,21 @@
 ---
 name: vitals-keys
-description: Find or register a credential location in Vitals when a key, token, license or platform secret is created, moved, renamed, replaced, missing or exposed.
+description: Find and use a local credential for a requested provider API job, including Anthropic agent workers, or register its location in Vitals when a key is created, moved, renamed, replaced, missing or exposed.
 ---
 
-Run `vitals keys` to find the entry and its consumers. Edit the local registry at
-the path printed in the output. Put the credential value in its existing vault,
-Keychain, owner-only file or platform secret store. Pasted values can persist in
-chat transcripts.
+For a requested local Anthropic API job, resolve the agent key yourself with
+`vitals keys path anthropic-agents-token` unless the task already designates a
+different credential or workspace. Read the returned file in the API client or
+bind its contents to `ANTHROPIC_API_KEY` for that worker process only. Resolve
+it again when starting a new client after a rotation. For another provider,
+use `vitals keys` to match the task to the registered consumer and scope.
+
+The owner can enter a file key with `vitals keys set NAME`. The terminal hides
+the input. Vitals stores the value in the owner-only file and registers the
+path on first use. An optional `--variable ENV` records the binding for a new
+entry. Keep values out of chat, command arguments and tool output.
+For a vault, Keychain, or platform secret, edit its location note in the
+registry printed by `vitals keys`.
 
 Update the existing entry when a credential changes so consumers share one location
 note. When rotating a credential shared through an owner-only file, replace its

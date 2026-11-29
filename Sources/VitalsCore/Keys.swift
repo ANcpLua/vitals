@@ -173,6 +173,22 @@ public struct KeyStatus: Equatable, Sendable {
 }
 
 public enum Keys {
+    /// A managed filename stays in the registry directory, separate from its JSON files.
+    public static func isFileKeyName(_ name: String) -> Bool {
+        name.range(of: #"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z"#, options: .regularExpression) != nil
+    }
+
+    public static func isVariableName(_ name: String) -> Bool {
+        name.range(of: #"\A[A-Za-z_][A-Za-z0-9_]*\z"#, options: .regularExpression) != nil
+    }
+
+    public static let maxFileKeyBytes = 16 * 1024
+
+    public static func isFileKeyValue(_ data: Data) -> Bool {
+        guard !data.isEmpty, data.count <= maxFileKeyBytes, let value = String(data: data, encoding: .utf8) else { return false }
+        return value.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil
+    }
+
     public static func describe(_ storage: KeyEntry.Storage) -> String {
         switch storage {
         case let .keychain(service, account): "keychain \(service)" + (account.map { " · \($0)" } ?? "")

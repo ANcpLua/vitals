@@ -54,7 +54,7 @@ do {
     case "claude": ClaudeCommands.telemetry()
     case "burn": ClaudeCommands.burn()
     case "mcp": ClaudeCommands.mcp(refresh: arguments.first == "refresh")
-    case "keys": try KeysCommand.run(arguments.first)
+    case "keys": try KeysCommand.run(arguments)
     case "checklist": exit(ChecklistCommand.run(arguments))
     case "poll-retry-advice": try PollRetryAdviceCommand.run(arguments)
     case "poll-status":
@@ -109,7 +109,7 @@ do {
         controller.start()
         withExtendedLifetime(controller) { application.run() }
     default:
-        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | burn | checklist | poll-status REQUEST_ID | poll-retry-advice REQUEST_ID | dotfiles | keys [init|check|restore] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
+        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | burn | checklist | poll-status REQUEST_ID | poll-retry-advice REQUEST_ID | dotfiles | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
     }
 } catch let CommandError.usage(syntax) {
     Printer.err("usage: vitals \(syntax)")

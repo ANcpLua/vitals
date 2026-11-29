@@ -123,4 +123,7 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
 `vitals checklist list` or `vitals dotfiles` for the corresponding terminal
-view. For development and release checks, read [AGENTS.md](AGENTS.md).
+view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
+Anthropic agent key. The shared credential skill resolves its file on demand for
+Claude Code and Codex API work. See [credential setup](docs/agent-setup.md#restore-local-credentials).
+For development and release checks, read [AGENTS.md](AGENTS.md).

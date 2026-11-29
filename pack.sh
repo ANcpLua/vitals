@@ -81,6 +81,7 @@ pack() (
         plutil -lint Info.plist PrivacyInfo.xcprivacy launchd/dev.ancplua.vitals.plist
         python3 scripts/test_credential_health.py
         python3 scripts/test_example_registry.py
+        python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"
         python3 scripts/test_health_workflows.py
         python3 scripts/test_checklist.py "$app/Contents/MacOS/vitals"
         python3 scripts/test_dotfiles.py "$app/Contents/MacOS/vitals"

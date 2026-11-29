@@ -49,8 +49,16 @@ final class CredentialMenu: NSObject {
             if activeCheck == .background && localAuthentication { queuedLocalCheck = true }
             return
         }
-        if !force, let keyCheckedAt, Date().timeIntervalSince(keyCheckedAt) < 600 { return }
-        switch KeyRegisterStore.load(from: registryURL) {
+        let loaded = KeyRegisterStore.load(from: registryURL)
+        if !force, let keyCheckedAt, Date().timeIntervalSince(keyCheckedAt) < 600 {
+            // An agent or the CLI may have registered a key since the menu was last opened.
+            switch loaded {
+            case let .success(current) where current == keyRegister && (current != nil || keyRegisterError == nil): return
+            case let .failure(error) where keyRegisterError == "keys.json unreadable: \(error)": return
+            default: break
+            }
+        }
+        switch loaded {
         case let .failure(error):
             keyRegister = nil
             keyStatuses = []
@@ -125,7 +133,7 @@ final class CredentialMenu: NSObject {
     static func keysLoadingSelftest() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("fixture/keys.json")
+        let url = KeyRegisterStore.url(home: directory)
         var register = KeyRegister(keys: [
             KeyEntry(name: "Claude example", storage: .reference("Example")),
             KeyEntry(name: "Second example", storage: .reference("Example")),
@@ -159,6 +167,18 @@ final class CredentialMenu: NSObject {
         }
         guard controller.keyStatuses.first?.authentication == [usageCheck] else {
             throw MetricsError.unexpected(name: "Claude usage proof lost before registry loaded", value: 0)
+        }
+        try KeyRegisterStore.setFileKey("fixture-token", value: Data("fixture-value".utf8), at: url)
+        controller.refresh()
+        guard item.title.contains("3 registered") else {
+            throw MetricsError.unexpected(name: "newly registered file key hidden by menu cache", value: 0)
+        }
+        let newKeyDeadline = Date(timeIntervalSinceNow: 10)
+        while controller.activeCheck != nil, Date() < newKeyDeadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        guard controller.activeCheck == nil, controller.keyStatuses.last?.presence == .present else {
+            throw MetricsError.unexpected(name: "newly registered file key presence", value: 0)
         }
     }
 

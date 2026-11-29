@@ -40,6 +40,25 @@ Install a build that supports a new registry field before adding it. Versions th
 
 Restore the values from Keychain, a protected file backup or the provider's login or token-creation flow. Keep credential files owner-only (`0600`) and keep values out of command arguments, logs, chat, Git and the registry. GitHub Actions exposes secret names and update times through its API. Recover the value from its original source if a local copy is needed.
 
+Use `vitals keys set anthropic-agents-token` to enter the local Anthropic agent key.
+The terminal hides the input. Vitals atomically publishes the file at
+`~/.config/vitals/anthropic-agents-token` with mode `0600` and registers its path.
+Future rotations reuse the entry, including an existing entry with a different
+display name that points to the same file. Entering an empty value or cancelling
+the prompt leaves the previous key available.
+
+Local agents read the shared [credential skill](../skills/vitals-keys/SKILL.md).
+For a requested Anthropic API job it selects `anthropic-agents-token` by convention
+and runs `vitals keys path anthropic-agents-token` to get the current absolute
+path. The worker reads the file or binds its contents to `ANTHROPIC_API_KEY` in
+its own process. This takes effect on the next lookup.
+
+Use a simple filename for other file keys. On first registration,
+`vitals keys set weather-token --variable WEATHER_API_KEY` also records the
+intended environment variable in the note. Protected standard input is supported.
+To register a private file you already saved, use its existing value, for example
+`vitals keys set weather-token < "$HOME/.config/vitals/weather-token"`.
+
 Configure each entry's `localCheck` for the provider and the actual location on this Mac. The filenames below are conventions. Paths in the entry select the files the check reads.
 
 | Provider | What to restore and configure | Evidence of authentication |
@@ -87,7 +106,7 @@ The workflows run every six hours, when their file changes, and on manual dispat
 
 ## Verify results
 
-Run `vitals keys` to check presence, GitHub metadata and remote evidence. The **API keys** menu lists entries while checks run and refreshes on opening if its last check was at least ten minutes ago. **Re-check now** fetches fresh metadata and results. Hover a row for its individual results, timestamps and workflow link.
+Run `vitals keys` to check presence, GitHub metadata and remote evidence. The **API keys** menu shows changes to the registry the next time it opens and reuses checks on an unchanged registry for ten minutes. **Re-check now** fetches fresh metadata and results. Hover a row for its individual results, timestamps and workflow link.
 
 Run `vitals keys check` or choose **Test local credentials** to test the configured local credentials. Vitals stores those results in the disposable `~/.config/vitals/key-health.json` cache. Local results go stale after 24 hours or when the check configuration or tracked file metadata changes. Retest explicitly after replacing a Keychain value. Remote evidence stays in memory and comes from the latest eligible default-branch run. A run older than 24 hours or started before a monitored secret changed is stale. Claude's authentication evidence comes from its normal usage poll in the menu.
 

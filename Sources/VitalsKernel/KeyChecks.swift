@@ -23,7 +23,7 @@ public enum KeyRegisterStore {
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
     }
 
-    private static func decode(_ data: Data) -> Result<KeyRegister?, MetricsError> {
+    static func decode(_ data: Data) -> Result<KeyRegister?, MetricsError> {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         do {
@@ -34,7 +34,7 @@ public enum KeyRegisterStore {
     }
 
     public static func save(_ register: KeyRegister, to url: URL = url()) throws {
-        try withWriteLock(at: url, createDirectory: true) {
+        try withDirectoryLock(at: url, createDirectory: true) { _ in
             try write(register, to: url)
             try backupCurrentRegistry(from: url)
         }
@@ -68,22 +68,16 @@ public enum KeyRegisterStore {
         guard case let .success(encoded?) = decode(data), encoded == stamped else { return nil }
 
         do {
-            return try withWriteLock(at: url) {
-                let directory = url.deletingLastPathComponent()
-                let staging = directory.appendingPathComponent(".keys-\(UUID().uuidString).tmp")
-                let fd = Darwin.open(staging.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-                guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-                defer { unlink(staging.path) }
-                let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-                try file.write(contentsOf: data)
-                try file.close()
-
-                // Editors need not participate in Vitals' lock. Recheck the
-                // raw bytes after encoding and staging, just before the rename.
-                guard try read(from: url) == original else { return nil }
-                guard Darwin.rename(staging.path, url.path) == 0 else {
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            return try withDirectoryLock(at: url) { folder in
+                let published = try withStagedData(data, in: folder, name: ".keys-\(UUID().uuidString).tmp") { staging in
+                    // Editors need not participate in Vitals' lock.
+                    guard try read(from: url) == original else { return false }
+                    guard renameat(folder, staging, folder, url.lastPathComponent) == 0 else {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    return true
                 }
+                guard published else { return nil }
                 try backupCurrentRegistry(from: url)
                 return stamped
             }
@@ -96,10 +90,10 @@ public enum KeyRegisterStore {
 
     /// Keep the complete validated registry, including fields a newer version may use.
     public static func backup(from url: URL = url()) throws {
-        try withWriteLock(at: url) { try backupCurrentRegistry(from: url) }
+        try withDirectoryLock(at: url) { _ in try backupCurrentRegistry(from: url) }
     }
 
-    private static func backupCurrentRegistry(from url: URL) throws {
+    static func backupCurrentRegistry(from url: URL) throws {
         let data = try Data(contentsOf: url)
         _ = try decode(data).get()
         let backup = backupURL(for: url)
@@ -111,7 +105,7 @@ public enum KeyRegisterStore {
     /// Creation must never replace an existing or unreadable registry, even during startup.
     @discardableResult
     public static func createExampleIfMissing(at url: URL = url()) throws -> Bool {
-        try withWriteLock(at: url, createDirectory: true) {
+        try withDirectoryLock(at: url, createDirectory: true) { _ in
             if try load(from: url).get() != nil { return false }
             if FileManager.default.fileExists(atPath: backupURL(for: url).path) {
                 throw MetricsError.unexpected(name: "recovery copy exists; use vitals keys restore", value: 0)
@@ -124,7 +118,7 @@ public enum KeyRegisterStore {
 
     /// Explicit recovery only. Preserve the damaged file and never replace a valid registry.
     public static func restore(from url: URL = url()) throws {
-        try withWriteLock(at: url) {
+        try withDirectoryLock(at: url) { _ in
             if case .success(.some) = load(from: url) {
                 throw MetricsError.unexpected(name: "registry is valid; refusing to replace it", value: 0)
             }
@@ -142,16 +136,30 @@ public enum KeyRegisterStore {
 
     /// Atomic replacement keeps single-file reads consistent. Lock the stable
     /// parent directory for operations that also update the recovery copy.
-    private static func withWriteLock<T>(at url: URL, createDirectory: Bool = false,
-                                         _ body: () throws -> T) throws -> T {
+    static func withDirectoryLock<T>(at url: URL, createDirectory: Bool = false, options: Int32 = O_EXLOCK,
+                                     _ body: (Int32) throws -> T) throws -> T {
         let directory = url.deletingLastPathComponent()
-        if createDirectory {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let flags = O_RDONLY | O_DIRECTORY | options | O_CLOEXEC
+        var fd = Darwin.open(directory.path, flags)
+        if fd < 0, errno == ENOENT, createDirectory {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            fd = Darwin.open(directory.path, flags)
         }
-        let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_EXLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { Darwin.close(fd) }
-        return try body()
+        return try body(fd)
+    }
+
+    static func withStagedData<T>(_ data: Data, in folder: Int32, name: String, _ publish: (String) throws -> T) throws -> T {
+        let fd = openat(folder, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { unlinkat(folder, name, 0) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard fchmod(fd, 0o600) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try file.write(contentsOf: data)
+        try file.synchronize()
+        try file.close()
+        return try publish(name)
     }
 
     private static func write(_ register: KeyRegister, to url: URL, overwrite: Bool = true) throws {
