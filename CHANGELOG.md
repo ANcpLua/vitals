@@ -1,5 +1,9 @@
 # Vitals changes
 
+## 2026-11-30
+
+- The menu header shows **RELAY OFF**, **RELAY …**, **RELAY ON** or **RELAY SETUP** next to the Placement button. Click it to turn Hosted agents on or off without opening the submenu.
+
 ## 2026-11-29
 
 - The Heizöl-Monitor rejection log can open while the status is loading. Each reason

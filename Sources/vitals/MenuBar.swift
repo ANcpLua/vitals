@@ -198,10 +198,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let width = processes.width
         menu.minimumWidth = width
         if let snapshot {
-            let dashboard = VitalsDashboardView(snapshot: snapshot) { [weak self] in
+            let dashboard = VitalsDashboardView(snapshot: snapshot, onRelay: { [weak self] in
+                self?.toggleHostedAgents()
+            }) { [weak self] in
                 self?.menu.cancelTracking()
                 self?.openPlacement()
             }
+            dashboard.updateRelay(hostedAgents.state, title: hostedAgents.title)
             dashboardView = dashboard
             menu.addItem(.wrapping(dashboard, width: width))
         } else if let sampleError {
@@ -291,6 +294,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func updateHostedAgentsItem() {
+        dashboardView?.updateRelay(hostedAgents.state, title: hostedAgents.title)
         hostedAgentsItem?.setTitle(hostedAgents.title)
         hostedAgentsItem?.state = hostedAgents.enabled ? .on : .off
         hostedAgentsToggle?.setTitle(hostedAgents.enabled ? "Turn off" : "Turn on", size: 12.5)

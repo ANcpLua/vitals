@@ -91,12 +91,14 @@ private struct UsageMenuModel {
 final class VitalsDashboardView: NSView {
     private let sectionLabel = NSTextField(labelWithString: "SYSTEM HEALTH")
     private let pressureBadge = NSTextField(labelWithString: "")
+    private let relayButton: RelayButton
     private let placementButton: PlacementButton
     private let cpuRow = MetricBarView()
     private let memoryRow = MetricBarView()
     private let diskRow = MetricBarView()
 
-    init(snapshot: Snapshot, onPlacement: @escaping () -> Void) {
+    init(snapshot: Snapshot, onRelay: @escaping () -> Void = {}, onPlacement: @escaping () -> Void) {
+        relayButton = RelayButton(action: onRelay)
         placementButton = PlacementButton(action: onPlacement)
         super.init(frame: NSRect(x: 0, y: 0, width: 352, height: 164))
 
@@ -112,6 +114,7 @@ final class VitalsDashboardView: NSView {
 
         addSubview(sectionLabel)
         addSubview(pressureBadge)
+        addSubview(relayButton)
         addSubview(placementButton)
         addSubview(cpuRow)
         addSubview(memoryRow)
@@ -140,14 +143,71 @@ final class VitalsDashboardView: NSView {
         pressureBadge.backgroundColor = pressureColor.withAlphaComponent(0.13)
     }
 
+    func updateRelay(_ state: HostedAgentsControl.State, title: String) {
+        relayButton.update(state, title: title)
+    }
+
     override func layout() {
         super.layout()
-        sectionLabel.frame = NSRect(x: 16, y: 141, width: bounds.width - 144, height: 14)
+        sectionLabel.frame = NSRect(x: 16, y: 141, width: bounds.width - 216, height: 14)
+        relayButton.frame = NSRect(x: bounds.width - 196, y: 139, width: 78, height: 17)
         pressureBadge.frame = NSRect(x: bounds.width - 112, y: 139, width: 60, height: 17)
         placementButton.frame = NSRect(x: bounds.width - 42, y: 135, width: 26, height: 26)
         cpuRow.frame = NSRect(x: 16, y: 93, width: bounds.width - 32, height: 42)
         memoryRow.frame = NSRect(x: 16, y: 49, width: bounds.width - 32, height: 42)
         diskRow.frame = NSRect(x: 16, y: 5, width: bounds.width - 32, height: 42)
+    }
+}
+
+/// Hosted agents at a glance: grey while off (the default), amber while connecting,
+/// mint when connected and coral only when the link token is missing.
+@MainActor
+private final class RelayButton: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private let action: () -> Void
+
+    init(action: @escaping () -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        label.font = NSFont.systemFont(ofSize: 9.5, weight: .bold)
+        label.alignment = .center
+        label.setAccessibilityElement(false)
+        addSubview(label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Hosted agents")
+        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(press)))
+        update(.off, title: "Hosted agents · Off")
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    func update(_ state: HostedAgentsControl.State, title: String) {
+        let (text, color, hint): (String, NSColor, String) = switch state {
+        case .off: ("RELAY OFF", Palette.secondary, "Click to turn on.")
+        case .connecting: ("RELAY …", Palette.amber, "Click to turn off.")
+        case .connected: ("RELAY ON", Palette.mint, "Click to turn off.")
+        case .notSetUp: ("RELAY SETUP", Palette.coral, "Register the Agents Relay Link Token first.")
+        }
+        label.stringValue = text
+        label.textColor = color
+        layer?.backgroundColor = color.withAlphaComponent(0.13).cgColor
+        toolTip = "\(title). \(hint) Copy relay passphrase is in the Hosted agents submenu."
+        setAccessibilityValue(text)
+    }
+
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: 0, y: 1, width: bounds.width, height: 14)
+    }
+
+    @objc private func press() { action() }
+
+    override func accessibilityPerformPress() -> Bool {
+        press()
+        return true
     }
 }
 

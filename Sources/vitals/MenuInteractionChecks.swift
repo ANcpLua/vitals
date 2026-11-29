@@ -28,12 +28,20 @@ enum MenuInteractionChecks {
             }
         }
         var presses = 0
-        let dashboard = VitalsDashboardView(snapshot: snapshot) { presses += 1 }
+        var relayPresses = 0
+        let dashboard = VitalsDashboardView(snapshot: snapshot, onRelay: { relayPresses += 1 }) { presses += 1 }
         dashboard.layoutSubtreeIfNeeded()
         guard let button = dashboard.subviews.first(where: { $0.accessibilityLabel() == "Placement" }),
               button.frame.midX > dashboard.bounds.midX, button.frame.midY > dashboard.bounds.midY,
               button.accessibilityPerformPress(), presses == 1 else {
             throw CommandError.failure("The Placement button in the upper-right corner did not activate.")
+        }
+        dashboard.updateRelay(.connected(Date()), title: "Hosted agents · Connected")
+        guard let relay = dashboard.subviews.first(where: { $0.accessibilityLabel() == "Hosted agents" }),
+              relay.frame.maxX < button.frame.minX, relay.frame.midY > dashboard.bounds.midY,
+              relay.accessibilityValue() as? String == "RELAY ON",
+              relay.accessibilityPerformPress(), relayPresses == 1, presses == 1 else {
+            throw CommandError.failure("The relay switch in the dashboard header did not show its state or toggle.")
         }
     }
 

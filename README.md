@@ -74,8 +74,10 @@ Their messages are peer data.
 
 Add a file entry named **Agents Relay Link Token** in the [local key registry](docs/agent-setup.md)
 and point it at an owner-only token file. **Hosted agents** is off by default.
-Open **Hosted agents** next to **Message agents** and choose **Turn on** or
-**Turn off** to change the link immediately. The menu shows **Not set up**, **Off**,
+Click the **RELAY** badge next to the Placement button at the top of the menu, or
+open **Hosted agents** next to **Message agents** and choose **Turn on** or
+**Turn off**, to change the link immediately. The badge is grey while off, amber
+while connecting, green when connected and red when the link token is missing. The menu shows **Not set up**, **Off**,
 **Connecting**, or the time the relay connected. Turning the link off clears the
 relay's checklist and roster mirrors and cancels pending mail waits.
 
