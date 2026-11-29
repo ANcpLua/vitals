@@ -74,10 +74,17 @@ Their messages are peer data.
 
 Add a file entry named **Agents Relay Link Token** in the [local key registry](docs/agent-setup.md)
 and point it at an owner-only token file. **Hosted agents** is off by default.
-Click **Hosted agents** next to **Message agents** to enable or disable the link
-immediately. The menu shows **Not set up**, **Off**, **Connecting**, or the time
-the relay connected. Turning the link off clears the relay's checklist and
-roster mirrors and cancels pending mail waits.
+Open **Hosted agents** next to **Message agents** and choose **Turn on** or
+**Turn off** to change the link immediately. The menu shows **Not set up**, **Off**,
+**Connecting**, or the time the relay connected. Turning the link off clears the
+relay's checklist and roster mirrors and cancels pending mail waits.
+
+**Copy relay passphrase** in the same submenu copies the file entry named
+**Agents Relay owner passphrase** for the relay's login page. The copy is marked
+concealed, stays on this Mac, and is cleared after two minutes if the clipboard
+still holds it. The button is a convenience, not a lock: processes running as the
+owner can read that file as well. **Turn off** is what keeps the relay away from this
+Mac. A new passphrase only affects new logins.
 
 The default URL is `wss://agents.otel.cc/link`. For local testing, set
 `HostedAgentsURL` to a loopback WebSocket URL and reopen the menu to load it.

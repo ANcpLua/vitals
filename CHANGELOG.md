@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+- **Hosted agents** is a submenu with **Turn on** or **Turn off** and **Copy relay passphrase**, which copies the relay login passphrase from the key registry. The copy skips clipboard history and other devices and clears after two minutes.
+
 - Opening Vitals leaves the heating-oil service idle. The Heizöl-Monitor submenu fetches
   the counts when opened and loads listing titles only when the rejection log is opened.
 

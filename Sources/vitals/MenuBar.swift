@@ -35,6 +35,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private weak var claudeView: ClaudeSectionView?
     private weak var refreshItem: NSMenuItem?
     private weak var hostedAgentsItem: NSMenuItem?
+    private weak var hostedAgentsToggle: NSMenuItem?
+    private weak var passphraseItem: NSMenuItem?
+    private var passphraseNote: String?
 
     func start() {
         statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .regular)
@@ -183,6 +186,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claudeView = nil
         refreshItem = nil
         hostedAgentsItem = nil
+        hostedAgentsToggle = nil
+        passphraseItem = nil
         processes.discardViews()
         mcp.discardViews()
     }
@@ -212,7 +217,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let messages = actionItem("Message agents…", #selector(openMail))
         messages.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil)
         menu.addItem(messages)
-        let hosted = actionItem(hostedAgents.title, #selector(toggleHostedAgents))
+        let hosted = NSMenuItem()
+        hosted.submenu = hostedAgentsMenu()
         hostedAgentsItem = hosted
         updateHostedAgentsItem()
         menu.addItem(hosted)
@@ -266,9 +272,56 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return item
     }
 
+    private func hostedAgentsMenu() -> NSMenu {
+        let submenu = NSMenu()
+        submenu.appearance = NSAppearance(named: .darkAqua)
+        let toggle = NSMenuItem(title: "", action: #selector(toggleHostedAgents), keyEquivalent: "")
+        toggle.target = self
+        hostedAgentsToggle = toggle
+        submenu.addItem(toggle)
+        let copy = NSMenuItem(title: "", action: #selector(copyRelayPassphrase), keyEquivalent: "")
+        copy.target = self
+        copy.toolTip = "For the relay's login page when you connect a claude.ai connector."
+        passphraseItem = copy
+        submenu.addItem(copy)
+        submenu.addItem(.separator())
+        submenu.addItem(.label("The copy skips clipboard history and other devices, and clears after two minutes."))
+        submenu.addItem(.label("Agents running as you can read the passphrase file too. Turn off keeps the relay away."))
+        return submenu
+    }
+
     private func updateHostedAgentsItem() {
         hostedAgentsItem?.setTitle(hostedAgents.title)
         hostedAgentsItem?.state = hostedAgents.enabled ? .on : .off
+        hostedAgentsToggle?.setTitle(hostedAgents.enabled ? "Turn off" : "Turn on", size: 12.5)
+        passphraseItem?.setTitle("Copy relay passphrase" + (passphraseNote.map { " · \($0)" } ?? ""), size: 12.5)
+    }
+
+    /// Concealed and current-host-only, so neither clipboard histories nor Universal Clipboard keep it.
+    @objc private func copyRelayPassphrase() {
+        guard let passphrase = HostedAgentsConfiguration.ownerPassphrase() else {
+            passphraseNote = "not found in the key registry"
+            NSSound.beep()
+            return
+        }
+        let board = NSPasteboard.general
+        board.prepareForNewContents(with: .currentHostOnly)
+        let item = NSPasteboardItem()
+        item.setString(passphrase, forType: .string)
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        board.writeObjects([item])
+        let written = board.changeCount
+        let clears = Date().addingTimeInterval(120)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm"
+        passphraseNote = "copied, clears at \(formatter.string(from: clears))"
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(120))
+            let board = NSPasteboard.general
+            if board.changeCount == written { board.clearContents() }
+            self?.passphraseNote = nil
+        }
     }
 
     @objc private func toggleHostedAgents() {

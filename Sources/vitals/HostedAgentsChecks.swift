@@ -27,6 +27,21 @@ enum HostedAgentsChecks {
               HostedAgentsConfiguration.load(endpoint: "ws://example.com/link", registry: registry) == nil else {
             throw CommandError.failure("The hosted link misread its registry or allowed a cleartext remote URL.")
         }
+        let passphrase = directory.appendingPathComponent("passphrase")
+        try Data("test-only-passphrase\n".utf8).write(to: passphrase)
+        try KeyRegisterStore.save(KeyRegister(keys: [
+            KeyEntry(name: HostedAgentsConfiguration.keyName, storage: .file(path: token.path)),
+            KeyEntry(name: HostedAgentsConfiguration.passphraseKeyName, storage: .file(path: passphrase.path))
+        ]), to: registry)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: passphrase.path)
+        guard HostedAgentsConfiguration.ownerPassphrase(registry: registry) == nil else {
+            throw CommandError.failure("Copy relay passphrase accepted a readable passphrase file.")
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: passphrase.path)
+        guard HostedAgentsConfiguration.ownerPassphrase(registry: registry) == "test-only-passphrase",
+              HostedAgentsConfiguration.load(endpoint: endpoint, registry: registry)?.token == "test-only-token" else {
+            throw CommandError.failure("Copy relay passphrase misread the key registry.")
+        }
 
         try checkSwitch(configuration: HostedAgentsConfiguration.load(endpoint: endpoint, registry: registry))
 

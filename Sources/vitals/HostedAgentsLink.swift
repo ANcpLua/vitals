@@ -11,6 +11,7 @@ struct HostedAgentsConfiguration: Equatable {
     static let urlPreference = "HostedAgentsURL"
     static let defaultEndpoint = "wss://agents.otel.cc/link"
     static let keyName = "Agents Relay Link Token"
+    static let passphraseKeyName = "Agents Relay owner passphrase"
 
     let url: URL
     let token: String
@@ -21,10 +22,19 @@ struct HostedAgentsConfiguration: Equatable {
               let host = parsed.host?.lowercased(), !host.isEmpty, parsed.path == "/link",
               parsed.user == nil, parsed.password == nil, parsed.query == nil, parsed.fragment == nil,
               parsed.scheme == "wss" || (parsed.scheme == "ws" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)),
-              case .success(let register?) = KeyRegisterStore.load(from: registry),
-              case .file(let path)? = register.keys.first(where: { $0.name == keyName })?.storage,
-              let token = readToken(path: (path as NSString).expandingTildeInPath) else { return nil }
+              let token = fileSecret(named: keyName, registry: registry) else { return nil }
         return Self(url: url, token: token)
+    }
+
+    /// The relay login passphrase, read only when the owner clicks Copy relay passphrase.
+    static func ownerPassphrase(registry: URL = KeyRegisterStore.url()) -> String? {
+        fileSecret(named: passphraseKeyName, registry: registry)
+    }
+
+    private static func fileSecret(named name: String, registry: URL) -> String? {
+        guard case .success(let register?) = KeyRegisterStore.load(from: registry),
+              case .file(let path)? = register.keys.first(where: { $0.name == name })?.storage else { return nil }
+        return readToken(path: (path as NSString).expandingTildeInPath)
     }
 
     private static func readToken(path: String) -> String? {
