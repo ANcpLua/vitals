@@ -17,6 +17,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let mcp = MCPMenu()
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
+    private let heatingOil = HeatingOilMenu()
     private lazy var checklistPanel = ChecklistPanel()
     private let clipboard = ClipboardMonitor()
     private lazy var clipboardPanel = ClipboardPanel(monitor: clipboard)
@@ -117,11 +118,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         Task { @MainActor [weak self] in
             guard let self, self.menuIsOpen else { return }
             self.dotfiles.refreshIfNeeded()
+            self.heatingOil.refresh()
         }
     }
 
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
+        heatingOil.closed()
         agentMail.setMenuOpen(false)
         processes.endNetworkSampling()
         // AppKit is still tracking the selected item until this delegate method returns.
@@ -230,6 +233,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(placement)
         menu.addItem(credentials.item())
         menu.addItem(dotfiles.makeItem())
+        if UserDefaults.standard.bool(forKey: HeatingOilMenu.preference) {
+            menu.addItem(heatingOil.makeItem())
+        }
         menu.addItem(processes.networkToggleItem())
         menu.addItem(awake.item())
         menu.addItem(.separator())

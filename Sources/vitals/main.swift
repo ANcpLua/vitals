@@ -87,6 +87,18 @@ do {
         Printer.out("PASS  agent messages: selected recipients, broadcast, inbox and tracked replies")
     case "menu-overflow-selftest":
         _ = NSApplication.shared
+        if arguments == ["--local-heating-oil"] {
+            Task { @MainActor in
+                do {
+                    Printer.out(try await HeatingOilMenuChecks.checkLocalMenu())
+                    exit(0)
+                } catch {
+                    Printer.err(String(describing: error))
+                    exit(1)
+                }
+            }
+            dispatchMain()
+        }
         try MenuInteractionChecks.run()
         Printer.out("PASS  menu overflow actions and Placement shortcut")
     case "hosted-agents-selftest":

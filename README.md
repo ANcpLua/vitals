@@ -113,6 +113,13 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 
 ## System and configuration
 
+The optional **Heizöl-Monitor** submenu reads a local service at
+`http://127.0.0.1:8000/api/v1/heating-oil/overview` when the menu opens.
+It shows the last successful search, today's phone alerts and reservations, and
+the titles added to the rejection log in the past 24 hours, grouped by reason.
+To show it on this Mac run `defaults write dev.ancplua.vitals HeatingOilMonitorEnabled -bool true`.
+To remove it run `defaults delete dev.ancplua.vitals HeatingOilMonitorEnabled` and reopen the menu.
+
 | Menu | What you can see or do |
 | --- | --- |
 | System and processes | Read CPU, memory pressure and disk headroom. Inspect 60 seconds of CPU history for a process, or turn on per-process network rates. |
