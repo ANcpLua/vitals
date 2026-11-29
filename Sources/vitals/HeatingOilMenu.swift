@@ -68,7 +68,7 @@ final class HeatingOilMenu: NSObject, NSMenuDelegate {
             } ?? "Noch kein erfolgreicher Lauf erfasst"
             menu.addItem(.label("Letzter erfolgreicher Willhaben-Lauf · \(time)"))
             menu.addItem(.label("Handyalarme heute · \(data.alertsSentToday)"))
-            menu.addItem(.label("Heute reserviert gesehen · \(data.reservedSeenToday)"))
+            menu.addItem(.label("Heute erstmals reserviert gesehen · \(data.reservedSeenToday)"))
             menu.addItem(.separator())
             let heading = "Neu im Ablehnungsprotokoll · 24 Std. · \(data.rejectedLast24Hours.count)"
             guard !data.rejectedLast24Hours.isEmpty else {

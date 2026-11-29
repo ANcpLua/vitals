@@ -37,7 +37,7 @@ enum HeatingOilMenuChecks {
         guard menu.item(withTitle: "Dienst läuft · Suche aktiv") != nil,
               menu.item(withTitle: "Letzter erfolgreicher Willhaben-Lauf · 29.03.2026, 03:30:12") != nil,
               menu.item(withTitle: "Handyalarme heute · 3") != nil,
-              menu.item(withTitle: "Heute reserviert gesehen · 2") != nil,
+              menu.item(withTitle: "Heute erstmals reserviert gesehen · 2") != nil,
               let groups = menu.items.last?.submenu, groups.items.count == 2,
               let devices = groups.item(withTitle: "Gerät · 2")?.submenu,
               devices.items.map(\.title) == ["Beispielpumpe", "Titel fehlt im Suchergebnis"],
