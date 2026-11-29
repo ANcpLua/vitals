@@ -7,16 +7,17 @@ import VitalsKernel
 
 private typealias Wire = HostedAgentsProtocol
 
-struct HostedAgentsConfiguration {
-    static let preference = "HostedAgentsURL"
+struct HostedAgentsConfiguration: Equatable {
+    static let urlPreference = "HostedAgentsURL"
+    static let defaultEndpoint = "wss://agents.otel.cc/link"
     static let keyName = "Agents Relay Link Token"
 
     let url: URL
     let token: String
 
-    static func load(endpoint: String? = UserDefaults.standard.string(forKey: preference),
+    static func load(endpoint: String?,
                      registry: URL = KeyRegisterStore.url()) -> Self? {
-        guard let endpoint, let parsed = URLComponents(string: endpoint), let url = parsed.url,
+        guard let parsed = URLComponents(string: endpoint ?? defaultEndpoint), let url = parsed.url,
               let host = parsed.host?.lowercased(), !host.isEmpty, parsed.path == "/link",
               parsed.user == nil, parsed.password == nil, parsed.query == nil, parsed.fragment == nil,
               parsed.scheme == "wss" || (parsed.scheme == "ws" && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)),
@@ -51,7 +52,7 @@ private final class NoRelayRedirects: NSObject, URLSessionTaskDelegate, Sendable
 }
 
 @MainActor
-final class HostedAgentsLink {
+final class HostedAgentsLink: HostedAgentsLinkControl {
     fileprivate static let log = Logger(subsystem: "dev.ancplua.vitals", category: "hosted-agents")
     fileprivate struct Dirty: OptionSet {
         let rawValue: Int
@@ -79,7 +80,7 @@ final class HostedAgentsLink {
         self.mail = mail
     }
 
-    func start() {
+    func start(onStatus: @escaping (Date?) -> Void) {
         guard loop == nil else { return }
         rosterWatch.start()
         monitor.pathUpdateHandler = { [weak self] path in
@@ -95,7 +96,7 @@ final class HostedAgentsLink {
             }
         }
         monitor.start(queue: DispatchQueue(label: "dev.ancplua.vitals.hosted-agents.network"))
-        loop = Task { [weak self] in await self?.reconnect() }
+        loop = Task { [weak self] in await self?.reconnect(onStatus: onStatus) }
     }
 
     func stop() {
@@ -128,7 +129,7 @@ final class HostedAgentsLink {
         connection?.mark(.checklists)
     }
 
-    private func reconnect() async {
+    private func reconnect(onStatus: @escaping (Date?) -> Void) async {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
@@ -141,11 +142,13 @@ final class HostedAgentsLink {
                 try watchChecklists()
                 var request = URLRequest(url: configuration.url)
                 request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
-                let connected = HostedAgentsConnection(socket: session.webSocketTask(with: request), store: store, mail: mail)
+                let connected = HostedAgentsConnection(socket: session.webSocketTask(with: request), store: store, mail: mail,
+                                                       onReady: { onStatus($0) })
                 connection = connected
                 let activeSince = ContinuousClock.now
                 await connected.run()
                 connection = nil
+                if !Task.isCancelled { onStatus(nil) }
                 if ContinuousClock.now - activeSince > .seconds(30) { delay = 1 }
             } catch {
                 Self.log.error("Checklist observation could not start")
@@ -172,11 +175,15 @@ private final class HostedAgentsConnection {
     private var lastRoster: [AgentMailPeer]?
     private var lastInbound = ContinuousClock.now
     private var sentRevisions: [String: Int] = [:]
+    private var onReady: ((Date) -> Void)?
+    private var mailWaits: [String: Task<Void, Never>] = [:]
+    private var closed = false
 
-    init(socket: URLSessionWebSocketTask, store: ChecklistStore, mail: AgentMailClient) {
+    init(socket: URLSessionWebSocketTask, store: ChecklistStore, mail: AgentMailClient, onReady: @escaping (Date) -> Void) {
         self.socket = socket
         self.store = store
         self.mail = mail
+        self.onReady = onReady
     }
 
     func mark(_ section: HostedAgentsLink.Dirty) {
@@ -185,6 +192,10 @@ private final class HostedAgentsConnection {
     }
 
     func close() {
+        guard !closed else { return }
+        closed = true
+        for wait in mailWaits.values { wait.cancel() }
+        mailWaits.removeAll()
         socket.cancel(with: .goingAway, reason: nil)
         signals.continuation.finish()
     }
@@ -246,30 +257,61 @@ private final class HostedAgentsConnection {
 
     private func readFrames() async {
         do {
-            while !Task.isCancelled {
+            while !Task.isCancelled, !closed {
                 guard case .string(let text) = try await socket.receive() else { throw Wire.RelayError.invalidFrame }
-                lastInbound = .now
                 let message = try JSONDecoder().decode(Wire.Frame.self, from: Data(text.utf8))
+                lastInbound = .now
+                onReady?(Date())
+                onReady = nil
                 guard message.type == .call else { continue }
-                guard let id = message.id, let deadline = message.deadlineMS, let operation = message.operation else {
+                guard let id = message.id, let deadlineMS = message.deadlineMS, let operation = message.operation else {
                     throw Wire.RelayError.invalidFrame
                 }
-                let reply: String
-                do {
-                    let outcome = try await operation.run(store: store, mail: mail,
-                                                          deadline: Date(timeIntervalSince1970: Double(deadline) / 1000))
-                    reply = try outcome.frame(id: id)
-                } catch {
-                    reply = try Wire.errorFrame(id: id, message: error.localizedDescription)
+                let deadline = Date(timeIntervalSince1970: Double(deadlineMS) / 1_000)
+                if operation.name == .mailWait {
+                    try startWait(operation, id: id, deadline: deadline)
+                } else {
+                    try await answer(operation, id: id, deadline: deadline)
                 }
-                try Task.checkCancellation()
-                guard results.count < 32 else { throw Wire.RelayError.invalidFrame }
-                results.append(reply)
-                signals.continuation.yield(())
             }
         } catch {
             if !Task.isCancelled { HostedAgentsLink.log.debug("Hosted agents link stopped receiving") }
         }
+    }
+
+    private func startWait(_ operation: Wire.Operation, id: UUID, deadline: Date) throws {
+        let chat = operation.arguments.chat
+        guard mailWaits.count < 16, mailWaits[chat] == nil else {
+            try enqueue(Wire.errorFrame(id: id, message: "The inbox already has an active wait or the Mac is busy."))
+            return
+        }
+        // Keep receiving heartbeats and other calls during the inbox wait.
+        mailWaits[chat] = Task { [weak self] in
+            guard let self else { return }
+            defer { mailWaits[chat] = nil }
+            do { try await answer(operation, id: id, deadline: deadline) }
+            catch { close() }
+        }
+    }
+
+    private func answer(_ operation: Wire.Operation, id: UUID, deadline: Date) async throws {
+        guard !closed else { return }
+        let reply: String
+        do {
+            let outcome = try await operation.run(store: store, mail: mail, deadline: deadline)
+            reply = try outcome.frame(id: id)
+        } catch {
+            reply = try Wire.errorFrame(id: id, message: error.localizedDescription)
+        }
+        try Task.checkCancellation()
+        try enqueue(reply)
+    }
+
+    private func enqueue(_ reply: String) throws {
+        guard !closed else { return }
+        guard results.count < 32 else { throw Wire.RelayError.invalidFrame }
+        results.append(reply)
+        signals.continuation.yield(())
     }
 
     private func send(_ text: String) async throws {

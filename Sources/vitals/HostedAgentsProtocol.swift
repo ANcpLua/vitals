@@ -38,6 +38,7 @@ enum HostedAgentsProtocol {
             case checklistUpdate = "checklist_update"
             case mailSend = "mail_send"
             case mailRead = "mail_read"
+            case mailWait = "mail_wait"
             case mailReply = "mail_reply"
         }
 
@@ -50,10 +51,11 @@ enum HostedAgentsProtocol {
             let to: String?
             let text: String?
             let requestReply: Bool?
+            let seconds: Int?
             let replyID: String?
 
             enum CodingKeys: String, CodingKey {
-                case chat, list, action, item, to, text
+                case chat, list, action, item, to, text, seconds
                 case requestReply = "request_reply"
                 case replyID = "reply_id"
             }
@@ -81,12 +83,17 @@ enum HostedAgentsProtocol {
                 command = .send(to: to, text: text, requestReply: arguments.requestReply ?? false)
             case .mailRead:
                 command = .read
+            case .mailWait:
+                let wait = arguments.seconds ?? 25
+                guard (1...25).contains(wait) else { throw RelayError.invalidArguments }
+                guard seconds > Double(wait) else { throw RelayError.expired }
+                return .mail(try await mail.cloud(.wait(seconds: wait), chat: arguments.chat, deadline: deadline))
             case .mailReply:
                 guard let id = arguments.replyID, id.range(of: "\\A[a-f0-9]{32}\\z", options: .regularExpression) != nil,
                       let text = arguments.text, valid(text) else { throw RelayError.invalidArguments }
                 command = .reply(id: id, text: text)
             }
-            return .mail(try await mail.cloud(command, chat: arguments.chat, timeout: min(20, seconds)))
+            return .mail(try await mail.cloud(command, chat: arguments.chat, deadline: min(deadline, .now + 20)))
         }
 
         private func update(store: ChecklistStore, deadline: Date) throws -> WorkChecklist {

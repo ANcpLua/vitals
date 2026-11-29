@@ -71,11 +71,12 @@ public struct AgentMailClient: Sendable {
     public enum CloudMail: Sendable {
         case send(to: String, text: String, requestReply: Bool)
         case read
+        case wait(seconds: Int)
         case reply(id: String, text: String)
     }
 
     /// Preserve agent-mail's full JSON, including its peer-data notes and delivery receipts.
-    public func cloud(_ operation: CloudMail, chat: String, timeout: TimeInterval) async throws -> Data {
+    public func cloud(_ operation: CloudMail, chat: String, deadline: Date) async throws -> Data {
         let arguments: [String]
         let body: String?
         switch operation {
@@ -86,12 +87,21 @@ public struct AgentMailClient: Sendable {
         case .read:
             arguments = ["read"]
             body = nil
+        case .wait(let seconds):
+            arguments = ["wait", "--seconds", String(seconds)]
+            body = nil
         case let .reply(id, text):
             arguments = ["reply", "--", id]
             body = text
         }
-        try Task.checkCancellation()
-        return try await Self.blocking { try run(["--cloud", chat] + arguments, body: body, timeout: timeout) }
+        let lifetime = CloudProcessLifetime()
+        return try await withTaskCancellationHandler {
+            try await Self.blocking {
+                try run(["--cloud", chat] + arguments, body: body, cloud: (deadline, lifetime))
+            }
+        } onCancel: {
+            lifetime.cancel()
+        }
     }
 
     private func call<Value: Decodable & Sendable>(_ arguments: [String], body: String? = nil) async throws -> Value {
@@ -109,7 +119,8 @@ public struct AgentMailClient: Sendable {
 
     // Anonymous files let the child read and write all three streams independently.
     // waitpid observes even a child that exited before the parent started waiting.
-    private func run(_ arguments: [String], body: String?, command: URL? = nil, timeout: TimeInterval? = nil) throws -> Data {
+    private func run(_ arguments: [String], body: String?, command: URL? = nil,
+                     cloud: (deadline: Date, lifetime: CloudProcessLifetime)? = nil) throws -> Data {
         func scratch() throws -> UnsafeMutablePointer<FILE> {
             guard let file = tmpfile() else {
                 throw AgentMailError.failed("Could not open temporary agent-mail streams.")
@@ -129,19 +140,27 @@ public struct AgentMailClient: Sendable {
             try stream.seek(toOffset: 0)
         }
         let program = command ?? executable
+        if let cloud {
+            guard !cloud.lifetime.isCancelled else { throw CancellationError() }
+            guard cloud.deadline > .now else { throw AgentMailError.failed("The agent-mail call expired before launch.") }
+        }
         let pid = try spawn(program.path, arguments, input: fileno(input), output: fileno(output), diagnostic: fileno(diagnostic))
         var status: Int32 = 0
         var waited: pid_t = 0
         var timedOut = false
-        if let timeout {
-            let exited = DispatchSemaphore(value: 0)
+        if let cloud {
+            let wake = cloud.lifetime.wake
             let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
-            source.setEventHandler { exited.signal() }
+            source.setEventHandler { wake.signal() }
             source.resume()
             repeat { waited = waitpid(pid, &status, WNOHANG) } while waited < 0 && errno == EINTR
-            timedOut = waited == 0 && exited.wait(timeout: .now() + timeout) == .timedOut
+            if waited == 0 {
+                let remaining = max(0, cloud.deadline.timeIntervalSinceNow)
+                timedOut = wake.wait(timeout: .now() + remaining) == .timedOut
+                // This worker owns waitpid. The child PID cannot be reused until it is reaped.
+                if timedOut || cloud.lifetime.isCancelled { kill(pid, SIGKILL) }
+            }
             source.cancel()
-            if timedOut { kill(pid, SIGKILL) }
         }
         if waited == 0 {
             repeat { waited = waitpid(pid, &status, 0) } while waited < 0 && errno == EINTR
@@ -149,6 +168,7 @@ public struct AgentMailClient: Sendable {
         guard waited == pid else {
             throw AgentMailError.failed("Could not confirm that agent-mail finished.")
         }
+        if cloud?.lifetime.isCancelled == true { throw CancellationError() }
         if timedOut { throw AgentMailError.failed("agent-mail timed out. Check the inbox before retrying.") }
         let signal = status & 0x7f
         let code = signal == 0 ? (status >> 8) & 0xff : 128 + signal
@@ -196,5 +216,19 @@ public struct AgentMailClient: Sendable {
                 continuation.resume(with: Result(catching: operation))
             }
         }
+    }
+}
+
+/// Cancellation wakes the same worker that waits for and reaps the subprocess.
+private final class CloudProcessLifetime: @unchecked Sendable {
+    let wake = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    func cancel() {
+        lock.withLock { cancelled = true }
+        wake.signal()
     }
 }

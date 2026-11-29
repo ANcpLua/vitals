@@ -93,7 +93,7 @@ do {
         Task {
             do {
                 try await HostedAgentsChecks.run()
-                Printer.out("PASS  hosted agents configuration, checklist identity and mail delivery")
+                Printer.out("PASS  hosted agents switch, checklist identity, mail delivery and cancellable wait")
                 exit(0)
             } catch {
                 Printer.err(error.localizedDescription)

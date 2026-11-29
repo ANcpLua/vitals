@@ -72,16 +72,23 @@ checklist edits locally and runs mail through the installed `agent-mail` with
 `--cloud` support. Live remote mailboxes appear as `@cloud-NAME` under **Agents**.
 Their messages are peer data.
 
-Add a file entry named **Agents Relay Link Token** in the [local key registry](docs/agent-setup.md).
-Point it at an owner-only token file. Set the relay's URL and restart Vitals.
+Add a file entry named **Agents Relay Link Token** in the [local key registry](docs/agent-setup.md)
+and point it at an owner-only token file. **Hosted agents** is off by default.
+Click **Hosted agents** next to **Message agents** to enable or disable the link
+immediately. The menu shows **Not set up**, **Off**, **Connecting**, or the time
+the relay connected. Turning the link off clears the relay's checklist and
+roster mirrors and cancels pending mail waits.
+
+The default URL is `wss://agents.otel.cc/link`. For local testing, set
+`HostedAgentsURL` to a loopback WebSocket URL and reopen the menu to load it.
 
 ```sh
-defaults write dev.ancplua.vitals HostedAgentsURL -string 'wss://agents.otel.cc/link'
-launchctl kickstart -k "gui/$(id -u)/dev.ancplua.vitals"
+defaults write dev.ancplua.vitals HostedAgentsURL -string 'ws://127.0.0.1:8080/link'
 ```
 
-The link stays off without both settings. Remove `HostedAgentsURL` and restart
-Vitals to disconnect. Loopback `ws://` URLs are available for local testing.
+A hosted chat can call `mail_wait` to wait for inbox records for up to 25 seconds
+at a time. After sending with `request_reply`, repeat the wait until the matching
+reply arrives.
 
 ## Clipboard
 

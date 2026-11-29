@@ -11,7 +11,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let processes = ProcessMenu()
     private let claude = ClaudeMonitor()
     private let agentMail = AgentMailModel()
-    private var hostedAgents: HostedAgentsLink?
+    private let hostedAgents = HostedAgentsControl()
     private var mailPanel: AgentMailPanel?
     private var mcpDirectories: [String] = []
     private let mcp = MCPMenu()
@@ -33,6 +33,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private weak var dashboardView: VitalsDashboardView?
     private weak var claudeView: ClaudeSectionView?
     private weak var refreshItem: NSMenuItem?
+    private weak var hostedAgentsItem: NSMenuItem?
 
     func start() {
         statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .regular)
@@ -76,10 +77,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             }
         }
         agentMail.onRoster = { [weak self] peers in self?.claude.setRoster(peers) }
-        if let configuration = HostedAgentsConfiguration.load() {
-            hostedAgents = HostedAgentsLink(configuration: configuration)
-            hostedAgents?.start()
-        }
+        hostedAgents.onChange = { [weak self] in self?.updateHostedAgentsItem() }
+        hostedAgents.refresh()
         agentMail.questions.onPendingChange = { [weak self] in
             guard let self else { return }
             claude.setPendingQuestions(agentMail.questions.pendingAddresses)
@@ -103,6 +102,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard !menuIsOpen else { return }
+        hostedAgents.refresh()
         credentials.refresh()
         mcpDirectories = claude.sessionDirectories
         mcp.reload(sessionDirectories: mcpDirectories)
@@ -180,6 +180,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         dashboardView = nil
         claudeView = nil
         refreshItem = nil
+        hostedAgentsItem = nil
         processes.discardViews()
         mcp.discardViews()
     }
@@ -209,6 +210,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let messages = actionItem("Message agents…", #selector(openMail))
         messages.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil)
         menu.addItem(messages)
+        let hosted = actionItem(hostedAgents.title, #selector(toggleHostedAgents))
+        hostedAgentsItem = hosted
+        updateHostedAgentsItem()
+        menu.addItem(hosted)
         let refresh = actionItem("Refresh Claude · \(claude.refreshHint)", #selector(refreshClaude))
         refreshItem = refresh
         menu.addItem(refresh)
@@ -256,6 +261,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return item
     }
 
+    private func updateHostedAgentsItem() {
+        hostedAgentsItem?.setTitle(hostedAgents.title)
+        hostedAgentsItem?.state = hostedAgents.enabled ? .on : .off
+    }
+
+    @objc private func toggleHostedAgents() {
+        hostedAgents.toggle()
+        updateHostedAgentsItem()
+    }
+
     @objc private func refreshClaude() { claude.manualRefresh() }
     @objc private func openMail() {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
@@ -282,7 +297,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func quit() {
-        hostedAgents?.stop()
+        hostedAgents.stop()
         clipboard.poll()
         Task {
             await agentMail.questions.stopHandoffsForExit()

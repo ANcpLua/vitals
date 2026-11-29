@@ -2,6 +2,7 @@ import Foundation
 import VitalsCore
 import VitalsKernel
 
+@MainActor
 enum HostedAgentsChecks {
     static func run() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -20,10 +21,14 @@ enum HostedAgentsChecks {
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: token.path)
         guard HostedAgentsConfiguration.load(endpoint: endpoint, registry: registry)?.token == "test-only-token",
-              HostedAgentsConfiguration.load(endpoint: nil, registry: registry) == nil,
+              HostedAgentsConfiguration.load(endpoint: nil, registry: registry)?.url.absoluteString
+                  == "wss://agents.otel.cc/link",
+              HostedAgentsConfiguration.load(endpoint: endpoint, registry: directory.appendingPathComponent("missing")) == nil,
               HostedAgentsConfiguration.load(endpoint: "ws://example.com/link", registry: registry) == nil else {
             throw CommandError.failure("The hosted link misread its registry or allowed a cleartext remote URL.")
         }
+
+        try checkSwitch(configuration: HostedAgentsConfiguration.load(endpoint: endpoint, registry: registry))
 
         let store = ChecklistStore(directory: directory.appendingPathComponent("checklists"))
         let list = try store.create(title: "Fixture", workspace: "/fixture", actor: .user)
@@ -61,10 +66,136 @@ enum HostedAgentsChecks {
         """.utf8).write(to: helper)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         let receipt = try await AgentMailClient(executable: helper)
-            .cloud(.send(to: "-fixture", text: "--flag-shaped message", requestReply: true), chat: "test", timeout: 5)
+            .cloud(.send(to: "-fixture", text: "--flag-shaped message", requestReply: true), chat: "test", deadline: .now + 5)
         guard let json = try JSONSerialization.jsonObject(with: receipt) as? [String: Any],
               json["wakesIdleChat"] as? String == "fixture" else {
             throw CommandError.failure("Cloud mail did not preserve the agent-mail receipt.")
+        }
+        try await checkWait(directory: directory, store: store, id: id)
+    }
+
+    private final class LinkFixture: HostedAgentsLinkControl {
+        var onStatus: ((Date?) -> Void)?
+        private(set) var stopped = false
+        func start(onStatus: @escaping (Date?) -> Void) { self.onStatus = onStatus }
+        func stop() { stopped = true }
+    }
+
+    private static func checkSwitch(configuration: HostedAgentsConfiguration?) throws {
+        let suite = "vitals-hosted-agents-fixture-" + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite), let configuration else {
+            throw CommandError.failure("Could not make hosted agents switch fixtures.")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var available: HostedAgentsConfiguration? = nil
+        var links: [LinkFixture] = []
+        let control = HostedAgentsControl(defaults: defaults, loadConfiguration: { available }, makeLink: { _ in
+            let link = LinkFixture()
+            links.append(link)
+            return link
+        })
+        control.refresh()
+        control.toggle()
+        guard control.title == "Hosted agents · Not set up", !control.enabled, links.isEmpty else {
+            throw CommandError.failure("Missing hosted agents setup was not reported.")
+        }
+        available = configuration
+        control.refresh()
+        guard control.title == "Hosted agents · Off", !control.enabled, links.isEmpty else {
+            throw CommandError.failure("Hosted agents did not default to Off.")
+        }
+        control.toggle()
+        guard control.title == "Hosted agents · Connecting",
+              defaults.bool(forKey: HostedAgentsControl.enabledPreference), links.count == 1 else {
+            throw CommandError.failure("Turning on hosted agents did not persist and start the link.")
+        }
+        let connected = Date(timeIntervalSince1970: 1_000_000)
+        links[0].onStatus?(connected)
+        guard control.state == .connected(connected),
+              control.title.range(of: #"^Hosted agents · Connected since [0-9]{2}:[0-9]{2}$"#,
+                                  options: .regularExpression) != nil else {
+            throw CommandError.failure("Hosted agents did not show when the link connected.")
+        }
+        links[0].onStatus?(nil)
+        guard control.state == .connecting else {
+            throw CommandError.failure("Hosted agents did not show that the link was reconnecting.")
+        }
+        control.toggle()
+        links[0].onStatus?(connected)
+        guard control.state == .off, !defaults.bool(forKey: HostedAgentsControl.enabledPreference),
+              links[0].stopped else {
+            throw CommandError.failure("Turning off hosted agents did not close the link immediately.")
+        }
+        control.toggle()
+        available = nil
+        control.refresh()
+        guard links.count == 2, links[1].stopped, control.state == .notSetUp else {
+            throw CommandError.failure("Hosted agents kept a link after setup disappeared.")
+        }
+        control.toggle()
+        guard !control.enabled else { throw CommandError.failure("Could not turn off an unconfigured link.") }
+    }
+
+    private static func checkWait(directory: URL, store: ChecklistStore, id: UUID) async throws {
+        let helper = directory.appendingPathComponent("agent-mail-wait")
+        let started = directory.appendingPathComponent("wait-started")
+        try Data("""
+        #!/bin/sh
+        set -eu
+        test "$#" -eq 5
+        test "$1" = "--cloud"
+        test "$3" = "wait"
+        test "$4" = "--seconds"
+        if [ "$2" = "cancel" ]; then
+            touch "$(dirname "$0")/wait-started"
+            exec /bin/sleep 30
+        fi
+        test "$2" = "test"
+        printf '[{"from":"fixture","text":"wait %s","in_reply_to":"tracked"}]' "$5"
+        """.utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        let mail = AgentMailClient(executable: helper)
+
+        func operation(_ seconds: Int?) throws -> HostedAgentsProtocol.Operation {
+            var args: [String: Any] = ["chat": "test"]
+            args["seconds"] = seconds
+            return try JSONDecoder().decode(HostedAgentsProtocol.Operation.self, from:
+                JSONSerialization.data(withJSONObject: ["name": "mail_wait", "arguments": args]))
+        }
+        for seconds in [nil, 1] {
+            let result = try await operation(seconds).run(store: store, mail: mail, deadline: .now + 30)
+            let frame = try result.frame(id: id)
+            guard frame.contains("wait \(seconds ?? 25)"), frame.contains("in_reply_to") else {
+                throw CommandError.failure("Hosted mail_wait did not return the inbox records.")
+            }
+        }
+        do {
+            _ = try await operation(26).run(store: store, mail: mail, deadline: .now + 30)
+            throw CommandError.failure("Hosted mail_wait accepted more than 25 seconds.")
+        } catch HostedAgentsProtocol.RelayError.invalidArguments {}
+        do {
+            _ = try await operation(nil).run(store: store, mail: mail, deadline: .now + 20)
+            throw CommandError.failure("Hosted mail_wait started with too little time remaining.")
+        } catch HostedAgentsProtocol.RelayError.expired {}
+
+        let wait = Task { try await mail.cloud(.wait(seconds: 25), chat: "cancel", deadline: .now + 8) }
+        defer { wait.cancel() }
+        let startDeadline = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < startDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard FileManager.default.fileExists(atPath: started.path) else {
+            throw CommandError.failure("The hosted mail_wait subprocess did not start.")
+        }
+        let cancelledAt = ContinuousClock.now
+        wait.cancel()
+        do {
+            _ = try await wait.value
+            throw CommandError.failure("A cancelled hosted mail_wait returned successfully.")
+        } catch is CancellationError {
+            guard ContinuousClock.now - cancelledAt < .seconds(3) else {
+                throw CommandError.failure("A cancelled hosted mail_wait kept its process running.")
+            }
         }
     }
 }

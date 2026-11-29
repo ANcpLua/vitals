@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+- **Hosted agents** now has a menu switch that defaults to Off and shows whether the relay is connecting or connected. Turning it off closes the link and cancels pending cloud inbox waits. Hosted chats can use `mail_wait` to receive replies.
+
 - Vitals can connect to an authenticated hosted agents relay. It mirrors checklist and mailbox roster changes, forwards remote edits to the local checklist store, and shows live cloud mailboxes in the session list.
 
 - Agent rows lead with the session's messaging name, larger and in the turn's color. It is the Claude Code session name, which agent-mail now uses as the address. The original agent-mail address follows in small text after Claude's title, and the composer shows both. Polls keep addressing the original address, so a rename during a vote keeps its count.
