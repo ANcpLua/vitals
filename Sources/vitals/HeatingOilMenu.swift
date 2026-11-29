@@ -36,7 +36,11 @@ final class HeatingOilMenu: NSObject, NSMenuDelegate {
     func makeItem() -> NSMenuItem {
         if let root { return root }
         let item = Self.submenu("Heizöl-Monitor", delegate: self, placeholder: "Lokaler Dienst wird geprüft …")
+        let logItem = Self.submenu(Self.heading(), delegate: self, placeholder: "Ablehnungsgründe werden geladen …")
+        item.submenu?.addItem(.separator())
+        item.submenu?.addItem(logItem)
         root = item
+        list = logItem
         return item
     }
 
@@ -47,6 +51,12 @@ final class HeatingOilMenu: NSObject, NSMenuDelegate {
     func open(_ menu: NSMenu) -> Task<Void, Never>? {
         if menu === root?.submenu {
             guard summaryTask == nil, Date().timeIntervalSince(lastSummary) >= 10 else { return summaryTask }
+            if lastSummary != .distantPast, listTask == nil {
+                resetListRead()
+                list?.title = Self.heading()
+                list?.isEnabled = true
+                list?.submenu?.items = [.label("Ablehnungsgründe werden geladen …")]
+            }
             summaryTask = Task { [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 let reading = await readSummary()
@@ -61,11 +71,16 @@ final class HeatingOilMenu: NSObject, NSMenuDelegate {
         guard !listLoaded, listTask == nil, Date().timeIntervalSince(lastListAttempt) >= 10 else { return listTask }
         listTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
-            let reading: HeatingOilReading<Groups>
-            if let legacyRows {
-                reading = .ready(Dictionary(grouping: legacyRows, by: \.reason).mapValues { $0.map(\.title) })
-            } else {
+            var reading: HeatingOilReading<Groups> = .unavailable
+            if legacyRows == nil {
                 reading = await readGroups()
+                if case .unavailable = reading, !Task.isCancelled {
+                    // A legacy monitor can supply the titles through an overview still in flight.
+                    await summaryTask?.value
+                }
+            }
+            if case .unavailable = reading, let legacyRows {
+                reading = .ready(Dictionary(grouping: legacyRows, by: \.reason).mapValues { $0.map(\.title) })
             }
             guard !Task.isCancelled, item === list else { return }
             listTask = nil
@@ -99,49 +114,52 @@ final class HeatingOilMenu: NSObject, NSMenuDelegate {
         summaryTask?.cancel()
         summaryTask = nil
         lastSummary = .distantPast
-        discardList()
+        resetListRead()
+        list = nil
         root = nil
     }
 
-    private func discardList() {
+    private func resetListRead() {
         listTask?.cancel()
         listTask = nil
-        list = nil
         legacyRows = nil
         lastListAttempt = .distantPast
         listLoaded = false
     }
 
     private func display(_ reading: HeatingOilReading<HeatingOilOverview>, in menu: NSMenu) {
-        discardList()
-        menu.removeAllItems()
+        let status: [NSMenuItem]
         switch reading {
         case .unreachable:
-            menu.addItem(.label("Dienst nicht erreichbar", color: Palette.coral))
+            status = [.label("Dienst nicht erreichbar", color: Palette.coral)]
         case .unavailable:
-            menu.addItem(.label("Lokale API erreichbar · Monitorwerte nicht verfügbar", color: Palette.amber))
+            status = [.label("Lokale API erreichbar · Monitorwerte nicht verfügbar", color: Palette.amber)]
         case let .ready(data):
-            menu.addItem(.label(data.schedulerRunning ? "Dienst läuft · Suche aktiv" : "Dienst läuft · Suche pausiert",
-                                color: data.schedulerRunning ? Palette.mint : Palette.amber))
             let time = data.lastSuccessfulWillhabenCycleAt.map(Self.clock.string(from:))
                 ?? "Noch kein erfolgreicher Lauf erfasst"
-            menu.addItem(.label("Letzter erfolgreicher Willhaben-Lauf · \(time)"))
-            menu.addItem(.label("Handyalarme heute · \(data.alertsSentToday)"))
-            menu.addItem(.label("Heute erstmals reserviert gesehen · \(data.reservedSeenToday)"))
-            menu.addItem(.separator())
-            let heading = Self.heading(data.rejectionCount)
-            guard data.rejectionCount > 0 else {
-                menu.addItem(.label(heading))
-                return
+            status = [
+                .label(data.schedulerRunning ? "Dienst läuft · Suche aktiv" : "Dienst läuft · Suche pausiert",
+                       color: data.schedulerRunning ? Palette.mint : Palette.amber),
+                .label("Letzter erfolgreicher Willhaben-Lauf · \(time)"),
+                .label("Handyalarme heute · \(data.alertsSentToday)"),
+                .label("Heute erstmals reserviert gesehen · \(data.reservedSeenToday)"),
+            ]
+            if !listLoaded {
+                list?.title = Self.heading(data.rejectionCount)
+                list?.isEnabled = data.rejectionCount > 0 || listTask != nil
+                legacyRows = data.rejectedLast24Hours
             }
-            legacyRows = data.rejectedLast24Hours
-            let item = Self.submenu(heading, delegate: self, placeholder: "Ablehnungsgründe werden geladen …")
-            list = item
-            menu.addItem(item)
         }
+        // Preserve the separator and the rejection submenu even if it is already open.
+        for _ in 0..<(menu.numberOfItems - 2) { menu.removeItem(at: 0) }
+        for (index, row) in status.enumerated() { menu.insertItem(row, at: index) }
     }
 
-    private static func heading(_ count: Int) -> String { "Neu im Ablehnungsprotokoll · 24 Std. · \(count)" }
+    private static func heading(_ count: Int? = nil) -> String {
+        let title = "Neu im Ablehnungsprotokoll · 24 Std."
+        guard let count else { return title }
+        return "\(title) · \(count)"
+    }
 
     private static func submenu(_ title: String, delegate: NSMenuDelegate, placeholder: String) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -156,6 +174,10 @@ final class HeatingOilMenu: NSObject, NSMenuDelegate {
 
 @MainActor
 private final class RejectionTitles: NSObject, NSMenuDelegate {
+    private static let labelStyle: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+        .foregroundColor: Palette.secondary,
+    ]
     let reason: String
     var titles: [String?]?
 
@@ -167,14 +189,16 @@ private final class RejectionTitles: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let titles else { return }
         self.titles = nil
-        menu.removeAllItems()
-        for entry in titles {
+        menu.items = titles.map { entry in
             let text = (entry ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let title = text.isEmpty ? "Titel fehlt im Suchergebnis" : text
-            let row = NSMenuItem.label(title.count > 90 ? String(title.prefix(89)) + "…" : title)
+            let visible = title.utf8.count > 90 && title.count > 90 ? String(title.prefix(89)) + "…" : title
+            let row = NSMenuItem(title: visible, action: nil, keyEquivalent: "")
+            row.attributedTitle = NSAttributedString(string: visible, attributes: Self.labelStyle)
+            row.isEnabled = false
             row.toolTip = title
             row.setAccessibilityLabel("\(title). \(reason)")
-            menu.addItem(row)
+            return row
         }
     }
 }

@@ -11,18 +11,22 @@ enum HeatingOilMenuChecks {
         let controller = HeatingOilMenu()
         defer { controller.closed() }
         let root = controller.makeItem().submenu!
-        await controller.open(root)?.value
-        guard root.items.first?.title.hasPrefix("Dienst läuft") == true, let list = root.items.last else {
+        // The installed smoke check also exercises opening the log while status is being read.
+        let statusRead = controller.open(root)
+        guard let list = root.items.last, let groups = list.submenu else {
+            throw CommandError.failure("The rejection log is missing.")
+        }
+        let listRead = controller.open(groups)
+        await statusRead?.value
+        await listRead?.value
+        guard root.items.first?.title.hasPrefix("Dienst läuft") == true else {
             throw CommandError.failure(root.items.first?.title ?? "Monitor menu unavailable")
         }
         var shown = 0
-        if let groups = list.submenu {
-            await controller.open(groups)?.value
-            for item in groups.items {
-                guard let titles = item.submenu else { continue }
-                titles.delegate?.menuNeedsUpdate?(titles)
-                shown += titles.numberOfItems
-            }
+        for item in groups.items {
+            guard let titles = item.submenu else { continue }
+            titles.delegate?.menuNeedsUpdate?(titles)
+            shown += titles.numberOfItems
         }
         guard list.title.hasSuffix(" · \(shown)") else {
             throw CommandError.failure("The rejection count does not match the visible listings.")
@@ -36,17 +40,19 @@ enum HeatingOilMenuChecks {
          "alerts_sent_today":3,"reserved_seen_today":2,"rejected_count_last_24_hours":3}
         """
         let summary = try HeatingOilOverview.decode(Data(json.utf8))
+        let longTitle = String(repeating: "🛢️", count: 91)
         var summaries = 0, detailReads = 0
         let controller = HeatingOilMenu(readSummary: {
             summaries += 1
             return .ready(summary)
         }, readGroups: {
             detailReads += 1
-            return .ready(["Gerät": ["  Beispielpumpe\n", nil], "Behälter": ["Beispieltank", "Beispielfass"]])
+            return .ready(["Gerät": ["  Beispielpumpe\n", nil], "Behälter": ["Beispieltank", longTitle]])
         })
         let item = controller.makeItem()
         let root = item.submenu!
         root.update()
+        root.items.last?.submenu?.update()
         guard summaries == 0, detailReads == 0, controller.makeItem() === item else {
             throw CommandError.failure("Building the main menu started a read or replaced the submenu.")
         }
@@ -75,9 +81,17 @@ enum HeatingOilMenuChecks {
               devices.items.allSatisfy({ !$0.isEnabled && $0.action == nil }), containers.numberOfItems == 1 else {
             throw CommandError.failure("Opening one reason populated the wrong titles.")
         }
+        containers.delegate?.menuNeedsUpdate?(containers)
+        guard containers.items.last?.title == String(longTitle.prefix(89)) + "…",
+              containers.items.last?.toolTip == longTitle else {
+            throw CommandError.failure("Batched menu rows lost the full title or split a character.")
+        }
         controller.closed()
         let next = controller.makeItem().submenu!
-        guard next !== root, next.numberOfItems == 1 else { throw CommandError.failure("Old data survived closure.") }
+        guard next !== root, next.items.first?.title.contains("geprüft") == true,
+              next.items.last?.submenu?.numberOfItems == 1 else {
+            throw CommandError.failure("Old data survived closure.")
+        }
         await controller.open(next)?.value
         guard summaries == 2, detailReads == 1 else { throw CommandError.failure("Reopening did not read fresh metrics.") }
 
@@ -112,11 +126,46 @@ enum HeatingOilMenuChecks {
         let offline = HeatingOilMenu(readSummary: { .unreachable })
         let offlineRoot = offline.makeItem().submenu!
         await offline.open(offlineRoot)?.value
-        guard offlineRoot.items.map(\.title) == ["Dienst nicht erreichbar"] else {
+        guard offlineRoot.items.first?.title == "Dienst nicht erreichbar",
+              !offlineRoot.items.contains(where: { $0.title.hasPrefix("Handyalarme") }) else {
             throw CommandError.failure("An offline service displayed stale counts.")
         }
+        try await checkLogWhileSummaryIsLoading(summary)
         try await checkCancelledRead(summary)
         try checkLocalTransport()
+    }
+
+    private static func checkLogWhileSummaryIsLoading(_ summary: HeatingOilOverview) async throws {
+        let (values, release) = AsyncStream<HeatingOilOverview>.makeStream()
+        let controller = HeatingOilMenu(readSummary: {
+            var iterator = values.makeAsyncIterator()
+            guard let value = await iterator.next() else { return .unavailable }
+            return .ready(value)
+        }, readGroups: { .ready(["Gerät": ["Fixture"]]) })
+        defer {
+            release.finish()
+            controller.closed()
+        }
+        let root = controller.makeItem().submenu!
+        let list = root.items.last!
+        let groups = list.submenu!
+        let statusRead = controller.open(root)
+        let listRead = controller.open(groups)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while groups.item(withTitle: "Gerät · 1") == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        guard groups.item(withTitle: "Gerät · 1") != nil,
+              root.items.first?.title.contains("geprüft") == true else {
+            throw CommandError.failure("Opening the rejection log still waits for status.")
+        }
+        release.yield(summary)
+        await statusRead?.value
+        await listRead?.value
+        guard root.items.last === list, list.title.hasSuffix(" · 1"),
+              groups.item(withTitle: "Gerät · 1") != nil else {
+            throw CommandError.failure("Status replaced the open rejection log or its count.")
+        }
     }
 
     private static func checkCancelledRead(_ summary: HeatingOilOverview) async throws {
@@ -135,7 +184,9 @@ enum HeatingOilMenuChecks {
         let fresh = controller.makeItem().submenu!
         pending.resume(returning: .ready(["Veraltet": ["Fixture"]]))
         await read?.value
-        guard fresh.numberOfItems == 1, list.item(withTitle: "Veraltet · 1") == nil else {
+        guard fresh.items.first?.title.contains("geprüft") == true,
+              fresh.items.last?.submenu?.numberOfItems == 1,
+              list.item(withTitle: "Veraltet · 1") == nil else {
             throw CommandError.failure("A cancelled read repopulated a closed menu.")
         }
     }

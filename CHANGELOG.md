@@ -2,6 +2,9 @@
 
 ## 2026-11-29
 
+- The Heizöl-Monitor rejection log can open while the status is loading. Each reason
+  builds its title rows together when selected.
+
 - **Hosted agents** is a submenu with **Turn on** or **Turn off** and **Copy relay passphrase**, which copies the relay login passphrase from the key registry. The copy skips clipboard history and other devices and clears after two minutes.
 
 - Opening Vitals leaves the heating-oil service idle. The Heizöl-Monitor submenu fetches
