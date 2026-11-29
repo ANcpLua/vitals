@@ -2,6 +2,9 @@
 
 ## 2026-11-29
 
+- Opening Vitals leaves the heating-oil service idle. The Heizöl-Monitor submenu fetches
+  the counts when opened and loads listing titles only when the rejection log is opened.
+
 - **Hosted agents** reconnects after the network goes silent, for example when a hotspot drops. Before, the menu could keep showing Connected while the relay reported the Mac offline, until Vitals restarted.
 
 - An optional read-only Heizöl-Monitor submenu shows the local service, the latest

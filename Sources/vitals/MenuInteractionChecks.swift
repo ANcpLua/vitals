@@ -16,7 +16,6 @@ enum MenuInteractionChecks {
         try checkRegistryEvents()
         try checkFirstRunBurn()
         try checkServersAndTools()
-        try HeatingOilMenuChecks.run()
     }
 
     private static func checkPlacement(_ snapshot: Snapshot) throws {

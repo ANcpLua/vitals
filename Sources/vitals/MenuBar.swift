@@ -118,7 +118,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         Task { @MainActor [weak self] in
             guard let self, self.menuIsOpen else { return }
             self.dotfiles.refreshIfNeeded()
-            self.heatingOil.refresh()
         }
     }
 
