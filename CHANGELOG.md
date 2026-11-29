@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+- **Hosted agents** reconnects after the network goes silent, for example when a hotspot drops. Before, the menu could keep showing Connected while the relay reported the Mac offline, until Vitals restarted.
+
 - An optional read-only Heizöl-Monitor submenu shows the local service, the latest
   successful search, today's alerts, reservations first observed today, and recent rejected listings.
 

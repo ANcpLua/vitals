@@ -92,7 +92,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
                 guard old != path else { return }
                 self.previousPath = path
                 self.backoff?.cancel()
-                self.connection?.close()
+                self.connection?.close("network path changed")
             }
         }
         monitor.start(queue: DispatchQueue(label: "dev.ancplua.vitals.hosted-agents.network"))
@@ -105,7 +105,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         checklistWatch?.cancel()
         checklistWatch = nil
         backoff?.cancel()
-        connection?.close()
+        connection?.close("stopped")
         loop?.cancel()
         loop = nil
     }
@@ -123,26 +123,20 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         var descriptor = stat()
         guard stat(store.directory.path, &path) == 0, fstat(Int32(watch.handle), &descriptor) == 0,
               path.st_ino == descriptor.st_ino, path.st_dev == descriptor.st_dev else {
-            connection?.close()
+            connection?.close("checklist directory replaced")
             return
         }
         connection?.mark(.checklists)
     }
 
     private func reconnect(onStatus: @escaping (Date?) -> Void) async {
-        let settings = URLSessionConfiguration.ephemeral
-        settings.httpShouldSetCookies = false
-        settings.urlCredentialStorage = nil
-        settings.timeoutIntervalForRequest = 10
-        let session = URLSession(configuration: settings, delegate: NoRelayRedirects(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
         var delay = 1.0
         while !Task.isCancelled {
             do {
                 try watchChecklists()
                 var request = URLRequest(url: configuration.url)
                 request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
-                let connected = HostedAgentsConnection(socket: session.webSocketTask(with: request), store: store, mail: mail,
+                let connected = HostedAgentsConnection(request: request, store: store, mail: mail,
                                                        onReady: { onStatus($0) })
                 connection = connected
                 let activeSince = ContinuousClock.now
@@ -166,6 +160,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
 
 @MainActor
 private final class HostedAgentsConnection {
+    private let session: URLSession
     private let socket: URLSessionWebSocketTask
     private let store: ChecklistStore
     private let mail: AgentMailClient
@@ -178,9 +173,16 @@ private final class HostedAgentsConnection {
     private var onReady: ((Date) -> Void)?
     private var mailWaits: [String: Task<Void, Never>] = [:]
     private var closed = false
+    private var ended: CheckedContinuation<Void, Never>?
+    private var receiving: CheckedContinuation<URLSessionWebSocketTask.Message, any Error>?
 
-    init(socket: URLSessionWebSocketTask, store: ChecklistStore, mail: AgentMailClient, onReady: @escaping (Date) -> Void) {
-        self.socket = socket
+    init(request: URLRequest, store: ChecklistStore, mail: AgentMailClient, onReady: @escaping (Date) -> Void) {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.httpShouldSetCookies = false
+        settings.urlCredentialStorage = nil
+        settings.timeoutIntervalForRequest = 10
+        session = URLSession(configuration: settings, delegate: NoRelayRedirects(), delegateQueue: nil)
+        socket = session.webSocketTask(with: request)
         self.store = store
         self.mail = mail
         self.onReady = onReady
@@ -191,26 +193,48 @@ private final class HostedAgentsConnection {
         signals.continuation.yield(())
     }
 
-    func close() {
+    func close(_ reason: StaticString) {
         guard !closed else { return }
         closed = true
+        HostedAgentsLink.log.notice("Hosted agents link closed: \(reason.description, privacy: .public)")
         for wait in mailWaits.values { wait.cancel() }
         mailWaits.removeAll()
         socket.cancel(with: .goingAway, reason: nil)
+        session.invalidateAndCancel()
         signals.continuation.finish()
+        receiving?.resume(throwing: CancellationError())
+        receiving = nil
+        ended?.resume()
+        ended = nil
     }
 
+    /// Ends at close(). On a silent network path a pending receive can outlive cancel()
+    /// (reproduced 2026-11-29), so the link must not wait for every task to return.
     func run() async {
         socket.maximumMessageSize = Wire.maxFrameBytes
         socket.resume()
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.writeFrames() }
-            group.addTask { await self.readFrames() }
-            group.addTask { await self.watchHeartbeat() }
-            await group.next()
-            close()
-            group.cancelAll()
+        let tasks = [
+            Task {
+                await writeFrames()
+                close("sending stopped")
+            },
+            Task {
+                await readFrames()
+                close("receiving stopped")
+            },
+            Task {
+                await watchHeartbeat()
+                close("no frame from the relay for 45 seconds")
+            },
+        ]
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { ended in
+                if closed { ended.resume() } else { self.ended = ended }
+            }
+        } onCancel: {
+            Task { @MainActor in self.close("stopped") }
         }
+        for task in tasks { task.cancel() }
     }
 
     private func loadChecklists() async throws -> [WorkChecklist] {
@@ -258,7 +282,9 @@ private final class HostedAgentsConnection {
     private func readFrames() async {
         do {
             while !Task.isCancelled, !closed {
-                guard case .string(let text) = try await socket.receive() else { throw Wire.RelayError.invalidFrame }
+                let frame = try await receive()
+                guard !closed else { return }
+                guard case .string(let text) = frame else { throw Wire.RelayError.invalidFrame }
                 let message = try JSONDecoder().decode(Wire.Frame.self, from: Data(text.utf8))
                 lastInbound = .now
                 onReady?(Date())
@@ -279,6 +305,21 @@ private final class HostedAgentsConnection {
         }
     }
 
+    /// close() fails a receive that URLSession still holds, so the reader ends with the link.
+    private func receive() async throws -> URLSessionWebSocketTask.Message {
+        try await withCheckedThrowingContinuation { continuation in
+            guard !closed else { return continuation.resume(throwing: CancellationError()) }
+            receiving = continuation
+            socket.receive { [weak self] result in
+                Task { @MainActor in
+                    guard let self, let receiving = self.receiving else { return }
+                    self.receiving = nil
+                    receiving.resume(with: result)
+                }
+            }
+        }
+    }
+
     private func startWait(_ operation: Wire.Operation, id: UUID, deadline: Date) throws {
         let chat = operation.arguments.chat
         guard mailWaits.count < 16, mailWaits[chat] == nil else {
@@ -290,7 +331,7 @@ private final class HostedAgentsConnection {
             guard let self else { return }
             defer { mailWaits[chat] = nil }
             do { try await answer(operation, id: id, deadline: deadline) }
-            catch { close() }
+            catch { close("an inbox wait failed") }
         }
     }
 
