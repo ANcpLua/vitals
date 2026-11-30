@@ -8,7 +8,9 @@ enum ChecklistCommand {
       list
       create TITLE [--workspace PATH]
       show ID
-      add ID TEXT
+      add ID TEXT [--for-human]
+      assign ID ITEM human|agents
+      waiting
       check ID ITEM
       uncheck ID ITEM
       finish ID
@@ -21,6 +23,8 @@ enum ChecklistCommand {
     A new checklist uses the current directory as its workspace by default.
     Supply --actor NAME on writes or set VITALS_CHECKLIST_ACTOR (default: cli).
     For manual human edits from the shell, set VITALS_CHECKLIST_HUMAN=1.
+    An item waits for the person when its text starts with "Human:" or it is added with
+    --for-human; assign moves an existing item. Waiting lists every open item of that kind.
     Changes start after REVISION. Watch waits for a matching edit or pruned history,
     prints one result, and exits. --human selects edits marked as human.
     """
@@ -53,7 +57,16 @@ enum ChecklistCommand {
             case "show":
                 try printJSON(store.load(values[0]))
             case "add":
-                try printJSON(store.add(values[1], to: values[0], actor: options.actor))
+                try printJSON(store.add(values[1], to: values[0], forHuman: options.forHuman ? true : nil,
+                                        actor: options.actor))
+            case "assign":
+                guard ["human", "agents"].contains(values[2]) else {
+                    throw UsageError("Assign an item to human or agents.")
+                }
+                try printJSON(store.assign(item: values[1], toHuman: values[2] == "human", in: values[0],
+                                           actor: options.actor))
+            case "waiting":
+                try printJSON(store.waiting())
             case "check", "uncheck":
                 try printJSON(store.set(command == "check", item: values[1], in: values[0], actor: options.actor))
             case "finish":
@@ -86,6 +99,7 @@ enum ChecklistCommand {
         var values: [String] = []
         var workspace: String?
         var humanOnly = false
+        var forHuman = false
         var actorName: String?
 
         var actor: ChecklistActor {
@@ -95,12 +109,13 @@ enum ChecklistCommand {
         }
 
         init(command: String, arguments: ArraySlice<String>) throws {
-            let writes = ["create", "add", "check", "uncheck", "finish", "reopen"]
+            let writes = ["create", "add", "assign", "check", "uncheck", "finish", "reopen"]
             let expected: Int
             switch command {
-            case "list": expected = 0
+            case "list", "waiting": expected = 0
             case "create", "show", "finish", "reopen": expected = 1
             case "add", "check", "uncheck", "changes", "watch": expected = 2
+            case "assign": expected = 3
             default: throw UsageError("Unknown command \(command).")
             }
             var iterator = arguments.makeIterator()
@@ -110,6 +125,8 @@ enum ChecklistCommand {
                     while let literal = iterator.next() { values.append(literal) }
                 case "--human" where ["changes", "watch"].contains(command):
                     humanOnly = true
+                case "--for-human" where command == "add":
+                    forHuman = true
                 case "--workspace" where command == "create":
                     workspace = try Self.optionValue(value, iterator: &iterator)
                 case "--actor" where writes.contains(command):

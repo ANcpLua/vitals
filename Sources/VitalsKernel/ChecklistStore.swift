@@ -55,8 +55,19 @@ public struct ChecklistStore: Sendable {
         }
     }
 
-    public func add(_ text: String, to id: String, actor: ChecklistActor) throws -> WorkChecklist {
-        try update(id) { try $0.add(text, actor: actor) }
+    public func add(_ text: String, to id: String, forHuman: Bool? = nil,
+                    actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.add(text, forHuman: forHuman, actor: actor) }
+    }
+
+    public func assign(item itemID: String, toHuman: Bool, in id: String,
+                       actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.assign(item: itemID, toHuman: toHuman, actor: actor) }
+    }
+
+    /// Every open item that waits for the person, in the display order of the lists.
+    public func waiting() throws -> [ChecklistWaiting] {
+        try lists(\.waiting).flatMap { $0 }
     }
 
     public func set(_ done: Bool, item itemID: String, in id: String, actor: ChecklistActor) throws -> WorkChecklist {

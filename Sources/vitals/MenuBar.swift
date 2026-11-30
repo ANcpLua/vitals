@@ -19,6 +19,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let dotfiles = DotfilesMenu()
     private let heatingOil = HeatingOilMenu()
     private lazy var checklistPanel = ChecklistPanel(remembering: .standard)
+    /// Read once when the menu opens, because every render would decode every checklist file.
+    private var checklistsWaiting = 0
     private let clipboard = ClipboardMonitor()
     private lazy var clipboardPanel = ClipboardPanel(monitor: clipboard)
     private lazy var placementPanel = PlacementPanel()
@@ -111,6 +113,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         credentials.refresh()
         mcpDirectories = claude.sessionDirectories
         mcp.reload(sessionDirectories: mcpDirectories)
+        checklistsWaiting = (try? ChecklistStore().waiting().count) ?? 0
         render()
     }
 
@@ -235,7 +238,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             processes.addItems(to: menu, snapshot: snapshot, limit: claude.hasTelemetry ? 8 : 12)
             menu.addItem(.separator())
         }
-        menu.addItem(ChecklistPanel.menuItem(target: self, action: #selector(openChecklists)))
+        menu.addItem(ChecklistPanel.menuItem(target: self, action: #selector(openChecklists),
+                                             waiting: checklistsWaiting))
         menu.addItem(clipboardItem())
         let placement = actionItem("Placement · find the spot for a hotspot or modem", #selector(openPlacement))
         placement.toolTip = "Measures upload and ping as you move the device. Closing the panel stops the test."

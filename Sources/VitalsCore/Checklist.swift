@@ -16,6 +16,47 @@ public struct ChecklistItem: Codable, Sendable, Equatable {
     public let id: String
     public let text: String
     public fileprivate(set) var done: Bool
+    /// True while the item waits for the person, false while it is an agent's.
+    public fileprivate(set) var forHuman: Bool
+
+    /// The text convention agents use on every channel, the hosted connector included:
+    /// `Human: …`, `Human (optional): …`, `Human, tomorrow: …`, and the same with `Mensch`.
+    public static func addressesHuman(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        guard let word = ["human", "mensch"].first(where: lower.hasPrefix) else { return false }
+        var rest = lower.dropFirst(word.count).drop(while: { $0 == " " })
+        if rest.first == "(" {
+            guard let close = rest.firstIndex(of: ")") else { return false }
+            rest = rest[rest.index(after: close)...].drop(while: { $0 == " " })
+        } else if rest.first == "," {
+            guard let colon = rest.firstIndex(of: ":"),
+                  rest.distance(from: rest.startIndex, to: colon) <= 40 else { return false }
+            rest = rest[colon...]
+        }
+        return rest.first == ":"
+    }
+}
+
+extension ChecklistItem {
+    private enum CodingKeys: String, CodingKey { case id, text, done, forHuman }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        text = try values.decode(String.self, forKey: .text)
+        done = try values.decode(Bool.self, forKey: .done)
+        // A list written before the field existed marks the person's items only in their text.
+        forHuman = try values.decodeIfPresent(Bool.self, forKey: .forHuman) ?? Self.addressesHuman(text)
+    }
+}
+
+/// One open item that waits for the person, with the list it belongs to.
+public struct ChecklistWaiting: Encodable, Sendable, Equatable {
+    public let list: String
+    public let title: String
+    public let workspace: String
+    public let item: String
+    public let text: String
 }
 
 public struct ChecklistEvent: Codable, Sendable, Equatable {
@@ -43,6 +84,7 @@ public struct ChecklistSummary: Encodable, Sendable {
     public let finishedAt: Date?
     public let itemCount: Int
     public let completedCount: Int
+    public let waitingForHuman: Int
 
     public init(_ list: WorkChecklist) {
         id = list.id
@@ -53,6 +95,7 @@ public struct ChecklistSummary: Encodable, Sendable {
         finishedAt = list.finishedAt
         itemCount = list.items.count
         completedCount = list.items.lazy.filter(\.done).count
+        waitingForHuman = list.waitingForHuman.count
     }
 }
 
@@ -99,11 +142,34 @@ public struct WorkChecklist: Codable, Sendable {
         record("created", text: self.title, actor: actor, date: date)
     }
 
-    public mutating func add(_ text: String, actor: ChecklistActor, date: Date = Date()) throws {
+    /// Open items the person has to act on. A finished list has none, because finishing needs every item done.
+    public var waitingForHuman: [ChecklistItem] { items.filter { $0.forHuman && !$0.done } }
+
+    public var waiting: [ChecklistWaiting] {
+        waitingForHuman.map {
+            ChecklistWaiting(list: id, title: title, workspace: workspace, item: $0.id, text: $0.text)
+        }
+    }
+
+    /// Without `forHuman` the text decides: a line that starts with `Human:` waits for the person.
+    public mutating func add(_ text: String, forHuman: Bool? = nil, actor: ChecklistActor,
+                             date: Date = Date()) throws {
         try requireOpen(actor)
-        let item = ChecklistItem(id: UUID().uuidString.lowercased(), text: try Self.cleaned(text), done: false)
+        let clean = try Self.cleaned(text)
+        let item = ChecklistItem(id: UUID().uuidString.lowercased(), text: clean, done: false,
+                                 forHuman: forHuman ?? ChecklistItem.addressesHuman(clean))
         items.append(item)
         record("added", text: item.text, itemID: item.id, actor: actor, date: date)
+    }
+
+    public mutating func assign(item itemID: String, toHuman: Bool, actor: ChecklistActor,
+                                date: Date = Date()) throws {
+        try requireOpen(actor)
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
+        guard items[index].forHuman != toHuman else { return }
+        items[index].forHuman = toHuman
+        record(toHuman ? "assigned to human" : "assigned to agents", text: items[index].text,
+               itemID: itemID, actor: actor, date: date)
     }
 
     public mutating func set(_ done: Bool, item itemID: String, actor: ChecklistActor, date: Date = Date()) throws {

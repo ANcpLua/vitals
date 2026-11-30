@@ -32,6 +32,22 @@ The watch sleeps until there is steering to read and exits after delivering it.
 Rearm it from the returned revision after acting on the changes. End a pending
 watch when leaving the task.
 
+When a step needs the human, such as a decision, a sign-in or a check only they can
+make, add it as its own line that starts with `Human:` and says the one thing to do.
+Vitals collects these lines from every list under **Waiting for you**, so the human
+sees them without opening each list. Add records, results and notes as agent lines,
+or the human's block fills with things they cannot act on.
+
+```sh
+vitals checklist add "$list_id" "Human: choose the release day"
+vitals checklist assign "$list_id" "$item_id" human
+```
+
+`assign` with `human` or `agents` moves an existing item. Each item's `forHuman`
+shows whose it is, and `vitals checklist waiting` lists every open item that waits
+for the human. In a human-only change, `assigned to agents` hands you that item and
+`assigned to human` means the human took it over.
+
 Accept a human check as completed work. An uncheck brings the item back into
 scope. A new line is an instruction for the agents on this list. Reread
 `show` and coordinate that work before continuing. If `historyPruned` is

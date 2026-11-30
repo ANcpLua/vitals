@@ -173,6 +173,92 @@ class ChecklistTests(unittest.TestCase):
                          [(cursor + 1, 'checked', item), (cursor + 2, 'unchecked', item)])
         self.assertEqual(self.read('changes', key, result['revision'], '--human')['events'], [])
 
+    def test_items_that_wait_for_the_human(self):
+        key = self.read('create', 'Release with the person')['id']
+        other = self.read('create', 'Unrelated work')['id']
+        self.read('add', other, 'Run the build')
+        # The text decides unless the writer says so. A wrong True would put an agent's item in
+        # front of the person; a wrong False would hide an item the person has to act on.
+        texts = [
+            ('Human: choose the release day', True),
+            ('human: lower case', True),
+            ('Human (optional): read the notes', True),
+            ('Human, tomorrow: sign the form', True),
+            ('Human : spaced colon', True),
+            ('Mensch: Termin bestätigen', True),
+            ('Human test 2: compare both results', False),
+            ('Humans: more than one', False),
+            ('Human edits arrive with human: true', False),
+            ('Decision for the human: pick one', False),
+            ('Human (unclosed: bracket', False),
+            ('Human, ' + 'a' * 50 + ': too far from the start', False),
+            ('Run the build', False),
+        ]
+        for text, expected in texts:
+            with self.subTest(text=text):
+                item = self.read('add', key, text)['items'][-1]
+                self.assertEqual((item['text'], item['forHuman']), (text, expected))
+        flagged = self.read('add', key, 'Sign the form', '--for-human')['items'][-1]
+        self.assertTrue(flagged['forHuman'])
+        self.assertEqual(self.invoke('check', key, flagged['id'], '--for-human').returncode, 2)
+
+        current = self.read('show', key)
+        mine = [item for item in current['items'] if item['forHuman']]
+        self.assertEqual(len(mine), 7)
+        summaries = {entry['id']: entry for entry in self.read('list')}
+        self.assertEqual(summaries[key]['waitingForHuman'], 7)
+        self.assertEqual(summaries[other]['waitingForHuman'], 0)
+        waiting = self.read('waiting')
+        self.assertEqual([(entry['list'], entry['item'], entry['text']) for entry in waiting],
+                         [(key, item['id'], item['text']) for item in mine])
+        self.assertEqual({(entry['title'], entry['workspace']) for entry in waiting},
+                         {(current['title'], current['workspace'])})
+
+        # A done item no longer waits, and it waits again once the tick is taken back.
+        self.read('check', key, mine[0]['id'], human=True)
+        self.assertNotIn(mine[0]['id'], [entry['item'] for entry in self.read('waiting')])
+        self.assertEqual(self.read('list')[0]['waitingForHuman'], 6)
+        self.read('uncheck', key, mine[0]['id'], human=True)
+        self.assertEqual(len(self.read('waiting')), 7)
+
+        # Assigning moves one item, records who did it and changes nothing when repeated.
+        build = current['items'][-2]
+        self.assertEqual((build['text'], build['forHuman']), ('Run the build', False))
+        cursor = current['revision'] + 2
+        taken = self.read('assign', key, build['id'], 'human', '--actor', 'Reviewer', human=True)
+        self.assertTrue(taken['items'][-2]['forHuman'])
+        self.assertEqual(taken['revision'], cursor + 1)
+        event = taken['audit'][-1]
+        self.assertEqual((event['action'], event['itemID'], event['text'], event['actor']),
+                         ('assigned to human', build['id'], 'Run the build', {'name': 'Reviewer', 'human': True}))
+        self.assertEqual(self.read('assign', key, build['id'], 'human')['revision'], cursor + 1)
+        self.assertEqual(self.read('changes', key, cursor, '--human')['events'], [event])
+        self.assertEqual(len(self.read('waiting')), 8)
+        back = self.read('assign', key, mine[0]['id'], 'agents')
+        self.assertFalse(back['items'][0]['forHuman'])
+        self.assertEqual(back['audit'][-1]['action'], 'assigned to agents')
+        self.assertEqual(len(self.read('waiting')), 7)
+        self.assertEqual(self.invoke('assign', key, build['id'], 'someone').returncode, 2)
+        self.assertEqual(self.invoke('assign', key, key, 'human').returncode, 1)
+        self.assertEqual(self.read('show', key), back)
+
+        # A file from before the field existed has no forHuman, so only the text tells:
+        # the flag of 'Sign the form' and both assignments above are not in such a file.
+        file = self.store / f'{key}.json'
+        stored = json.loads(file.read_text())
+        expected = [expected for _, expected in texts] + [False]
+        for item in stored['items']:
+            del item['forHuman']
+        file.write_text(json.dumps(stored))
+        self.assertEqual([item['forHuman'] for item in self.read('show', key)['items']], expected)
+
+        # A finished list keeps its assignments.
+        for item in self.read('show', key)['items']:
+            self.read('check', key, item['id'])
+        self.read('finish', key)
+        self.assertEqual(self.read('waiting'), [])
+        self.assertNotEqual(self.invoke('assign', key, build['id'], 'human').returncode, 0)
+
     def test_readers_reject_invalid_cursors(self):
         made = self.read('create', 'Validate revision')
         for verb in ('changes', 'watch'):

@@ -16,6 +16,14 @@ item, or add a line to steer the agent working on that list. **Activity** shows 
 changed each item and when. The agent updates the same list from the shell.
 Finish a list once everything is checked. You can reopen it later.
 
+**Waiting for you** at the top of the window collects the open items that need you from
+every checklist: a decision, a sign-in, a check only you can make. The menu line shows
+their number. A tick there is saved in the item's own list, and the item stays visible
+until you select something else, so a slip can be taken back. Inside a list these items
+are grouped under **For you**, the rest under **For agents**. Right-click an item to
+assign it to yourself or to hand it back. Agents mark such an item by starting its text
+with `Human:`.
+
 **Message agents…** opens the human mailbox. Select one or several working addresses,
 or choose **All working agents**. **Peer mail** uses the local agent-mail installation.
 **Request a reply** tracks the request until the recipient answers or it expires.

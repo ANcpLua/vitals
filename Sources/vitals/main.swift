@@ -83,7 +83,7 @@ do {
     case "checklist-menu-selftest":
         _ = NSApplication.shared
         try ChecklistPanel.selectionSelftest()
-        Printer.out("PASS  checklist selection follows new lists, preserves drafts and returns after a restart")
+        Printer.out("PASS  checklist selection follows new lists, preserves drafts, collects the person's items and returns after a restart")
     case "agent-mail-panel-selftest":
         _ = NSApplication.shared
         try AgentMailPanelChecks.run()

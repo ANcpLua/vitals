@@ -16,9 +16,14 @@ final class ChecklistPanel: NSPanel {
     private static let openKey = "ChecklistPanelOpen"
     private static let selectionKey = "ChecklistPanelSelection"
 
-    static func menuItem(target: AnyObject, action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: "Progress checklists…", action: action, keyEquivalent: "")
+    static func menuTitle(waiting: Int) -> String {
+        waiting == 0 ? "Progress checklists…" : "Progress checklists… · \(waiting) for you"
+    }
+
+    static func menuItem(target: AnyObject, action: Selector, waiting: Int = 0) -> NSMenuItem {
+        let item = NSMenuItem(title: menuTitle(waiting: waiting), action: action, keyEquivalent: "")
         item.target = target
+        if waiting > 0 { item.toolTip = "Open items that wait for you, collected from every checklist." }
         item.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: nil)
         return item
     }
@@ -54,7 +59,60 @@ final class ChecklistPanel: NSPanel {
         guard model.creating, model.selection == first else {
             throw CommandError.failure("An agent update interrupted the new checklist draft.")
         }
+        try forYouSelftest(store: store, model: model, list: first)
         try restartSelftest(store: store, selecting: second)
+    }
+
+    /// The block collects the person's open items from every list, keeps an item in view after
+    /// its tick so a slip can be undone, and disappears once nothing waits.
+    private static func forYouSelftest(store: ChecklistStore, model: ChecklistPanelModel, list: String) throws {
+        let agent = ChecklistActor(name: "Test agent", human: false)
+        func observe(_ what: String, _ condition: () -> Bool) throws {
+            let deadline = Date(timeIntervalSinceNow: 10)
+            while !condition(), Date() < deadline { _ = RunLoop.main.run(mode: .default, before: deadline) }
+            guard condition() else { throw CommandError.failure("The panel did not show \(what).") }
+        }
+        func expect(_ condition: Bool, _ message: String) throws {
+            guard condition else { throw CommandError.failure(message) }
+        }
+
+        try expect(model.waitingCount == 0 && model.forYouGroups.isEmpty && !model.showsForYou,
+                   "The block appeared although nothing waits for the person.")
+        model.selection = ChecklistPanelModel.forYou
+        _ = try store.add("Run the build", to: list, actor: agent)
+        try observe("the agent's item") { model.lists.first { $0.id == list }?.items.count == 1 }
+        try expect(model.selection == list, "An empty block stayed selected.")
+
+        let decide = try store.add("Human: choose the release day", to: list, actor: agent).items.last!.id
+        let other = try store.create(title: "Second list for the block", workspace: "", actor: agent)
+        let sign = try store.add("Sign the form", to: other.id, forHuman: true, actor: agent).items.last!.id
+        try observe("both items that wait for the person") { model.waitingCount == 2 }
+        try expect(model.forYouGroups.map(\.list.id).sorted() == [list, other.id].sorted()
+                   && model.forYouGroups.flatMap(\.items).map(\.id).sorted() == [decide, sign].sorted(),
+                   "The block did not collect exactly the person's open items from both lists.")
+        try expect(menuTitle(waiting: 2) == "Progress checklists… · 2 for you"
+                   && menuTitle(waiting: 0) == "Progress checklists…", "The menu title counts wrongly.")
+
+        model.selection = ChecklistPanelModel.forYou
+        model.setFromForYou(true, item: decide, in: list)
+        model.setFromForYou(true, item: sign, in: other.id)
+        try expect(try store.load(list).items.last?.done == true
+                   && store.load(list).audit.last?.actor == .user,
+                   "A tick in the block did not reach the item's own list as the person's edit.")
+        try expect(model.waitingCount == 0 && model.selection == ChecklistPanelModel.forYou
+                   && model.forYouGroups.flatMap(\.items).map(\.id).sorted() == [decide, sign].sorted(),
+                   "Ticked items left the block before the person moved on.")
+        model.setFromForYou(false, item: sign, in: other.id)
+        try expect(model.waitingCount == 1, "Taking a tick back in the block did not reopen the item.")
+        model.setFromForYou(true, item: sign, in: other.id)
+
+        model.selection = list
+        try expect(!model.showsForYou && model.forYouGroups.isEmpty,
+                   "The block stayed although nothing waits and the person moved on.")
+        model.assign(item: decide, toHuman: false, in: list)
+        try expect(try store.load(list).items.last?.forHuman == false
+                   && store.load(list).audit.last?.action == "assigned to agents",
+                   "Handing an item back to agents was not saved.")
     }
 
     /// A restart of the menu app must bring back an open panel with its selection, and leave a closed one closed.
@@ -169,10 +227,42 @@ private final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var loadError: String?
     @Published var editError: String?
     @Published var selection: String? {
-        didSet { if selection != oldValue { selectionChanged?(selection) } }
+        didSet {
+            guard selection != oldValue else { return }
+            if selection != Self.forYou, !tickedHere.isEmpty { tickedHere = [] }
+            selectionChanged?(selection)
+        }
+    }
+    /// The sidebar entry that collects the person's open items. A list ID is a UUID, so it cannot collide.
+    static let forYou = "for-you"
+
+    struct ForYouGroup: Identifiable {
+        let list: WorkChecklist
+        let items: [ChecklistItem]
+        var id: String { list.id }
+    }
+
+    var waitingCount: Int { lists.reduce(0) { $0 + $1.waitingForHuman.count } }
+    var showsForYou: Bool { waitingCount > 0 || !tickedHere.isEmpty }
+    var forYouGroups: [ForYouGroup] {
+        lists.compactMap { list in
+            let items = list.items.filter { $0.forHuman && (!$0.done || tickedHere.contains($0.id)) }
+            return items.isEmpty ? nil : ForYouGroup(list: list, items: items)
+        }
+    }
+
+    func setFromForYou(_ done: Bool, item: String, in list: String) {
+        if done { tickedHere.insert(item) }
+        save { try $0.set(done, item: item, in: list, actor: .user) }
+    }
+
+    func assign(item: String, toHuman: Bool, in list: String) {
+        save { try $0.assign(item: item, toHuman: toHuman, in: list, actor: .user) }
     }
     var selectionChanged: ((String?) -> Void)?
     @Published var creating = false
+    /// Items ticked in the block during this visit. They stay in view until the person moves on.
+    @Published private(set) var tickedHere: Set<String> = []
     let store: ChecklistStore
     private var watcher: DispatchSourceFileSystemObject?
 
@@ -208,9 +298,8 @@ private final class ChecklistPanelModel: ObservableObject {
     private func reload() {
         do {
             lists = try store.lists()
-            if !lists.contains(where: { $0.id == selection }) {
-                selection = lists.first?.id
-            }
+            let valid = selection == Self.forYou ? showsForYou : lists.contains(where: { $0.id == selection })
+            if !valid { selection = lists.first?.id }
             loadError = nil
         } catch {
             loadError = error.localizedDescription
@@ -260,6 +349,14 @@ private struct ChecklistBrowser: View {
                             }
                         }
                     )) {
+                        if model.showsForYou {
+                            Section("For you") {
+                                Label("Waiting for you", systemImage: "person")
+                                    .badge(model.waitingCount)
+                                    .help("Open items that wait for you, collected from every checklist.")
+                                    .tag(ChecklistPanelModel.forYou)
+                            }
+                        }
                         section("In progress", lists: model.lists.filter { $0.finishedAt == nil })
                         section("Finished", lists: model.lists.filter { $0.finishedAt != nil })
                     }
@@ -267,7 +364,9 @@ private struct ChecklistBrowser: View {
                 }
                 .frame(minWidth: 150, idealWidth: 190, maxWidth: 290)
                 Group {
-                    if let list = model.lists.first(where: { $0.id == model.selection }),
+                    if model.selection == ChecklistPanelModel.forYou, !model.creating {
+                        ForYouDetail(model: model)
+                    } else if let list = model.lists.first(where: { $0.id == model.selection }),
                        !model.creating {
                         ChecklistDetail(model: model, list: list)
                             .id(list.id)
@@ -416,20 +515,14 @@ private struct ChecklistDetail: View {
                     Button("Reopen") { model.save { try $0.reopen(list.id, actor: .user) } }
                 }
             }
+            let mine = list.items.filter(\.forHuman)
+            let others = list.items.filter { !$0.forHuman }
             List {
-                Section("Items") {
-                    if list.items.isEmpty {
-                        Text("No items yet").foregroundStyle(.secondary)
-                    }
-                    ForEach(list.items, id: \.id) { item in
-                        Toggle(item.text, isOn: Binding(
-                            get: { item.done },
-                            set: { done in model.save { try $0.set(done, item: item.id, in: list.id, actor: .user) } }
-                        ))
-                        .toggleStyle(.checkbox)
-                        .disabled(list.finishedAt != nil)
-                    }
+                if list.items.isEmpty {
+                    Section("Items") { Text("No items yet").foregroundStyle(.secondary) }
                 }
+                if !mine.isEmpty { Section("For you") { rows(mine) } }
+                if !others.isEmpty { Section(mine.isEmpty ? "Items" : "For agents") { rows(others) } }
                 DisclosureGroup("Activity", isExpanded: $showsActivity) {
                     if list.audit.isEmpty {
                         Text("No recent activity").foregroundStyle(.secondary)
@@ -455,6 +548,23 @@ private struct ChecklistDetail: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private func rows(_ items: [ChecklistItem]) -> some View {
+        ForEach(items, id: \.id) { item in
+            Toggle(item.text, isOn: Binding(
+                get: { item.done },
+                set: { done in model.save { try $0.set(done, item: item.id, in: list.id, actor: .user) } }
+            ))
+            .toggleStyle(.checkbox)
+            .disabled(list.finishedAt != nil)
+            .contextMenu {
+                Button(item.forHuman ? "Hand to agents" : "Assign to me") {
+                    model.assign(item: item.id, toHuman: !item.forHuman, in: list.id)
+                }
+                .disabled(list.finishedAt != nil)
+            }
+        }
+    }
+
     private var activity: some View {
         ForEach(list.audit.reversed(), id: \.revision) { event in
             VStack(alignment: .leading, spacing: 3) {
@@ -475,5 +585,50 @@ private struct ChecklistDetail: View {
             newItem = ""
             focusesItem = true
         }
+    }
+}
+
+/// The person's open items from every list in one place. A tick is saved in the item's own list.
+private struct ForYouDetail: View {
+    @ObservedObject var model: ChecklistPanelModel
+
+    var body: some View {
+        let groups = model.forYouGroups
+        let open = model.waitingCount
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Waiting for you").font(.title2.weight(.semibold))
+            Text(open == 0 ? "Nothing is waiting for you"
+                 : "\(open) open \(open == 1 ? "item" : "items") in \(groups.count) \(groups.count == 1 ? "checklist" : "checklists")")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            List {
+                ForEach(groups) { group in
+                    Section {
+                        ForEach(group.items, id: \.id) { item in
+                            Toggle(item.text, isOn: Binding(
+                                get: { item.done },
+                                set: { done in model.setFromForYou(done, item: item.id, in: group.list.id) }
+                            ))
+                            .toggleStyle(.checkbox)
+                            .disabled(group.list.finishedAt != nil)
+                            .contextMenu {
+                                Button("Hand to agents") {
+                                    model.assign(item: item.id, toHuman: false, in: group.list.id)
+                                }
+                                .disabled(group.list.finishedAt != nil)
+                            }
+                        }
+                    } header: {
+                        Button(group.list.title) { model.selection = group.list.id }
+                            .buttonStyle(.link)
+                            .lineLimit(1)
+                            .help("Show this checklist")
+                    }
+                }
+            }
+            .listStyle(.inset)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
