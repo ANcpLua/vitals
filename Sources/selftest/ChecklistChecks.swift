@@ -65,3 +65,45 @@ func runChecklistChecks() {
     }
     print("ok    checklist watch: announces what an agent puts in front of the person, once, also after a restart")
 }
+
+// The text alone decides whose an item is when an agent adds it without a flag, also from a
+// hosted chat. A miss hides a step from the person; a false match puts an agent's work in front of them.
+func runChecklistTextChecks() {
+    let agent = ChecklistActor(name: "Test agent", human: false)
+    // The colon may come at most 40 characters after the comma.
+    let commaLimit = "Human," + String(repeating: "x", count: 39) + ": sign"
+    let pastLimit = "Human," + String(repeating: "x", count: 40) + ": sign"
+    let table: [(text: String, forHuman: Bool, what: String)] = [
+        ("Human: choose the release day", true, "the plain form"),
+        ("human: choose the release day", true, "the plain form in lower case"),
+        ("Human (optional): read the notes", true, "the form with a note in parentheses"),
+        ("Human, tomorrow: sign the form", true, "the form with a comma"),
+        ("Mensch: unterschreiben", true, "the German plain form"),
+        ("Mensch, morgen: unterschreiben", true, "the German form with a comma"),
+        (commaLimit, true, "a colon 40 characters after the comma"),
+        (pastLimit, false, "a colon 41 characters after the comma"),
+        ("Human, after the build and the release notes are done: sign", false, "a long comma form"),
+        ("Humane review of the copy", false, "a word that only starts with Human"),
+        ("Human review: the copy", false, "Human followed by another word"),
+        ("Human (optional: read the notes", false, "an unclosed parenthesis"),
+        ("Run the build", false, "an agent's item"),
+    ]
+    for row in table where ChecklistItem.addressesHuman(row.text) != row.forHuman {
+        fail("checklist text: \(row.what) should \(row.forHuman ? "" : "not ")wait for the person: \(row.text)")
+    }
+    do {
+        var list = try WorkChecklist(title: "Release", workspace: "", actor: agent)
+        for row in table { try list.add(row.text, actor: agent) }
+        if list.items.map(\.forHuman) != table.map(\.forHuman) {
+            fail("checklist text: add without a flag did not follow the text")
+        }
+        try list.add("Human: choose the day", forHuman: false, actor: agent)
+        try list.add("Sign the form", forHuman: true, actor: agent)
+        if list.items.suffix(2).map(\.forHuman) != [false, true] {
+            fail("checklist text: an explicit flag did not override the text")
+        }
+    } catch {
+        fail("checklist text: \(error.localizedDescription)")
+    }
+    print("ok    checklist text: Human and Mensch forms wait for the person, Humane and a long comma form do not")
+}

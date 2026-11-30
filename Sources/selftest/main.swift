@@ -692,6 +692,7 @@ do {
 
 runNumberChecks()
 runChecklistChecks()
+runChecklistTextChecks()
 
 do { try await runAgentMailChecks() }
 catch { fail("agent-mail commands: \(error.localizedDescription)") }

@@ -1,6 +1,6 @@
 ---
 type: spec
-status: draft
+status: agreed
 date: "2026-11-30"
 ---
 
@@ -8,8 +8,9 @@ date: "2026-11-30"
 
 ## Goal
 
-Not set yet. This spec records how Vitals handles checklist items that wait for the person as of
-2026-11-30, and the person has not stated a goal beyond that behaviour (Q1).
+Keep today's behaviour. This spec records how Vitals handles checklist items that wait for the
+person as of 2026-11-30, and the person set no goal beyond it (Q1, person, 2026-11-30, relayed by the
+chat `cloud-opus-docreq-r8k3`).
 
 Requested by the person on 2026-11-30, relayed by the hosted chat `cloud-opus-docreq-r8k3`: describe
 what Vitals does today with evidence from the repository, and leave goals and next steps open. The
@@ -34,8 +35,8 @@ Read at commit `087ba01` on 2026-11-30. CLI results were measured the same day w
   (`Checklist.swift:145-146`). A list saved before the field existed derives it from the item text
   when read (`Checklist.swift:48-49`).
 - **Text convention.** Without an explicit flag, the text decides (`Checklist.swift:154-160`). It
-  matches `Human:`, `Human (…):` and `Human, …:` with at most 40 characters between comma and
-  colon, the same with `Mensch`, case-insensitive (`Checklist.swift:22-37`). Measured:
+  matches `Human:`, `Human (…):` and `Human, …:` with the colon at most 40 characters after the
+  comma, the same with `Mensch`, case-insensitive (`Checklist.swift:22-37`). Measured:
   `Human: choose the release day`, `Human (optional): read the notes` and
   `Mensch, morgen: unterschreiben` wait for the person; `Humane review of the copy` and
   `Human, after the build and the release notes are done: sign` (comma form longer than 40
@@ -111,11 +112,16 @@ preserves drafts, collects the person's items and returns after a restart` (pass
 
 ### A2
 
-When an item's text starts with `Humane`, or uses the comma form with more than 40 characters before
-the colon, then the item stays with the agents.
+When an item's text starts with `Humane`, or uses the comma form with the colon more than 40
+characters after the comma, then the item stays with the agents. The `Human` and `Mensch` forms
+listed under Today wait for the person, and an explicit `--for-human` or its absence overrides the
+text.
 
-**Proof:** the scratch-store run of 2026-11-30 described under Today printed `forHuman` false for
-both texts. No self-test covers `ChecklistItem.addressesHuman` directly yet.
+**Proof:** `.build/debug/selftest` (after `swift build --product selftest`) prints `ok    checklist
+text: Human and Mensch forms wait for the person, Humane and a long comma form do not` (passed
+2026-11-30; `runChecklistTextChecks` in `Sources/selftest/ChecklistChecks.swift`). Its table pins
+each form, the 40-character limit on both sides, and `add` with and without the flag. It failed as
+expected when one expectation was reversed on purpose.
 
 ### A3
 
@@ -156,17 +162,21 @@ remaining items before finishing this checklist." and exit status 1.
 When `YOU N` shows in the menu bar and the person clicks the count, then the **Waiting for you**
 view opens; a click on the readings left of it opens the menu.
 
-**Proof:** none automated. Unverified for this spec: a click on the count of the installed app
-settles it.
+**Proof:** manual, by decision (Q3): the person's next click on the count of the installed app
+shows it, and a broken click shows itself there.
 
 ## Open questions
 
-- **Q1** What should **Waiting for you** achieve beyond today's behaviour? The person answers. The
-  request left goals and next steps open; until they are set, this spec stays `draft` and only
-  documents.
+None open. All four were answered on 2026-11-30 by the person, relayed by the chat
+`cloud-opus-docreq-r8k3`; they stay here so their IDs keep their meaning.
+
+- **Q1** What should **Waiting for you** achieve beyond today's behaviour? Answered: nothing
+  beyond it. The spec records today's behaviour and served as the test that a claude.ai chat can
+  reach a local session and get an artifact back.
 - **Q2** Should this spec move to `agreed` as a record of today's behaviour, with A1 to A7 as its
-  criteria, or wait until goals exist? The person answers.
-- **Q3** Should a self-test pin the text convention (A2) and the click on the count (A7), which today
-  rest on a manual run? The person answers; an agent can add either test.
+  criteria, or wait until goals exist? Answered: `agreed` now, with A1 to A7.
+- **Q3** Should a self-test pin the text convention (A2) and the click on the count (A7)? Answered:
+  a self-test for A2, which now exists and is A2's proof; A7 stays manual.
 - **Q4** Should an item that waits for the person block `finish` differently from an agent's open
-  item, for example by naming it in the error? Today both block alike (A6). The person answers.
+  item? Answered: no. `finish` keeps blocking every open item alike (A6); `vitals checklist
+  waiting` and the window already show what waits for the person.
