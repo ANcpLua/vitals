@@ -11,6 +11,10 @@ private typealias ViewState<Value> = SwiftUI.State<Value>
 @MainActor
 final class ChecklistPanel: NSPanel {
     private let model: ChecklistPanelModel
+    // The menu app remembers an open panel across its own restarts. Self-tests pass no defaults.
+    private let defaults: UserDefaults?
+    private static let openKey = "ChecklistPanelOpen"
+    private static let selectionKey = "ChecklistPanelSelection"
 
     static func menuItem(target: AnyObject, action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title: "Progress checklists…", action: action, keyEquivalent: "")
@@ -46,14 +50,50 @@ final class ChecklistPanel: NSPanel {
             throw CommandError.failure("The empty panel did not select the first agent checklist.")
         }
         model.didEditDraftTitle("Human draft")
-        _ = try createAndObserve("Another agent list")
+        let second = try createAndObserve("Another agent list")
         guard model.creating, model.selection == first else {
             throw CommandError.failure("An agent update interrupted the new checklist draft.")
         }
+        try restartSelftest(store: store, selecting: second)
     }
 
-    init(store: ChecklistStore = ChecklistStore()) {
+    /// A restart of the menu app must bring back an open panel with its selection, and leave a closed one closed.
+    private static func restartSelftest(store: ChecklistStore, selecting id: String) throws {
+        let suite = "dev.ancplua.vitals.selftest." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            throw CommandError.failure("The self-test could not create its settings.")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }
+
+        let before = ChecklistPanel(store: store, remembering: defaults)
+        before.restoreIfLeftOpen()
+        guard !before.isVisible else { throw CommandError.failure("A panel that was never opened appeared on start.") }
+        before.open()
+        settle()
+        before.model.selection = id
+        // The process ends here in a real restart: no close() runs.
+        before.model.stopObserving()
+        before.orderOut(nil)
+
+        let after = ChecklistPanel(store: store, remembering: defaults)
+        after.restoreIfLeftOpen()
+        settle()
+        guard after.isVisible, after.model.selection == id else {
+            throw CommandError.failure("The panel that was open before the restart did not return with its checklist.")
+        }
+        after.close()
+
+        let closed = ChecklistPanel(store: store, remembering: defaults)
+        closed.restoreIfLeftOpen()
+        guard !closed.isVisible else { throw CommandError.failure("A panel the human closed returned after a restart.") }
+    }
+
+    init(store: ChecklistStore = ChecklistStore(), remembering defaults: UserDefaults? = nil) {
+        self.defaults = defaults
         model = ChecklistPanelModel(store: store)
+        model.selection = defaults?.string(forKey: Self.selectionKey)
+        model.selectionChanged = { [defaults] id in defaults?.set(id, forKey: Self.selectionKey) }
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 720, height: 470),
             styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
@@ -67,16 +107,31 @@ final class ChecklistPanel: NSPanel {
         contentMinSize = NSSize(width: 560, height: 360)
         contentView = NSHostingView(rootView: ChecklistBrowser(model: model))
         center()
+        // In the menu app the panel keeps its place and size across restarts.
+        if defaults != nil { setFrameAutosaveName("ChecklistPanel") }
     }
 
     override var canBecomeKey: Bool { true }
 
     func open() {
         if !isVisible { model.startObserving() }
+        defaults?.set(true, forKey: Self.openKey)
         makeKeyAndOrderFront(nil)
+        // A status-menu selection can leave the other application active, and this panel
+        // sits at the normal level. Raise it once above the other application's windows.
+        orderFrontRegardless()
+    }
+
+    /// An update restarts Vitals, which closes every window. Show the panel again
+    /// where it was, behind the application the human is working in.
+    func restoreIfLeftOpen() {
+        guard defaults?.bool(forKey: Self.openKey) == true, !isVisible else { return }
+        model.startObserving()
+        orderFront(nil)
     }
 
     override func close() {
+        defaults?.set(false, forKey: Self.openKey)
         model.stopObserving()
         super.close()
     }
@@ -113,7 +168,10 @@ private final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var lists: [WorkChecklist] = []
     @Published private(set) var loadError: String?
     @Published var editError: String?
-    @Published var selection: String?
+    @Published var selection: String? {
+        didSet { if selection != oldValue { selectionChanged?(selection) } }
+    }
+    var selectionChanged: ((String?) -> Void)?
     @Published var creating = false
     let store: ChecklistStore
     private var watcher: DispatchSourceFileSystemObject?

@@ -2,6 +2,10 @@
 
 ## 2026-11-30
 
+- **Progress checklists…** opens in front of the application you are working in. Before, the window could open behind Terminal or Rider and only show once those were minimized.
+
+- An open checklist window comes back after Vitals restarts for an update, with the same checklist selected and at the same place. Before, every update closed it without notice.
+
 - The menu header shows **RELAY OFF**, **RELAY …**, **RELAY ON** or **RELAY SETUP** next to the Placement button. Click it to turn Hosted agents on or off without opening the submenu.
 
 ## 2026-11-29

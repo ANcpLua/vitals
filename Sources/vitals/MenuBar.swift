@@ -18,7 +18,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
     private let heatingOil = HeatingOilMenu()
-    private lazy var checklistPanel = ChecklistPanel()
+    private lazy var checklistPanel = ChecklistPanel(remembering: .standard)
     private let clipboard = ClipboardMonitor()
     private lazy var clipboardPanel = ClipboardPanel(monitor: clipboard)
     private lazy var placementPanel = PlacementPanel()
@@ -53,6 +53,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         awake.apply(PowerSampler.context())
         clipboard.start()
+        checklistPanel.restoreIfLeftOpen()
         clipboardHotKey = HotKey(keyCode: HotKey.keyV, modifiers: [.control, .shift], id: 1) { [weak self] in
             self?.clipboardPanel.toggle()
         }
