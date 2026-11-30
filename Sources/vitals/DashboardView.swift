@@ -7,7 +7,12 @@ extension Snapshot {
 }
 
 extension NSStatusBarButton {
-    func updateTitle(_ snapshot: Snapshot) {
+    /// The menu bar says how many checklist items wait for the person, and nothing when none do.
+    static func waitingTitle(_ waiting: Int) -> String? {
+        waiting > 0 ? "YOU \(waiting)" : nil
+    }
+
+    func updateTitle(_ snapshot: Snapshot, waiting: Int = 0) {
         let cpuFraction = snapshot.cpuFraction
         let diskAvailableGB = Double(snapshot.disk.available) / 1_000_000_000.0
         let ramState = switch snapshot.memory.pressure {
@@ -42,6 +47,12 @@ extension NSStatusBarButton {
             string: "SSD \(diskAvailable)",
             attributes: [.foregroundColor: Palette.usage(diskUsedFraction), .font: font]
         ))
+        if let you = Self.waitingTitle(waiting) {
+            title.append(NSAttributedString(
+                string: "  " + you,
+                attributes: [.foregroundColor: Palette.amber, .font: font]
+            ))
+        }
         attributedTitle = title
     }
 }

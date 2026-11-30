@@ -43,7 +43,11 @@ enum HostedAgentsProtocol {
         }
 
         struct Arguments: Decodable, Sendable {
-            enum Action: String, Decodable { case add, check, uncheck }
+            enum Action: String, Decodable {
+                case add, check, uncheck
+                case assignHuman = "assign_human"
+                case assignAgents = "assign_agents"
+            }
             let chat: String
             let list: UUID?
             let action: Action?
@@ -111,6 +115,10 @@ enum HostedAgentsProtocol {
             case .check, .uncheck:
                 guard let itemID = UUID(uuidString: item) else { throw RelayError.invalidArguments }
                 return try store.set(action == .check, item: itemID.uuidString.lowercased(), in: id, actor: actor)
+            case .assignHuman, .assignAgents:
+                guard let itemID = UUID(uuidString: item) else { throw RelayError.invalidArguments }
+                return try store.assign(item: itemID.uuidString.lowercased(), toHuman: action == .assignHuman,
+                                        in: id, actor: actor)
             }
         }
 

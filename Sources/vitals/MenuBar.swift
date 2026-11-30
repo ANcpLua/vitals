@@ -19,8 +19,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let dotfiles = DotfilesMenu()
     private let heatingOil = HeatingOilMenu()
     private lazy var checklistPanel = ChecklistPanel(remembering: .standard)
-    /// Read once when the menu opens, because every render would decode every checklist file.
+    /// Kept current by a watch on the checklist folder, for the menu bar, the menu line and the banner.
     private var checklistsWaiting = 0
+    private let checklistStore = ChecklistStore()
+    private var checklistWatch: DispatchSourceFileSystemObject?
+    private var waitingWatch = WaitingWatch(
+        known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
     private let clipboard = ClipboardMonitor()
     private lazy var clipboardPanel = ClipboardPanel(monitor: clipboard)
     private lazy var placementPanel = PlacementPanel()
@@ -56,6 +60,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         awake.apply(PowerSampler.context())
         clipboard.start()
         checklistPanel.restoreIfLeftOpen()
+        checklistWatch = try? checklistStore.observe(on: .main) { [weak self] in
+            MainActor.assumeIsolated { self?.checklistsChanged() }
+        }
         clipboardHotKey = HotKey(keyCode: HotKey.keyV, modifiers: [.control, .shift], id: 1) { [weak self] in
             self?.clipboardPanel.toggle()
         }
@@ -113,8 +120,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         credentials.refresh()
         mcpDirectories = claude.sessionDirectories
         mcp.reload(sessionDirectories: mcpDirectories)
-        checklistsWaiting = (try? ChecklistStore().waiting().count) ?? 0
         render()
+    }
+
+    private func checklistsChanged() {
+        guard let lists = try? checklistStore.lists() else { return }
+        let new = waitingWatch.update(lists)
+        UserDefaults.standard.set(waitingWatch.known.map(Array.init), forKey: WaitingAlert.knownKey)
+        let waiting = lists.reduce(0) { $0 + $1.waitingForHuman.count }
+        if waiting != checklistsWaiting {
+            checklistsWaiting = waiting
+            if let snapshot { statusItem.button?.updateTitle(snapshot, waiting: waiting) }
+            if menuIsOpen { render() }
+        }
+        if let notice = WaitingWatch.notice(for: new) {
+            WaitingAlert.announce(title: notice.title, message: notice.message)
+        }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -160,7 +181,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 let display = self.processes.record(sample.snapshot)
                 self.snapshot = display
                 self.claude.processes = display.processes
-                self.statusItem.button?.updateTitle(display)
+                self.statusItem.button?.updateTitle(display, waiting: self.checklistsWaiting)
                 if self.menuIsOpen {
                     if let dashboardView = self.dashboardView {
                         dashboardView.update(display)

@@ -68,6 +68,29 @@ enum HostedAgentsChecks {
               response.contains("\"status\":\"ok\""), response.contains(id.uuidString.lowercased()) else {
             throw CommandError.failure("The relay result or saved actor did not match the cloud call.")
         }
+        // A hosted chat hands an item to the person and back; text in place of an item ID is refused.
+        let marker = updated.items[0].id
+        func assign(_ action: String, item: String) async throws -> WorkChecklist {
+            let frame = try JSONDecoder().decode(HostedAgentsProtocol.Frame.self, from: Data("""
+            {"type":"call","id":"d38b0595-a1a2-43dc-8d2d-df829e65569a","deadline_ms":0,
+            "operation":{"name":"checklist_update","arguments":{"chat":"test","action":"\(action)","list":"\(list.id)","item":"\(item)"}}}
+            """.utf8))
+            _ = try await frame.operation?.run(store: store, mail: mail, deadline: .now + 5)
+            return try store.load(list.id)
+        }
+        let handed = try await assign("assign_human", item: marker)
+        guard handed.items[0].forHuman, handed.audit.last?.action == "assigned to human",
+              handed.audit.last?.actor == ChecklistActor(name: "cloud-test", human: false),
+              try store.waiting().map(\.item) == [marker] else {
+            throw CommandError.failure("A cloud call did not hand the item to the person.")
+        }
+        guard try await !assign("assign_agents", item: marker).items[0].forHuman else {
+            throw CommandError.failure("A cloud call did not hand the item back to agents.")
+        }
+        do {
+            _ = try await assign("assign_human", item: "Marker")
+            throw CommandError.failure("A cloud call assigned an item by its text.")
+        } catch HostedAgentsProtocol.RelayError.invalidArguments {}
 
         let helper = directory.appendingPathComponent("agent-mail")
         try Data("""

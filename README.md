@@ -24,6 +24,12 @@ are grouped under **For you**, the rest under **For agents**. Right-click an ite
 assign it to yourself or to hand it back. Agents mark such an item by starting its text
 with `Human:`.
 
+The menu bar shows **YOU 2** while two such items are open. When an agent puts a new item
+in front of you, Vitals shows a banner and plays a sound. The bell at the bottom of the
+checklist window holds the one choice for this: no notification, a banner without sound,
+or a banner with one of the system sounds, which plays when you choose it. An item you
+assign to yourself stays quiet.
+
 **Message agents…** opens the human mailbox. Select one or several working addresses,
 or choose **All working agents**. **Peer mail** uses the local agent-mail installation.
 **Request a reply** tracks the request until the recipient answers or it expires.

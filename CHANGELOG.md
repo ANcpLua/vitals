@@ -2,6 +2,10 @@
 
 ## 2026-11-30
 
+- The menu bar shows **YOU 2** while two checklist items wait for you, and Vitals announces a new one with a banner and a sound. The bell at the bottom of the checklist window is the single choice: no notification, a banner without sound, or a banner with one of the system sounds (standard: Glass). Items you assign to yourself stay quiet, and items added while Vitals was not running are announced when it starts.
+
+- Hosted chats can assign an existing checklist item to you or back to agents: `checklist_update` takes `assign_human` and `assign_agents` with the item ID.
+
 - **Progress checklists** separates what waits for you from the agents' work. **Waiting for you** at the top of the window collects your open items from every checklist, and the menu line shows their number. Inside a list they are grouped under **For you**. An agent marks such an item by starting its text with `Human:` or with `vitals checklist add --for-human`; right-click an item to assign it to yourself or hand it back. `vitals checklist waiting` lists these items, `assign` moves one, and every item carries `forHuman` in the JSON, also for hosted chats.
 
 - Numbers change unit where the smaller unit would print as 1000 of itself: token counts show **1.0M** instead of 1000k and **10k** instead of 10.0k, network rates **1.0M** instead of 1000K, and memory **1.00G** instead of 1024M.

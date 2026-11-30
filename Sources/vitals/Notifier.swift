@@ -18,6 +18,11 @@ enum Notifier {
         deliver(message: alert.message, title: alert.title)
     }
 
+    /// A banner for new checklist items, off the main thread because osascript takes a moment.
+    static func deliverWaiting(title: String, message: String) {
+        Task.detached(priority: .utility) { deliver(message: message, title: title) }
+    }
+
     private static func deliver(message: String, title: String) {
         let script = "display notification \"\(escape(message))\" with title \"\(escape(title))\""
         let process = Process()

@@ -232,3 +232,36 @@ public struct WorkChecklist: Codable, Sendable {
         if audit.count > Self.auditLimit { audit.removeFirst(audit.count - Self.auditLimit) }
     }
 }
+
+/// Tells which items newly wait for the person, so the app can announce each one once.
+public struct WaitingWatch: Sendable {
+    /// Items already seen waiting. Nil until the first reading, which only sets the baseline.
+    public private(set) var known: Set<String>?
+
+    public init(known: Set<String>? = nil) {
+        self.known = known
+    }
+
+    /// The items that started waiting since the last reading. An item the person put in front
+    /// of themself, by adding, assigning or unticking it, is not news to them.
+    public mutating func update(_ lists: [WorkChecklist]) -> [ChecklistWaiting] {
+        let waiting = lists.flatMap(\.waiting)
+        let before = known
+        known = Set(waiting.map(\.item))
+        guard let before else { return [] }
+        return waiting.filter { entry in
+            guard !before.contains(entry.item) else { return false }
+            let cause = lists.first { $0.id == entry.list }?.audit.last {
+                $0.itemID == entry.item && ["added", "assigned to human", "unchecked"].contains($0.action)
+            }
+            return cause?.actor.human != true
+        }
+    }
+
+    public static func notice(for items: [ChecklistWaiting]) -> (title: String, message: String)? {
+        guard let first = items.first else { return nil }
+        let text = first.text.count > 160 ? first.text.prefix(159) + "…" : first.text
+        if items.count == 1 { return ("Waiting for you", "\(text) · \(first.title)") }
+        return ("\(items.count) new items wait for you", "\(text), and \(items.count - 1) more")
+    }
+}

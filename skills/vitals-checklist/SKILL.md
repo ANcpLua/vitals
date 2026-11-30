@@ -43,6 +43,8 @@ vitals checklist add "$list_id" "Human: choose the release day"
 vitals checklist assign "$list_id" "$item_id" human
 ```
 
+Vitals announces each new item of this kind to the human with a banner and a sound and
+counts the open ones in the menu bar, so add one only when the human really has to act.
 `assign` with `human` or `agents` moves an existing item. Each item's `forHuman`
 shows whose it is, and `vitals checklist waiting` lists every open item that waits
 for the human. In a human-only change, `assigned to agents` hands you that item and

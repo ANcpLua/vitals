@@ -63,6 +63,29 @@ final class ChecklistPanel: NSPanel {
         try restartSelftest(store: store, selecting: second)
     }
 
+    /// One saved choice decides the notification; an unknown or missing value falls back to the standard sound.
+    private static func alertSelftest() throws {
+        let suite = "dev.ancplua.vitals.selftest." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            throw CommandError.failure("The self-test could not create its settings.")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        guard WaitingAlert.sounds.contains(WaitingAlert.standard), WaitingAlert.choice(defaults) == WaitingAlert.standard else {
+            throw CommandError.failure("The standard notification sound is not one of the system's sounds.")
+        }
+        for (saved, expected) in [(WaitingAlert.off, WaitingAlert.off), (WaitingAlert.silent, WaitingAlert.silent),
+                                  ("Ping", "Ping"), ("No such sound", WaitingAlert.standard)] {
+            defaults.set(saved, forKey: WaitingAlert.key)
+            guard WaitingAlert.choice(defaults) == expected else {
+                throw CommandError.failure("The saved notification choice \(saved) was read as \(WaitingAlert.choice(defaults)).")
+            }
+        }
+        guard WaitingAlert.label(WaitingAlert.off).hasSuffix("no notification"),
+              WaitingAlert.label("Ping").hasSuffix("banner and Ping") else {
+            throw CommandError.failure("The notification choice is labelled wrongly.")
+        }
+    }
+
     /// The block collects the person's open items from every list, keeps an item in view after
     /// its tick so a slip can be undone, and disappears once nothing waits.
     private static func forYouSelftest(store: ChecklistStore, model: ChecklistPanelModel, list: String) throws {
@@ -92,6 +115,9 @@ final class ChecklistPanel: NSPanel {
                    "The block did not collect exactly the person's open items from both lists.")
         try expect(menuTitle(waiting: 2) == "Progress checklists… · 2 for you"
                    && menuTitle(waiting: 0) == "Progress checklists…", "The menu title counts wrongly.")
+        try expect(NSStatusBarButton.waitingTitle(2) == "YOU 2" && NSStatusBarButton.waitingTitle(0) == nil,
+                   "The menu bar counts wrongly.")
+        try alertSelftest()
 
         model.selection = ChecklistPanelModel.forYou
         model.setFromForYou(true, item: decide, in: list)
@@ -327,6 +353,7 @@ private final class ChecklistPanelModel: ObservableObject {
 
 private struct ChecklistBrowser: View {
     @ObservedObject var model: ChecklistPanelModel
+    @ViewState private var alert = WaitingAlert.choice()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -361,6 +388,30 @@ private struct ChecklistBrowser: View {
                         section("Finished", lists: model.lists.filter { $0.finishedAt != nil })
                     }
                     .listStyle(.sidebar)
+
+                    Menu {
+                        Picker("Notification", selection: Binding(
+                            get: { alert },
+                            set: { choice in
+                                alert = choice
+                                UserDefaults.standard.set(choice, forKey: WaitingAlert.key)
+                                WaitingAlert.play(choice)
+                            }
+                        )) {
+                            Text("No notification").tag(WaitingAlert.off)
+                            Text("Banner, no sound").tag(WaitingAlert.silent)
+                            Divider()
+                            ForEach(WaitingAlert.sounds, id: \.self) { Text("Banner and \($0)").tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    } label: {
+                        Label(WaitingAlert.label(alert), systemImage: alert == WaitingAlert.off ? "bell.slash" : "bell")
+                            .lineLimit(2)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .help("How Vitals tells you when an agent puts a new item in front of you. Choosing a sound plays it.")
+                    .padding(12)
                 }
                 .frame(minWidth: 150, idealWidth: 190, maxWidth: 290)
                 Group {
