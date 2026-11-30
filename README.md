@@ -24,8 +24,10 @@ are grouped under **For you**, the rest under **For agents**. Right-click an ite
 assign it to yourself or to hand it back. Agents mark such an item by starting its text
 with `Human:`.
 
-The menu bar shows **YOU 2** while two such items are open. When an agent puts a new item
-in front of you, Vitals shows a banner and plays a sound. The bell at the bottom of the
+The menu bar shows **YOU 2** while two such items are open. Click the count to open them
+directly; the readings left of it open the menu as before. When an agent puts a new item
+in front of you, Vitals shows a banner and plays a sound, and a click on the banner opens
+the same view. macOS asks once whether Vitals may send notifications. The bell at the bottom of the
 checklist window holds the one choice for this: no notification, a banner without sound,
 or a banner with one of the system sounds, which plays when you choose it. The banner
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign

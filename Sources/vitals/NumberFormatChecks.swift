@@ -99,6 +99,22 @@ enum NumberFormatChecks {
         return button.attributedTitle.string
     }
 
+    /// Clicks along the menu bar item: (on the count, on the last reading left of it, with nothing waiting).
+    @MainActor
+    static func statusClicks() -> (count: Bool, reading: Bool, bare: Bool, start: CGFloat) {
+        let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 400, height: 22))
+        button.updateTitle(snapshot(cpu: 50, cores: 1), waiting: 2)
+        let title = button.attributedTitle
+        let left = button.cell?.titleRect(forBounds: button.bounds).minX ?? 0
+        let end = left + title.size().width
+        let countWidth = NSAttributedString(string: "YOU 2", attributes: title.attributes(at: 0, effectiveRange: nil)).size().width
+        let onCount = button.hitsWaiting(NSPoint(x: end - countWidth / 2, y: 11))
+        let onReading = button.hitsWaiting(NSPoint(x: end - countWidth * 1.5, y: 11))
+        button.updateTitle(snapshot(cpu: 50, cores: 1), waiting: 0)
+        return (onCount, onReading, button.hitsWaiting(NSPoint(x: end - countWidth / 2, y: 11)),
+                NSStatusBarButton.waitingStart(titleWidth: 200, countWidth: 40, gapWidth: 8))
+    }
+
     private static func snapshot(cpu: Double?, cores: Int32) -> Snapshot {
         let memory = MemoryView(
             total: 16 * gib, wired: 0, compressed: 0, app: 0, cachedFiles: 0, free: gib, available: gib, used: gib,

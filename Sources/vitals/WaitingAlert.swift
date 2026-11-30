@@ -40,9 +40,10 @@ enum WaitingAlert {
         if let sound = sound(choice) { NSSound(named: NSSound.Name(sound))?.play() }
     }
 
+    @MainActor
     static func announce(title: String, message: String, defaults: UserDefaults = .standard) {
         let choice = choice(defaults)
         guard choice != off else { return }
-        Notifier.deliverWaiting(title: title, message: message, sound: sound(choice))
+        WaitingNotifications.shared.announce(title: title, message: message, sound: sound(choice))
     }
 }

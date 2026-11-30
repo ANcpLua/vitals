@@ -12,6 +12,24 @@ extension NSStatusBarButton {
         waiting > 0 ? "YOU \(waiting)" : nil
     }
 
+    /// Where the count starts, measured from the left edge of the title: its own width back from the
+    /// end of the text, plus half of the gap in front of it so a click just beside it still counts.
+    static func waitingStart(titleWidth: CGFloat, countWidth: CGFloat, gapWidth: CGFloat) -> CGFloat {
+        titleWidth - countWidth - gapWidth / 2
+    }
+
+    /// True when a click at this point of the button lands on the count and not on the readings left of it.
+    func hitsWaiting(_ point: NSPoint) -> Bool {
+        let title = attributedTitle
+        guard let count = title.string.range(of: "YOU ", options: .backwards), let cell else { return false }
+        let range = NSRange(count.lowerBound..<title.string.endIndex, in: title.string)
+        let font = title.attribute(.font, at: 0, effectiveRange: nil) as? NSFont ?? NSFont.menuBarFont(ofSize: 0)
+        let gap = NSAttributedString(string: "  ", attributes: [.font: font]).size().width
+        let start = Self.waitingStart(titleWidth: title.size().width,
+                                      countWidth: title.attributedSubstring(from: range).size().width, gapWidth: gap)
+        return bounds.contains(point) && point.x >= cell.titleRect(forBounds: bounds).minX + start
+    }
+
     func updateTitle(_ snapshot: Snapshot, waiting: Int = 0) {
         let cpuFraction = snapshot.cpuFraction
         let diskAvailableGB = Double(snapshot.disk.available) / 1_000_000_000.0
@@ -54,6 +72,7 @@ extension NSStatusBarButton {
             ))
         }
         attributedTitle = title
+        toolTip = waiting > 0 ? "Click YOU \(waiting) to open what waits for you. The rest opens the Vitals menu." : nil
     }
 }
 

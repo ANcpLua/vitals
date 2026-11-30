@@ -23,6 +23,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var checklistsWaiting = 0
     private let checklistStore = ChecklistStore()
     private var checklistWatch: DispatchSourceFileSystemObject?
+    private var waitingClickMonitor: Any?
     private var waitingWatch = WaitingWatch(
         known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
     private let clipboard = ClipboardMonitor()
@@ -60,6 +61,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         awake.apply(PowerSampler.context())
         clipboard.start()
         checklistPanel.restoreIfLeftOpen()
+        // A click on the count opens the person's items. Every other click still reaches the
+        // status item, which opens the menu as before.
+        waitingClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            let onCount = MainActor.assumeIsolated { () -> Bool in
+                guard let self, self.checklistsWaiting > 0, !self.menuIsOpen,
+                      let button = self.statusItem.button, event.window === button.window,
+                      button.hitsWaiting(button.convert(event.locationInWindow, from: nil)) else { return false }
+                self.checklistPanel.openForYou()
+                return true
+            }
+            return onCount ? nil : event
+        }
+        WaitingNotifications.shared.onOpen = { [weak self] in self?.checklistPanel.openForYou() }
+        WaitingNotifications.shared.start()
         checklistWatch = try? checklistStore.observe(on: .main) { [weak self] in
             MainActor.assumeIsolated { self?.checklistsChanged() }
         }

@@ -82,11 +82,15 @@ final class ChecklistPanel: NSPanel {
         }
         // The banner carries the sound, so a Focus silences both. A sound played by Vitals itself would ring through.
         guard WaitingAlert.sound("Ping") == "Ping", WaitingAlert.sound(WaitingAlert.silent) == nil,
-              WaitingAlert.sound(WaitingAlert.off) == nil,
-              Notifier.script(message: "Human: choose", title: "Waiting for you", sound: "Ping")
-                  == "display notification \"Human: choose\" with title \"Waiting for you\" sound name \"Ping\"",
-              Notifier.script(message: "m", title: "t") == "display notification \"m\" with title \"t\"" else {
+              WaitingAlert.sound(WaitingAlert.off) == nil else {
             throw CommandError.failure("The banner does not carry the chosen sound.")
+        }
+        // macOS finds a banner's sound by file name, so every offered sound must exist under that name.
+        for sound in WaitingAlert.sounds {
+            let file = "/System/Library/Sounds/" + WaitingNotifications.soundFile(sound)
+            guard FileManager.default.fileExists(atPath: file) else {
+                throw CommandError.failure("The sound \(sound) has no file \(file).")
+            }
         }
         guard WaitingAlert.label(WaitingAlert.off).hasSuffix("no notification"),
               WaitingAlert.label("Ping").hasSuffix("banner and Ping") else {
@@ -128,6 +132,9 @@ final class ChecklistPanel: NSPanel {
         let (bare, counted) = (NumberFormatChecks.statusTitle(waiting: 0), NumberFormatChecks.statusTitle(waiting: 2))
         try expect(counted == bare + "  YOU 2" && bare.hasSuffix("G") && !bare.contains("YOU"),
                    "The menu bar title is \"\(counted)\" with two items waiting and \"\(bare)\" with none.")
+        let clicks = NumberFormatChecks.statusClicks()
+        try expect(clicks.count && !clicks.reading && !clicks.bare && clicks.start == 156,
+                   "A click on the menu bar count is read wrongly: on the count \(clicks.count), on the reading left of it \(clicks.reading), with nothing waiting \(clicks.bare), start \(clicks.start).")
         try alertSelftest()
 
         model.selection = ChecklistPanelModel.forYou
@@ -143,6 +150,15 @@ final class ChecklistPanel: NSPanel {
         try expect(model.waitingCount == 1, "Taking a tick back in the block did not reopen the item.")
         model.setFromForYou(true, item: sign, in: other.id)
 
+        model.selection = list
+        model.select(ChecklistPanelModel.forYou)
+        try expect(model.selection == list, "A click on a banner selected the block although nothing waits.")
+        model.setFromForYou(false, item: sign, in: other.id)
+        model.creating = true
+        model.select(ChecklistPanelModel.forYou)
+        try expect(model.selection == ChecklistPanelModel.forYou && !model.creating,
+                   "A click on a banner did not show the block.")
+        model.setFromForYou(true, item: sign, in: other.id)
         model.selection = list
         try expect(!model.showsForYou && model.forYouGroups.isEmpty,
                    "The block stayed although nothing waits and the person moved on.")
@@ -217,6 +233,12 @@ final class ChecklistPanel: NSPanel {
         orderFrontRegardless()
     }
 
+    /// A click on the banner for a new item lands on the block, or on the first list once nothing waits.
+    func openForYou() {
+        open()
+        model.select(ChecklistPanelModel.forYou)
+    }
+
     /// An update restarts Vitals, which closes every window. Show the panel again
     /// where it was, behind the application the human is working in.
     func restoreIfLeftOpen() {
@@ -286,6 +308,13 @@ private final class ChecklistPanelModel: ObservableObject {
             let items = list.items.filter { $0.forHuman && (!$0.done || tickedHere.contains($0.id)) }
             return items.isEmpty ? nil : ForYouGroup(list: list, items: items)
         }
+    }
+
+    /// Selects an entry if it exists, and leaves the selection alone otherwise.
+    func select(_ id: String) {
+        guard id == Self.forYou ? showsForYou : lists.contains(where: { $0.id == id }) else { return }
+        creating = false
+        selection = id
     }
 
     func setFromForYou(_ done: Bool, item: String, in list: String) {
@@ -416,6 +445,12 @@ private struct ChecklistBrowser: View {
                         }
                         .pickerStyle(.inline)
                         .labelsHidden()
+                        Divider()
+                        Button("Notification settings for Vitals…") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
                     } label: {
                         Label(WaitingAlert.label(alert), systemImage: alert == WaitingAlert.off ? "bell.slash" : "bell")
                             .lineLimit(2)
