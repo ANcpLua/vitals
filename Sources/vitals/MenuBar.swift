@@ -73,8 +73,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             }
             return onCount ? nil : event
         }
-        WaitingNotifications.shared.onOpen = { [weak self] in self?.checklistPanel.openForYou() }
-        WaitingNotifications.shared.start()
+        AppNotifications.shared.onOpen = { [weak self] target in
+            switch target {
+            case .waiting: self?.checklistPanel.openForYou()
+            case .menu: self?.statusItem.button?.performClick(nil)
+            }
+        }
+        AppNotifications.shared.start()
         checklistWatch = try? checklistStore.observe(on: .main) { [weak self] in
             MainActor.assumeIsolated { self?.checklistsChanged() }
         }

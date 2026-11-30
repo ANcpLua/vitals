@@ -44,6 +44,6 @@ enum WaitingAlert {
     static func announce(title: String, message: String, defaults: UserDefaults = .standard) {
         let choice = choice(defaults)
         guard choice != off else { return }
-        WaitingNotifications.shared.announce(title: title, message: message, sound: sound(choice))
+        AppNotifications.shared.announce(title: title, message: message, sound: sound(choice), target: .waiting)
     }
 }

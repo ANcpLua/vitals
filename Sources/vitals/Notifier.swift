@@ -18,7 +18,19 @@ enum Notifier {
         deliver(message: alert.message, title: alert.title)
     }
 
+    /// In the menu app the banner is Vitals' own and a click opens the menu. The command line has
+    /// no menu to open and ends too soon, so it sends the banner through osascript.
     private static func deliver(message: String, title: String) {
+        if Thread.isMainThread, MainActor.assumeIsolated({ AppNotifications.shared.active }) {
+            MainActor.assumeIsolated {
+                AppNotifications.shared.announce(title: title, message: message, sound: nil, target: .menu)
+            }
+        } else {
+            script(message: message, title: title)
+        }
+    }
+
+    private static func script(message: String, title: String) {
         let script = "display notification \"\(escape(message))\" with title \"\(escape(title))\""
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")

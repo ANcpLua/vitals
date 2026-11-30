@@ -87,10 +87,17 @@ final class ChecklistPanel: NSPanel {
         }
         // macOS finds a banner's sound by file name, so every offered sound must exist under that name.
         for sound in WaitingAlert.sounds {
-            let file = "/System/Library/Sounds/" + WaitingNotifications.soundFile(sound)
+            let file = "/System/Library/Sounds/" + AppNotifications.soundFile(sound)
             guard FileManager.default.fileExists(atPath: file) else {
                 throw CommandError.failure("The sound \(sound) has no file \(file).")
             }
+        }
+        // A click on a banner opens what the banner said it is about, and the menu when it says nothing.
+        guard AppNotifications.target(of: ["target": "waiting"]) == .waiting,
+              AppNotifications.target(of: ["target": "menu"]) == .menu,
+              AppNotifications.target(of: [:]) == .menu, AppNotifications.target(of: ["target": "other"]) == .menu,
+              !AppNotifications.shared.active else {
+            throw CommandError.failure("A click on a banner would open the wrong place, or the self-test sends real banners.")
         }
         guard WaitingAlert.label(WaitingAlert.off).hasSuffix("no notification"),
               WaitingAlert.label("Ping").hasSuffix("banner and Ping") else {
