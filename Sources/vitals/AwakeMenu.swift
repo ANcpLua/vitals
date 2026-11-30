@@ -13,6 +13,16 @@ final class AwakeMenu: NSObject {
         return AwakeMode(rawValue: defaults.string(forKey: modeKey) ?? "") ?? .off
     }
 
+    /// `defaults write dev.ancplua.vitals awakeBatteryFloor -int N`; 0 turns the
+    /// rule off. Read on every decision, so a change needs no restart.
+    nonisolated static var storedBatteryFloor: Int {
+        let defaults = UserDefaults(suiteName: "dev.ancplua.vitals") ?? .standard
+        guard let value = defaults.object(forKey: floorKey) as? Int else { return Awake.defaultBatteryFloor }
+        return min(100, max(0, value))
+    }
+
+    nonisolated private static let floorKey = "awakeBatteryFloor"
+
     private var mode = storedMode
     private let assertions = AwakeAssertions()
     private var context = PowerSampler.context()
@@ -20,7 +30,7 @@ final class AwakeMenu: NSObject {
 
     func apply(_ context: PowerContext) {
         self.context = context
-        let decision = Awake.decide(mode: mode, context: context)
+        let decision = Awake.decide(mode: mode, context: context, batteryFloor: Self.storedBatteryFloor)
         assertions.apply(decision)
         if let menuItem { update(menuItem, decision: decision) }
     }
@@ -44,10 +54,11 @@ final class AwakeMenu: NSObject {
         submenu.addItem(.separator())
         submenu.addItem(.label("Lid and display modes prevent closed-lid sleep with an external display."))
         submenu.addItem(.label("Always prevents closed-lid sleep with or without a display."))
+        submenu.addItem(.label("On battery the built-in screen may sleep, and at \(Self.storedBatteryFloor)% nothing is held."))
         submenu.addItem(.label("Use one lid-sleep controller at a time, Vitals or Clamshell.app."))
         item.submenu = submenu
         menuItem = item
-        update(item, decision: Awake.decide(mode: mode, context: context))
+        update(item, decision: Awake.decide(mode: mode, context: context, batteryFloor: Self.storedBatteryFloor))
         return item
     }
 

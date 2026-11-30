@@ -43,8 +43,10 @@ enum SystemCommands {
     static func awake() {
         let context = PowerSampler.context()
         let mode = AwakeMenu.storedMode
-        let decision = Awake.decide(mode: mode, context: context)
+        let floor = AwakeMenu.storedBatteryFloor
+        let decision = Awake.decide(mode: mode, context: context, batteryFloor: floor)
         Printer.out("context   \(Awake.describe(context)) · lid-close sleeps: \(context.lidClosesSleep)")
         Printer.out("mode      \(mode.rawValue) · \(decision.reason) · lid-close override \(decision.overrideLidSleep ? "wanted" : "not wanted")")
+        Printer.out("battery   \(context.batteryPercent.map { "\($0)%" } ?? "none") · releases on battery \(floor > 0 ? "at or below \(floor)%" : "never") · macOS warning \(context.lowBatteryWarning ? "on" : "off")")
     }
 }

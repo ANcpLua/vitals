@@ -2,6 +2,8 @@
 
 ## 2026-11-30
 
+- **Stay awake** lets go when the battery is low. On battery at 10% charge or less, or as soon as macOS shows its low battery warning, Vitals holds nothing: a closed Mac sleeps at once, and the menu line reads **released** with the reason. Before, Always kept a closed Mac running until the battery was empty. On battery without an external display the built-in screen may also sleep while the Mac stays awake. `defaults write dev.ancplua.vitals awakeBatteryFloor -int 20` moves the floor and `0` turns it off. With the lid open, other apps that keep the Mac awake still do; the floor only ends what Vitals holds. `vitals awake` prints the charge and the floor.
+
 - The menu bar shows **YOU 2** while two checklist items wait for you, and Vitals announces a new one with a banner and a sound. The bell at the bottom of the checklist window is the single choice: no notification, a banner without sound, or a banner with one of the system sounds (standard: Glass). The banner carries the sound, so Do Not Disturb or another Focus silences both. Items you assign to yourself stay quiet, and items added while Vitals was not running are announced when it starts.
 
 - Hosted chats can assign an existing checklist item to you or back to agents: `checklist_update` takes `assign_human` and `assign_agents` with the item ID.

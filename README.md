@@ -150,7 +150,7 @@ To remove it run `defaults delete dev.ancplua.vitals HeatingOilMonitorEnabled` a
 | Menu | What you can see or do |
 | --- | --- |
 | System and processes | Read CPU, memory pressure and disk headroom. Inspect 60 seconds of CPU history for a process, or turn on per-process network rates. |
-| Stay awake | Hold the Mac awake always, with the lid closed or with an external display attached. Lid and display modes allow closed-lid operation with an external display. Always also allows it without one. |
+| Stay awake | Hold the Mac awake always, with the lid closed or with an external display attached. Lid and display modes allow closed-lid operation with an external display. Always also allows it without one. On battery the built-in screen may sleep while the Mac stays awake, and at 10% charge or at the macOS low battery warning Vitals holds nothing, so a closed Mac sleeps. `defaults write dev.ancplua.vitals awakeBatteryFloor -int 20` moves the floor and `0` turns it off. |
 | MCP servers | Inspect Claude Code's servers and cached tool names. Open a server to change its state for a project. |
 | API keys | See credential presence and the latest authentication evidence. See [credential checks](docs/agent-setup.md#verify-results). |
 | Dotfiles | The main menu shows **In sync** or **Needs attention**. Open the submenu to see deployed files, Brewfile dependencies and the checkout's upstream status. The menu reuses results for five minutes. **Check Again** refreshes them immediately. |

@@ -15,8 +15,26 @@ public enum PowerSampler {
             lidClosed: bool(root, "AppleClamshellState"),
             lidClosesSleep: bool(root, "AppleClamshellCausesSleep"),
             source: source(),
-            externalDisplays: externalDisplays()
+            externalDisplays: externalDisplays(),
+            batteryPercent: batteryPercent(),
+            lowBatteryWarning: IOPSGetBatteryWarningLevel() != kIOPSLowBatteryWarningNone
         )
+    }
+
+    /// Charge of the internal battery, nil on a Mac without one.
+    static func batteryPercent() -> Int? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
+        else { return nil }
+        for source in sources {
+            guard let description = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                  description[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                  let current = description[kIOPSCurrentCapacityKey] as? Int,
+                  let maximum = description[kIOPSMaxCapacityKey] as? Int, maximum > 0
+            else { continue }
+            return min(100, max(0, current * 100 / maximum))
+        }
+        return nil
     }
 
     static func bool(_ service: io_service_t, _ key: String) -> Bool {

@@ -190,14 +190,62 @@ guard bagged.holdSystem, !bagged.overrideLidSleep, bagged.warning, bagged.reason
     fail("lid-closed mode without a display must let a bagged Mac sleep: \(bagged)")
 }
 let headless = Awake.decide(mode: .always, context: unplugged)
-guard headless.holdSystem, headless.overrideLidSleep, !headless.warning, headless.reason == "holding · lid closed · battery · 0 external displays" else {
+guard headless.holdSystem, !headless.holdDisplay, headless.overrideLidSleep, !headless.warning,
+      headless.reason == "holding · lid closed · battery · 0 external displays · display may sleep" else {
     fail("always must override lid sleep on battery too: \(headless)")
 }
 guard Awake.decide(mode: .externalDisplay, context: open).holdsAnything == false,
       Awake.decide(mode: .externalDisplay, context: docked) == AwakeDecision(holdSystem: true, holdDisplay: true, overrideLidSleep: true, reason: "holding · lid closed · AC · 1 external display", warning: false) else {
     fail("external-display mode follows the display count")
 }
+// Battery rules. The screen is left free only on battery without an external
+// display. At the floor everything is released, the lid override included.
+func charge(_ percent: Int?, _ source: PowerContext.Source = .battery, displays: Int = 0, lidClosed: Bool = true, warning: Bool = false) -> PowerContext {
+    PowerContext(lidClosed: lidClosed, lidClosesSleep: true, source: source, externalDisplays: displays, batteryPercent: percent, lowBatteryWarning: warning)
+}
+let released = AwakeDecision(holdSystem: false, holdDisplay: false, overrideLidSleep: false, reason: "released · lid closed · battery 10% · 0 external displays · at or below 10%", warning: true)
+guard Awake.decide(mode: .always, context: charge(10)) == released else {
+    fail("always must release everything at the 10% floor: \(Awake.decide(mode: .always, context: charge(10)))")
+}
+let above = Awake.decide(mode: .always, context: charge(11))
+guard above.holdSystem, above.overrideLidSleep, !above.holdDisplay, !above.warning,
+      above.reason == "holding · lid closed · battery 11% · 0 external displays · display may sleep" else {
+    fail("always must keep holding one percent above the floor: \(above)")
+}
+let onPower = Awake.decide(mode: .always, context: charge(5, .ac, warning: true))
+guard onPower.holdSystem, onPower.holdDisplay, onPower.overrideLidSleep, !onPower.warning else {
+    fail("the battery floor must not apply on AC: \(onPower)")
+}
+guard Awake.decide(mode: .always, context: charge(5, .unknown)).holdSystem,
+      Awake.decide(mode: .always, context: charge(nil)).holdSystem else {
+    fail("an unknown power source or a missing battery reading must not release")
+}
+let warned = Awake.decide(mode: .always, context: charge(18, warning: true))
+guard !warned.holdsAnything, warned.warning, warned.reason.hasSuffix("macOS low battery warning") else {
+    fail("the macOS low battery warning must release above the floor: \(warned)")
+}
+guard Awake.decide(mode: .always, context: charge(3, warning: true), batteryFloor: 0).overrideLidSleep,
+      Awake.decide(mode: .always, context: charge(25), batteryFloor: 30).holdsAnything == false else {
+    fail("a floor of 0 turns the rule off, and another floor moves it")
+}
+guard Awake.decide(mode: .off, context: charge(3)).reason == "off",
+      Awake.decide(mode: .lidClosed, context: charge(3, lidClosed: false)).reason == "idle · lid open · battery 3% · 0 external displays" else {
+    fail("a mode that holds nothing must not report a release")
+}
+let armedLow = Awake.decide(mode: .externalDisplay, context: charge(8, displays: 1))
+guard !armedLow.holdsAnything, armedLow.reason.hasPrefix("released") else {
+    fail("the floor must clear the lid override of the display modes too: \(armedLow)")
+}
+let presenting = Awake.decide(mode: .externalDisplay, context: charge(60, displays: 1))
+guard presenting.holdSystem, presenting.holdDisplay, presenting.reason == "holding · lid closed · battery 60% · 1 external display" else {
+    fail("an external display on battery must keep its screen: \(presenting)")
+}
+guard Awake.decide(mode: .always, context: charge(60, .ac)).holdDisplay else {
+    fail("on AC always holds the screen")
+}
 let live = PowerSampler.context()
+guard live.batteryPercent.map({ (0...100).contains($0) }) ?? true else { fail("battery percent out of range: \(live)") }
+print("ok    awake battery floor: live \(live.batteryPercent.map { "\($0)%" } ?? "no battery"), macOS warning \(live.lowBatteryWarning ? "on" : "off")")
 print("ok    awake policy: lid \(live.lidClosed ? "closed" : "open"), \(live.source.rawValue), \(live.externalDisplays) external, lid-sleep \(live.lidClosesSleep)")
 
 let gib: UInt64 = 1_073_741_824

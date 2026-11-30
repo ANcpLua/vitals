@@ -16,12 +16,27 @@ public struct PowerContext: Sendable, Equatable, Codable {
     public let lidClosesSleep: Bool
     public let source: Source
     public let externalDisplays: Int
+    /// Charge of the internal battery in percent, nil on a Mac without one.
+    public let batteryPercent: Int?
+    /// `IOPSGetBatteryWarningLevel` is above none: macOS shows its low battery
+    /// warning, which it derives from the remaining runtime (20 minutes or
+    /// less), not from a percentage.
+    public let lowBatteryWarning: Bool
 
-    public init(lidClosed: Bool, lidClosesSleep: Bool, source: Source, externalDisplays: Int) {
+    public init(
+        lidClosed: Bool,
+        lidClosesSleep: Bool,
+        source: Source,
+        externalDisplays: Int,
+        batteryPercent: Int? = nil,
+        lowBatteryWarning: Bool = false
+    ) {
         self.lidClosed = lidClosed
         self.lidClosesSleep = lidClosesSleep
         self.source = source
         self.externalDisplays = externalDisplays
+        self.batteryPercent = batteryPercent
+        self.lowBatteryWarning = lowBatteryWarning
     }
 }
 
@@ -50,7 +65,9 @@ public enum AwakeMode: String, Sendable, CaseIterable, Codable {
 public struct AwakeDecision: Sendable, Equatable {
     /// Hold `PreventUserIdleSystemSleep`.
     public let holdSystem: Bool
-    /// Hold `PreventUserIdleDisplaySleep`.
+    /// Hold `PreventUserIdleDisplaySleep`. On battery with no external
+    /// display it is left free, so the built-in screen can go dark while the
+    /// Mac keeps working.
     public let holdDisplay: Bool
     /// Keep the kernel's clamshell-sleep flag cleared so closing the lid does
     /// not sleep the Mac, on battery included. Armed ahead of the lid close:
@@ -73,12 +90,29 @@ public struct AwakeDecision: Sendable, Equatable {
 }
 
 public enum Awake {
-    public static func decide(mode: AwakeMode, context: PowerContext) -> AwakeDecision {
+    /// Battery charge in percent at or below which nothing is held on battery.
+    public static let defaultBatteryFloor = 10
+
+    /// Why the battery ends the hold, or nil while it does not. Only on
+    /// battery, never on AC or without a battery reading. A floor of 0 turns
+    /// the rule off, the macOS warning included.
+    public static func batteryRelease(context: PowerContext, floor: Int) -> String? {
+        guard floor > 0, context.source == .battery else { return nil }
+        if let percent = context.batteryPercent, percent <= floor { return "at or below \(floor)%" }
+        return context.lowBatteryWarning ? "macOS low battery warning" : nil
+    }
+
+    public static func decide(
+        mode: AwakeMode,
+        context: PowerContext,
+        batteryFloor: Int = defaultBatteryFloor
+    ) -> AwakeDecision {
         // `hold` keeps the idle assertions; `override` keeps a closed lid from
         // sleeping the Mac. The override is armed before the lid closes, since
         // the kernel decides at the moment it shuts, and the lid and display
         // modes arm it only with an external display attached, so a closed
-        // lid in a bag still sleeps. Always means always.
+        // lid in a bag still sleeps. Always means always, down to the
+        // battery floor.
         let hold: Bool
         let override: Bool
         switch mode {
@@ -95,15 +129,29 @@ public enum Awake {
             hold = context.externalDisplays > 0
             override = hold
         }
+        // A low battery ends every hold, the lid override included: with the
+        // lid closed the kernel then sleeps the Mac at once, and with it open
+        // only Vitals' own assertions are gone.
+        if hold || override, let why = batteryRelease(context: context, floor: batteryFloor) {
+            return AwakeDecision(
+                holdSystem: false,
+                holdDisplay: false,
+                overrideLidSleep: false,
+                reason: "released · \(describe(context)) · \(why)",
+                warning: true
+            )
+        }
+        let holdDisplay = hold && !(context.source == .battery && context.externalDisplays == 0)
+        let detail = describe(context) + (hold && !holdDisplay ? " · display may sleep" : "")
         let state = switch (hold, override) {
-        case (false, false): mode == .off ? "off" : "idle · \(describe(context))"
-        case (false, true): "armed · \(describe(context))"
-        case (true, true): "holding · \(describe(context))"
-        case (true, false): "holding · \(describe(context)) · lid close sleeps without a display"
+        case (false, false): mode == .off ? "off" : "idle · \(detail)"
+        case (false, true): "armed · \(detail)"
+        case (true, true): "holding · \(detail)"
+        case (true, false): "holding · \(detail) · lid close sleeps without a display"
         }
         return AwakeDecision(
             holdSystem: hold,
-            holdDisplay: hold,
+            holdDisplay: holdDisplay,
             overrideLidSleep: override,
             reason: state,
             warning: hold && !override
@@ -114,7 +162,7 @@ public enum Awake {
         var parts = [context.lidClosed ? "lid closed" : "lid open"]
         switch context.source {
         case .ac: parts.append("AC")
-        case .battery: parts.append("battery")
+        case .battery: parts.append(context.batteryPercent.map { "battery \($0)%" } ?? "battery")
         case .unknown: break
         }
         parts.append(context.externalDisplays == 1 ? "1 external display" : "\(context.externalDisplays) external displays")
