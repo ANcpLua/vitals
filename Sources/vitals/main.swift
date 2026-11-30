@@ -69,6 +69,9 @@ do {
     case "placement": try PlacementCommand.run(arguments)
     case "sessions-preview": try PreviewCommands.sessions(arguments)
     case "placement-preview": try PreviewCommands.placement(arguments)
+    case "numbers-selftest":
+        try NumberFormatChecks.run()
+        Printer.out("PASS  units: memory in binary, disk and network in decimal, CPU per core, unit changes at rounding edges")
     case "keys-menu-selftest":
         _ = NSApplication.shared
         try CredentialMenu.keysLoadingSelftest()

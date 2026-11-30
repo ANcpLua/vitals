@@ -31,6 +31,16 @@ public enum Placement {
     /// The upload stops on its own this long after the last Start.
     public static let autoStopSeconds: TimeInterval = 300
 
+    /// Megabytes as a mobile plan counts them: 1 000 000 bytes each.
+    public static func megabytes(bytes: Int64) -> Double {
+        Double(bytes) / 1_000_000
+    }
+
+    /// What a steady upload uses in a minute: Mbit/s × 60 s ÷ 8 bit per byte.
+    public static func megabytesPerMinute(mbit: Double) -> Double {
+        mbit * 60 / 8
+    }
+
     /// What a spot is measured against: the best the user has reached, never
     /// more than the upload limit. Before any best exists, the limit itself.
     public static func reference(best: Double, limitMbit: Double) -> Double {

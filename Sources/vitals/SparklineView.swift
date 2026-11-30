@@ -154,15 +154,18 @@ final class ProcessRowView: NSView {
 /// "0", "820", "12K", "1.3M", "2.1G" per second, sized for a 96 pt column.
 func compactRate(_ bytesPerSecond: Double) -> String {
     let value = max(0, bytesPerSecond)
-    if value >= 1_000_000_000 { return String(format: "%.1fG", value / 1_000_000_000) }
-    if value >= 1_000_000 { return String(format: "%.1fM", value / 1_000_000) }
-    if value >= 1_000 { return String(format: "%.0fK", value / 1_000) }
+    // Each threshold is where the smaller unit would print as 1000 of itself.
+    if value >= 999_950_000 { return String(format: "%.1fG", value / 1_000_000_000) }
+    if value >= 999_500 { return String(format: "%.1fM", value / 1_000_000) }
+    if value >= 999.5 { return String(format: "%.0fK", value / 1_000) }
     return String(format: "%.0f", value)
 }
 
+/// Memory, in binary units as Activity Monitor counts it: "512M", "1.50G", "16.0G".
 func compactBytes(_ bytes: UInt64) -> String {
     let gib = Double(bytes) / 1_073_741_824.0
-    if gib >= 10 { return String(format: "%.1fG", gib) }
-    if gib >= 1 { return String(format: "%.2fG", gib) }
+    if gib >= 9.995 { return String(format: "%.1fG", gib) }
+    // From 1023.5 MiB on, the megabyte form would print "1024M".
+    if gib >= 1_023.5 / 1_024 { return String(format: "%.2fG", gib) }
     return String(format: "%.0fM", Double(bytes) / 1_048_576.0)
 }

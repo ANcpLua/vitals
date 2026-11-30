@@ -34,7 +34,7 @@ enum PlacementCommand {
             }
         }
 
-        let used = Double(probe.read().ackedBytes) / 1_000_000
+        let used = Placement.megabytes(bytes: probe.read().ackedBytes)
         let stopped = Date()
         probe.stop()
         while !probe.isFinished, Date().timeIntervalSince(stopped) < 3 { usleep(20_000) }

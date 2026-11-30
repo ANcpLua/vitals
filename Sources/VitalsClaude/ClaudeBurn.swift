@@ -94,9 +94,10 @@ public enum ClaudeBurn {
     public static let window: TimeInterval = 15 * 60
 
     public static func tokens(_ value: Double) -> String {
-        if value >= 1_000_000 { return String(format: "%.1fM", value / 1_000_000) }
-        if value >= 10_000 { return String(format: "%.0fk", value / 1_000) }
-        if value >= 1_000 { return String(format: "%.1fk", value / 1_000) }
+        // Each threshold is where the smaller unit would print as the next one ("1000k", "10.0k", "1000").
+        if value >= 999_500 { return String(format: "%.1fM", value / 1_000_000) }
+        if value >= 9_950 { return String(format: "%.0fk", value / 1_000) }
+        if value >= 999.5 { return String(format: "%.1fk", value / 1_000) }
         return String(format: "%.0f", value)
     }
 }

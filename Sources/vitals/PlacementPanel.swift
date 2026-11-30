@@ -269,10 +269,10 @@ final class PlacementPanel: NSPanel {
         startButton.title = uploading ? "Stop" : "Start"
         startButton.setAccessibilityLabel(uploading ? "Stop upload" : "Start upload")
         hintLabel.stringValue = uploading ? "Space to stop · Esc to close" : "Space to start · Esc to close"
-        let used = Double(reading?.ackedBytes ?? 0) / 1_000_000
+        let used = Placement.megabytes(bytes: reading?.ackedBytes ?? 0)
         footerLabel.stringValue = String(format: "%.0f MB uploaded", used)
         if uploading, let stopAt {
-            footerLabel.stringValue += String(format: " · %.0f MB/min at limit", currentLimit * 7.5)
+            footerLabel.stringValue += String(format: " · %.0f MB/min at limit", Placement.megabytesPerMinute(mbit: currentLimit))
             let left = max(0, Int(ceil(stopAt.timeIntervalSinceNow)))
             stopLabel.stringValue = String(format: "Auto-stop %d:%02d", left / 60, left % 60)
         } else {

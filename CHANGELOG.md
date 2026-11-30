@@ -2,6 +2,10 @@
 
 ## 2026-11-30
 
+- Numbers change unit where the smaller unit would print as 1000 of itself: token counts show **1.0M** instead of 1000k and **10k** instead of 10.0k, network rates **1.0M** instead of 1000K, and memory **1.00G** instead of 1024M.
+
+- The self-tests pin the unit of every number Vitals shows, with tables that name the mistake a wrong value would be: memory in binary units as Activity Monitor counts it, disk space and network rates in decimal units, Placement in Mbit/s with megabytes of 1 000 000 bytes, CPU as 100 per core, the prompt-cache countdown for both lifetimes, and token sums. `vitals numbers-selftest` runs the formatting tables.
+
 - Hosted chats can send an **urgent** request to one address, which Vitals passes to `agent-mail --cloud NAME send --urgent`. The recipient answers before its next tool call or says why it cannot yet.
 
 - **Hosted agents** checks its link with a ping after a network change, such as a hotspot switching paths, and reconnects only when no pong arrives within five seconds. Before, every change reconnected and resent all checklists.

@@ -1,7 +1,8 @@
 import AppKit
 import VitalsCore
 
-private extension Snapshot {
+extension Snapshot {
+    /// Share of the whole machine: `cpuPercent` counts 100 per core.
     var cpuFraction: Double { clamped((cpuPercent ?? 0) / (Double(max(cores, 1)) * 100)) }
 }
 
@@ -319,7 +320,7 @@ final class MetricBarView: NSView {
     }
 }
 
-private func clamped(_ value: Double) -> Double {
+func clamped(_ value: Double) -> Double {
     min(max(value, 0), 1)
 }
 
@@ -328,6 +329,7 @@ private func fraction(_ numerator: UInt64, of denominator: UInt64) -> Double {
     return clamped(Double(numerator) / Double(denominator))
 }
 
-private func compactDiskBytes(_ bytes: UInt64) -> String {
+/// Disk space, in decimal units as Finder counts it.
+func compactDiskBytes(_ bytes: UInt64) -> String {
     String(format: "%.1f GB", Double(bytes) / 1_000_000_000.0)
 }

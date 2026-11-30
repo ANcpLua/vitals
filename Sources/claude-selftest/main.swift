@@ -787,6 +787,87 @@ do {
     expect(false, "status incidents: \(error)")
 }
 
+// Numbers that still look plausible when the unit is wrong: cache countdown and token sums.
+do {
+    let asked = Date(timeIntervalSince1970: 1_800_000_000)
+    func cache(_ ttl: TimeInterval) -> PromptCache {
+        PromptCache(ttl: ttl, lastRequestAt: asked, requests: 1, hitRatio: 0.9, recacheTokens: 912_000)
+    }
+    // (TTL, seconds since the last request, warm, expiring, text left, bar, the mistake a wrong value would be)
+    let countdown: [(ttl: TimeInterval, age: TimeInterval, warm: Bool, expiring: Bool, left: String, bar: String, mistake: String)] = [
+        (3_600, 0, true, false, "60m left", "▓▓▓▓▓", "5m would be the subagent TTL"),
+        (3_600, 1_320, true, false, "38m left", "▓▓▓▓░", "22m would count up, not down"),
+        (3_600, 2_880, true, false, "12m left", "▓░░░░", "exactly a fifth left is not yet expiring"),
+        (3_600, 2_881, true, true, "11m left", "▓░░░░", "minutes round down, so the row never promises too much"),
+        (3_600, 3_541, true, true, "59s left", "▓░░░░", "0m would hide the last minute"),
+        (3_600, 3_599.5, true, true, "0s left", "▓░░░░", "warm until the TTL has fully passed"),
+        (3_600, 3_600, false, false, "0s left", "░░░░░", "cold exactly at the TTL"),
+        (300, 0, true, false, "5m left", "▓▓▓▓▓", "60m would be the main TTL"),
+        (300, 170, true, false, "2m left", "▓▓▓░░", "130 s"),
+        (300, 240, true, false, "1m left", "▓░░░░", "exactly a fifth left"),
+        (300, 241, true, true, "59s left", "▓░░░░", "under a fifth of five minutes"),
+        (300, 301, false, false, "0s left", "░░░░░", "a five-minute cache is cold where an hour-long one is warm"),
+        (3_600, 301, true, false, "54m left", "▓▓▓▓▓", "the same age under the one-hour TTL")
+    ]
+    for row in countdown {
+        let state = cache(row.ttl)
+        let now = asked.addingTimeInterval(row.age)
+        expect(state.isWarm(now: now) == row.warm && state.isExpiring(now: now) == row.expiring
+               && PromptCacheText.left(state, now: now) == row.left && PromptCacheText.bar(state, now: now) == row.bar,
+               "cache TTL \(Int(row.ttl)) s, \(row.age) s after the last request: got warm \(state.isWarm(now: now)), expiring \(state.isExpiring(now: now)), "
+               + "\(PromptCacheText.left(state, now: now)), \(PromptCacheText.bar(state, now: now)); want \(row.warm), \(row.expiring), \(row.left), \(row.bar) (\(row.mistake))")
+    }
+    expect(cache(300).expiresAt == asked.addingTimeInterval(300) && cache(3_600).expiresAt == asked.addingTimeInterval(3_600),
+           "the countdown runs from the last request, one TTL long")
+    expect(PromptCacheText.ttl(300) == "5m" && PromptCacheText.ttl(3_600) == "1h", "TTL names")
+    expect(CacheTTLConfig.seconds("5m") == 300 && CacheTTLConfig.seconds(" 1H ") == 3_600 && CacheTTLConfig.seconds("60") == nil
+           && CacheTTLConfig.mainDefault == 3_600 && CacheTTLConfig.subagentDefault == 300,
+           "TTL settings are 5m and 1h in seconds; a bare number is no setting")
+
+    // Token text: the unit changes where the smaller one would print as 1000 of itself.
+    let tokenText: [(value: Double, text: String, mistake: String)] = [
+        (0, "0", "nothing"), (850, "850", "tokens"), (999.4, "999", "tokens"), (999.5, "1.0k", "1000 would be past the token range"),
+        (1_000, "1.0k", "1k"), (9_949, "9.9k", "one decimal under 10k"), (9_950, "10k", "10.0k would keep the decimal"),
+        (240_000, "240k", "0.2M would lose two digits"), (999_499, "999k", "the last value in thousands"),
+        (999_500, "1.0M", "1000k would be past the thousands range"), (1_260_000, "1.3M", "1260k would stay in thousands"),
+        (3_542_066, "3.5M", "3542k would stay in thousands")
+    ]
+    for row in tokenText {
+        expect(ClaudeBurn.tokens(row.value) == row.text, "tokens(\(row.value)): got \(ClaudeBurn.tokens(row.value)), want \(row.text) (\(row.mistake))")
+    }
+    let kilo: [(tokens: Int, text: String)] = [(912_000, "912k"), (1_300_000, "1300k"), (180_499, "180k"), (180_500, "181k"), (400, "1k"), (0, "1k")]
+    for row in kilo {
+        expect(PromptCacheText.kilo(row.tokens) == row.text, "kilo(\(row.tokens)): got \(PromptCacheText.kilo(row.tokens)), want \(row.text)")
+    }
+
+    // Token sums: cache reads are part of the context and of the total, and weigh a tenth in the price.
+    let counts: [(counts: TokenCounts, total: Int, context: Int, weighted: Double, mistake: String)] = [
+        (TokenCounts(calls: 10, input: 320, output: 16_976, cacheWrite: 20_621, cacheRead: 3_542_066), 3_579_983, 356_300, 465_182.85,
+         "a context of 2 094 would leave out the cache reads, 3 563 007 would not divide by the calls"),
+        (TokenCounts(calls: 1, input: 100, output: 50, cacheWrite: 0, cacheRead: 0), 150, 100, 350, "output is not part of the context and weighs five times"),
+        (TokenCounts(calls: 4, input: 0, output: 0, cacheWrite: 0, cacheRead: 1_000_000), 1_000_000, 250_000, 100_000, "a cache read weighs a tenth"),
+        (TokenCounts(calls: 2, input: 0, output: 0, cacheWrite: 80_000, cacheRead: 0), 80_000, 40_000, 100_000, "a cache write weighs 1.25"),
+        (TokenCounts(calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0), 0, 0, 0, "no calls: no division by zero")
+    ]
+    for row in counts {
+        expect(row.counts.total == row.total && row.counts.context == row.context && abs(row.counts.weighted - row.weighted) < 0.001,
+               "token sums of \(row.counts): got total \(row.counts.total), context \(row.counts.context), weighted \(row.counts.weighted); "
+               + "want \(row.total), \(row.context), \(row.weighted) (\(row.mistake))")
+    }
+    let sum = counts[0].counts + counts[1].counts
+    expect(sum == TokenCounts(calls: 11, input: 420, output: 17_026, cacheWrite: 20_621, cacheRead: 3_542_066)
+           && sum.total == counts[0].total + counts[1].total, "adding two windows adds every counter and the calls")
+    // Per-minute rates divide by the window's minutes, not its seconds.
+    let rates = SessionBurn(pid: 1, name: "s", cwd: "/", counts: counts[0].counts, minutes: 15)
+    expect(abs(rates.tokensPerMinute - 238_665.53) < 0.01 && abs(rates.outputPerMinute - 1_131.73) < 0.01
+           && abs(rates.weightedPerMinute - 31_012.19) < 0.01 && ClaudeBurn.window == 15 * 60,
+           "per-minute rates over a 15-minute window: \(rates.tokensPerMinute), \(rates.outputPerMinute), \(rates.weightedPerMinute)")
+    expect(rates.short == "×10 · 356k ctx"
+           && SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15, lastContext: 230_400).short == "230k ctx"
+           && SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15).short.isEmpty,
+           "the short burn text shows the context per call, or the last context without calls")
+}
+
 if failures.isEmpty {
     print("claude selftest: ok")
     exit(0)
