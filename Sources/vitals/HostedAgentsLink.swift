@@ -101,12 +101,18 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
                 }
                 guard old != path else { return }
                 self.previousPath = path
-                self.backoff?.cancel()
-                self.connection?.close("network path changed")
+                self.networkChanged()
             }
         }
         monitor.start(queue: DispatchQueue(label: "dev.ancplua.vitals.hosted-agents.network"))
         loop = Task { [weak self] in await self?.reconnect(onStatus: onStatus) }
+    }
+
+    /// A hotspot often changes its path without breaking the link, so a live link is checked
+    /// before it is replaced. A link that is waiting to reconnect retries at once.
+    func networkChanged() {
+        backoff?.cancel()
+        connection?.verify()
     }
 
     func stop() {
@@ -183,6 +189,7 @@ private final class HostedAgentsConnection {
     private var onReady: ((Date) -> Void)?
     private var mailWaits: [String: Task<Void, Never>] = [:]
     private var closed = false
+    private var verifying = false
     private var ended: CheckedContinuation<Void, Never>?
     private var receiving: CheckedContinuation<URLSessionWebSocketTask.Message, any Error>?
 
@@ -201,6 +208,32 @@ private final class HostedAgentsConnection {
     func mark(_ section: HostedAgentsLink.Dirty) {
         dirty.formUnion(section)
         signals.continuation.yield(())
+    }
+
+    /// Ping the relay and close only when no pong arrives within five seconds. The timer does
+    /// not wait on URLSession, which can keep a callback pending on a dead path.
+    func verify() {
+        guard !closed, !verifying else { return }
+        verifying = true
+        let deadline = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, self.verifying else { return }
+            self.verifying = false
+            self.close("no pong within five seconds of a network change")
+        }
+        socket.sendPing { [weak self] error in
+            let failed = error != nil
+            Task { @MainActor in
+                deadline.cancel()
+                guard let self, self.verifying else { return }
+                self.verifying = false
+                if failed {
+                    self.close("ping failed after a network change")
+                } else {
+                    HostedAgentsLink.log.notice("Hosted agents link kept after a network change")
+                }
+            }
+        }
     }
 
     func close(_ reason: StaticString) {

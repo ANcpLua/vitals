@@ -80,6 +80,8 @@ open **Hosted agents** next to **Message agents** and choose **Turn on** or
 while connecting, green when connected and red when the link token is missing. The menu shows **Not set up**, **Off**,
 **Connecting**, or the time the relay connected. Turning the link off clears the
 relay's checklist and roster mirrors and cancels pending mail waits.
+After a network change Vitals pings the relay and reconnects only when no pong
+arrives within five seconds.
 
 **Copy relay passphrase** in the same submenu copies the file entry named
 **Agents Relay owner passphrase** for the relay's login page. The copy is marked

@@ -2,6 +2,8 @@
 
 ## 2026-11-30
 
+- **Hosted agents** checks its link with a ping after a network change, such as a hotspot switching paths, and reconnects only when no pong arrives within five seconds. Before, every change reconnected and resent all checklists.
+
 - **Progress checklists…** opens in front of the application you are working in. Before, the window could open behind Terminal or Rider and only show once those were minimized.
 
 - An open checklist window comes back after Vitals restarts for an update, with the same checklist selected and at the same place. Before, every update closed it without notice.
