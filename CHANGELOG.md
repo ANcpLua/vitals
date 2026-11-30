@@ -2,6 +2,8 @@
 
 ## 2026-11-30
 
+- Hosted chats can send an **urgent** request to one address, which Vitals passes to `agent-mail --cloud NAME send --urgent`. The recipient answers before its next tool call or says why it cannot yet.
+
 - **Hosted agents** checks its link with a ping after a network change, such as a hotspot switching paths, and reconnects only when no pong arrives within five seconds. Before, every change reconnected and resent all checklists.
 
 - **Progress checklists…** opens in front of the application you are working in. Before, the window could open behind Terminal or Rider and only show once those were minimized.

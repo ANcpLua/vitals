@@ -51,11 +51,12 @@ enum HostedAgentsProtocol {
             let to: String?
             let text: String?
             let requestReply: Bool?
+            let urgent: Bool?
             let seconds: Int?
             let replyID: String?
 
             enum CodingKeys: String, CodingKey {
-                case chat, list, action, item, to, text, seconds
+                case chat, list, action, item, to, text, seconds, urgent
                 case requestReply = "request_reply"
                 case replyID = "reply_id"
             }
@@ -80,7 +81,9 @@ enum HostedAgentsProtocol {
                 guard let to = arguments.to, valid(to, limit: 256), let text = arguments.text, valid(text) else {
                     throw RelayError.invalidArguments
                 }
-                command = .send(to: to, text: text, requestReply: arguments.requestReply ?? false)
+                let urgent = arguments.urgent ?? false
+                guard !urgent || !["all", "@all"].contains(to) else { throw RelayError.invalidArguments }
+                command = .send(to: to, text: text, requestReply: arguments.requestReply ?? false, urgent: urgent)
             case .mailRead:
                 command = .read
             case .mailWait:

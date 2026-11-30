@@ -69,7 +69,8 @@ public struct AgentMailClient: Sendable {
     }
 
     public enum CloudMail: Sendable {
-        case send(to: String, text: String, requestReply: Bool)
+        /// `urgent` asks one recipient to answer before its next tool call; it implies a request.
+        case send(to: String, text: String, requestReply: Bool, urgent: Bool = false)
         case read
         case wait(seconds: Int)
         case reply(id: String, text: String)
@@ -80,9 +81,11 @@ public struct AgentMailClient: Sendable {
         let arguments: [String]
         let body: String?
         switch operation {
-        case let .send(to, text, requestReply):
-            let flags = requestReply ? ["--request-reply"] : []
-            arguments = ["all", "@all"].contains(to) ? ["all"] + flags : ["send"] + flags + ["--", to]
+        case let .send(to, text, requestReply, urgent):
+            let broadcast = ["all", "@all"].contains(to)
+            if urgent && broadcast { throw AgentMailError.failed("urgent needs one address, not all") }
+            let flags = (urgent ? ["--urgent"] : []) + (requestReply ? ["--request-reply"] : [])
+            arguments = broadcast ? ["all"] + flags : ["send"] + flags + ["--", to]
             body = text
         case .read:
             arguments = ["read"]

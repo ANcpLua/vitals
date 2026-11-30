@@ -86,6 +86,25 @@ enum HostedAgentsChecks {
               json["wakesIdleChat"] as? String == "fixture" else {
             throw CommandError.failure("Cloud mail did not preserve the agent-mail receipt.")
         }
+        let urgentHelper = directory.appendingPathComponent("agent-mail-urgent")
+        try Data("""
+        #!/bin/sh
+        set -eu
+        test "$#" -eq 7
+        test "$1" = "--cloud" && test "$2" = "test" && test "$3" = "send" && test "$4" = "--urgent"
+        test "$5" = "--request-reply" && test "$6" = "--" && test "$7" = "@fixture"
+        test "$(cat)" = "blocked"
+        printf '{"acceptedByLocalInbox":["fixture"],"requestID":"urgent"}'
+        """.utf8).write(to: urgentHelper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: urgentHelper.path)
+        let urgentClient = AgentMailClient(executable: urgentHelper)
+        _ = try await urgentClient.cloud(.send(to: "@fixture", text: "blocked", requestReply: true, urgent: true),
+                                         chat: "test", deadline: .now + 5)
+        do {
+            _ = try await urgentClient.cloud(.send(to: "all", text: "blocked", requestReply: true, urgent: true),
+                                             chat: "test", deadline: .now + 5)
+            throw CommandError.failure("Cloud mail sent an urgent request to all.")
+        } catch AgentMailError.failed {}
         try await checkWait(directory: directory, store: store, id: id)
     }
 
