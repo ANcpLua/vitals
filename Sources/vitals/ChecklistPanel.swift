@@ -80,6 +80,14 @@ final class ChecklistPanel: NSPanel {
                 throw CommandError.failure("The saved notification choice \(saved) was read as \(WaitingAlert.choice(defaults)).")
             }
         }
+        // The banner carries the sound, so a Focus silences both. A sound played by Vitals itself would ring through.
+        guard WaitingAlert.sound("Ping") == "Ping", WaitingAlert.sound(WaitingAlert.silent) == nil,
+              WaitingAlert.sound(WaitingAlert.off) == nil,
+              Notifier.script(message: "Human: choose", title: "Waiting for you", sound: "Ping")
+                  == "display notification \"Human: choose\" with title \"Waiting for you\" sound name \"Ping\"",
+              Notifier.script(message: "m", title: "t") == "display notification \"m\" with title \"t\"" else {
+            throw CommandError.failure("The banner does not carry the chosen sound.")
+        }
         guard WaitingAlert.label(WaitingAlert.off).hasSuffix("no notification"),
               WaitingAlert.label("Ping").hasSuffix("banner and Ping") else {
             throw CommandError.failure("The notification choice is labelled wrongly.")
@@ -117,6 +125,9 @@ final class ChecklistPanel: NSPanel {
                    && menuTitle(waiting: 0) == "Progress checklists…", "The menu title counts wrongly.")
         try expect(NSStatusBarButton.waitingTitle(2) == "YOU 2" && NSStatusBarButton.waitingTitle(0) == nil,
                    "The menu bar counts wrongly.")
+        let (bare, counted) = (NumberFormatChecks.statusTitle(waiting: 0), NumberFormatChecks.statusTitle(waiting: 2))
+        try expect(counted == bare + "  YOU 2" && bare.hasSuffix("G") && !bare.contains("YOU"),
+                   "The menu bar title is \"\(counted)\" with two items waiting and \"\(bare)\" with none.")
         try alertSelftest()
 
         model.selection = ChecklistPanelModel.forYou
@@ -395,7 +406,7 @@ private struct ChecklistBrowser: View {
                             set: { choice in
                                 alert = choice
                                 UserDefaults.standard.set(choice, forKey: WaitingAlert.key)
-                                WaitingAlert.play(choice)
+                                WaitingAlert.preview(choice)
                             }
                         )) {
                             Text("No notification").tag(WaitingAlert.off)

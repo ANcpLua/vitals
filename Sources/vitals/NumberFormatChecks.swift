@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import VitalsCore
 
@@ -88,6 +89,14 @@ enum NumberFormatChecks {
         for row in rows where format(row.input) != row.text {
             throw CommandError.failure("\(name) of \(row.input): got \"\(format(row.input))\", want \"\(row.text)\" (\(row.mistake))")
         }
+    }
+
+    /// The text the menu bar shows for a snapshot, with the number of checklist items that wait.
+    @MainActor
+    static func statusTitle(waiting: Int) -> String {
+        let button = NSStatusBarButton()
+        button.updateTitle(snapshot(cpu: 50, cores: 1), waiting: waiting)
+        return button.attributedTitle.string
     }
 
     private static func snapshot(cpu: Double?, cores: Int32) -> Snapshot {

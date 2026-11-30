@@ -27,8 +27,9 @@ with `Human:`.
 The menu bar shows **YOU 2** while two such items are open. When an agent puts a new item
 in front of you, Vitals shows a banner and plays a sound. The bell at the bottom of the
 checklist window holds the one choice for this: no notification, a banner without sound,
-or a banner with one of the system sounds, which plays when you choose it. An item you
-assign to yourself stays quiet.
+or a banner with one of the system sounds, which plays when you choose it. The banner
+carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
+to yourself stays quiet.
 
 **Message agents…** opens the human mailbox. Select one or several working addresses,
 or choose **All working agents**. **Peer mail** uses the local agent-mail installation.

@@ -30,15 +30,19 @@ enum WaitingAlert {
         }
     }
 
-    static func play(_ choice: String) {
-        guard choice != off, choice != silent else { return }
-        NSSound(named: NSSound.Name(choice))?.play()
+    /// The sound the banner carries; nil for a silent banner or no notification.
+    static func sound(_ choice: String) -> String? {
+        choice == off || choice == silent ? nil : choice
+    }
+
+    /// Plays the chosen sound once while the person picks it. An announcement does not use this.
+    static func preview(_ choice: String) {
+        if let sound = sound(choice) { NSSound(named: NSSound.Name(sound))?.play() }
     }
 
     static func announce(title: String, message: String, defaults: UserDefaults = .standard) {
         let choice = choice(defaults)
         guard choice != off else { return }
-        play(choice)
-        Notifier.deliverWaiting(title: title, message: message)
+        Notifier.deliverWaiting(title: title, message: message, sound: sound(choice))
     }
 }
