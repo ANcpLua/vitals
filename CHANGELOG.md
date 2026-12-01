@@ -2,6 +2,8 @@
 
 ## 2026-12-01
 
+- Checklist items can be copied: right-click an item in a checklist or under **Waiting for you** and choose **Copy** to put its text on the clipboard. A checklist's title and the texts under **Activity** can be selected and copied directly.
+
 - Vitals works with Claude agents only. Questions no longer hands an idle voter's question to an outside adviser, so the **Retry adviser** button and `vitals poll-retry-advice` are gone and `poll-status` reports votes alone. **Human instruction** shows the chat route of each selected agent and sends nothing itself. Questions reads Claude Code transcripts.
 
 ## 2026-11-30

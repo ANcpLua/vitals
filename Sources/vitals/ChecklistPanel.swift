@@ -596,6 +596,7 @@ private struct ChecklistDetail: View {
             Text(list.title)
                 .font(.title2.weight(.semibold))
                 .lineLimit(3)
+                .textSelection(.enabled)
                 .help(list.title)
             if !list.workspace.isEmpty {
                 Label(list.workspace, systemImage: "folder")
@@ -661,6 +662,7 @@ private struct ChecklistDetail: View {
             .toggleStyle(.checkbox)
             .disabled(list.finishedAt != nil)
             .contextMenu {
+                Button("Copy") { copyChecklistText(item.text) }
                 Button(item.forHuman ? "Hand to agents" : "Assign to me") {
                     model.assign(item: item.id, toHuman: !item.forHuman, in: list.id)
                 }
@@ -675,7 +677,7 @@ private struct ChecklistDetail: View {
                 Label("\(event.actor.name) · \(event.action.capitalized)",
                       systemImage: event.actor.human ? "person" : "terminal")
                     .fontWeight(.medium)
-                if let text = event.text { Text(text) }
+                if let text = event.text { Text(text).textSelection(.enabled) }
                 Text(event.date, format: .dateTime.year().month().day().hour().minute().second())
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -716,6 +718,7 @@ private struct ForYouDetail: View {
                             .toggleStyle(.checkbox)
                             .disabled(group.list.finishedAt != nil)
                             .contextMenu {
+                                Button("Copy") { copyChecklistText(item.text) }
                                 Button("Hand to agents") {
                                     model.assign(item: item.id, toHuman: false, in: group.list.id)
                                 }
@@ -735,4 +738,11 @@ private struct ForYouDetail: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
+}
+
+/// Puts an item's text on the clipboard. A checkbox label can't be selected, so the item's
+/// context menu offers Copy, which lets the person paste an item into a chat or a message.
+private func copyChecklistText(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
 }
