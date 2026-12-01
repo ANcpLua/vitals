@@ -150,4 +150,4 @@ Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
 view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
 Anthropic agent key. The shared credential skill resolves its file on demand for
 Claude Code API work. See [credential setup](docs/agent-setup.md#restore-local-credentials).
-For development and release checks, read [AGENTS.md](AGENTS.md).
+For development and release checks, read [CLAUDE.md](CLAUDE.md).
