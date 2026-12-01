@@ -23,11 +23,10 @@ enum PollStatusCommand {
         let availability: AgentAvailability
         let vote: String?
         let uncountedReply: String?
-        let independentSolAdvice: AgentQuestionsModel.Advice?
     }
 
     static func status(for id: String, ballots: [AgentQuestionsModel.Ballot], roster: [AgentMailPeer],
-                       projects: URL, sessions: URL) throws -> Status {
+                       projects: URL) throws -> Status {
         let matches = ballots.filter { ballot in ballot.poll.accepted.values.contains { $0.requestID == id } }
         guard matches.count == 1, let ballot = matches.first else {
             throw CommandError.failure("No unique saved poll with that request ID.")
@@ -44,10 +43,10 @@ enum PollStatusCommand {
             let delivery = poll.accepted[address]
             let vote = delivery?.vote.flatMap { question.options.indices.contains($0) ? question.options[$0].label : nil }
             return Recipient(address: address, availability: presence ?? .unknown, vote: vote,
-                             uncountedReply: delivery?.uncountedReply, independentSolAdvice: ballot.advice?[address])
+                             uncountedReply: delivery?.uncountedReply)
         }
         return Status(question: question, asker: AgentAvailability(address: q.address, harness: q.harness, session: q.session, roster: roster),
-                      transcriptPath: QuestionObservation.transcriptURL(for: source, projects: projects, sessions: sessions)?.path,
+                      transcriptPath: QuestionObservation.transcriptURL(for: source, projects: projects)?.path,
                       accepted: recipients.count, options: question.options.indices.map { Option(label: question.options[$0].label, votes: poll.count(for: $0)) },
                       recipients: recipients)
     }
@@ -58,7 +57,7 @@ enum PollStatusCommand {
         let ballots = try JSONDecoder().decode([AgentQuestionsModel.Ballot].self, from: data)
         let roster = try await AgentMailClient().roster(snapshot: true)
         let output = try status(for: id, ballots: ballots, roster: roster,
-                                projects: ClaudeHome().root.appendingPathComponent("projects"), sessions: QuestionObservation.codexSessions)
+                                projects: ClaudeHome().root.appendingPathComponent("projects"))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
         print(String(decoding: try encoder.encode(output), as: UTF8.self))

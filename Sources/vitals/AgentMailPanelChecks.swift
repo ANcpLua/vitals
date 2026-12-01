@@ -21,10 +21,7 @@ enum AgentMailPanelChecks {
             if (root/"instruction-mode").exists():
                 for name, kind, session in [
                     ("claude-code","claude","10000000-0000-0000-0000-000000000001"),
-                    ("desktop","app","sample-chat"),
-                    ("queue-one","codex","10000000-0000-0000-0000-000000000002"),
-                    ("queue-two","codex","10000000-0000-0000-0000-000000000003"),
-                    ("malformed","codex","invalid")]:
+                    ("desktop","app","sample-chat")]:
                     out.append(dict(name=name, label=name, harness=kind, session=session, cwd="/work", live=True))
         elif args == ["--human", "read", "--retain-replies"]:
             out = [{"from":"first","text":"Verify this result","reply_id":"request"}]
@@ -42,22 +39,10 @@ enum AgentMailPanelChecks {
         print(json.dumps(out))
         """#.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let codex = directory.appendingPathComponent("codex-fixture")
-        try #"""
-        #!/usr/bin/python3
-        import pathlib, sys, json
-        root = pathlib.Path(__file__).parent
-        args = sys.argv[1:]
-        assert sys.stdin.read() == ""
-        with (root/"queues").open("a") as f: f.write(json.dumps(args)+"\n")
-        if args[2].endswith("3") and not (root/"queue-retry").exists():
-            sys.exit("synthetic queue failure")
-        """#.write(to: codex, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codex.path)
         let home = ClaudeHome(root: directory.appendingPathComponent("claude"))
         let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory,
                                    database: MailDatabase(url: directory.appendingPathComponent("mail.sqlite")),
-                                   codex: codex, claudeHome: home)
+                                   claudeHome: home)
         let panel = AgentMailPanel(model: model)
         guard panel.canBecomeKey, panel.contentView != nil else { throw CommandError.failure("Mail panel cannot accept input.") }
         model.refreshRoster()
@@ -113,41 +98,26 @@ enum AgentMailPanelChecks {
         model.mode = .instruction
         model.toAll = true
         model.showChatRoutes()
-        guard model.routes.count == 4, model.draft.isEmpty, !model.canSend,
-              !FileManager.default.fileExists(atPath: directory.appendingPathComponent("queues").path) else {
-            throw CommandError.failure("Looking up chats required a draft or queued an instruction.")
+        guard model.routes.count == 4, model.draft.isEmpty, !model.canSend else {
+            throw CommandError.failure("Looking up chats required a draft.")
         }
         let text = "-option 'quoted' $(fixture) 📡\nsecond line"
         model.draft = text
         model.send()
-        model.send()
         try wait { !model.sending }
-        guard model.delivery?.contains("next turn") == true, model.delivery?.contains("Steer") == true,
-              model.delivery?.contains("invalid Codex thread") == true,
-              model.delivery?.contains("synthetic queue failure") == true,
-              model.draft == text, !model.toAll, !model.selection.contains("queue-one"),
-              model.selection.contains("queue-two"), model.routes.count == 4,
+        guard !model.canSend, model.delivery == nil, model.draft == text, model.routes.count == 4,
               model.routes.first(where: { $0.name == "claude-code" })?.url?.absoluteString == "https://claude.ai/code/session_fixture",
               model.routes.first(where: { $0.name == "first" })?.url?.absoluteString == "https://claude.ai/code",
               model.routes.first(where: { $0.name == "first" })?.guidance.contains("/remote-control") == true,
               model.routes.first(where: { $0.name == "desktop" })?.guidance.contains("Claude.app") == true,
-              AgentInstructionRoute.remoteURL("https://claude.ai.evil.test/code/session_x") == nil
-        else { throw CommandError.failure("Mixed instruction routing or partial failure feedback changed.") }
-        try Data().write(to: directory.appendingPathComponent("queue-retry"))
-        model.send()
-        try wait { !model.sending }
-        let attempts = try String(contentsOf: directory.appendingPathComponent("queues"), encoding: .utf8)
-            .split(separator: "\n").map { try JSONDecoder().decode([String].self, from: Data($0.utf8)) }
-        let threads = ["2", "3", "3"].map { "10000000-0000-0000-0000-00000000000" + $0 }
-        guard attempts == threads.map({ ["queue", "--thread", $0, "--message=" + text] }),
+              AgentInstructionRoute.remoteURL("https://claude.ai.evil.test/code/session_x") == nil,
               try String(contentsOf: directory.appendingPathComponent("sends"), encoding: .utf8).split(separator: "\n").count == lines.count
-        else { throw CommandError.failure("Instruction retry changed argv, repeated a success or sent peer mail.") }
+        else { throw CommandError.failure("A human instruction was sent as mail or its chat routes changed.") }
         model.beginReply(model.inbox[0])
         guard model.mode == .mail, model.draft.isEmpty else { throw CommandError.failure("Peer reply entered instruction mode.") }
         panel.close()
         try checkObservation(in: directory)
         try AgentQuestionChecks.run(directory: directory)
-        try IdleAdviceChecks.run(directory: directory)
     }
 
     private static func checkObservation(in directory: URL) throws {
@@ -183,7 +153,7 @@ enum AgentMailPanelChecks {
         """#.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory, database: MailDatabase(url: db),
-                                   codex: directory.appendingPathComponent("codex-fixture"), claudeHome: ClaudeHome(root: directory))
+                                   claudeHome: ClaudeHome(root: directory))
         let log = directory.appendingPathComponent("calls")
         func calls() -> Int { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").count }
         func settle() throws {

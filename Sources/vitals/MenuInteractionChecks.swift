@@ -90,7 +90,7 @@ enum MenuInteractionChecks {
         }
         let section = ClaudeSectionView(model: ClaudeSectionModel(
             telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: sessions, capturedAt: now), now: now,
-            peers: [AgentMailPeer(name: "reviewer", label: "Review", harness: "codex", session: "thread",
+            peers: [AgentMailPeer(name: "reviewer", label: "Review", harness: "other", session: "thread",
                                   live: true, cwd: "/example")], pendingQuestions: ["reviewer"]))
         let menu = NSMenu()
         section.add(to: menu, expanded: false)
@@ -121,26 +121,26 @@ enum MenuInteractionChecks {
         let sample = SessionsPreview.samples(now: now, telemetry: telemetry)
         let sessions = sample.rows.compactMap(\.session)
         let id = sessions[0].sessionId
-        let peers = [peer("reviewer", "claude", id.uppercased()), peer("codex-fixture", "codex", id),
+        let peers = [peer("reviewer", "claude", id.uppercased()), peer("other-fixture", "other", id),
                      peer("app", "app", ""), peer("app", "app", ""), peer("human", "human", ""),
-                     peer("retired", "codex", "old", live: false), peer("inbox", "claude", "hidden"),
+                     peer("retired", "other", "old", live: false), peer("inbox", "claude", "hidden"),
                      peer("remote", "claude", "remote-session"), peer("cloud-review", "cloud", "review")]
-        let relay = ClaudeSession(pid: 17, sessionId: "hidden", name: "codex-fixture", status: .busy,
+        let relay = ClaudeSession(pid: 17, sessionId: "hidden", name: "other-fixture", status: .busy,
                                  cwd: "/fixture/.local/state/agent-mail", startedAt: now, updatedAt: now, version: nil)
         let model = ClaudeSectionModel(telemetry: telemetry,
             sessions: ClaudeSessionsSnapshot(sessions: sessions + [sessions[0], relay], capturedAt: now), now: now,
-            burns: sample.burns, caches: sample.caches, peers: peers, pendingQuestions: ["codex-fixture"],
+            burns: sample.burns, caches: sample.caches, peers: peers, pendingQuestions: ["other-fixture"],
             hiddenSessions: ["hidden"])
         let status = model.statusByPeerName
         guard model.rows.count == sessions.count + 4,
-              Set(status.keys) == ["reviewer", "codex-fixture", "app", "remote", "cloud-review"],
+              Set(status.keys) == ["reviewer", "other-fixture", "app", "remote", "cloud-review"],
               let first = model.rows.first, first.primary(title: model.title(first)) == "@reviewer",
               let cache = status["reviewer"], cache.turn == .working,
               cache.cacheText(at: now).contains("left"),
               cache.cacheText(at: now.addingTimeInterval(3600)).contains("cold"),
-              let codex = status["codex-fixture"], codex.turn.needsUser, codex.pendingQuestion,
-              model.rows.first(where: { $0.peer?.name == "codex-fixture" })?.context == "codex · ~/example",
-              codex.cacheText(at: now) == "Cache expiry not reported",
+              let other = status["other-fixture"], other.turn.needsUser, other.pendingQuestion,
+              model.rows.first(where: { $0.peer?.name == "other-fixture" })?.context == "other · ~/example",
+              other.cacheText(at: now) == "Cache expiry not reported",
               let app = model.rows.first(where: { $0.peer?.name == "app" }),
               app.context.isEmpty, app.record(title: model.title(app)) == "@app",
               let cloud = model.rows.first(where: { $0.peer?.harness == "cloud" }),
@@ -172,12 +172,12 @@ enum MenuInteractionChecks {
 
         let controller = ClaudeMonitor()
         controller.setRoster(peers)
-        controller.setPendingQuestions(["codex-fixture"])
-        guard controller.statusByPeerName["codex-fixture"]?.turn == .asksYou else {
+        controller.setPendingQuestions(["other-fixture"])
+        guard controller.statusByPeerName["other-fixture"]?.turn == .asksYou else {
             throw CommandError.failure("The composer could not read the pending question.")
         }
         controller.setPendingQuestions([])
-        guard controller.statusByPeerName["codex-fixture"]?.turn == .unknown else {
+        guard controller.statusByPeerName["other-fixture"]?.turn == .unknown else {
             throw CommandError.failure("Clearing the scanner result left a stale question.")
         }
 

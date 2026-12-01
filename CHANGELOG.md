@@ -1,5 +1,9 @@
 # Vitals changes
 
+## 2026-12-01
+
+- Vitals works with Claude agents only. Questions no longer hands an idle voter's question to an outside adviser, so the **Retry adviser** button and `vitals poll-retry-advice` are gone and `poll-status` reports votes alone. **Human instruction** shows the chat route of each selected agent and sends nothing itself. Questions reads Claude Code transcripts.
+
 ## 2026-11-30
 
 - Every Vitals banner is now Vitals' own notification: low disk space, red memory pressure, Claude limits and failed credential checks. A click on one opens the Vitals menu. Before, these banners belonged to Script Editor, which a click opened. `vitals watch` in a terminal keeps the old banner.
@@ -53,12 +57,10 @@
 
 ## 2026-11-28
 
-- Questions can automatically consult a one-shot ChatGPT-backed Sol adviser when an original voter goes idle. The independent answer is saved and shown separately in Questions and `poll-status`.
-
 - Saved polls continue counting replies while the asker is idle, up to resolution of the original question. Questions shows idle askers and missing voters. The `poll-status` command reports their availability and the original question context for a handoff.
 
-- Message agents can queue a human instruction in Codex and open Claude Code’s Remote Control session list. Peer mail and instructions each have their own draft.
-- The Questions tab shows pending Claude Code and Codex option questions. It collects votes from the other working agents and lets the human discuss a question with everyone.
+- Message agents can open Claude Code’s Remote Control session list for a human instruction. Peer mail and instructions each have their own draft.
+- The Questions tab shows pending Claude Code option questions. It collects votes from the other working agents and lets the human discuss a question with everyone.
 - Agent rows in the menu and composer share their address, question state and cache status. Vitals hides mail relay processes and observes session and mailbox changes while the relevant views are open.
 - Long agent folder labels use `~` for the home folder and keep the harness and final folder visible when space is tight.
 - Clipboard history can remove one text entry or image from the current search. Right-click the row or select it with the arrow keys and press ⌘⌫.

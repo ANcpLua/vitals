@@ -31,8 +31,6 @@ public struct AgentQuestion: Codable, Equatable, Identifiable, Sendable {
 public struct QuestionTranscript: Sendable {
     private let peer: AgentMailPeer
     private var calls: [String: [AgentQuestion]] = [:]
-    private var asynchronous = Set<String>()
-    private var turn: String?
     public init(peer: AgentMailPeer) { self.peer = peer }
 
     public var pending: [AgentQuestion] {
@@ -43,22 +41,16 @@ public struct QuestionTranscript: Sendable {
 
     public mutating func consume(_ line: Data) {
         guard let row = try? JSONSerialization.jsonObject(with: line) as? Object else { return }
-        if peer.harness == "claude" {
-            claude(row)
-        } else if peer.harness == "codex", let payload = row["payload"] as? Object {
-            codex(row["type"] as? String, payload)
-        }
+        if peer.harness == "claude" { claude(row) }
     }
 
     private mutating func clear() {
         calls.removeAll()
-        asynchronous.removeAll()
     }
 
     private mutating func finish(_ call: String?) {
         guard let call else { return }
         calls.removeValue(forKey: call)
-        asynchronous.remove(call)
     }
 
     private mutating func add(_ call: String?, _ input: Object?) {
@@ -98,79 +90,6 @@ public struct QuestionTranscript: Sendable {
             if row["isMeta"] as? Bool != true,
                content is String || blocks.contains(where: { $0["type"] as? String == "text" }) { clear() }
         }
-    }
-
-    private mutating func codex(_ envelope: String?, _ item: Object) {
-        let type = item["type"] as? String
-        let call = item["call_id"] as? String
-        if envelope == "turn_context", let id = item["turn_id"] as? String {
-            if let turn, turn != id { clear() }
-            turn = id
-            return
-        }
-        if envelope == "event_msg" {
-            switch type {
-            case "task_started", "turn_started":
-                let next = item["turn_id"] as? String
-                if next == nil || next != turn { clear() }
-                turn = next
-            case "turn_aborted", "task_complete", "turn_complete", "turn_completed":
-                if let id = item["turn_id"] as? String, let turn, turn != id { return }
-                clear()
-                turn = nil
-            case "user_message":
-                if let text = item["message"] as? String { asyncAnswer(text) }
-            case "request_user_input_response", "user_input_response":
-                if let call { finish(call) }
-            default: break
-            }
-            return
-        }
-        guard envelope == "response_item" else { return }
-        switch type {
-        case "function_call":
-            guard let name = (item["name"] as? String)?.split(separator: ".").last,
-                  name == "request_user_input" || name == "request_user_input_async",
-                  let call else { return }
-            add(call, Self.object(item["arguments"]))
-            if name == "request_user_input_async", calls[call] != nil { asynchronous.insert(call) }
-        case "function_call_output":
-            if let call, asynchronous.contains(call) {
-                guard let output = Self.object(item["output"]),
-                      let answers = output["answers"] as? Object, !answers.isEmpty else { return }
-            }
-            finish(call)
-        case "message":
-            guard item["role"] as? String == "user" else { return }
-            for part in item["content"] as? [Object] ?? [] where part["type"] as? String == "input_text" {
-                if let text = part["text"] as? String { asyncAnswer(text) }
-            }
-        default: break
-        }
-    }
-
-    private mutating func asyncAnswer(_ text: String) {
-        let open = "<send_user_message_question_reply>"
-        let close = "</send_user_message_question_reply>"
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix(open), trimmed.hasSuffix(close) else { return }
-        let json = trimmed.dropFirst(open.count).dropLast(close.count)
-        guard let rows = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [Object] else { return }
-        for row in rows {
-            guard row["answer"] is String, let key = row["questionItemId"] as? String,
-                  let tuple = try? JSONSerialization.jsonObject(with: Data(key.utf8)) as? [Any],
-                  tuple.count == 3, tuple[0] as? String == "request_user_input_async",
-                  let call = tuple[1] as? String, asynchronous.contains(call),
-                  let index = tuple[2] as? Int else { continue }
-            calls[call]?.removeAll { $0.id.index == index }
-            if calls[call]?.isEmpty == true { finish(call) }
-        }
-    }
-
-    private static func object(_ value: Any?) -> Object? {
-        if let object = value as? Object { return object }
-        guard let string = value as? String else { return nil }
-        return try? JSONSerialization.jsonObject(with: Data(string.utf8)) as? Object
     }
 }
 

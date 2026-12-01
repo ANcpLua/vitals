@@ -8,22 +8,16 @@ enum AgentQuestionChecks {
     private typealias Object = [String: Any]
 
     static func model(client: AgentMailClient, directory: URL, database: MailDatabase? = nil,
-                      codex: URL? = nil, claudeHome: ClaudeHome? = nil) -> AgentMailModel {
+                      claudeHome: ClaudeHome? = nil) -> AgentMailModel {
         let questions = AgentQuestionsModel(client: client, storage: directory.appendingPathComponent("polls.json"),
-                                           projects: directory.appendingPathComponent("projects"),
-                                           sessions: directory.appendingPathComponent("sessions"))
+                                           projects: directory.appendingPathComponent("projects"))
         return AgentMailModel(client: client, database: database ?? MailDatabase(url: directory.appendingPathComponent("mail.sqlite")),
-                              codex: codex ?? directory.appendingPathComponent("codex-fixture"),
                               claudeHome: claudeHome ?? ClaudeHome(root: directory.appendingPathComponent("claude")),
                               questions: questions)
     }
 
     private static func row(_ value: Object) throws -> Data {
         try JSONSerialization.data(withJSONObject: value) + Data([10])
-    }
-
-    private static func json(_ value: Any) throws -> String {
-        String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
     }
 
     private static func wait(_ detail: String, _ done: () -> Bool) throws {
@@ -43,7 +37,7 @@ enum AgentQuestionChecks {
         args = sys.argv[1:]
         if args in (["list", "--json"], ["list", "--json", "--snapshot"]):
             result = [dict(name=n, label=n, cwd="/work", harness=h, session=n, live=n!="idle")
-                      for n,h in [("source","claude"),("reader","codex"),("worker","claude"),("human","human"),("idle","claude")]]
+                      for n,h in [("source","claude"),("reader","claude"),("worker","claude"),("human","human"),("idle","claude")]]
             if (root/"idle-asker").exists(): result[0]["live"] = False
             if (root/"expired-asker").exists(): result = [row for row in result if row["name"] != "source"]
         elif args[:2] == ["--human","send"]:
@@ -164,7 +158,7 @@ enum AgentQuestionChecks {
         guard reopened.questions.availability(of: q) == .idle, reopened.questions.remaining(for: q).isEmpty,
               let idleBallot = reopened.questions.ballots[q.id] else { throw CommandError.failure("Idle asker state") }
         let status = try PollStatusCommand.status(for: "ticket-reader", ballots: [idleBallot], roster: reopened.peers,
-            projects: directory.appendingPathComponent("projects"), sessions: directory.appendingPathComponent("sessions"))
+            projects: directory.appendingPathComponent("projects"))
         guard status.asker == .idle, status.accepted == 2, status.options.map(\.votes) == [1, 1],
               status.transcriptPath == claude.path, status.question.id.call == "use" else {
             throw CommandError.failure("Idle poll status or handoff context")
@@ -206,7 +200,6 @@ enum AgentQuestionChecks {
         reopened.questions.onReply(AgentMailMessage(from: "worker", text: "Small", inReplyTo: "ticket-worker"))
         guard reopened.questions.ballots[q.id]?.poll.count(for: 0) == 1 else { throw CommandError.failure("Late vote") }
         guard try recoveredReaderVote() == nil else { throw CommandError.failure("Counted a retained reply after explicit resolution") }
-        try codex(directory: directory, model: reopened)
     }
 
     private static func voteForms(_ question: AgentQuestion) throws {
@@ -221,68 +214,5 @@ enum AgentQuestionChecks {
                 throw CommandError.failure("Unexpected vote classification: " + text)
             }
         }
-    }
-
-    private static func codex(directory: URL, model: AgentMailModel) throws {
-        let day = directory.appendingPathComponent("sessions/2026/01/02")
-        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
-        let file = day.appendingPathComponent("rollout-2026-01-02T12-00-00-reader.jsonl")
-        let args: [Object] = [["title": "First?", "options": ["A", "B"]], ["title": "Notes?"],
-                              ["title": "Last?", "options": ["C", "D"]]]
-        func item(_ payload: Object) throws -> Data { try row(["type": "response_item", "payload": payload]) }
-        func message(_ text: String) throws -> Data {
-            try item(["type": "message", "role": "user", "content": [["type": "input_text", "text": text]]])
-        }
-        let call = try item(["type": "function_call", "name": "functions.request_user_input_async", "call_id": "call_A",
-                             "arguments": json(["questions": args])])
-        let ack = try item(["type": "function_call_output", "call_id": "call_A", "output": "{\"accepted\":true}"])
-        try (call + ack).write(to: file)
-        try wait("new Codex directory and async ACK") { model.questions.pending.map(\.id.index) == [0, 2] }
-        guard let peer = model.peers.first(where: { $0.name == "reader" }) else {
-            throw CommandError.failure("Missing Codex fixture peer.")
-        }
-        // Replay through a separate cursor to distinguish a parsing failure
-        // from a missing filesystem notification. Keep the writer open.
-        var cursor = QuestionFileReader(peer: peer)
-        try cursor.update(file)
-        let stream = try FileHandle(forWritingTo: file)
-        defer { try? stream.close() }
-        try stream.seekToEnd()
-        let key = try json(["request_user_input_async", "call_A", 0] as [Any])
-        let array = try json([["questionItemId": key, "question": "First?", "answer": "B"]])
-        let reply = try message("<send_user_message_question_reply>" + array + "</send_user_message_question_reply>")
-        try stream.write(contentsOf: message("Unrelated chat") + reply.prefix(12))
-        try cursor.update(file)
-        guard cursor.pending.map(\.id.index) == [0, 2] else {
-            throw CommandError.failure("Unrelated chat or incomplete reply changed pending questions.")
-        }
-        try stream.write(contentsOf: reply.dropFirst(12))
-        try cursor.update(file)
-        guard cursor.pending.map(\.id.index) == [2] else {
-            throw CommandError.failure("Cursor failed to apply the correlated async reply.")
-        }
-        try wait("one sibling remains") { model.questions.pending.map(\.id.index) == [2] }
-
-        let sync = try item(["type": "function_call", "name": "request_user_input", "call_id": "sync",
-                             "arguments": json(["questions": [["question": "Sync?", "options": [["label": "OK"]]]]])])
-        try stream.write(contentsOf: sync)
-        try wait("sync call") { model.questions.pending.count == 2 }
-        try stream.write(contentsOf: item(["type": "function_call_output", "call_id": "sync", "output": "{}"]))
-        try wait("sync result scoped to call") { model.questions.pending.map(\.id.call) == ["call_A"] }
-        try stream.write(contentsOf: row(["type": "event_msg", "payload": ["type": "turn_aborted"]]))
-        try wait("turn cleanup") { model.questions.pending.isEmpty }
-        try sync.write(to: file, options: .atomic)
-        try wait("replacement snapshot") { model.questions.pending.map(\.id.call) == ["sync"] }
-        let replacement = try FileHandle(forWritingTo: file)
-        defer { try? replacement.close() }
-        try replacement.seekToEnd()
-        try stream.write(contentsOf: call) // Old, unlinked inode.
-        try replacement.write(contentsOf: call + reply)
-        try wait("open replacement writer") {
-            model.questions.pending.map(\.id.index) == [2, 0]
-                && model.questions.pending.map(\.id.call) == ["call_A", "sync"]
-        }
-        model.questions.update(peers: model.peers.filter { $0.name != "reader" })
-        guard model.questions.pending.isEmpty else { throw CommandError.failure("Questions outlived their roster session.") }
     }
 }

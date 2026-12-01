@@ -21,7 +21,7 @@ func runAgentMailChecks() async throws {
     body = sys.stdin.buffer.read().decode("utf-8")
     if args == ["list", "--json"] and not body:
         sys.stderr.write("fixture diagnostic\n" * 8000)
-        result = [{"name":"fixture-one","label":"Build review","harness":"codex",
+        result = [{"name":"fixture-one","label":"Build review","harness":"other",
                    "session":"sample-session","live":True,"cwd":"/tmp/" + "a"*100000}]
     elif args == ["--human","read"] and not body:
         result = [{"from":"fixture-one","text":"plain"},
@@ -49,7 +49,7 @@ func runAgentMailChecks() async throws {
     let client = AgentMailClient(executable: helper)
     let roster = try await client.roster()
     guard roster.count == 1, roster[0].id == "fixture-one", roster[0].label == "Build review",
-          roster[0].harness == "codex", roster[0].session == "sample-session", roster[0].live,
+          roster[0].harness == "other", roster[0].session == "sample-session", roster[0].live,
           roster[0].cwd.count == 100005 else { throw MailCheckFailure("roster") }
     // A roster from before agent-mail named sessions has no address; a newer one does.
     let named = try JSONDecoder().decode([AgentMailPeer].self, from: Data(#"""

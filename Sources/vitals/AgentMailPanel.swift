@@ -16,20 +16,14 @@ final class AgentMailModel: ObservableObject {
 
     private let client: AgentMailClient
     private let database: MailDatabase
-    private let codex: URL
     private let claudeHome: ClaudeHome
     private var menuOpen = false
     private var panelOpen = false
-    private var observing = false
     private var listAgain = false
     private var readAgain = false
     private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
-        guard let self else { return }
-        if menuOpen || panelOpen {
-            if roster { refreshRoster() }
-            if inbox { readInbox() }
-        }
-        if roster || inbox { questions.scheduleHandoffs() }
+        if roster { self?.refreshRoster() }
+        if inbox { self?.readInbox() }
     }
     private var otherDraft = ""
     @Published var mode = ComposeMode.mail {
@@ -72,14 +66,12 @@ final class AgentMailModel: ObservableObject {
     @Published private(set) var delivery: String?
 
     init(client: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
-         codex: URL = AgentMailClient.codexExecutable, claudeHome: ClaudeHome = ClaudeHome(),
+         claudeHome: ClaudeHome = ClaudeHome(),
          questions: AgentQuestionsModel? = nil) {
         self.client = client
         self.questions = questions ?? AgentQuestionsModel(client: client)
         self.database = database
-        self.codex = codex
         self.claudeHome = claudeHome
-        self.questions.onHandoffWatchChange = { [weak self] in self?.synchronizeObservation() }
     }
 
     func setMenuOpen(_ open: Bool) {
@@ -101,20 +93,11 @@ final class AgentMailModel: ObservableObject {
     private func updateObservation(opening: Bool, otherOpen: Bool) {
         if !otherOpen {
             questions.setPaused(!opening)
-            let alreadyWatching = observing
-            synchronizeObservation()
-            if opening && alreadyWatching { refreshRoster(); readInbox() }
+            if opening { observation.start() } else { observation.stop() }
         } else if opening {
             refreshRoster()
             readInbox()
         }
-    }
-
-    private func synchronizeObservation() {
-        let needed = menuOpen || panelOpen || questions.needsHandoffWatch
-        guard observing != needed else { return }
-        observing = needed
-        if needed { observation.start() } else { observation.stop() }
     }
 
     func openQuestions(for address: String? = nil) {
@@ -165,15 +148,16 @@ final class AgentMailModel: ObservableObject {
     }
 
     var hasChatRecipients: Bool {
-        mode == .instruction && selectedPeers.contains { $0.harness != "codex" }
+        mode == .instruction && !selectedPeers.isEmpty
     }
 
     func showChatRoutes() {
         routes = AgentInstructionRoute.routes(for: selectedPeers, home: claudeHome)
     }
 
+    /// A human instruction goes into the agent's own chat; Vitals shows the route there.
     var canSend: Bool {
-        !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        mode == .mail && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && draft.utf8.count <= 16_000
             && (replyingTo != nil || (toAll ? !working.isEmpty : !selection.isEmpty))
     }
@@ -252,14 +236,8 @@ final class AgentMailModel: ObservableObject {
         let targets = selection.sorted()
         sending = true
         delivery = nil
-        let instructions = mode == .instruction
-        let recipients = selectedPeers
         Task {
             defer { sending = false }
-            if instructions {
-                await sendInstruction(text, to: recipients)
-                return
-            }
             var accepted: [String] = []
             do {
                 if let reply {
@@ -294,40 +272,6 @@ final class AgentMailModel: ObservableObject {
                 delivery = prior + error.localizedDescription
             }
         }
-    }
-
-    private func sendInstruction(_ text: String, to recipients: [AgentMailPeer]) async {
-        // Snapshot "all" before the first await. A retry targets only the
-        // failures and manual routes, even if the roster changes mid-send.
-        toAll = false
-        selection = Set(recipients.map(\.name))
-        routes = AgentInstructionRoute.routes(for: recipients, home: claudeHome)
-        var results: [String] = []
-        var queued = Set<UUID>()
-        var attempted = Set<UUID>()
-        for peer in recipients where peer.harness == "codex" {
-            guard let thread = UUID(uuidString: peer.session) else {
-                results.append("@\(peer.name) has an invalid Codex thread ID.")
-                continue
-            }
-            if attempted.insert(thread).inserted {
-                do {
-                    try await client.queueInstruction(thread: thread, text: text, codex: codex)
-                    queued.insert(thread)
-                    results.append("Queued for @\(peer.name).")
-                } catch {
-                    results.append("@\(peer.name): \(error.localizedDescription)")
-                }
-            }
-            if queued.contains(thread) { selection.remove(peer.name) }
-        }
-        if !queued.isEmpty {
-            results.append("Codex will use queued text on the next turn. Choose Steer in Codex to deliver it during the active turn.")
-        }
-        delivery = results.joined(separator: " ")
-        if !recipients.isEmpty && recipients.allSatisfy({ peer in
-            peer.harness == "codex" && UUID(uuidString: peer.session).map(queued.contains) == true
-        }) { draft = "" }
     }
 
     private func receiptSummary(_ names: [String]) -> String {
@@ -496,7 +440,7 @@ private struct AgentMailBrowser: View {
                             }.pickerStyle(.segmented)
                         }
                         Text(model.mode == .mail ? "Peer mail from @human · untrusted coordination data"
-                             : "Queue in Codex. For Claude, type in the selected chat.")
+                             : "Type your instruction in the selected agent's chat. Show chat routes finds it.")
                             .font(.callout).foregroundStyle(.secondary)
                         TextEditor(text: $model.draft)
                             .font(.body)
@@ -509,9 +453,11 @@ private struct AgentMailBrowser: View {
                             if model.replyingTo == nil && model.mode == .mail { Toggle("Request a reply", isOn: $model.requestReply) }
                             if model.hasChatRecipients { Button("Show chat routes") { model.showChatRoutes() } }
                             Spacer()
-                            Button(model.sending ? "Sending…" : "Send") { model.send() }
-                                .keyboardShortcut(.return, modifiers: .command)
-                                .disabled(!model.canSend)
+                            if model.mode == .mail {
+                                Button(model.sending ? "Sending…" : "Send") { model.send() }
+                                    .keyboardShortcut(.return, modifiers: .command)
+                                    .disabled(!model.canSend)
+                            }
                         }
                     }.frame(minWidth: 260).padding(.leading, 8)
                 }.disabled(model.sending)

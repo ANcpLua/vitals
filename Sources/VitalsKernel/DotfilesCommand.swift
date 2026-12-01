@@ -7,9 +7,7 @@ enum DotfilesCommandResult: Sendable {
 
 enum DotfilesCommand {
     static func run(_ executable: URL, _ arguments: [String], environment: [String: String],
-                    captureOutput: Bool = false, timeout: TimeInterval = 20,
-                    input: URL? = nil, directory: URL? = nil, includeDiagnostics: Bool = false,
-                    cancellable: Bool = false) -> DotfilesCommandResult {
+                    captureOutput: Bool = false, timeout: TimeInterval = 20) -> DotfilesCommandResult {
         guard timeout.isFinite, timeout >= 0 else { return .unavailable }
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         var descriptors: [Int32] = [-1, -1]
@@ -24,43 +22,34 @@ enum DotfilesCommand {
                   fcntl(descriptors[1], F_SETFD, FD_CLOEXEC) == 0,
                   fcntl(descriptors[0], F_SETFL, O_NONBLOCK) == 0 else { return .unavailable }
         }
-        guard let pid = spawn(executable.path, arguments, environment, output: descriptors[1],
-                              input: input, directory: directory, includeDiagnostics: includeDiagnostics) else {
+        guard let pid = spawn(executable.path, arguments, environment, output: descriptors[1]) else {
             return .unavailable
         }
         if captureOutput {
             close(descriptors[1])
             descriptors[1] = -1
         }
-        return collect(pid: pid, output: &descriptors[0], deadline: deadline, cancellable: cancellable)
+        return collect(pid: pid, output: &descriptors[0], deadline: deadline)
     }
 
     private static func spawn(_ path: String, _ arguments: [String], _ environment: [String: String],
-                              output: Int32, input: URL?, directory: URL?, includeDiagnostics: Bool) -> pid_t? {
+                              output: Int32) -> pid_t? {
         var actions: posix_spawn_file_actions_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
         defer { posix_spawn_file_actions_destroy(&actions) }
         let stdoutAction = output >= 0
             ? posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO)
             : posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
-        let stderrAction = includeDiagnostics && output >= 0
-            ? posix_spawn_file_actions_adddup2(&actions, output, STDERR_FILENO)
-            : posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
-        if let directory, posix_spawn_file_actions_addchdir_np(&actions, directory.path) != 0 { return nil }
-        guard stdoutAction == 0, stderrAction == 0,
-              posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input?.path ?? "/dev/null", O_RDONLY, 0) == 0 else {
+        guard stdoutAction == 0,
+              posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0,
+              posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0 else {
             return nil
         }
         var attributes: posix_spawnattr_t?
         guard posix_spawnattr_init(&attributes) == 0 else { return nil }
         defer { posix_spawnattr_destroy(&attributes) }
-        // Dispatch workers block SIGCHLD. Codex must receive it when an async
-        // subprocess exits, or it can wait forever with that child already a zombie.
-        var mask = sigset_t()
-        sigemptyset(&mask)
-        let flags = Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK)
+        let flags = Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)
         guard posix_spawnattr_setflags(&attributes, flags) == 0,
-              posix_spawnattr_setsigmask(&attributes, &mask) == 0,
               posix_spawnattr_setpgroup(&attributes, 0) == 0 else { return nil }
 
         var argv = ([path] + arguments).map { strdup($0) }
@@ -77,7 +66,7 @@ enum DotfilesCommand {
         return pid
     }
 
-    private static func collect(pid: pid_t, output: inout Int32, deadline: TimeInterval, cancellable: Bool) -> DotfilesCommandResult {
+    private static func collect(pid: pid_t, output: inout Int32, deadline: TimeInterval) -> DotfilesCommandResult {
         var ownsChild = true
         defer { if ownsChild { stop(pid) } }
         let queue = kqueue()
@@ -96,7 +85,6 @@ enum DotfilesCommand {
         var bytes: [UInt8] = []
         let limit = 16 * 1024
         while true {
-            if cancellable && Task.isCancelled { return .unavailable }
             // Wait for stdout EOF before reaping. If a descendant holds the pipe open,
             // the leader's PID still identifies this process group when the deadline expires.
             if output < 0 {
@@ -116,7 +104,7 @@ enum DotfilesCommand {
             }
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             guard remaining > 0 else { return .timedOut }
-            let seconds = min(remaining, cancellable ? 1 : TimeInterval(Int32.max))
+            let seconds = min(remaining, TimeInterval(Int32.max))
             var duration = timespec(tv_sec: Int(seconds), tv_nsec: Int(seconds.truncatingRemainder(dividingBy: 1) * 1e9))
             var event = kevent()
             let ready = kevent(queue, nil, 0, &event, 1, &duration)

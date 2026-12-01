@@ -38,12 +38,12 @@ or choose **All working agents**. **Peer mail** uses the local agent-mail instal
 **Request a reply** tracks the request until the recipient answers or it expires.
 Incoming messages appear in **Inbox**. **Keep on top** pins the window above other apps.
 
-Choose **Human instruction** to queue your text in a selected Codex thread. Codex
-receives it on its next turn, or when you choose **Steer** in the active chat. For
-Claude Code, **Show chat routes** opens the Remote Control session list and identifies
-the chat where you can type your instruction.
+Choose **Human instruction** when an agent should hear from you in its own chat rather
+than as peer mail. **Show chat routes** names the chat of each selected agent: for
+Claude Code it opens the Remote Control session list, and for Claude.app or a hosted
+chat it names the chat to type in.
 
-**Questions** shows the options a working Claude Code session or Codex chat has
+**Questions** shows the options a working Claude Code session has
 presented. **Poll other agents** requests their votes through agent-mail. Each
 option shows its vote count and the number of inboxes that accepted the poll. An existing poll
 keeps counting matching replies while its asker is idle and its question is still open in the
@@ -52,21 +52,9 @@ expected to answer. Vitals replays retained votes for saved polls when it starts
 **Chat about this** sends a discussion message to all working agents. Answer the
 original question in the chat that asked it.
 
-Turn on **Automatic Sol advice for idle voters** in Questions to use ChatGPT subscription
-inference on this Mac. For an accepted request that has no answer and whose exact voter is idle,
-Vitals verifies that the original question is still open in its JSONL. It passes only that
-question record (call ID, question and options) to a one-shot GPT-6.2 Sol adviser with high
-reasoning and the Ultrafast tier. Vitals checks the ChatGPT login and advertised tier before
-launch, excludes API-key authentication, and shows the independent recommendation and reason
-under the idle voter's address. The original vote counts and denominator stay intact.
-The handoff also works with the panel closed. Each accepted delivery gets at most one automatic
-attempt, including across restarts. A later genuine vote from the original voter still counts.
-After fixing a failed attempt, use **Retry adviser** in Questions or
-`vitals poll-retry-advice REQUEST_ID` with the idle voter's delivery ID.
-
 For coordination from a chat, run `vitals poll-status REQUEST_ID` with one of the poll's
 delivery request IDs. The JSON contains the saved tally, each original recipient's vote and
-current mailbox availability (`working`, `idle`, or `unknown`), any independent Sol advice, and the question's session,
+current mailbox availability (`working`, `idle`, or `unknown`), and the question's session,
 tool call, index and local transcript path when available. A waiting agent can use these fields
 to request separate advice from a working peer or a one-shot helper. Give the helper the
 question and relevant context, identify its answer under its own address, and let it exit.
@@ -161,5 +149,5 @@ Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
 `vitals checklist list` or `vitals dotfiles` for the corresponding terminal
 view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
 Anthropic agent key. The shared credential skill resolves its file on demand for
-Claude Code and Codex API work. See [credential setup](docs/agent-setup.md#restore-local-credentials).
+Claude Code API work. See [credential setup](docs/agent-setup.md#restore-local-credentials).
 For development and release checks, read [AGENTS.md](AGENTS.md).

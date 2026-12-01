@@ -22,21 +22,6 @@ public struct AgentMailClient: Sendable {
         self.executable = executable
     }
 
-    // GUI launches commonly lack the shell's Homebrew PATH.
-    public static var codexExecutable: URL {
-        let paths = [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codex").path,
-                     "/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/Applications/Codex.app/Contents/Resources/codex"]
-        return URL(fileURLWithPath: paths.first(where: FileManager.default.isExecutableFile(atPath:)) ?? paths[1])
-    }
-
-    public func queueInstruction(thread: UUID, text: String, codex: URL) async throws {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              text.utf8.count <= 16_000 else { throw AgentMailError.invalidMessage }
-        guard !text.utf8.contains(0) else { throw AgentMailError.failed("Codex instructions cannot contain a null character.") }
-        let arguments = ["queue", "--thread", thread.uuidString.lowercased(), "--message=" + text]
-        _ = try await Self.blocking { try run(arguments, body: nil, command: codex) }
-    }
-
     public func roster(snapshot: Bool = false) async throws -> [AgentMailPeer] {
         try await call(snapshot ? ["list", "--json", "--snapshot"] : ["list", "--json"])
     }
@@ -122,7 +107,7 @@ public struct AgentMailClient: Sendable {
 
     // Anonymous files let the child read and write all three streams independently.
     // waitpid observes even a child that exited before the parent started waiting.
-    private func run(_ arguments: [String], body: String?, command: URL? = nil,
+    private func run(_ arguments: [String], body: String?,
                      cloud: (deadline: Date, lifetime: CloudProcessLifetime)? = nil) throws -> Data {
         func scratch() throws -> UnsafeMutablePointer<FILE> {
             guard let file = tmpfile() else {
@@ -142,12 +127,11 @@ public struct AgentMailClient: Sendable {
             try stream.write(contentsOf: Data(body.utf8))
             try stream.seek(toOffset: 0)
         }
-        let program = command ?? executable
         if let cloud {
             guard !cloud.lifetime.isCancelled else { throw CancellationError() }
             guard cloud.deadline > .now else { throw AgentMailError.failed("The agent-mail call expired before launch.") }
         }
-        let pid = try spawn(program.path, arguments, input: fileno(input), output: fileno(output), diagnostic: fileno(diagnostic))
+        let pid = try spawn(executable.path, arguments, input: fileno(input), output: fileno(output), diagnostic: fileno(diagnostic))
         var status: Int32 = 0
         var waited: pid_t = 0
         var timedOut = false
@@ -180,7 +164,7 @@ public struct AgentMailClient: Sendable {
             try stream.seek(toOffset: 0)
             let detail = String(decoding: try stream.read(upToCount: 2048) ?? Data(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            throw AgentMailError.failed(detail.isEmpty ? "\(program.lastPathComponent) exited with status \(code)." : detail)
+            throw AgentMailError.failed(detail.isEmpty ? "\(executable.lastPathComponent) exited with status \(code)." : detail)
         }
         let stream = FileHandle(fileDescriptor: fileno(output), closeOnDealloc: false)
         try stream.seek(toOffset: 0)

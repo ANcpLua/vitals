@@ -12,9 +12,8 @@ struct AgentInstructionRoute: Identifiable {
     }
 
     static func routes(for recipients: [AgentMailPeer], home: ClaudeHome) -> [Self] {
-        let manual = recipients.filter { $0.harness != "codex" }
-        let sessions = manual.contains { $0.harness == "claude" } ? ClaudeSessionStore.load(home: home).sessions : []
-        return manual.map { Self(peer: $0, home: home, sessions: sessions) }
+        let sessions = recipients.contains { $0.harness == "claude" } ? ClaudeSessionStore.load(home: home).sessions : []
+        return recipients.map { Self(peer: $0, home: home, sessions: sessions) }
     }
 
     private init(peer: AgentMailPeer, home: ClaudeHome, sessions: [ClaudeSession]) {

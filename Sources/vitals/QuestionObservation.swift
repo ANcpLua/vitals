@@ -9,7 +9,6 @@ import VitalsCore
 final class QuestionObservation: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Vitals.questions.transcripts", qos: .utility)
     private let projects: URL
-    private let sessions: URL
     private let publish: @Sendable (Int, [AgentQuestion]) -> Void
 
     // All mutable state below is confined to queue.
@@ -30,10 +29,8 @@ final class QuestionObservation: @unchecked Sendable {
     private var streamGeneration = 0
 
     init(projects: URL = ClaudeHome().root.appendingPathComponent("projects"),
-         sessions: URL = QuestionObservation.codexSessions,
          publish: @escaping @Sendable (Int, [AgentQuestion]) -> Void) {
         self.projects = Self.physicalURL(projects)
-        self.sessions = Self.physicalURL(sessions)
         self.publish = publish
     }
 
@@ -46,13 +43,6 @@ final class QuestionObservation: @unchecked Sendable {
         let parent = url.deletingLastPathComponent()
         guard parent.path != url.path else { return url }
         return physicalURL(parent).appendingPathComponent(url.lastPathComponent)
-    }
-
-    static var codexSessions: URL {
-        let override = ProcessInfo.processInfo.environment["CODEX_HOME"]
-        let root = override.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-        return root.appendingPathComponent("sessions")
     }
 
     func update(peers: [AgentMailPeer], generation: Int) {
@@ -95,14 +85,12 @@ final class QuestionObservation: @unchecked Sendable {
             }, release: { pointer in
                 if let pointer { Unmanaged<Listener>.fromOpaque(pointer).release() }
             }, copyDescription: nil)
-        // Watch the nearest existing ancestors as either harness can start later.
-        let roots = Set([projects, sessions].map { url in
-            var ancestor = url.deletingLastPathComponent()
-            while !FileManager.default.fileExists(atPath: ancestor.path), ancestor.path != "/" {
-                ancestor = ancestor.deletingLastPathComponent()
-            }
-            return ancestor.path
-        })
+        // Watch the nearest existing ancestor as Claude Code can create the folder later.
+        var ancestor = projects.deletingLastPathComponent()
+        while !FileManager.default.fileExists(atPath: ancestor.path), ancestor.path != "/" {
+            ancestor = ancestor.deletingLastPathComponent()
+        }
+        let roots = [ancestor.path]
         stream = FSEventStreamCreate(nil, { _, info, count, rawPaths, flags, _ in
             guard let info else { return }
             let listener = Unmanaged<Listener>.fromOpaque(info).takeUnretainedValue()
@@ -128,7 +116,7 @@ final class QuestionObservation: @unchecked Sendable {
                     continue
                 }
                 let path = String(cString: paths[i])
-                if owner.requiresDiscovery(path: path, flags: flags[i]) { discover = true }
+                if owner.requiresDiscovery(path: path) { discover = true }
                 changed.formUnion(owner.files.values.filter { $0.path == path || $0.path.hasPrefix(path + "/") })
             }
             if discover || !changed.isEmpty {
@@ -147,27 +135,10 @@ final class QuestionObservation: @unchecked Sendable {
         withExtendedLifetime(listener) {}
     }
 
-    private func requiresDiscovery(path: String, flags: FSEventStreamEventFlags) -> Bool {
-        if path.hasPrefix(projects.path + "/"), peers.contains(where: {
+    private func requiresDiscovery(path: String) -> Bool {
+        path.hasPrefix(projects.path + "/") && peers.contains(where: {
             $0.harness == "claude" && $0.cwd.isEmpty && path.hasSuffix("/" + $0.session + ".jsonl")
-        }) { return true }
-        guard peers.contains(where: { $0.harness == "codex" }),
-              path == sessions.path || path.hasPrefix(sessions.path + "/") || sessions.path.hasPrefix(path + "/")
-        else { return false }
-        if flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0 { return true }
-        guard let session = Self.rolloutSession(URL(fileURLWithPath: path)),
-              peers.contains(where: { $0.harness == "codex" && $0.session == session }) else { return false }
-        return !files.values.contains(where: { $0.path == path })
-            || flags & UInt32(kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed) != 0
-    }
-
-    private static func rolloutSession(_ file: URL) -> String? {
-        guard file.pathExtension == "jsonl" else { return nil }
-        let name = file.deletingPathExtension().lastPathComponent
-        // rollout-YYYY-MM-DDTHH-mm-ss-SESSION.jsonl
-        guard let stamp = name.range(of: #"^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-"#,
-                                     options: .regularExpression) else { return nil }
-        return String(name[stamp.upperBound...])
+        })
     }
 
     deinit { stop() }
@@ -220,24 +191,13 @@ final class QuestionObservation: @unchecked Sendable {
 
     private static func valid(_ peers: [AgentMailPeer]) -> [AgentMailPeer] {
         peers.filter {
-            $0.name != "human" && ["claude", "codex"].contains($0.harness)
+            $0.name != "human" && $0.harness == "claude"
                 && !$0.session.isEmpty && !$0.session.contains("/") && ![".", ".."].contains($0.session)
         }
     }
 
-    private static func discoverFiles(for peers: [AgentMailPeer], projects: URL, sessions: URL) -> [String: URL] {
-        let codex = peers.filter { $0.harness == "codex" }
+    private static func discoverFiles(for peers: [AgentMailPeer], projects: URL) -> [String: URL] {
         var found: [String: URL] = [:]
-        if !codex.isEmpty, let entries = FileManager.default.enumerator(at: sessions, includingPropertiesForKeys: nil,
-                                                                        options: [.skipsHiddenFiles]) {
-            // Only inspect filenames during discovery. Only roster files are opened.
-            for case let file as URL in entries where file.lastPathComponent.hasPrefix("rollout-") {
-                guard let session = rolloutSession(file) else { continue }
-                for peer in codex where peer.session == session {
-                    if found[peer.name].map({ $0.path < file.path }) ?? true { found[peer.name] = file }
-                }
-            }
-        }
         var projectFolders: [URL]?
         for peer in peers where peer.harness == "claude" {
             let leaf = peer.session + ".jsonl"
@@ -258,16 +218,16 @@ final class QuestionObservation: @unchecked Sendable {
         return found
     }
 
-    static func transcriptURL(for source: AgentMailPeer, projects: URL, sessions: URL) -> URL? {
-        guard let file = discoverFiles(for: valid([source]), projects: projects, sessions: sessions)[source.name],
+    static func transcriptURL(for source: AgentMailPeer, projects: URL) -> URL? {
+        guard let file = discoverFiles(for: valid([source]), projects: projects)[source.name],
               FileManager.default.fileExists(atPath: file.path) else { return nil }
         return file
     }
 
     /// One local replay at launch. Does not install watchers or read other sessions.
-    static func unresolved(in sources: [AgentMailPeer], projects: URL, sessions: URL) -> [AgentQuestion] {
+    static func unresolved(in sources: [AgentMailPeer], projects: URL) -> [AgentQuestion] {
         let peers = valid(sources)
-        let files = discoverFiles(for: peers, projects: projects, sessions: sessions)
+        let files = discoverFiles(for: peers, projects: projects)
         return peers.flatMap { peer -> [AgentQuestion] in
             guard let url = files[peer.name] else { return [] }
             var reader = QuestionFileReader(peer: peer)
@@ -278,7 +238,7 @@ final class QuestionObservation: @unchecked Sendable {
 
     private func snapshot(discover: Bool, changed: Set<URL>? = nil) {
         if discover {
-            let found = Self.discoverFiles(for: peers, projects: projects, sessions: sessions)
+            let found = Self.discoverFiles(for: peers, projects: projects)
             readers = readers.filter { name, reader in
                 files[name] == found[name] && peers.contains(reader.peer)
             }
