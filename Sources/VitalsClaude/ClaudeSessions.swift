@@ -336,15 +336,21 @@ public enum ClaudeSessionStore {
     /// controlling terminal for it: its tab or window was closed under it. A process fed
     /// by a pipe or `/dev/null`, as headless and desktop app sessions are, is not.
     public static func hasLostTerminal(_ pid: Int32) -> Bool {
+        lostTerminal(pid) != nil
+    }
+
+    /// The device path of the terminal such a process lost.
+    public static func lostTerminal(_ pid: Int32) -> String? {
         var info = proc_bsdinfo()
         let infoSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
         guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, infoSize) == infoSize,
-              info.e_tdev == UInt32.max else { return false }
+              info.e_tdev == UInt32.max else { return nil }
         var input = vnode_fdinfowithpath()
         let inputSize = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
         guard proc_pidfdinfo(pid, STDIN_FILENO, PROC_PIDFDVNODEPATHINFO, &input, inputSize) == inputSize
-        else { return false }
-        return withUnsafeBytes(of: input.pvip.vip_path) { $0.starts(with: "/dev/ttys".utf8) }
+        else { return nil }
+        let path = withUnsafeBytes(of: input.pvip.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return path.hasPrefix("/dev/ttys") ? path : nil
     }
 
     /// The registry records whole seconds, taken a moment after the start.

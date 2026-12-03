@@ -523,6 +523,18 @@ final class ClaudeSessionRowView: NSView {
     private var row: AgentSessionRow?
     private var record = ""
     private var burn: SessionBurn?
+    let exitButton = NSButton(title: "Exit", target: nil, action: nil)
+    /// The session whose Exit was clicked once, and until when a second click ends it.
+    private var armed: (sessionId: String, until: Date)?
+    private var exiting: String?
+    /// Replaced by the interaction checks, which must neither signal a process nor take the clipboard.
+    var endSession: @MainActor (ClaudeSession, @escaping @MainActor @Sendable (ClaudeSessionExit.Outcome) -> Void) -> Void = { session, finished in
+        Clipboard.copy(ClaudeSessionExit.resumeCommand(session))
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = ClaudeSessionExit.end(session)
+            DispatchQueue.main.async { finished(outcome) }
+        }
+    }
 
     init(horizontalInset: CGFloat = 0) {
         self.horizontalInset = horizontalInset
@@ -530,10 +542,18 @@ final class ClaudeSessionRowView: NSView {
 
         wantsLayer = true
         layer?.cornerRadius = 5
-        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(copySession)))
+        let click = NSClickGestureRecognizer(target: self, action: #selector(copySession))
+        click.delegate = self
+        addGestureRecognizer(click)
+        exitButton.bezelStyle = .inline
+        exitButton.font = NSFont.systemFont(ofSize: 9.5, weight: .bold)
+        exitButton.target = self
+        exitButton.action = #selector(exitClicked)
+        exitButton.toolTip = "Click twice: copies the command that resumes this session, then sends SIGINT"
+        exitButton.isHidden = true
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityChildren([])
+        setAccessibilityChildren([exitButton])
         setAccessibilityHelp("Press to copy the session and its details")
 
         // The messaging name is the row's largest text, in its turn's color.
@@ -562,6 +582,7 @@ final class ClaudeSessionRowView: NSView {
         addSubview(marker)
         addSubview(cwdLabel)
         addSubview(burnLabel)
+        addSubview(exitButton)
     }
 
     required init?(coder: NSCoder) {
@@ -573,6 +594,35 @@ final class ClaudeSessionRowView: NSView {
         Clipboard.copy(([record] + lines.map(\.plain))
             .joined(separator: "\n"))
         flash(self)
+    }
+
+    /// The first click asks, the second within five seconds ends the session.
+    @objc private func exitClicked() {
+        guard let session = row?.session else { return }
+        guard let armed, armed.sessionId == session.sessionId, armed.until > Date() else {
+            armed = (session.sessionId, Date().addingTimeInterval(5))
+            showExitState(session)
+            return
+        }
+        self.armed = nil
+        exiting = session.sessionId
+        showExitState(session)
+        endSession(session) { [weak self] outcome in
+            guard let self, self.exiting == session.sessionId, self.row?.session?.sessionId == session.sessionId else { return }
+            self.exiting = nil
+            self.exitButton.isEnabled = true
+            self.exitButton.title = outcome == .stillRunning ? "Still running" : "Exited"
+            self.needsLayout = true
+        }
+    }
+
+    private func showExitState(_ session: ClaudeSession) {
+        let leaving = exiting == session.sessionId
+        let asking = armed?.sessionId == session.sessionId && (armed?.until ?? .distantPast) > Date()
+        exitButton.title = leaving ? "Exiting" : asking ? "Exit?" : "Exit"
+        exitButton.contentTintColor = asking ? Palette.amber : Palette.secondary
+        exitButton.isEnabled = !leaving
+        needsLayout = true
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -675,6 +725,12 @@ final class ClaudeSessionRowView: NSView {
         }
         toolTip = (hover + lines.map(\.plain) + ["Click to copy"]).joined(separator: "\n")
         setAccessibilityLabel(nameLabel.stringValue)
+        if let session, !row.addressOnly, session.kind == "interactive" {
+            exitButton.isHidden = false
+            showExitState(session)
+        } else {
+            exitButton.isHidden = true
+        }
         needsLayout = true
     }
 
@@ -685,7 +741,13 @@ final class ClaudeSessionRowView: NSView {
         let top = bounds.height - ClaudeSectionModel.sessionRowHeight
         let gap: CGFloat = 8
         let turnWidth = ceil(turnLabel.intrinsicContentSize.width) + 4
-        nameLabel.frame = NSRect(x: content.minX, y: top + 14, width: max(0, width - turnWidth - gap), height: 18)
+        var nameEnd = content.maxX - turnWidth
+        if !exitButton.isHidden {
+            let buttonWidth = ceil(exitButton.intrinsicContentSize.width) + 4
+            exitButton.frame = NSRect(x: nameEnd - 4 - buttonWidth, y: top + 15, width: buttonWidth, height: 16)
+            nameEnd = exitButton.frame.minX
+        }
+        nameLabel.frame = NSRect(x: content.minX, y: top + 14, width: max(0, nameEnd - content.minX - gap), height: 18)
         turnLabel.frame = NSRect(x: content.maxX - turnWidth, y: top + 15, width: turnWidth, height: 16)
 
         var cwdX: CGFloat = 0
@@ -709,6 +771,13 @@ final class ClaudeSessionRowView: NSView {
             let x = line.indent
             label.frame = NSRect(x: content.minX + x, y: y + 1, width: max(0, width - x), height: height)
         }
+    }
+}
+
+extension ClaudeSessionRowView: NSGestureRecognizerDelegate {
+    /// A click on Exit is the button's alone; elsewhere it copies the row.
+    func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
+        exitButton.isHidden || !exitButton.frame.contains(convert(event.locationInWindow, from: nil))
     }
 }
 

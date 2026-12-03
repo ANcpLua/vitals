@@ -181,6 +181,22 @@ enum MenuInteractionChecks {
             throw CommandError.failure("A session whose terminal is gone still asks for an answer.")
         }
 
+        let rowView = ClaudeSessionRowView()
+        var ended: [Int32] = []
+        rowView.endSession = { session, _ in ended.append(session.pid) }
+        rowView.update(lost, model: closed, lines: [])
+        guard !rowView.exitButton.isHidden, rowView.exitButton.title == "Exit" else {
+            throw CommandError.failure("A terminal session has no Exit button.")
+        }
+        rowView.exitButton.performClick(nil)
+        guard ended.isEmpty, rowView.exitButton.title == "Exit?" else {
+            throw CommandError.failure("One click on Exit must only ask.")
+        }
+        rowView.exitButton.performClick(nil)
+        guard ended == [9], rowView.exitButton.title == "Exiting", !rowView.exitButton.isEnabled else {
+            throw CommandError.failure("The second click on Exit did not end the session once.")
+        }
+
         let controller = ClaudeMonitor()
         controller.setRoster(peers)
         controller.setPendingQuestions(["other-fixture"])

@@ -67,7 +67,9 @@ address** the `claude-<folder>-<hash>` address and **earlier name** a name the i
 Both addresses still reach the same inbox; a title is no address.
 Rows show the turn state and prompt-cache time when the harness reports it. **Terminal closed**
 marks a Claude Code process whose terminal tab or window is gone while it keeps running, so nobody
-can type to it. **Needs you** marks a blocked turn. **Asks you** marks a pending question
+can type to it. **Exit** on a terminal session's row asks on the first click; the second puts the
+line that resumes it (its folder, session ID and name) on the clipboard and sends SIGINT, also to a
+session whose terminal is gone. `vitals end-session PID` does the same and prints that line. **Needs you** marks a blocked turn. **Asks you** marks a pending question
 or a Claude turn that ended with one. Hover over a Claude session for recent model
 calls and context details. The usage bars show Anthropic's reported limits.
 In the terminal, `vitals burn` summarizes recent calls from local transcripts and

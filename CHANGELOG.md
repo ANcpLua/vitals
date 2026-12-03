@@ -2,6 +2,8 @@
 
 ## 2026-12-03
 
+- A terminal session's row under **Agents** has an **Exit** button. The first click asks, the second puts the command that resumes the session (folder, session ID and name) on the clipboard and sends SIGINT. For a session whose terminal is gone it first discards the unread output that kept the process from seeing the signal. `vitals end-session PID` does the same from the command line.
+
 - **Agents** rows say what each value under the name is: **auto title**, **your rename**, **original address** and **earlier name**. Before, a generated title and an address shared one unlabeled line, so a title could pass for the agent's name.
 
 - A Claude Code session whose terminal is gone reads **terminal closed**, with its process ID, and no longer counts as **needs you** or **done**. Seen on 2026-12-03: Rider had closed two tabs, and both processes stayed alive for hours and days, blocked restoring terminal settings on a terminal nobody read.

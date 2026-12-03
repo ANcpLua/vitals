@@ -28,6 +28,18 @@ enum ClaudeCommands {
         done.wait()
     }
 
+    /// What the Exit button does: print the way back, then send SIGINT.
+    static func endSession(_ arguments: [String]) throws {
+        guard arguments.count == 1, let pid = Int32(arguments[0]) else { throw CommandError.usage("end-session PID") }
+        guard let session = ClaudeSessionStore.load(home: ClaudeHome()).sessions.first(where: { $0.pid == pid }) else {
+            throw CommandError.failure("No running Claude session has pid \(pid).")
+        }
+        Printer.out("resume    \(ClaudeSessionExit.resumeCommand(session))")
+        let outcome = ClaudeSessionExit.end(session)
+        Printer.out("session   \(session.name) pid \(pid)  \(outcome.rawValue)")
+        if outcome == .stillRunning { throw CommandError.failure("The session did not exit on SIGINT.") }
+    }
+
     static func burn() {
         let now = Date()
         let home = ClaudeHome()

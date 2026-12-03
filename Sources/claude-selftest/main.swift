@@ -546,6 +546,14 @@ do {
     let headless = detached(input: nothing)
     expect(ClaudeSessionStore.hasLostTerminal(orphan), "a terminal on input without a controlling terminal is a lost terminal")
     expect(!ClaudeSessionStore.hasLostTerminal(headless), "a process fed by /dev/null never had a terminal to lose")
+    expect(ClaudeSessionStore.lostTerminal(orphan) == String(cString: ptsname(master)), "the lost terminal is named")
+    let resumable = ClaudeSession(pid: orphan, sessionId: "abc", name: "it's me", status: .idle, cwd: "/a b",
+                                  startedAt: Date(), updatedAt: Date(), version: nil)
+    expect(ClaudeSessionExit.resumeCommand(resumable) == #"cd '/a b' && claude --resume 'abc' --name 'it'\''s me'"#,
+           "resume command: \(ClaudeSessionExit.resumeCommand(resumable))")
+    let emptyHome = ClaudeHome(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    expect(ClaudeSessionExit.end(resumable, home: emptyHome) == .notRunning && ClaudeSessionStore.processIsAlive(orphan),
+           "a pid the registry does not hold is never signalled")
     for pid in [orphan, headless] where pid > 0 { kill(pid, SIGKILL); waitpid(pid, nil, 0) }
 }
 
