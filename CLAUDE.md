@@ -9,7 +9,7 @@ registry entries, clipboard contents, transcripts and checklist data on the Mac.
 | Start or resume multi-step work | [Progress checklist skill](skills/vitals-checklist/SKILL.md) |
 | Find or register a credential | [Credential registry skill](skills/vitals-keys/SKILL.md) |
 | Install on a new Mac, restore a registry or configure provider checks | [Setup and recovery](docs/agent-setup.md) |
-| Change shell tools, agent settings, skill discovery or machine deployment | `~/.local/share/chezmoi/home/dot_claude/CLAUDE.md` in the dotfiles source |
+| Change shell tools, agent settings, skill discovery or machine deployment | `~/.local/share/chezmoi/home/.chezmoitemplates/mac.md` in the dotfiles source, which renders `~/.claude/CLAUDE.md` and `~/.gemini/GEMINI.md` |
 
 ## Code
 
