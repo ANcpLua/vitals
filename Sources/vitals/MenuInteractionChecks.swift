@@ -154,20 +154,31 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Agent identity, question or main-thread cache disagrees across menu surfaces.")
         }
 
-        // A renamed session: its name is the top line, Claude's title stays a pointer, and the
-        // original address follows in smaller text.
+        // A renamed session: its name is the top line, and every value under it says what it is.
         let renamed = AgentMailPeer(name: "claude-example-0123456789", label: "Onboarding guide", harness: "claude",
-                                    session: id, live: true, cwd: "/example", address: "Onboarding-guide", ref: "00cf40")
+                                    session: id, live: true, cwd: "/example", address: "Onboarding-guide", ref: "00cf40",
+                                    aliases: ["example-6b", "claude-example-0123456789"])
         let named = ClaudeSectionModel(telemetry: telemetry,
             sessions: ClaudeSessionsSnapshot(sessions: [sessions[0]], capturedAt: now), now: now,
             burns: sample.burns, caches: sample.caches, peers: [renamed])
+        let labeled = named.rows.first.map { named.detailLines($0, width: 320).map(\.plain) } ?? []
         guard let row = named.rows.first, row.primary(title: named.title(row)) == "@Onboarding-guide",
-              row.originalAddress == "@claude-example-0123456789",
-              let names = named.detailLines(row, width: 320).first,
-              names.plain.hasSuffix("@claude-example-0123456789"),
-              !names.plain.lowercased().contains("onboarding"),
+              Array(labeled.prefix(3)) == ["auto title: Track prompt cache changes in the menu",
+                                           "original address: @claude-example-0123456789", "earlier name: example-6b"],
               row.record(title: named.title(row)).hasPrefix("@Onboarding-guide") else {
-            throw CommandError.failure("A renamed session does not lead with its messaging name.")
+            throw CommandError.failure("A renamed session does not lead with its messaging name and label the rest.")
+        }
+
+        let orphan = ClaudeSession(pid: 9, sessionId: "orphan", name: "closed-tab", status: .waiting, cwd: "/example",
+                                   startedAt: now, updatedAt: now, version: nil, waitingFor: "dialog open",
+                                   terminalClosed: true)
+        let closed = ClaudeSectionModel(telemetry: telemetry,
+            sessions: ClaudeSessionsSnapshot(sessions: [orphan], capturedAt: now), now: now)
+        guard let lost = closed.rows.first, closed.status(lost).turn == .terminalClosed,
+              !closed.status(lost).turn.needsUser,
+              lost.record(title: nil).contains("terminal closed, was waiting: dialog open"),
+              closed.detailLines(lost, width: 320).contains(where: { $0.plain.hasSuffix("pid 9") }) else {
+            throw CommandError.failure("A session whose terminal is gone still asks for an answer.")
         }
 
         let controller = ClaudeMonitor()

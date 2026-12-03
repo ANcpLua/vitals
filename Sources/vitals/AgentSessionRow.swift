@@ -79,6 +79,13 @@ struct AgentSessionRow: Equatable {
         return "@" + peer.name
     }
 
+    /// Names the inbox had before; each still reaches it.
+    var earlierNames: [String] {
+        guard let peer else { return [] }
+        let shown = [peer.name, peer.messagingName].map { $0.lowercased() }
+        return peer.aliases.filter { !shown.contains($0.lowercased()) }
+    }
+
     var context: String {
         guard !addressOnly else { return "" }
         let harness = peer?.harness ?? "claude"

@@ -61,26 +61,33 @@ struct ClaudeSectionModel: Equatable {
     func status(_ row: AgentSessionRow) -> AgentRowStatus {
         let pending = row.peer.map { pendingQuestions.contains($0.name) } ?? false
         let turn = row.session.map {
-            ClaudeSessionsSnapshot.turn($0.status, asksUser: burns[$0.pid]?.asksUser == true)
+            ClaudeSessionsSnapshot.turn($0.status, asksUser: burns[$0.pid]?.asksUser == true,
+                                        terminalClosed: $0.terminalClosed)
         } ?? .unknown
-        return AgentRowStatus(turn: pending ? .asksYou : turn, pendingQuestion: pending,
+        return AgentRowStatus(turn: pending && turn != .terminalClosed ? .asksYou : turn, pendingQuestion: pending,
                               cache: row.session.flatMap { caches[$0.pid]?.main })
     }
 
-    func title(_ row: AgentSessionRow) -> String? {
-        // The person's rename first, then Claude's own title, so a renamed session can still be
-        // found by the name it had before. A name the top line already shows is left out.
+    /// The row's titles, each with what it is, so none passes for a name to send to. A name
+    /// the top line already shows is left out.
+    func titles(_ row: AgentSessionRow) -> [(label: String, text: String)] {
         let shown = row.peer.map { [$0.name, $0.messagingName].map { $0.lowercased() } } ?? []
         func fresh(_ name: String) -> Bool {
             !name.isEmpty && !shown.contains(name.split(whereSeparator: \.isWhitespace).joined(separator: "-").lowercased())
         }
         if let pid = row.session?.pid, let burn = burns[pid] {
-            let names = [burn.customTitle, burn.title].compactMap { $0 }.filter(fresh)
-            let distinct = names.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-            if !distinct.isEmpty { return distinct.joined(separator: " · ") }
+            var titles: [(label: String, text: String)] = []
+            if let own = burn.customTitle, fresh(own) { titles.append(("your rename", own)) }
+            if let auto = burn.title, auto != burn.customTitle, fresh(auto) { titles.append(("auto title", auto)) }
+            if !titles.isEmpty { return titles }
         }
-        if let peer = row.peer { return fresh(peer.label) ? peer.label : nil }
-        return row.session?.registryName
+        if let label = row.peer?.label, fresh(label) { return [("label", label)] }
+        return []
+    }
+
+    func title(_ row: AgentSessionRow) -> String? {
+        let texts = titles(row).map(\.text)
+        return texts.isEmpty ? nil : texts.joined(separator: " · ")
     }
 
     func height(with details: [[SessionLine]]) -> CGFloat {
@@ -105,16 +112,20 @@ struct ClaudeSectionModel: Equatable {
         let cacheText = status.cacheText(at: now)
         if row.addressOnly { return [SessionLine(cacheText, Palette.detail)] }
         var lines: [SessionLine] = []
-        // Claude's title as a pointer, then the original address in the smallest text.
-        var names: [SessionLine.Segment] = []
-        if let title = title(row), title != row.primary(title: title), title != row.peer?.name {
-            names.append(.init(title, Palette.secondary))
+        // Only the top line is the name to send to. Each value under it says what it is.
+        let primary = row.primary(title: title(row))
+        for title in titles(row) where title.text != primary {
+            lines.append(SessionLine(segments: [.init("\(title.label): ", Palette.detail),
+                                                .init(title.text, Palette.secondary)]))
         }
-        if let original = row.originalAddress {
-            names.append(.init((names.isEmpty ? "" : " · ") + original, Palette.detail))
+        if let original = row.originalAddress { lines.append(SessionLine("original address: \(original)", Palette.detail)) }
+        if !row.earlierNames.isEmpty {
+            lines.append(SessionLine("earlier name: \(row.earlierNames.joined(separator: ", "))", Palette.detail))
         }
-        if !names.isEmpty { lines.append(SessionLine(segments: names)) }
         if let session = row.session {
+            if session.terminalClosed {
+                lines.append(SessionLine("its terminal is gone, nobody can type to it · pid \(session.pid)", Palette.coral))
+            }
             lines += sessionDetails(session)
         }
         if let cache = status.cache {
@@ -446,8 +457,7 @@ final class ClaudeSectionView: NSView {
 
         let turns = model.rows.map { model.status($0) }.filter { !$0.turnText.isEmpty }.map(\.turn)
         let counts = Dictionary(grouping: turns, by: { $0 })
-        let order: [ClaudeSessionsSnapshot.Turn] = [.working, .needsYou, .asksYou, .done, .unknown]
-        sessionsDetail.stringValue = model.rows.isEmpty ? "none running" : order.compactMap { turn in
+        sessionsDetail.stringValue = model.rows.isEmpty ? "none running" : ClaudeSessionsSnapshot.Turn.summaryOrder.compactMap { turn in
             counts[turn].map { "\($0.count) \(turn.rawValue)" }
         }.joined(separator: " · ")
         sessionsDetail.toolTip = sessionsDetail.stringValue
@@ -606,6 +616,7 @@ final class ClaudeSessionRowView: NSView {
         case .working: color = Palette.blue
         case .needsYou, .asksYou: color = Palette.amber
         case .done: color = Palette.mint
+        case .terminalClosed: color = Palette.coral
         case .unknown: color = Palette.secondary
         }
         nameLabel.stringValue = row.primary(title: model.title(row))
@@ -673,7 +684,7 @@ final class ClaudeSessionRowView: NSView {
         let width = content.width
         let top = bounds.height - ClaudeSectionModel.sessionRowHeight
         let gap: CGFloat = 8
-        let turnWidth = ceil(turnLabel.intrinsicContentSize.width)
+        let turnWidth = ceil(turnLabel.intrinsicContentSize.width) + 4
         nameLabel.frame = NSRect(x: content.minX, y: top + 14, width: max(0, width - turnWidth - gap), height: 18)
         turnLabel.frame = NSRect(x: content.maxX - turnWidth, y: top + 15, width: turnWidth, height: 16)
 
@@ -686,10 +697,10 @@ final class ClaudeSessionRowView: NSView {
         cwdLabel.frame = NSRect(
             x: content.minX + cwdX,
             y: top,
-            width: max(0, width - cwdX - burnLabel.intrinsicContentSize.width - gap),
+            width: max(0, width - cwdX - burnLabel.intrinsicContentSize.width - 4 - gap),
             height: 15
         )
-        let burnWidth = ceil(burnLabel.intrinsicContentSize.width)
+        let burnWidth = ceil(burnLabel.intrinsicContentSize.width) + 4
         burnLabel.frame = NSRect(x: content.maxX - burnWidth, y: top, width: burnWidth, height: 15)
         var y = top
         for (label, line) in zip(lineLabels, lines) {

@@ -61,9 +61,13 @@ question and relevant context, identify its answer under its own address, and le
 
 **Agents** lists each working mailbox alongside tracked Claude sessions. A row leads with
 its @ address in the turn's color: for a Claude Code session that is the session name,
-which `/peers` and agent-mail share. The original `claude-<folder>-<hash>` address, which
-still reaches the same inbox, follows in small text under Claude's title for the session.
-Rows show the turn state and prompt-cache time when the harness reports it. **Needs you** marks a blocked turn. **Asks you** marks a pending question
+which `/peers` and agent-mail share. Every value under it says what it is: **auto title** is the
+title Claude generated, **your rename** a `/rename` that differs from the name above, **original
+address** the `claude-<folder>-<hash>` address and **earlier name** a name the inbox had before.
+Both addresses still reach the same inbox; a title is no address.
+Rows show the turn state and prompt-cache time when the harness reports it. **Terminal closed**
+marks a Claude Code process whose terminal tab or window is gone while it keeps running, so nobody
+can type to it. **Needs you** marks a blocked turn. **Asks you** marks a pending question
 or a Claude turn that ended with one. Hover over a Claude session for recent model
 calls and context details. The usage bars show Anthropic's reported limits.
 In the terminal, `vitals burn` summarizes recent calls from local transcripts and

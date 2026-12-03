@@ -36,6 +36,9 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
     public let hostSessionId: String?
     /// When the process started, from the registry's `procStart`.
     public let processStartedAt: Date?
+    /// Its terminal is gone, so nobody can type to it. The registry keeps the status
+    /// the session had; ``ClaudeSessionStore/load`` sets this from the process.
+    public var terminalClosed: Bool
 
     public var id: Int32 { pid }
 
@@ -51,7 +54,8 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
         version: String?,
         hostSessionId: String? = nil,
         waitingFor: String? = nil,
-        processStartedAt: Date? = nil
+        processStartedAt: Date? = nil,
+        terminalClosed: Bool = false
     ) {
         self.pid = pid
         self.sessionId = sessionId
@@ -67,6 +71,7 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
         self.hostSessionId = hostSessionId
         self.waitingFor = waitingFor
         self.processStartedAt = processStartedAt
+        self.terminalClosed = terminalClosed
     }
 
     public func isMailWorker(arguments: [String]?, directory: URL) -> Bool {
@@ -82,8 +87,9 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
 
     /// `waiting: input needed` when the registry says what for.
     public var statusText: String {
-        guard status == .waiting, let waitingFor, !waitingFor.isEmpty else { return status.rawValue }
-        return "\(status.rawValue): \(waitingFor)"
+        var text = status.rawValue
+        if status == .waiting, let waitingFor, !waitingFor.isEmpty { text += ": \(waitingFor)" }
+        return terminalClosed ? "terminal closed, was \(text)" : text
     }
 
     /// Prefer the shared mailbox address; otherwise show Claude's native @ mention.
@@ -144,13 +150,19 @@ public struct ClaudeSessionsSnapshot: Sendable, Equatable {
         case needsYou = "needs you"
         case asksYou = "asks you"
         case done
+        case terminalClosed = "terminal closed"
         case unknown
 
         public var needsUser: Bool { self == .needsYou || self == .asksYou }
+
+        /// The order of the counts in a summary line.
+        public static let summaryOrder: [Turn] = [.working, .needsYou, .asksYou, .done, .terminalClosed, .unknown]
     }
 
-    public static func turn(_ status: ClaudeSession.Status, asksUser: Bool) -> Turn {
-        switch status {
+    public static func turn(_ status: ClaudeSession.Status, asksUser: Bool, terminalClosed: Bool = false) -> Turn {
+        // Nobody can answer a prompt in a terminal that is gone.
+        if terminalClosed { return .terminalClosed }
+        return switch status {
         case .busy, .shell: .working
         case .waiting: .needsYou
         case .idle: asksUser ? .asksYou : .done
@@ -163,10 +175,10 @@ public struct ClaudeSessionsSnapshot: Sendable, Equatable {
         if sessions.isEmpty { return "none running" }
         var counts: [Turn: Int] = [:]
         for session in sessions {
-            counts[Self.turn(session.status, asksUser: asking(session)), default: 0] += 1
+            let turn = Self.turn(session.status, asksUser: asking(session), terminalClosed: session.terminalClosed)
+            counts[turn, default: 0] += 1
         }
-        let order: [Turn] = [.working, .needsYou, .asksYou, .done, .unknown]
-        return order.compactMap { turn in counts[turn].map { "\($0) \(turn.rawValue)" } }.joined(separator: " · ")
+        return Turn.summaryOrder.compactMap { turn in counts[turn].map { "\($0) \(turn.rawValue)" } }.joined(separator: " · ")
     }
 
     /// `2 busy · 1 waiting · 3 idle`; the waiting part only when a session waits.
@@ -272,7 +284,8 @@ public enum ClaudeSessionStore {
         staleAfter: TimeInterval = 86_400,
         keeping: Set<Int32> = [],
         isAlive: (Int32) -> Bool = processIsAlive,
-        processStart: (Int32) -> Date? = processStartedAt
+        processStart: (Int32) -> Date? = processStartedAt,
+        lostTerminal: (Int32) -> Bool = hasLostTerminal
     ) -> ClaudeSessionsSnapshot {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: home.sessionsDirectory,
@@ -283,10 +296,11 @@ public enum ClaudeSessionStore {
         for file in files where file.pathExtension == "json" {
             guard Int32(file.deletingPathExtension().lastPathComponent) != nil,
                   let data = try? Data(contentsOf: file),
-                  case .some(.some(let session)) = (try? ClaudeSessionParser.parse(data)),
+                  case .some(.some(var session)) = (try? ClaudeSessionParser.parse(data)),
                   isAlive(session.pid),
                   isCurrent(session, now: now, staleAfter: staleAfter, keeping: keeping, processStart: processStart)
             else { continue }
+            session.terminalClosed = session.kind == "interactive" && lostTerminal(session.pid)
             sessions.append(session)
         }
         return ClaudeSessionsSnapshot(
@@ -316,6 +330,21 @@ public enum ClaudeSessionStore {
         let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
         guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec))
+    }
+
+    /// True when a process still reads from a terminal device while the kernel lists no
+    /// controlling terminal for it: its tab or window was closed under it. A process fed
+    /// by a pipe or `/dev/null`, as headless and desktop app sessions are, is not.
+    public static func hasLostTerminal(_ pid: Int32) -> Bool {
+        var info = proc_bsdinfo()
+        let infoSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, infoSize) == infoSize,
+              info.e_tdev == UInt32.max else { return false }
+        var input = vnode_fdinfowithpath()
+        let inputSize = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
+        guard proc_pidfdinfo(pid, STDIN_FILENO, PROC_PIDFDVNODEPATHINFO, &input, inputSize) == inputSize
+        else { return false }
+        return withUnsafeBytes(of: input.pvip.vip_path) { $0.starts(with: "/dev/ttys".utf8) }
     }
 
     /// The registry records whole seconds, taken a moment after the start.

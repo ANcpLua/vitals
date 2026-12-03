@@ -302,8 +302,11 @@ do {
             case 3011: longAgo.addingTimeInterval(600)
             default: nil
             }
-        }
+        },
+        lostTerminal: { [3001, 3009].contains($0) }
     )
+    expect(registry.sessions.filter(\.terminalClosed).map(\.name) == ["no-status"],
+           "only a terminal session can lose its terminal, not a background one")
     expect(
         registry.sessions.map { $0.name }
             == ["example-app-82", "shell-one", "Setup health check", "no-status", "fresh-idle", "numeric job id", "ancplua-bd", "three days idle"],
@@ -394,7 +397,7 @@ do {
             == "example-app-82  ·  interactive  ·  busy  ·  pid 2663  ·  /Users/ancplua/projects/example-app  ·  session b30104f9  ·  Claude Code 2.1.239\n"
             + "shell-one  ·  interactive  ·  shell  ·  pid 3005  ·  /Users/ancplua  ·  session sh05\n"
             + "Setup health check  ·  background  ·  waiting: input needed  ·  pid 3001  ·  /Users/ancplua  ·  session bg01\n"
-            + "no-status  ·  interactive  ·  unknown  ·  pid 3009  ·  /Users/ancplua  ·  session un09\n"
+            + "no-status  ·  interactive  ·  terminal closed, was unknown  ·  pid 3009  ·  /Users/ancplua  ·  session un09\n"
             + "fresh-idle  ·  interactive  ·  idle  ·  pid 3007  ·  /Users/ancplua  ·  session id07\n"
             + "numeric job id  ·  interactive  ·  idle  ·  pid 3008  ·  /Users/ancplua  ·  session pk08\n"
             + "ancplua-bd  ·  interactive  ·  idle  ·  pid 1274  ·  /Users/ancplua  ·  session f2b61b80\n"
@@ -515,6 +518,35 @@ do {
     expect(summary == "1 working · 1 asks you · 1 done", "turn summary: \(summary)")
     let quiet = SessionBurn(pid: 1, name: "x", cwd: "/x", counts: TokenCounts(), minutes: 15, lastContext: 230_000)
     expect(quiet.short == "230k ctx", "without calls in the window the latest context still shows: \(quiet.short)")
+}
+
+// A closed terminal tab leaves the process reading from a terminal it no longer controls.
+// A new session that gets a terminal as standard input has none either.
+do {
+    let master = posix_openpt(O_RDWR | O_NOCTTY)
+    expect(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "a pseudo terminal opens")
+    let terminal = open(ptsname(master), O_RDWR | O_NOCTTY)
+    let nothing = open("/dev/null", O_RDONLY)
+    defer { close(terminal); close(nothing); close(master) }
+    func detached(input: Int32) -> pid_t {
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        posix_spawn_file_actions_init(&actions)
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attributes) }
+        posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+        var arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("30"), nil]
+        defer { arguments.forEach { free($0) } }
+        var pid: pid_t = 0
+        expect(posix_spawn(&pid, "/bin/sleep", &actions, &attributes, &arguments, nil) == 0, "sleep starts")
+        return pid
+    }
+    let orphan = detached(input: terminal)
+    let headless = detached(input: nothing)
+    expect(ClaudeSessionStore.hasLostTerminal(orphan), "a terminal on input without a controlling terminal is a lost terminal")
+    expect(!ClaudeSessionStore.hasLostTerminal(headless), "a process fed by /dev/null never had a terminal to lose")
+    for pid in [orphan, headless] where pid > 0 { kill(pid, SIGKILL); waitpid(pid, nil, 0) }
 }
 
 // Prompt cache from transcript usage

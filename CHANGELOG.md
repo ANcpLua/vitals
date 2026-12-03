@@ -1,5 +1,13 @@
 # Vitals changes
 
+## 2026-12-03
+
+- **Agents** rows say what each value under the name is: **auto title**, **your rename**, **original address** and **earlier name**. Before, a generated title and an address shared one unlabeled line, so a title could pass for the agent's name.
+
+- A Claude Code session whose terminal is gone reads **terminal closed**, with its process ID, and no longer counts as **needs you** or **done**. Seen on 2026-12-03: Rider had closed two tabs, and both processes stayed alive for hours and days, blocked restoring terminal settings on a terminal nobody read.
+
+- The turn state and context size at the right edge of an agent row are no longer cut off.
+
 ## 2026-12-01
 
 - Checklist items can be copied: right-click an item in a checklist or under **Waiting for you** and choose **Copy** to put its text on the clipboard. A checklist's title and the texts under **Activity** can be selected and copied directly.
