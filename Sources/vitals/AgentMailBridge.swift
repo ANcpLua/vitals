@@ -20,6 +20,27 @@ struct AgentMailLinkStore: Sendable {
         let senderChat: String?
     }
 
+    struct PendingStoppedAction: Codable, Sendable, Equatable {
+        let messageId: String
+        let action: String
+    }
+
+    struct State: Codable, Sendable, Equatable {
+        var entries: [String: Entry]
+        var processedRevisions: [String: Int]
+        var pendingStopped: [PendingStoppedAction]
+
+        init(
+            entries: [String: Entry] = [:],
+            processedRevisions: [String: Int] = [:],
+            pendingStopped: [PendingStoppedAction] = []
+        ) {
+            self.entries = entries
+            self.processedRevisions = processedRevisions
+            self.pendingStopped = pendingStopped
+        }
+    }
+
     let url: URL
 
     init(url: URL = AgentMailLinkStore.defaultURL()) {
@@ -31,15 +52,20 @@ struct AgentMailLinkStore: Sendable {
             .appendingPathComponent("Library/Application Support/Vitals/agent-mail-links.json")
     }
 
-    func load() -> [String: Entry] {
-        guard let data = try? Data(contentsOf: url),
-              let map = try? JSONDecoder().decode([String: Entry].self, from: data) else {
-            return [:]
+    func loadState() -> State {
+        guard let data = try? Data(contentsOf: url) else {
+            return State()
         }
-        return map
+        if let state = try? JSONDecoder().decode(State.self, from: data) {
+            return state
+        }
+        if let legacy = try? JSONDecoder().decode([String: Entry].self, from: data) {
+            return State(entries: legacy)
+        }
+        return State()
     }
 
-    func save(_ map: [String: Entry]) throws {
+    func saveState(_ state: State) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: directory,
@@ -48,7 +74,7 @@ struct AgentMailLinkStore: Sendable {
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(map)
+        let data = try encoder.encode(state)
         let staging = directory.appendingPathComponent(".\(url.lastPathComponent).pending.\(UUID().uuidString)")
         let fd = Darwin.open(staging.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else {
@@ -62,6 +88,16 @@ struct AgentMailLinkStore: Sendable {
         guard Darwin.rename(staging.path, url.path) == 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
+    }
+
+    func load() -> [String: Entry] {
+        loadState().entries
+    }
+
+    func save(_ map: [String: Entry]) throws {
+        var state = loadState()
+        state.entries = map
+        try saveState(state)
     }
 }
 
@@ -115,7 +151,6 @@ final class AgentMailBridge {
     private let mail: AgentMailClient
     private let linkStore: AgentMailLinkStore
     private let workspace: String
-    private var processedRevisions: [String: Int] = [:]
 
     init(
         store: ChecklistStore,
@@ -180,20 +215,31 @@ final class AgentMailBridge {
     // MARK: - Notice projection
 
     /// Drains `agent-mail _notices-pop`, projects items into Vitals checklists, emits any
-    /// `cancel_request` frames via `emitFrame`, and acknowledges synced IDs.
-    func drainLocalNotices(emitFrame: (String) throws -> Void) async throws {
+    /// `cancel_request` frames via `emitFrame` (when connected), and acknowledges only synced IDs.
+    func drainLocalNotices(emitFrame: ((String) throws -> Void)?) async throws {
         let data = try await mail.noticesPop()
         let payload = try JSONDecoder().decode(LocalNoticesPayload.self, from: data)
         guard !payload.notices.isEmpty || !payload.cancellations.isEmpty else { return }
         var ackIDs: [String] = []
         try projectLocalNotices(payload.notices)
         ackIDs.append(contentsOf: payload.notices.map(\.id))
-        for cancel in payload.cancellations {
-            try emitFrame(HostedAgentsProtocol.cancelRequestFrame(requestID: cancel.requestID, reason: cancel.reason))
-            ackIDs.append(cancel.requestID)
+        var emitError: (any Error)?
+        if let emitFrame {
+            for cancel in payload.cancellations {
+                do {
+                    try emitFrame(HostedAgentsProtocol.cancelRequestFrame(requestID: cancel.requestID, reason: cancel.reason))
+                    ackIDs.append(cancel.requestID)
+                } catch {
+                    emitError = error
+                    break
+                }
+            }
         }
         if !ackIDs.isEmpty {
             _ = try await mail.noticesAck(ackIDs)
+        }
+        if let emitError {
+            throw emitError
         }
     }
 
@@ -309,71 +355,129 @@ final class AgentMailBridge {
 
     // MARK: - Human-only UI action observer (A9, A11, A13, A14)
 
-    /// Seeds revision cursors from the initial checklist snapshot without replaying old events.
-    func seedRevisions(from lists: [WorkChecklist]) {
-        for list in lists where Self.isSpecialList(list.title) {
-            processedRevisions[list.id] = list.revision
+    /// Emits any hosted `continue_stopped` actions that were recorded while disconnected or
+    /// backpressured, persisting remaining items after each failure.
+    func flushPendingStopped(emitFrame: (String) throws -> Void) throws {
+        var state = linkStore.loadState()
+        guard !state.pendingStopped.isEmpty else { return }
+        var remaining: [AgentMailLinkStore.PendingStoppedAction] = []
+        var sentAny = false
+        var firstError: (any Error)?
+        for item in state.pendingStopped {
+            if firstError != nil {
+                remaining.append(item)
+                continue
+            }
+            do {
+                try emitFrame(HostedAgentsProtocol.continueStoppedFrame(messageID: item.messageId, action: item.action))
+                sentAny = true
+            } catch {
+                remaining.append(item)
+                firstError = error
+            }
+        }
+        if sentAny {
+            state.pendingStopped = remaining
+            try linkStore.saveState(state)
+        }
+        if let firstError {
+            throw firstError
         }
     }
 
-    /// Processes new `actor.human == true` `checked` and `removed` events on the two special lists.
+    /// Processes unprocessed `actor.human == true` `checked` and `removed` events on the two
+    /// special lists using the persisted revision cursor in `agent-mail-links.json`, so human
+    /// actions clicked while disconnected or across restarts are never skipped.
     /// CLI writes always carry `actor.human == false` (A14) and are strictly ignored.
-    func handleChecklistEvents(in lists: [WorkChecklist], emitFrame: (String) throws -> Void) async throws {
-        var links = linkStore.load()
-        var linksDirty = false
+    ///
+    /// Returns `true` when `agent-mail` may have queued durable `state = 'outbound'` records
+    /// (`released` / `dropped by Alexander` sender records or continued `@cloud-*` mail) that the
+    /// caller should drain immediately when connected.
+    private func mutateLinkState(_ body: (inout AgentMailLinkStore.State) -> Void) throws {
+        var fresh = linkStore.loadState()
+        body(&fresh)
+        try linkStore.saveState(fresh)
+    }
+
+    @discardableResult
+    func handleChecklistEvents(
+        in lists: [WorkChecklist],
+        emitFrame: ((String) throws -> Void)?
+    ) async throws -> Bool {
+        var needsOutboundDrain = false
         for list in lists where Self.isSpecialList(list.title) {
-            let cursor = processedRevisions[list.id] ?? 0
+            let cursor = linkStore.loadState().processedRevisions[list.id] ?? 0
             guard list.revision > cursor else { continue }
-            let humanEvents = list.audit.filter { $0.revision > cursor && $0.actor.human }
+            let humanEvents = list.audit
+                .filter { $0.revision > cursor && $0.actor.human }
+                .sorted { $0.revision < $1.revision }
             for event in humanEvents {
-                guard let itemID = event.itemID, let entry = links[itemID] else { continue }
+                let current = linkStore.loadState()
+                guard let itemID = event.itemID, let entry = current.entries[itemID] else {
+                    if event.revision > (current.processedRevisions[list.id] ?? 0) {
+                        try mutateLinkState {
+                            $0.processedRevisions[list.id] = max($0.processedRevisions[list.id] ?? 0, event.revision)
+                        }
+                    }
+                    continue
+                }
+                var pendingAction: AgentMailLinkStore.PendingStoppedAction?
                 switch (event.action, entry.kind) {
                 case ("checked", .held):
-                    let raw = try await mail.heldRelease(messageID: entry.messageId)
-                    if let chat = entry.senderChat,
-                       let record = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] {
-                        let key = UUID().uuidString.lowercased()
-                        try emitFrame(HostedAgentsProtocol.senderRecordFrame(key: key, toChat: chat, record: record))
-                    }
-                    links.removeValue(forKey: itemID)
-                    linksDirty = true
+                    // agent-mail _held-release atomically persists the hosted sender's
+                    // `kind: "released"` outbound row; drainMailBridge() delivers & acks it.
+                    _ = try await mail.heldRelease(messageID: entry.messageId)
+                    needsOutboundDrain = true
                 case ("removed", .held):
-                    let raw = try await mail.heldDrop(messageID: entry.messageId)
-                    if let chat = entry.senderChat,
-                       let record = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] {
-                        let key = UUID().uuidString.lowercased()
-                        try emitFrame(HostedAgentsProtocol.senderRecordFrame(key: key, toChat: chat, record: record))
-                    }
-                    links.removeValue(forKey: itemID)
-                    linksDirty = true
+                    // agent-mail _held-drop atomically persists the hosted sender's
+                    // `dead: "dropped by Alexander"` outbound row with no Vitals notice.
+                    _ = try await mail.heldDrop(messageID: entry.messageId)
+                    needsOutboundDrain = true
                 case ("checked", .hopLocal):
                     _ = try await mail.stoppedContinue(messageID: entry.messageId)
-                    links.removeValue(forKey: itemID)
-                    linksDirty = true
+                    needsOutboundDrain = true
                 case ("removed", .hopLocal):
                     _ = try await mail.stoppedDismiss(messageID: entry.messageId)
-                    links.removeValue(forKey: itemID)
-                    linksDirty = true
-                case ("checked", .hopHosted):
-                    try emitFrame(HostedAgentsProtocol.continueStoppedFrame(messageID: entry.messageId, action: "continue"))
-                    links.removeValue(forKey: itemID)
-                    linksDirty = true
-                case ("removed", .hopHosted):
-                    try emitFrame(HostedAgentsProtocol.continueStoppedFrame(messageID: entry.messageId, action: "dismiss"))
-                    links.removeValue(forKey: itemID)
-                    linksDirty = true
+                case ("checked", .hopHosted), ("removed", .hopHosted):
+                    let action = event.action == "checked" ? "continue" : "dismiss"
+                    var sent = false
+                    if let emitFrame {
+                        do {
+                            try emitFrame(HostedAgentsProtocol.continueStoppedFrame(
+                                messageID: entry.messageId,
+                                action: action
+                            ))
+                            sent = true
+                        } catch {
+                            sent = false
+                        }
+                    }
+                    if !sent {
+                        pendingAction = .init(messageId: entry.messageId, action: action)
+                    }
                 case ("checked", .deadLetter), ("removed", .deadLetter):
-                    links.removeValue(forKey: itemID)
-                    linksDirty = true
+                    break
                 default:
                     continue
                 }
+                // Re-read linkStore synchronously after any await so concurrent notice
+                // projections on @MainActor are never overwritten.
+                try mutateLinkState { state in
+                    state.entries.removeValue(forKey: itemID)
+                    if let pendingAction,
+                       !state.pendingStopped.contains(where: { $0.messageId == pendingAction.messageId }) {
+                        state.pendingStopped.append(pendingAction)
+                    }
+                    state.processedRevisions[list.id] = max(state.processedRevisions[list.id] ?? 0, event.revision)
+                }
             }
-            processedRevisions[list.id] = list.revision
+            if list.revision > (linkStore.loadState().processedRevisions[list.id] ?? 0) {
+                try mutateLinkState { state in
+                    state.processedRevisions[list.id] = max(state.processedRevisions[list.id] ?? 0, list.revision)
+                }
+            }
         }
-        if linksDirty {
-            try linkStore.save(links)
-        }
+        return needsOutboundDrain
     }
 
     private static func isSpecialList(_ title: String) -> Bool {

@@ -71,21 +71,34 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         static let mailBridge = Self(rawValue: 4)
     }
 
+    static func nextOutboundRetryDelay(after current: Double) -> Double {
+        min(30.0, max(2.0, current * 2.0))
+    }
+
     private let configuration: HostedAgentsConfiguration
     private let store: ChecklistStore
     private let mail: AgentMailClient
+    private lazy var bridge = AgentMailBridge(store: store, mail: mail)
     private let monitor = NWPathMonitor()
     private var checklistWatch: DispatchSourceFileSystemObject?
     private lazy var rosterWatch = AgentMailObservation(
         database: .local, includeInbox: false, includeDatabaseChanges: true, coalesce: .milliseconds(250)
     ) { [weak self] roster, dbChanged in
+        guard let self else { return }
         var flags: Dirty = []
         if roster { flags.insert(.roster) }
         if dbChanged { flags.insert(.mailBridge) }
-        if !flags.isEmpty { self?.connection?.mark(flags) }
+        guard !flags.isEmpty else { return }
+        if let connection = self.connection {
+            connection.mark(flags)
+        } else if dbChanged {
+            self.scheduleOfflineBridgeSync()
+        }
     }
     private var loop: Task<Void, Never>?
     private var backoff: Task<Void, Never>?
+    private var offlineBridgeTask: Task<Void, Never>?
+    private var offlineBridgeNeedsRerun = false
     private var connection: HostedAgentsConnection?
     private var previousPath: NWPath?
 
@@ -127,9 +140,41 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         checklistWatch?.cancel()
         checklistWatch = nil
         backoff?.cancel()
+        offlineBridgeTask?.cancel()
+        offlineBridgeTask = nil
+        offlineBridgeNeedsRerun = false
         connection?.close("stopped")
         loop?.cancel()
         loop = nil
+    }
+
+    private func scheduleOfflineBridgeSync() {
+        guard connection == nil else { return }
+        if offlineBridgeTask != nil {
+            offlineBridgeNeedsRerun = true
+            return
+        }
+        offlineBridgeTask = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                self.offlineBridgeNeedsRerun = false
+                guard !Task.isCancelled, self.connection == nil else { break }
+                do {
+                    let lists = try await Task.detached(priority: .utility) { [store = self.store] in
+                        try store.lists()
+                    }.value
+                    _ = try await self.bridge.handleChecklistEvents(in: lists, emitFrame: nil)
+                } catch {
+                    Self.log.error("Offline checklist bridge action failed: \(error.localizedDescription, privacy: .public)")
+                }
+                do {
+                    try await self.bridge.drainLocalNotices(emitFrame: nil)
+                } catch {
+                    Self.log.debug("Offline agent-mail notices drain failed")
+                }
+            } while self.offlineBridgeNeedsRerun && !Task.isCancelled && self.connection == nil
+            self.offlineBridgeTask = nil
+        }
     }
 
     private func watchChecklists() throws {
@@ -148,7 +193,11 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
             connection?.close("checklist directory replaced")
             return
         }
-        connection?.mark(.checklists)
+        if let connection {
+            connection.mark(.checklists)
+        } else {
+            scheduleOfflineBridgeSync()
+        }
     }
 
     private func reconnect(onStatus: @escaping (Date?) -> Void) async {
@@ -156,10 +205,13 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         while !Task.isCancelled {
             do {
                 try watchChecklists()
+                while let pending = offlineBridgeTask {
+                    await pending.value
+                }
                 var request = URLRequest(url: configuration.url)
                 request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
                 let connected = HostedAgentsConnection(request: request, store: store, mail: mail,
-                                                       onReady: { onStatus($0) })
+                                                       bridge: bridge, onReady: { onStatus($0) })
                 connection = connected
                 let activeSince = ContinuousClock.now
                 await connected.run()
@@ -191,6 +243,9 @@ private final class HostedAgentsConnection {
     private var dirty: HostedAgentsLink.Dirty = []
     private var results: [String] = []
     private var inFlightOutboundKeys: Set<String> = []
+    private var outboundRetryAfter: [String: ContinuousClock.Instant] = [:]
+    private var outboundRetryTask: Task<Void, Never>?
+    private var outboundRetryDelay = 2.0
     private var lastRoster: [AgentMailPeer]?
     private var lastInbound = ContinuousClock.now
     private var sentRevisions: [String: Int] = [:]
@@ -201,7 +256,8 @@ private final class HostedAgentsConnection {
     private var ended: CheckedContinuation<Void, Never>?
     private var receiving: CheckedContinuation<URLSessionWebSocketTask.Message, any Error>?
 
-    init(request: URLRequest, store: ChecklistStore, mail: AgentMailClient, onReady: @escaping (Date) -> Void) {
+    init(request: URLRequest, store: ChecklistStore, mail: AgentMailClient,
+         bridge: AgentMailBridge, onReady: @escaping (Date) -> Void) {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
@@ -210,7 +266,7 @@ private final class HostedAgentsConnection {
         socket = session.webSocketTask(with: request)
         self.store = store
         self.mail = mail
-        self.bridge = AgentMailBridge(store: store, mail: mail)
+        self.bridge = bridge
         self.onReady = onReady
     }
 
@@ -251,6 +307,8 @@ private final class HostedAgentsConnection {
         HostedAgentsLink.log.notice("Hosted agents link closed: \(reason.description, privacy: .public)")
         for wait in mailWaits.values { wait.cancel() }
         mailWaits.removeAll()
+        outboundRetryTask?.cancel()
+        outboundRetryTask = nil
         socket.cancel(with: .goingAway, reason: nil)
         session.invalidateAndCancel()
         signals.continuation.finish()
@@ -295,8 +353,15 @@ private final class HostedAgentsConnection {
 
     private func writeFrames() async {
         do {
-            let lists = try await loadChecklists()
-            bridge.seedRevisions(from: lists)
+            let initialLists = try await loadChecklists()
+            do {
+                _ = try await bridge.handleChecklistEvents(in: initialLists) { frame in
+                    try self.enqueue(frame)
+                }
+            } catch {
+                HostedAgentsLink.log.error("Initial checklist bridge replay failed: \(error.localizedDescription, privacy: .public)")
+            }
+            let lists = (try? await loadChecklists()) ?? initialLists
             let peers = try await mail.roster(snapshot: true)
             try await send(Wire.encode("snapshot", fields: [
                 "version": Wire.version, "checklists": try Wire.json(lists),
@@ -304,7 +369,7 @@ private final class HostedAgentsConnection {
             ]))
             sentRevisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
             lastRoster = peers
-            // Drain pending local outbound rows and notices on every new connect (A5, A12).
+            // Drain pending continue_stopped actions, local notices, and outbound rows on every connect (A5, A12).
             await drainMailBridge()
             for await _ in signals.stream {
                 try Task.checkCancellation()
@@ -313,10 +378,11 @@ private final class HostedAgentsConnection {
                 for reply in replies { try await send(reply) }
                 let changes = dirty
                 dirty = []
+                var needsOutboundDrain = false
                 if changes.contains(.checklists) {
                     let lists = try await loadChecklists()
                     do {
-                        try await bridge.handleChecklistEvents(in: lists) { frame in
+                        needsOutboundDrain = try await bridge.handleChecklistEvents(in: lists) { frame in
                             try self.enqueue(frame)
                         }
                     } catch {
@@ -336,7 +402,7 @@ private final class HostedAgentsConnection {
                         lastRoster = peers
                     }
                 }
-                if changes.contains(.mailBridge) {
+                if changes.contains(.mailBridge) || needsOutboundDrain {
                     await drainMailBridge()
                 }
                 if !results.isEmpty {
@@ -373,9 +439,13 @@ private final class HostedAgentsConnection {
                     guard let key = message.key, let status = message.status else { continue }
                     inFlightOutboundKeys.remove(key)
                     if status == "stored" || status == "rejected" {
+                        outboundRetryAfter.removeValue(forKey: key)
+                        if outboundRetryAfter.isEmpty { outboundRetryDelay = 2.0 }
                         let reason = message.reason ?? message.errorCode
                         _ = try? await mail.outboundAck(key: key, status: status, reason: reason)
                         if status == "rejected" { mark(.mailBridge) }
+                    } else if status == "retry" {
+                        scheduleOutboundRetry(for: key)
                     }
                 case .notices:
                     let items = message.items ?? []
@@ -452,20 +522,49 @@ private final class HostedAgentsConnection {
         mark(.mailBridge)
     }
 
+    private func scheduleOutboundRetry(for key: String? = nil) {
+        guard !closed else { return }
+        let delay = outboundRetryDelay
+        if let key {
+            outboundRetryAfter[key] = ContinuousClock.now + .seconds(delay)
+        }
+        guard outboundRetryTask == nil else { return }
+        outboundRetryDelay = HostedAgentsLink.nextOutboundRetryDelay(after: delay)
+        outboundRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, !self.closed else { return }
+            self.outboundRetryTask = nil
+            self.mark(.mailBridge)
+        }
+    }
+
     private func drainMailBridge() async {
+        do {
+            try bridge.flushPendingStopped { frame in
+                try self.enqueue(frame)
+            }
+        } catch {
+            HostedAgentsLink.log.debug("Pending continue_stopped flush failed")
+            scheduleOutboundRetry()
+        }
         do {
             try await bridge.drainLocalNotices { frame in
                 try self.enqueue(frame)
             }
         } catch {
             HostedAgentsLink.log.debug("Local agent-mail notices drain failed")
+            scheduleOutboundRetry()
         }
         do {
             let data = try await mail.outboundList()
             guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+            let now = ContinuousClock.now
+            outboundRetryAfter = outboundRetryAfter.filter { $0.value > now }
             for row in rows {
+                guard !closed else { return }
                 guard let key = row["key"] as? String, !key.isEmpty,
-                      !inFlightOutboundKeys.contains(key) else { continue }
+                      !inFlightOutboundKeys.contains(key),
+                      outboundRetryAfter[key] == nil else { continue }
                 let kind = (row["kind"] as? String) ?? "message"
                 let frame: String
                 if kind == "dead_letter" || kind == "released",
@@ -475,11 +574,20 @@ private final class HostedAgentsConnection {
                 } else {
                     frame = try Wire.outboundDeliverFrame(from: row)
                 }
-                inFlightOutboundKeys.insert(key)
                 try enqueue(frame)
+                inFlightOutboundKeys.insert(key)
+            }
+            if let earliest = outboundRetryAfter.values.min(), outboundRetryTask == nil, !closed {
+                outboundRetryTask = Task { [weak self] in
+                    try? await ContinuousClock().sleep(until: earliest)
+                    guard !Task.isCancelled, let self, !self.closed else { return }
+                    self.outboundRetryTask = nil
+                    self.mark(.mailBridge)
+                }
             }
         } catch {
             HostedAgentsLink.log.debug("Local agent-mail outbound drain failed")
+            scheduleOutboundRetry()
         }
     }
 

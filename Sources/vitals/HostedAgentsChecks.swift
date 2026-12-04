@@ -456,56 +456,109 @@ enum HostedAgentsChecks {
             throw CommandError.failure("Duplicate held notice was not deduplicated.")
         }
         let heldItemID = heldList.items[0].id
-        bridge.seedRevisions(from: try v2Store.lists())
 
         // Non-human check MUST be ignored (A14).
         _ = try v2Store.set(true, item: heldItemID, in: heldSummary.id, actor: ChecklistActor(name: "cli", human: false))
         var emitted: [String] = []
-        try await bridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
-        guard emitted.isEmpty, linkStore.load()[heldItemID] != nil else {
+        let cliDrain = try await bridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
+        guard !cliDrain, emitted.isEmpty, linkStore.load()[heldItemID] != nil else {
             throw CommandError.failure("CLI non-human check triggered held mail release.")
         }
 
-        // Uncheck then real UI human check triggers _held-release + sender_record.
+        // Uncheck then real UI human check triggers _held-release (durable outbound row queued in agent-mail;
+        // no ephemeral unpersisted sender_record emitted directly).
         _ = try v2Store.set(false, item: heldItemID, in: heldSummary.id, actor: .user)
         _ = try v2Store.set(true, item: heldItemID, in: heldSummary.id, actor: .user)
-        try await bridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
-        guard emitted.count == 1, emitted[0].contains("\"type\":\"sender_record\""),
-              emitted[0].contains("\"kind\":\"released\""), linkStore.load()[heldItemID] == nil else {
-            throw CommandError.failure("Human check did not emit sender_record released frame.")
+        let relDrain = try await bridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
+        let logAfterRelease = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+        guard relDrain, emitted.isEmpty,
+              logAfterRelease.contains("_held-release 550e8400-e29b-41d4-a716-446655440010"),
+              linkStore.load()[heldItemID] == nil else {
+            throw CommandError.failure("Human check did not trigger durable _held-release.")
         }
 
-        // Relay hosted hop-6 notice -> human check emits continue_stopped(continue).
+        // Offline/restart regression (B1 / C): a human check made while disconnected is replayed
+        // by a brand-new AgentMailBridge instance on reconnect instead of being skipped.
+        let offlineHeld = AgentMailBridge.LocalNotice(
+            id: "n-held-offline", kind: "held", messageID: "550e8400-e29b-41d4-a716-446655440019",
+            sender: "cloud-mystery", via: "unknown", recipient: "cold-peer",
+            reason: nil, requestID: nil, preview: "offline release", idleSeconds: nil, recacheTokens: nil
+        )
+        try bridge.projectLocalNotices([offlineHeld])
+        let offlineItemID = try v2Store.load(heldSummary.id).items.last!.id
+        _ = try v2Store.set(true, item: offlineItemID, in: heldSummary.id, actor: .user)
+        let reconnectedBridge = AgentMailBridge(store: v2Store, mail: v2Mail, linkStore: linkStore, workspace: directory.path)
+        let offlineDrain = try await reconnectedBridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
+        let logAfterOffline = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+        guard offlineDrain,
+              logAfterOffline.contains("_held-release 550e8400-e29b-41d4-a716-446655440019"),
+              linkStore.load()[offlineItemID] == nil else {
+            throw CommandError.failure("Offline human check was lost across AgentMailBridge reconnect.")
+        }
+
+        // Relay hosted hop-6 notice checked while OFFLINE (emitFrame == nil) queues continue_stopped
+        // on disk and flushes on reconnect by a fresh AgentMailBridge instance.
         let hopNotice = HostedAgentsProtocol.RelayNotice(
             noticeID: "n-hop-1", kind: "hop_limit", messageID: "550e8400-e29b-41d4-a716-446655440020",
             sender: "cloud-opus", via: "claude.ai", recipient: "bob",
             reason: "hop limit", requestID: nil, preview: "stopped reply", createdAt: nil
         )
-        try bridge.projectRelayNotices([hopNotice])
+        try reconnectedBridge.projectRelayNotices([hopNotice])
         let dlSummary = try v2Store.summaries().first(where: { $0.title == AgentMailBridge.deadLettersListTitle })!
         let hopItemID = try v2Store.load(dlSummary.id).items[0].id
         _ = try v2Store.set(true, item: hopItemID, in: dlSummary.id, actor: .user)
+        _ = try await reconnectedBridge.handleChecklistEvents(in: try v2Store.lists(), emitFrame: nil)
+        guard linkStore.loadState().pendingStopped == [.init(messageId: "550e8400-e29b-41d4-a716-446655440020", action: "continue")],
+              linkStore.load()[hopItemID] == nil else {
+            throw CommandError.failure("Offline hosted hop-limit action was not persisted.")
+        }
         emitted.removeAll()
-        try await bridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
+        let flushedBridge = AgentMailBridge(store: v2Store, mail: v2Mail, linkStore: linkStore, workspace: directory.path)
+        try flushedBridge.flushPendingStopped { emitted.append($0) }
         guard emitted.count == 1, emitted[0].contains("\"type\":\"continue_stopped\""),
-              emitted[0].contains("\"action\":\"continue\"") else {
-            throw CommandError.failure("Human check on hosted hop-limit item did not emit continue_stopped.")
+              emitted[0].contains("\"action\":\"continue\""),
+              linkStore.loadState().pendingStopped.isEmpty else {
+            throw CommandError.failure("Pending hosted hop-limit action did not flush on reconnect.")
         }
 
-        // Held item removal by human triggers _held-drop + sender_record without adding a dead-letter line.
+        // Held item removal by human triggers _held-drop (durable outbound dead letter) without adding a dead-letter line.
         let heldNotice2 = AgentMailBridge.LocalNotice(
             id: "n-held-2", kind: "held", messageID: "550e8400-e29b-41d4-a716-446655440011",
             sender: "cloud-mystery", via: "unknown", recipient: "cold-peer",
             reason: nil, requestID: nil, preview: "drop me", idleSeconds: nil, recacheTokens: nil
         )
-        try bridge.projectLocalNotices([heldNotice2])
+        try flushedBridge.projectLocalNotices([heldNotice2])
         let dropItemID = try v2Store.load(heldSummary.id).items.last!.id
+        let dlCountBeforeDrop = try v2Store.load(dlSummary.id).items.count
         _ = try v2Store.remove(item: dropItemID, in: heldSummary.id, actor: .user)
         emitted.removeAll()
-        try await bridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
-        guard emitted.count == 1, emitted[0].contains("\"dead\":\"dropped by Alexander\""),
+        let dropDrain = try await flushedBridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
+        let logAfterDrop = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+        guard dropDrain, emitted.isEmpty,
+              logAfterDrop.contains("_held-drop 550e8400-e29b-41d4-a716-446655440011"),
+              try v2Store.load(dlSummary.id).items.count == dlCountBeforeDrop,
               linkStore.load()[dropItemID] == nil else {
-            throw CommandError.failure("Human removal did not emit sender_record dropped frame.")
+            throw CommandError.failure("Human removal did not trigger durable _held-drop without dead-letter notice.")
+        }
+
+        // Legacy flat agent-mail-links.json format decodes cleanly into State.
+        let legacyURL = directory.appendingPathComponent("legacy-links.json")
+        try Data("""
+        {"item-1":{"kind":"held","messageId":"550e8400-e29b-41d4-a716-446655440099","noticeId":"n-legacy","senderChat":"opus"}}
+        """.utf8).write(to: legacyURL)
+        let legacyState = AgentMailLinkStore(url: legacyURL).loadState()
+        guard legacyState.entries["item-1"]?.kind == .held,
+              legacyState.processedRevisions.isEmpty,
+              legacyState.pendingStopped.isEmpty else {
+            throw CommandError.failure("Legacy flat agent-mail-links.json did not decode into State.")
+        }
+
+        // Outbound retry backoff helper (D): doubles from 2s up to 30s cap.
+        guard HostedAgentsLink.nextOutboundRetryDelay(after: 2.0) == 4.0,
+              HostedAgentsLink.nextOutboundRetryDelay(after: 8.0) == 16.0,
+              HostedAgentsLink.nextOutboundRetryDelay(after: 20.0) == 30.0,
+              HostedAgentsLink.nextOutboundRetryDelay(after: 30.0) == 30.0 else {
+            throw CommandError.failure("Outbound retry backoff progression mismatch.")
         }
 
         // 7-day held expiry ("not released") closes stale line on "Agent mail: held".
