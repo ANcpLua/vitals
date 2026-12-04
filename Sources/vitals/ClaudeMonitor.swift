@@ -141,6 +141,7 @@ final class ClaudeMonitor {
     }
 
     var statusByPeerName: [String: AgentRowStatus] { model().statusByPeerName }
+    var mailActivity: AgentMailActivity { model().mailActivity }
 
     func model() -> ClaudeSectionModel {
         let telemetry = telemetry ?? ClaudeTelemetrySnapshot(

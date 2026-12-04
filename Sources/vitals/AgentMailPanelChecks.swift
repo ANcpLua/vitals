@@ -1,6 +1,7 @@
 import AppKit
 import SQLite3
 import VitalsClaude
+import VitalsCore
 import VitalsKernel
 
 @MainActor
@@ -48,6 +49,7 @@ enum AgentMailPanelChecks {
         model.refreshRoster()
         try wait { !model.listing }
         guard model.working.map(\.name) == ["first", "second"] else { throw CommandError.failure("Unexpected selectable addresses.") }
+        try checkRecipientFilters(model)
         model.draft = "Test body"
         model.selection = ["first", "second"]
         model.requestReply = true
@@ -79,7 +81,8 @@ enum AgentMailPanelChecks {
             ["--human", "send", "--request-reply", "--", "@first"],
             ["--human", "send", "--request-reply", "--", "@second"],
             ["--human", "send", "--request-reply", "--", "@second"],
-            ["--human", "all", "--request-reply"],
+            ["--human", "send", "--request-reply", "--", "@first"],
+            ["--human", "send", "--request-reply", "--", "@second"],
             ["--human", "reply", "--", "request"]
         ], model.inbox[0].answered, model.replyingTo == nil, model.draft.isEmpty else {
             throw CommandError.failure("Unexpected send, broadcast or reply behavior.")
@@ -118,6 +121,37 @@ enum AgentMailPanelChecks {
         panel.close()
         try checkObservation(in: directory)
         try AgentQuestionChecks.run(directory: directory)
+    }
+
+    /// "All agents" lists every inbox but @human; "Ignore subagents" drops agy child
+    /// conversations, and "Ignore agents without a response for 60 min or more" drops agents
+    /// quiet for an hour or longer, or with no visible activity unless they are live.
+    private static func checkRecipientFilters(_ model: AgentMailModel) throws {
+        func names() -> [String] { model.recipients.map(\.name) }
+        guard model.skipSubagents, model.skipQuiet, names() == ["first", "second"] else {
+            throw CommandError.failure("All agents did not start with both filters on and without @idle and @human.")
+        }
+        model.skipQuiet = false
+        guard names() == ["first", "second", "idle"] else {
+            throw CommandError.failure("Without the quiet filter, an idle agent was missing or @human was listed.")
+        }
+        model.skipQuiet = true
+        let now = Date()
+        model.setActivity(AgentMailActivity(subagentSessions: ["second"],
+                                            lastActive: ["first": now.addingTimeInterval(-60 * 60)]))
+        guard names().isEmpty else {
+            throw CommandError.failure("A subagent or an agent quiet for 60 minutes was listed.")
+        }
+        model.skipSubagents = false
+        model.setActivity(AgentMailActivity(subagentSessions: ["second"],
+                                            lastActive: ["first": now.addingTimeInterval(-59 * 60),
+                                                         "idle": now.addingTimeInterval(-5 * 60)]))
+        guard names() == ["first", "second", "idle"] else {
+            throw CommandError.failure("Recent activity did not keep an idle agent, or a subagent stayed hidden.")
+        }
+        model.skipSubagents = true
+        model.setActivity(AgentMailActivity())
+        guard names() == ["first", "second"] else { throw CommandError.failure("Filters did not reset.") }
     }
 
     private static func checkObservation(in directory: URL) throws {

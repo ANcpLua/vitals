@@ -109,6 +109,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.onChange = { [weak self] in
             guard let self else { return }
             agentMail.setRowStatuses(claude.statusByPeerName)
+            agentMail.setActivity(claude.mailActivity)
             guard menuIsOpen else { return }
             let directories = claude.sessionDirectories
             if directories != mcpDirectories {

@@ -33,8 +33,15 @@ or a banner with one of the system sounds, which plays when you choose it. The b
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
 to yourself stays quiet.
 
-**Message agents…** opens your mailbox, `@human`. Select one or several working addresses,
-or choose **All working agents**. **Peer mail** uses the local agent-mail installation.
+**Message agents…** opens your mailbox, `@human`. Select one or several addresses, or choose
+**All agents**, which mails every listed agent directly, idle ones included. Two filters, both on
+when the window opens, decide who is listed: **Ignore subagents** leaves out agy chats that run
+as another chat's subagent, and **Ignore agents without a response for 60 min or more** leaves
+out agents whose last activity (a Claude Code session's last API request, an agy chat's last
+transcript step) is an hour old or older, and agents without visible activity unless agent-mail
+reports them live. An agent that refuses the mail, for example because its prompt cache is cold,
+is named under "Not sent" and the others still get it. **Peer mail** uses the local agent-mail
+installation.
 **Request a reply** tracks the request until the recipient answers or it expires.
 Incoming messages appear in **Inbox**. **Keep on top** pins the window above other apps.
 

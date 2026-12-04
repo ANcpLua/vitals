@@ -39,6 +39,11 @@ final class AgentMailModel: ObservableObject {
     @Published private(set) var routes: [AgentInstructionRoute] = []
     var onRoster: (([AgentMailPeer]) -> Void)?
     @Published private(set) var rowStatuses: [String: AgentRowStatus] = [:]
+    /// Activity and subagents by session, for the filters of "All agents".
+    @Published private(set) var activity = AgentMailActivity()
+    /// "Ignore subagents" and "Ignore agents without a response for 60 min or more"; both start on.
+    @Published var skipSubagents = true { didSet { keepSelectionToRecipients() } }
+    @Published var skipQuiet = true { didSet { keepSelectionToRecipients() } }
     let questions: AgentQuestionsModel
     @Published var showingQuestions = false
     @Published var questionAddress: String?
@@ -82,6 +87,14 @@ final class AgentMailModel: ObservableObject {
 
     func setRowStatuses(_ statuses: [String: AgentRowStatus]) {
         if statuses != rowStatuses { rowStatuses = statuses }
+    }
+
+    func setActivity(_ activity: AgentMailActivity) {
+        if activity != self.activity { self.activity = activity }
+    }
+
+    private func keepSelectionToRecipients() {
+        selection.formIntersection(recipients.map(\.name))
     }
 
     func setPanelOpen(_ open: Bool) {
@@ -143,8 +156,15 @@ final class AgentMailModel: ObservableObject {
     var working: [AgentMailPeer] {
         peers.filter { $0.live && $0.name != "human" }
     }
+    /// Who Compose lists and "All agents" writes to: every inbox but `@human`, within the two
+    /// filters. Unlike a broadcast, this reaches idle agents too, one direct mail each.
+    var recipients: [AgentMailPeer] {
+        AgentMailRecipients.select(peers, activity: activity,
+                                   filter: AgentMailRecipientFilter(skipSubagents: skipSubagents, skipQuiet: skipQuiet),
+                                   now: .now)
+    }
     private var selectedPeers: [AgentMailPeer] {
-        working.filter { toAll || selection.contains($0.name) }
+        recipients.filter { toAll || selection.contains($0.name) }
     }
 
     var hasChatRecipients: Bool {
@@ -159,7 +179,7 @@ final class AgentMailModel: ObservableObject {
     var canSend: Bool {
         mode == .mail && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && draft.utf8.count <= 16_000
-            && (replyingTo != nil || (toAll ? !working.isEmpty : !selection.isEmpty))
+            && (replyingTo != nil || (toAll ? !recipients.isEmpty : !selection.isEmpty))
     }
 
     func refreshRoster() {
@@ -174,7 +194,7 @@ final class AgentMailModel: ObservableObject {
                 let updated = try await client.roster(snapshot: true)
                 peers = updated
                 questions.update(peers: peers)
-                selection.formIntersection(working.map(\.name))
+                keepSelectionToRecipients()
                 onRoster?(updated)
                 listError = nil
             } catch { listError = error.localizedDescription }
@@ -233,7 +253,7 @@ final class AgentMailModel: ObservableObject {
         let reply = replyingTo
         let all = toAll
         let requested = requestReply
-        let targets = selection.sorted()
+        let targets = all ? recipients.map(\.name) : selection.sorted()
         sending = true
         delivery = nil
         Task {
@@ -253,7 +273,22 @@ final class AgentMailModel: ObservableObject {
                         replyingTo = nil
                     }
                 } else if all {
-                    accepted = try await client.broadcast(text: text, requestReply: requested).acceptedByLocalInbox
+                    // One direct mail each, so idle agents are reached too. A refusal, such as
+                    // a cold prompt cache, skips that agent and the rest still get the mail.
+                    var skipped: [String] = []
+                    for name in targets {
+                        do {
+                            let receipt = try await client.send(to: name, text: text, requestReply: requested)
+                            if receipt.acceptedByLocalInbox.contains(name) { accepted.append(name) }
+                            else { skipped.append("@\(name)") }
+                        } catch {
+                            let reason = error.localizedDescription.split(separator: ".").first.map(String.init) ?? ""
+                            skipped.append("@\(name) (\(reason.trimmingCharacters(in: .whitespaces)))")
+                        }
+                    }
+                    delivery = receiptSummary(accepted) + (skipped.isEmpty ? "" : " Not sent: " + skipped.joined(separator: ", ") + ".")
+                    if !accepted.isEmpty { draft = "" }
+                    return
                 } else {
                     for name in targets {
                         let receipt = try await client.send(to: name, text: text, requestReply: requested)
@@ -432,13 +467,17 @@ private struct AgentMailBrowser: View {
                             Button("Cancel reply") { model.cancelReply() }
                             Spacer()
                         } else {
-                            Toggle("All working agents", isOn: $model.toAll)
+                            Toggle("All agents", isOn: $model.toAll)
+                            Toggle("Ignore subagents", isOn: $model.skipSubagents)
+                                .font(.callout)
+                            Toggle("Ignore agents without a response for 60 min or more", isOn: $model.skipQuiet)
+                                .font(.callout)
                             if let error = model.listError { Text(error).foregroundStyle(.red) }
-                            if model.working.isEmpty {
-                                Text(model.listing ? "Loading agents…" : "No working agents.").foregroundStyle(.secondary)
+                            if model.recipients.isEmpty {
+                                Text(model.listing ? "Loading agents…" : "No agents match.").foregroundStyle(.secondary)
                                 Spacer()
                             } else {
-                                List(model.working) { peer in
+                                List(model.recipients) { peer in
                                     Toggle(isOn: Binding(
                                         get: { model.toAll || model.selection.contains(peer.name) },
                                         set: { selected in

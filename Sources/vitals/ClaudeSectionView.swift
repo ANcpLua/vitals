@@ -68,6 +68,24 @@ struct ClaudeSectionModel: Equatable {
         return result
     }
 
+    /// What "All agents" in Message agents filters on: each Claude Code session's last API
+    /// request, each agy chat's last transcript step, and which agy conversations are subagents.
+    var mailActivity: AgentMailActivity {
+        var activity = AgentMailActivity()
+        for row in rows {
+            if let session = row.session, let last = caches[session.pid]?.main?.lastRequestAt {
+                activity.lastActive[session.sessionId.lowercased()] = last
+            }
+            guard let gemini = row.gemini else { continue }
+            if let last = gemini.lastActiveAt { activity.lastActive[gemini.sessionId.lowercased()] = last }
+            for child in gemini.subagents {
+                activity.subagentSessions.insert(child.id.lowercased())
+                if let modified = child.modifiedAt { activity.lastActive[child.id.lowercased()] = modified }
+            }
+        }
+        return activity
+    }
+
     func status(_ row: AgentSessionRow) -> AgentRowStatus {
         let pending = row.peer.map { pendingQuestions.contains($0.name) } ?? false
         let turn: ClaudeSessionsSnapshot.Turn
