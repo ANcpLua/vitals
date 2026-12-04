@@ -8,8 +8,11 @@ import VitalsKernel
 final class CredentialMenu: NSObject {
     private enum CheckMode { case background, local }
 
+    private static let announcedFailuresKey = "CredentialAlertAnnounced"
+
     private let home: URL
     private let registryURL: URL
+    private let defaults: UserDefaults?
     private var keyStatuses: [KeyStatus] = []
     private var keyRegister: KeyRegister?
     private var keyRegisterError: String?
@@ -17,11 +20,15 @@ final class CredentialMenu: NSObject {
     private var queuedLocalCheck = false
     private var keyCheckedAt: Date?
     private var claudeKeyAuthentication: KeyAuthentication?
+    private var announcedFailures: Set<String>
     private weak var keysItem: NSMenuItem?
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser, registryURL: URL? = nil) {
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser, registryURL: URL? = nil,
+         defaults: UserDefaults? = .standard) {
         self.home = home
         self.registryURL = registryURL ?? KeyRegisterStore.url(home: home)
+        self.defaults = defaults
+        announcedFailures = Set(defaults?.stringArray(forKey: Self.announcedFailuresKey) ?? [])
         super.init()
     }
 
@@ -75,7 +82,7 @@ final class CredentialMenu: NSObject {
             keyRegisterError = nil
             keyRegister = register
             keyStatuses = register.keys.map { entry in
-                let previous = keyStatuses.first { $0.entry == entry }
+                let previous = keyStatuses.first { $0.entry.name == entry.name }
                 return applyingClaudeAuthentication(to: previous ?? KeyStatus(entry: entry, presence: .unchecked))
             }
             do { try KeyRegisterStore.backup(from: registryURL) }
@@ -109,10 +116,23 @@ final class CredentialMenu: NSObject {
             keyRegisterError = "Registry timestamps or recovery copy could not be saved"
         }
         keyCheckedAt = Date()
-        for status in statuses where status.authentication.contains(where: { $0.failed }) {
-            if !keyStatuses.contains(where: { $0.entry.name == status.entry.name && $0.authentication.contains(where: { $0.failed }) }) {
+        var currentFailures: Set<String> = []
+        for status in statuses {
+            let failedChecks = status.authentication.filter(\.failed)
+            guard !failedChecks.isEmpty else { continue }
+            var hasFreshFailure = false
+            for check in failedChecks {
+                let token = "\(status.entry.name)|\(check.label)|\(check.state)|\(check.checkedAt)"
+                currentFailures.insert(token)
+                if !announcedFailures.contains(token) { hasFreshFailure = true }
+            }
+            if hasFreshFailure {
                 Notifier.deliver(ClaudeAlert(title: "Vitals credential check", message: "\(status.entry.name): authentication needs attention. Open API keys for details."))
             }
+        }
+        if currentFailures != announcedFailures {
+            announcedFailures = currentFailures
+            defaults?.set(Array(currentFailures).sorted(), forKey: Self.announcedFailuresKey)
         }
         keyRegister = current
         keyStatuses = zip(current.keys, statuses).map { entry, status in
@@ -142,7 +162,7 @@ final class CredentialMenu: NSObject {
         let localSpec = ["provider": "amo", "envFile": directory.appendingPathComponent("absent.env").path]
         register.keys[1].localCheck = try JSONDecoder().decode(LocalKeyCheck.self, from: JSONEncoder().encode(localSpec))
         try KeyRegisterStore.save(register, to: url)
-        let controller = CredentialMenu(home: directory, registryURL: url)
+        let controller = CredentialMenu(home: directory, registryURL: url, defaults: nil)
         let usageCheck = KeyAuthentication(label: "local Claude", state: "valid", detail: "Existing Claude usage check", checkedAt: "1970-01-01T00:00:00Z")
         controller.updateAuthentication(ClaudeTelemetrySnapshot(
             health: ClaudeHealth(level: .operational, label: "", detail: ""),

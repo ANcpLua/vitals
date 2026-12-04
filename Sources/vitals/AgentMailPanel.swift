@@ -311,7 +311,7 @@ final class AgentMailPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     func open() {
-        if contentView == nil { contentView = makeContentView() }
+        if !(contentView is NSHostingView<AgentMailBrowser>) { contentView = makeContentView() }
         model.setPanelOpen(true)
         makeKeyAndOrderFront(nil)
         // A status-menu selection can leave the other application active.

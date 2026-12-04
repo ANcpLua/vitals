@@ -2,6 +2,8 @@
 
 ## 2026-12-04
 
+- Fix `ChecklistPanel` opening blank after lazy content-view teardown (`NSWindow.contentView` starts as a default `NSView`, not `nil`; check the `NSHostingView` type in both `ChecklistPanel` and `AgentMailPanel`), and persist announced failed credential check signatures in `UserDefaults` so restarts or `verifiedAt` refreshes do not repeat the same banner notification.
+
 - Cache the Claude OAuth credential inside `ClaudeTelemetryClient` until near expiry (reloading immediately on manual refresh or HTTP 401/403 with one retry if the token changed) instead of spawning `/usr/bin/security` every minute; release `SessionTranscriptScanner` and `GeminiSessionStore` caches 60 seconds after both the menu and message panel close while keeping the rendered summary row visible; and read appended Antigravity `transcript.jsonl` lines incrementally from the last parsed byte offset.
 
 - Replace per-line `ISO8601DateFormatter` allocations in `GeminiSessionParser.parseTimestamp` (also reused by `ClaudeUsageParser`) with a zero-allocation ASCII RFC 3339 parser and cache parsed Antigravity transcripts, `.pbtxt` annotation titles and Chromium `Session_*` tabs by file revision `(dev, ino, size, mtime)`. Before, opening the menu with an active `agy` session spent ~1.5 s of CPU re-parsing timestamps in `transcript.jsonl` on FSEvents updates.

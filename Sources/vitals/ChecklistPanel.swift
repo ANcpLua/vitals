@@ -201,8 +201,16 @@ final class ChecklistPanel: NSPanel {
         let after = ChecklistPanel(store: store, remembering: defaults)
         after.restoreIfLeftOpen()
         settle()
-        guard after.isVisible, after.model.selection == id else {
+        guard after.isVisible, after.model.selection == id,
+              after.contentView is NSHostingView<ChecklistBrowser> else {
             throw CommandError.failure("The panel that was open before the restart did not return with its checklist.")
+        }
+        after.close()
+        settle()
+        after.open()
+        settle()
+        guard after.contentView is NSHostingView<ChecklistBrowser> else {
+            throw CommandError.failure("Reopening the checklist panel did not reattach its SwiftUI view.")
         }
         after.close()
 
@@ -233,7 +241,7 @@ final class ChecklistPanel: NSPanel {
     }
 
     private func attachContentIfNeeded() {
-        if contentView == nil {
+        if !(contentView is NSHostingView<ChecklistBrowser>) {
             contentView = NSHostingView(rootView: ChecklistBrowser(model: model))
         }
     }
