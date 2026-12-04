@@ -3,8 +3,18 @@ import VitalsCore
 import VitalsKernel
 
 enum HostedAgentsProtocol {
-    static let version = 1
+    static let version = 2
     static let maxFrameBytes = 32 * 1024 * 1024
+    static let knownPlatforms: Set<String> = ["claude.ai", "antigravity", "gemini-web"]
+    static let releasedText = "released by Alexander"
+    static let hopLimitMessage = "hop limit: Alexander was told"
+
+    static func isKnownPlatform(_ via: String?) -> Bool {
+        guard let via = via?.trimmingCharacters(in: .whitespacesAndNewlines), !via.isEmpty else {
+            return false
+        }
+        return knownPlatforms.contains(via)
+    }
 
     static func encode(_ type: String, fields: [String: Any]) throws -> String {
         var frame = fields
@@ -20,16 +30,66 @@ enum HostedAgentsProtocol {
         return try JSONSerialization.jsonObject(with: encoder.encode(value))
     }
 
+    struct HostedInbox: Codable, Sendable, Equatable {
+        let name: String
+        let address: String?
+        let via: String
+        let lastCallAt: String
+
+        enum CodingKeys: String, CodingKey {
+            case name, address, via
+            case lastCallAt = "last_call_at"
+        }
+    }
+
+    struct RelayNotice: Codable, Sendable, Equatable {
+        let noticeID: String
+        let kind: String
+        let messageID: String
+        let sender: String
+        let via: String?
+        let recipient: String
+        let reason: String?
+        let requestID: String?
+        let preview: String
+        let createdAt: String?
+
+        enum CodingKeys: String, CodingKey {
+            case kind, sender, via, recipient, reason, preview
+            case noticeID = "notice_id"
+            case messageID = "message_id"
+            case requestID = "request_id"
+            case createdAt = "created_at"
+        }
+    }
+
     struct Frame: Decodable {
-        enum Kind: String, Decodable { case heartbeat, call }
+        enum Kind: String, Decodable {
+            case heartbeat
+            case call
+            case hostedRoster = "hosted_roster"
+            case outboundAck = "outbound_ack"
+            case notices
+            case cancelRequest = "cancel_request"
+        }
+
         let type: Kind
         let id: UUID?
         let operation: Operation?
         let deadlineMS: Int64?
+        let inboxes: [HostedInbox]?
+        let key: String?
+        let status: String?
+        let errorCode: String?
+        let reason: String?
+        let items: [RelayNotice]?
+        let requestID: String?
 
         enum CodingKeys: String, CodingKey {
-            case type, id, operation
+            case type, id, operation, inboxes, key, status, reason, items
             case deadlineMS = "deadline_ms"
+            case errorCode = "error_code"
+            case requestID = "request_id"
         }
     }
 
@@ -48,6 +108,7 @@ enum HostedAgentsProtocol {
                 case assignHuman = "assign_human"
                 case assignAgents = "assign_agents"
             }
+
             let chat: String
             let list: UUID?
             let action: Action?
@@ -59,19 +120,35 @@ enum HostedAgentsProtocol {
             let wakeCold: Bool?
             let seconds: Int?
             let replyID: String?
+            let key: UUID?
+            let via: String?
+            let thread: UUID?
+            let hop: Int?
+            let queued: Bool?
+            let inReplyTo: String?
+            let released: String?
 
             enum CodingKeys: String, CodingKey {
-                case chat, list, action, item, to, text, seconds, urgent
+                case chat, list, action, item, to, text, seconds, urgent, key, via, thread, hop, queued, released
                 case requestReply = "request_reply"
                 case wakeCold = "wake_cold"
                 case replyID = "reply_id"
+                case inReplyTo = "in_reply_to"
             }
         }
 
         let name: Name
         let arguments: Arguments
 
-        func run(store: ChecklistStore, mail: AgentMailClient, deadline: Date) async throws -> ResultData {
+        private static let replyIDPattern =
+            "\\A([a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\\z"
+
+        func run(
+            store: ChecklistStore,
+            mail: AgentMailClient,
+            deadline: Date,
+            cacheLookup: @Sendable (AgentMailPeer) -> ColdWake.Cache? = { ColdWake.cache(of: $0) }
+        ) async throws -> ResultData {
             guard arguments.chat.range(of: "\\A[a-z0-9][a-z0-9-]{0,31}\\z", options: .regularExpression) != nil else {
                 throw RelayError.invalidArguments
             }
@@ -79,6 +156,7 @@ enum HostedAgentsProtocol {
             guard seconds > 0 else { throw RelayError.expired }
             try Task.checkCancellation()
             let command: AgentMailClient.CloudMail
+            var preReplyPeers: [AgentMailPeer]?
             switch name {
             case .checklistUpdate:
                 let list = try await Task.detached(priority: .utility) { try update(store: store, deadline: deadline) }.value
@@ -87,18 +165,44 @@ enum HostedAgentsProtocol {
                 guard let to = arguments.to, valid(to, limit: 256), let text = arguments.text, valid(text) else {
                     throw RelayError.invalidArguments
                 }
+                if let hop = arguments.hop, hop < 0 { throw RelayError.invalidArguments }
                 let urgent = arguments.urgent ?? false
                 let wakeCold = arguments.wakeCold ?? false
+                let queued = arguments.queued ?? false
                 let broadcast = ["all", "@all"].contains(to)
                 guard !(urgent || wakeCold) || !broadcast else { throw RelayError.invalidArguments }
-                // A broadcast reaches live chats only and wakes nobody.
-                if !broadcast, !wakeCold {
+                // Unverified `via` must pass through to agent-mail as `held` (A9/A13), and queued
+                // retries park cold idle Claude targets instead of refusing (A17). For live sends
+                // from a known platform without wake_cold, return a structured `refused` receipt
+                // (`status: "ok"`) so the caller keeps its idempotency key untouched.
+                if !broadcast, !wakeCold, !queued, HostedAgentsProtocol.isKnownPlatform(arguments.via) {
                     let peers = (try? await mail.roster(snapshot: true)) ?? []
-                    if let refusal = ColdWake.refusal(to: to, peers: peers, cache: { ColdWake.cache(of: $0) }) {
-                        throw AgentMailError.failed(refusal)
+                    if let refusal = ColdWake.refusal(to: to, peers: peers, cache: cacheLookup) {
+                        let recipient = peers.first(where: { $0.answers(to: to) })?.messagingName
+                            ?? to.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+                        let payload: [String: Any] = [
+                            "state": "refused",
+                            "recipient": recipient,
+                            "reason": refusal,
+                            "acceptedByLocalInbox": [String]()
+                        ]
+                        return .mail(try JSONSerialization.data(withJSONObject: payload))
                     }
                 }
-                command = .send(to: to, text: text, requestReply: arguments.requestReply ?? false, urgent: urgent)
+                command = .send(
+                    to: to,
+                    text: text,
+                    requestReply: arguments.requestReply ?? false,
+                    urgent: urgent,
+                    wakeCold: wakeCold,
+                    key: arguments.key,
+                    via: arguments.via,
+                    thread: arguments.thread,
+                    hop: arguments.hop,
+                    queued: queued,
+                    inReplyTo: arguments.inReplyTo,
+                    released: arguments.released == HostedAgentsProtocol.releasedText
+                )
             case .mailRead:
                 command = .read
             case .mailWait:
@@ -107,11 +211,46 @@ enum HostedAgentsProtocol {
                 guard seconds > Double(wait) else { throw RelayError.expired }
                 return .mail(try await mail.cloud(.wait(seconds: wait), chat: arguments.chat, deadline: deadline))
             case .mailReply:
-                guard let id = arguments.replyID, id.range(of: "\\A[a-f0-9]{32}\\z", options: .regularExpression) != nil,
-                      let text = arguments.text, valid(text) else { throw RelayError.invalidArguments }
-                command = .reply(id: id, text: text)
+                guard let id = arguments.replyID,
+                      id.range(of: Self.replyIDPattern, options: .regularExpression) != nil,
+                      let text = arguments.text, valid(text) else {
+                    throw RelayError.invalidArguments
+                }
+                if let hop = arguments.hop, hop < 0 { throw RelayError.invalidArguments }
+                preReplyPeers = try? await mail.roster(snapshot: true)
+                command = .reply(
+                    id: id,
+                    text: text,
+                    key: arguments.key,
+                    via: arguments.via,
+                    thread: arguments.thread,
+                    hop: arguments.hop,
+                    queued: arguments.queued ?? false
+                )
             }
-            return .mail(try await mail.cloud(command, chat: arguments.chat, deadline: min(deadline, .now + 20)))
+            let raw = try await mail.cloud(command, chat: arguments.chat, deadline: min(deadline, .now + 20))
+            if name == .mailReply, let peers = preReplyPeers {
+                return .mail(Self.attachRecacheTokensIfNeeded(raw, peers: peers, cacheLookup: cacheLookup))
+            }
+            return .mail(raw)
+        }
+
+        /// Ensures hosted `mail_reply` receipts waking a cold idle Claude session carry `recacheTokens` (A15).
+        private static func attachRecacheTokensIfNeeded(
+            _ data: Data,
+            peers: [AgentMailPeer],
+            cacheLookup: (AgentMailPeer) -> ColdWake.Cache?
+        ) -> Data {
+            guard var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  obj["recacheTokens"] == nil else { return data }
+            let state = obj["state"] as? String
+            let wakesName = (obj["wakesIdleChat"] as? String)
+                ?? (state == "woke" ? (obj["recipient"] as? String) : nil)
+            guard let target = wakesName,
+                  let peer = peers.first(where: { $0.answers(to: target) && $0.harness == "claude" && !$0.live }),
+                  let cache = cacheLookup(peer), !cache.warm else { return data }
+            obj["recacheTokens"] = cache.recacheTokens
+            return (try? JSONSerialization.data(withJSONObject: obj)) ?? data
         }
 
         private func update(store: ChecklistStore, deadline: Date) throws -> WorkChecklist {
@@ -165,11 +304,102 @@ enum HostedAgentsProtocol {
         var errorDescription: String? { rawValue }
     }
 
-    static func errorFrame(id: UUID, message: String) throws -> String {
-        try encode("result", fields: [
+    struct ClassifiedError: Equatable, Sendable {
+        let code: String
+        let retryable: Bool
+        let message: String
+    }
+
+    static func classifyError(_ error: Error) -> ClassifiedError {
+        if let relayError = error as? RelayError {
+            switch relayError {
+            case .expired:
+                return ClassifiedError(code: "expired", retryable: true, message: relayError.rawValue)
+            case .invalidArguments, .invalidFrame, .frameTooLarge:
+                return ClassifiedError(code: "invalid_argument", retryable: false, message: relayError.rawValue)
+            }
+        }
+        let raw = error.localizedDescription
+        let stripped = raw.hasPrefix("agent-mail: ") ? String(raw.dropFirst("agent-mail: ".count)) : raw
+        let lower = stripped.lowercased()
+        if lower.contains("hop limit: alexander was told") {
+            return ClassifiedError(code: "hop_limit", retryable: false, message: hopLimitMessage)
+        }
+        if lower.contains("no unique live recipient") {
+            return ClassifiedError(code: "unknown_recipient", retryable: false, message: stripped)
+        }
+        if lower.contains("inboxes; add the [ref]") {
+            return ClassifiedError(code: "ambiguous_recipient", retryable: false, message: stripped)
+        }
+        if lower.contains("no unanswered") {
+            return ClassifiedError(code: "request_not_found", retryable: false, message: stripped)
+        }
+        if lower.contains("delivery key already used") {
+            return ClassifiedError(code: "key_conflict", retryable: false, message: stripped)
+        }
+        if lower.contains("unverified platform cannot broadcast")
+            || lower.contains("must be 1")
+            || lower.contains("requires ")
+            || lower.contains("require --cloud")
+            || lower.contains("badly formed hexadecimal uuid") {
+            return ClassifiedError(code: "invalid_argument", retryable: false, message: stripped)
+        }
+        if lower.contains("timed out") || lower.contains("expired before launch") {
+            return ClassifiedError(code: "expired", retryable: true, message: stripped)
+        }
+        return ClassifiedError(code: "internal", retryable: true, message: stripped)
+    }
+
+    static func errorFrame(id: UUID, code: String? = nil, retryable: Bool? = nil, message: String) throws -> String {
+        var result: [String: Any] = ["status": "error", "message": message]
+        if let code { result["code"] = code }
+        if let retryable { result["retryable"] = retryable }
+        return try encode("result", fields: [
             "id": id.uuidString.lowercased(),
-            "result": ["status": "error", "message": message]
+            "result": result
         ])
+    }
+
+    static func errorFrame(id: UUID, for error: Error) throws -> String {
+        let info = classifyError(error)
+        return try errorFrame(id: id, code: info.code, retryable: info.retryable, message: info.message)
+    }
+
+    static func noticesAckFrame(noticeIDs: [String]) throws -> String {
+        try encode("notices_ack", fields: ["notice_ids": noticeIDs])
+    }
+
+    static func continueStoppedFrame(messageID: String, action: String) throws -> String {
+        try encode("continue_stopped", fields: ["message_id": messageID, "action": action])
+    }
+
+    static func cancelRequestFrame(requestID: String, reason: String) throws -> String {
+        try encode("cancel_request", fields: ["request_id": requestID, "reason": reason])
+    }
+
+    static func senderRecordFrame(key: String, toChat: String, record: [String: Any]) throws -> String {
+        try encode("sender_record", fields: [
+            "key": key,
+            "to_chat": toChat,
+            "record": record
+        ])
+    }
+
+    static func outboundDeliverFrame(from item: [String: Any]) throws -> String {
+        var fields: [String: Any] = [
+            "key": item["key"] ?? "",
+            "sender": item["sender"] ?? "",
+            "to_chat": item["to_chat"] ?? "",
+            "text": item["text"] ?? "",
+            "thread": item["thread"] ?? "",
+            "hop": item["hop"] ?? 0,
+            "request_reply": item["request_reply"] ?? false,
+            "urgent": item["urgent"] ?? false
+        ]
+        fields["request_id"] = item["request_id"] ?? NSNull()
+        fields["in_reply_to"] = item["in_reply_to"] ?? NSNull()
+        fields["released"] = item["released"] ?? NSNull()
+        return try encode("outbound_deliver", fields: fields)
     }
 
     static func rosterJSON(_ peers: [AgentMailPeer]) throws -> Any {

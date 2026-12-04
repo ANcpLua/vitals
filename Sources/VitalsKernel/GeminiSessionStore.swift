@@ -288,6 +288,37 @@ public enum GeminiSessionStore {
         return GeminiSessionsSnapshot(sessions: GeminiSessionParser.sorted(agy + web), capturedAt: now)
     }
 
+    /// Resolves the current model identifier for one local Antigravity conversation UUID.
+    /// Prefers the latest model seen in its transcript; falls back to `settings.json` only when
+    /// the conversation already exists on disk (brain folder, presence lock, or annotation).
+    public static func antigravityModel(
+        for conversationID: String,
+        home: GeminiHome = GeminiHome(),
+        now: Date = Date()
+    ) -> String? {
+        guard let uuid = UUID(uuidString: conversationID) else { return nil }
+        let id = uuid.uuidString.lowercased()
+        let fm = FileManager.default
+        let transcriptURL = home.transcriptURL(for: id)
+        if fm.fileExists(atPath: transcriptURL.path) {
+            let facts = cachedTranscript(at: transcriptURL).facts(now: now, summaryStatus: nil, summaryUpdatedAt: nil)
+            if let model = facts.model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
+                return model
+            }
+        }
+        let brainDir = home.brainDirectory.appendingPathComponent(id, isDirectory: true)
+        let lockFile = home.presenceDirectory.appendingPathComponent("\(id).lock")
+        let annotationFile = home.annotationURL(for: id)
+        let exists = fm.fileExists(atPath: transcriptURL.path)
+            || fm.fileExists(atPath: brainDir.path)
+            || fm.fileExists(atPath: lockFile.path)
+            || fm.fileExists(atPath: annotationFile.path)
+        guard exists else { return nil }
+        let settingsModel = (try? Data(contentsOf: home.settingsURL)).flatMap(GeminiSessionParser.parseSettingsModel)
+        let trimmed = settingsModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
+    }
+
     /// Profile `Sessions` directories for browsers that are currently running, used for FSEvents watching.
     public static func activeBrowserSessionDirectories(
         browsers: [ChromiumBrowser] = ChromiumBrowser.defaults(),

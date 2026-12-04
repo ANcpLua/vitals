@@ -15,6 +15,7 @@ struct MailDatabase: Sendable {
         let roster: [[String]]
         let incoming: Set<String>
         let nextExpiry: TimeInterval?
+        let dataVersion: Int64
     }
 
     // Read a transactionally consistent projection. Exclude lease heartbeats,
@@ -145,7 +146,8 @@ final class MailDatabaseReader: @unchecked Sendable {
         let signature = MailDatabase.Signature(
             roster: peers.map { Array($0.dropLast()) },
             incoming: incomingTags,
-            nextExpiry: nextExpiry
+            nextExpiry: nextExpiry,
+            dataVersion: dataVersion
         )
         lastDataVersion = dataVersion
         lastIncludedInbox = includeInbox
@@ -289,6 +291,7 @@ final class AgentMailObservation {
     private let database: MailDatabase
     private let reader: MailDatabaseReader
     private let includeInbox: Bool
+    private let includeDatabaseChanges: Bool
     private let coalesce: Duration
     private let changed: (Bool, Bool) -> Void
     private var watches: [String: DispatchSourceFileSystemObject] = [:]
@@ -299,11 +302,12 @@ final class AgentMailObservation {
     private var firstInspection = true
     private var running = false
 
-    init(database: MailDatabase, includeInbox: Bool = true, coalesce: Duration = .milliseconds(60),
-         changed: @escaping (Bool, Bool) -> Void) {
+    init(database: MailDatabase, includeInbox: Bool = true, includeDatabaseChanges: Bool = false,
+         coalesce: Duration = .milliseconds(60), changed: @escaping (Bool, Bool) -> Void) {
         self.database = database
         self.reader = MailDatabaseReader(url: database.url)
         self.includeInbox = includeInbox
+        self.includeDatabaseChanges = includeDatabaseChanges
         self.coalesce = coalesce
         self.changed = changed
     }
@@ -352,11 +356,12 @@ final class AgentMailObservation {
                 if let snapshot {
                     let roster = snapshot.roster != previous?.roster
                     let inbox = includeInbox && (previous == nil || !snapshot.incoming.isSubset(of: previous?.incoming ?? []))
+                    let dbChanged = includeDatabaseChanges && (previous == nil || snapshot.dataVersion != previous?.dataVersion)
                     if snapshot.nextExpiry != previous?.nextExpiry || (expiryTimer == nil && snapshot.nextExpiry != nil) {
                         scheduleExpiry(snapshot.nextExpiry)
                     }
                     previous = snapshot
-                    if roster || inbox { changed(roster, inbox) }
+                    if roster || inbox || dbChanged { changed(roster, inbox || dbChanged) }
                 } else if firstInspection || (previous != nil && !Self.pathExists(database.url.path)) {
                     cancelExpiry()
                     previous = nil

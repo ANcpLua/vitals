@@ -131,6 +131,7 @@ enum HostedAgentsChecks {
         } catch AgentMailError.failed {}
         try await checkColdWake(directory: directory, store: store, mail: mail)
         try await checkWait(directory: directory, store: store, id: id)
+        try await checkV2ProtocolAndBridge(directory: directory)
     }
 
     /// A send that would wake a cold session is refused with who is live; warm, live and
@@ -324,6 +325,279 @@ enum HostedAgentsChecks {
             guard ContinuousClock.now - cancelledAt < .seconds(3) else {
                 throw CommandError.failure("A cancelled hosted mail_wait kept its process running.")
             }
+        }
+    }
+
+    private static func checkV2ProtocolAndBridge(directory: URL) async throws {
+        guard HostedAgentsProtocol.version == 2 else {
+            throw CommandError.failure("HostedAgentsProtocol.version must be 2.")
+        }
+
+        // Decode all new Relay -> Mac v2 frames.
+        let rosterFrame = try JSONDecoder().decode(HostedAgentsProtocol.Frame.self, from: Data("""
+        {"type":"hosted_roster","inboxes":[{"name":"opus-web","address":"cloud-opus-web","via":"claude.ai","last_call_at":"2026-12-04T17:15:00Z"}]}
+        """.utf8))
+        guard rosterFrame.type == .hostedRoster, rosterFrame.inboxes?.count == 1,
+              rosterFrame.inboxes?[0].via == "claude.ai" else {
+            throw CommandError.failure("Failed to decode hosted_roster v2 frame.")
+        }
+
+        let ackFrame = try JSONDecoder().decode(HostedAgentsProtocol.Frame.self, from: Data("""
+        {"type":"outbound_ack","key":"550e8400-e29b-41d4-a716-446655440000","status":"stored","error_code":null,"reason":null}
+        """.utf8))
+        guard ackFrame.type == .outboundAck, ackFrame.status == "stored" else {
+            throw CommandError.failure("Failed to decode outbound_ack v2 frame.")
+        }
+
+        let cancelFrame = try JSONDecoder().decode(HostedAgentsProtocol.Frame.self, from: Data("""
+        {"type":"cancel_request","request_id":"0123456789abcdef0123456789abcdef","reason":"request expired"}
+        """.utf8))
+        guard cancelFrame.type == .cancelRequest, cancelFrame.requestID == "0123456789abcdef0123456789abcdef" else {
+            throw CommandError.failure("Failed to decode cancel_request v2 frame.")
+        }
+
+        // Structured error classification.
+        let hopErr = HostedAgentsProtocol.classifyError(AgentMailError.failed("agent-mail: hop limit: Alexander was told"))
+        guard hopErr == .init(code: "hop_limit", retryable: false, message: "hop limit: Alexander was told"),
+              HostedAgentsProtocol.classifyError(HostedAgentsProtocol.RelayError.expired).retryable,
+              HostedAgentsProtocol.classifyError(AgentMailError.failed("agent-mail: delivery key already used for a different target or message")).code == "key_conflict" else {
+            throw CommandError.failure("Structured error classification mismatch.")
+        }
+
+        // Cold-wake refusal on live hosted send returns status=ok + state=refused (never throws).
+        let v2Store = ChecklistStore(directory: directory.appendingPathComponent("v2-checklists"))
+        let rosterHelper = directory.appendingPathComponent("agent-mail-v2")
+        let logFile = directory.appendingPathComponent("agent-mail-v2.log")
+        try Data("""
+        #!/bin/sh
+        set -eu
+        if [ "$1" = "list" ]; then
+            printf '[{"name":"cold-peer","address":"cold-peer","ref":"abcdef","aliases":[],"label":"cold-peer","harness":"claude","session":"11111111-1111-4111-8111-111111111111","live":false,"cwd":"/repo"}]'
+            exit 0
+        fi
+        printf '%s\\n' "$*" >> "\(logFile.path)"
+        case "$1" in
+            _held-release)
+                printf '{"kind":"released","id":"%s","recipient":"cold-peer","note":"released by Alexander"}' "$2"
+                ;;
+            _held-drop)
+                printf '{"kind":"dead_letter","dead":"dropped by Alexander","id":"%s","recipient":"cold-peer","preview":"hi"}' "$2"
+                ;;
+            _stopped-continue)
+                printf '{"id":"%s","state":"delivered","hop":0,"released":"released by Alexander"}' "$2"
+                ;;
+            _stopped-dismiss)
+                printf '{"id":"%s","dismissed":true}' "$2"
+                ;;
+            --cloud)
+                if [ "$3" = "reply" ]; then
+                    printf '{"id":"550e8400-e29b-41d4-a716-446655440000","state":"woke","recipient":"cold-peer","inReplyTo":"550e8400-e29b-41d4-a716-446655440001","acceptedByLocalInbox":["cold-peer"],"wakesIdleChat":"cold-peer"}'
+                else
+                    printf '{"id":"550e8400-e29b-41d4-a716-446655440000","state":"parked","recipient":"cold-peer","acceptedByLocalInbox":["cold-peer"]}'
+                fi
+                ;;
+            *)
+                printf '{}'
+                ;;
+        esac
+        """.utf8).write(to: rosterHelper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rosterHelper.path)
+        let v2Mail = AgentMailClient(executable: rosterHelper)
+        let coldCache: @Sendable (AgentMailPeer) -> ColdWake.Cache? = { _ in
+            ColdWake.Cache(idle: 7_200, warm: false, recacheTokens: 740_184)
+        }
+        let liveSend = try JSONDecoder().decode(HostedAgentsProtocol.Operation.self, from: Data("""
+        {"name":"mail_send","arguments":{"chat":"opus","to":"@cold-peer","text":"hi","via":"claude.ai","key":"550e8400-e29b-41d4-a716-446655440000","queued":false}}
+        """.utf8))
+        let refusedResult = try await liveSend.run(store: v2Store, mail: v2Mail, deadline: .now + 5, cacheLookup: coldCache)
+        let refusedFrame = try refusedResult.frame(id: UUID())
+        guard refusedFrame.contains("\"status\":\"ok\""), refusedFrame.contains("\"state\":\"refused\"") else {
+            throw CommandError.failure("Cold-wake refusal did not return ok+refused receipt: \(refusedFrame)")
+        }
+
+        // Hosted mail_reply accepts canonical UUID reply_id and attaches recacheTokens when waking cold target (A15).
+        let uuidReply = try JSONDecoder().decode(HostedAgentsProtocol.Operation.self, from: Data("""
+        {"name":"mail_reply","arguments":{"chat":"opus","reply_id":"550e8400-e29b-41d4-a716-446655440001","text":"done","via":"claude.ai","key":"550e8400-e29b-41d4-a716-446655440002","hop":1}}
+        """.utf8))
+        let replyResult = try await uuidReply.run(store: v2Store, mail: v2Mail, deadline: .now + 5, cacheLookup: coldCache)
+        let replyFrame = try replyResult.frame(id: UUID())
+        guard replyFrame.contains("\"recacheTokens\":740184") else {
+            throw CommandError.failure("Hosted cold reply did not include recacheTokens: \(replyFrame)")
+        }
+
+        // Exact section 4.4 line formats.
+        guard AgentMailBridge.heldLine(sender: "cloud-foo", via: "unknown", recipient: "bob", preview: "hello\nworld",
+                                       idleSeconds: 5_400, recacheTokens: 740_184)
+                == "Human: held mail from @cloud-foo (unknown) to @bob (idle 1 h 30 min, ~740k tokens): hello",
+              AgentMailBridge.deadLetterLine(sender: "alice", recipient: "cloud-foo", reason: "inbox expired", preview: "ping")
+                == "Human: dead letter from @alice to @cloud-foo, inbox expired: ping",
+              AgentMailBridge.hopLimitLine(sender: "alice", recipient: "bob", preview: "loop")
+                == "Human: continue hop-limit mail from @alice to @bob: loop" else {
+            throw CommandError.failure("Special checklist line formats do not match section 4.4.")
+        }
+
+        // Bridge projection, deduplication, 0600 permissions, and human-only Release/Drop/Continue/Dismiss.
+        let linkURL = directory.appendingPathComponent("agent-mail-links.json")
+        let linkStore = AgentMailLinkStore(url: linkURL)
+        let bridge = AgentMailBridge(store: v2Store, mail: v2Mail, linkStore: linkStore, workspace: directory.path)
+        let heldNotice = AgentMailBridge.LocalNotice(
+            id: "n-held-1", kind: "held", messageID: "550e8400-e29b-41d4-a716-446655440010",
+            sender: "cloud-mystery", via: "unknown", recipient: "cold-peer",
+            reason: nil, requestID: nil, preview: "check build", idleSeconds: 3600, recacheTokens: 120_000
+        )
+        try bridge.projectLocalNotices([heldNotice, heldNotice])
+        let attrs = try FileManager.default.attributesOfItem(atPath: linkURL.path)
+        guard (attrs[.posixPermissions] as? Int) == 0o600 else {
+            throw CommandError.failure("agent-mail-links.json does not have 0600 permissions.")
+        }
+        let heldSummary = try v2Store.summaries().first(where: { $0.title == AgentMailBridge.heldListTitle })!
+        let heldList = try v2Store.load(heldSummary.id)
+        guard heldList.items.count == 1 else {
+            throw CommandError.failure("Duplicate held notice was not deduplicated.")
+        }
+        let heldItemID = heldList.items[0].id
+
+        // Non-human check MUST be ignored (A14).
+        _ = try v2Store.set(true, item: heldItemID, in: heldSummary.id, actor: ChecklistActor(name: "cli", human: false))
+        var emitted: [String] = []
+        let cliDrain = try await bridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
+        guard !cliDrain, emitted.isEmpty, linkStore.load()[heldItemID] != nil else {
+            throw CommandError.failure("CLI non-human check triggered held mail release.")
+        }
+
+        // Uncheck then real UI human check triggers _held-release (durable outbound row queued in agent-mail;
+        // no ephemeral unpersisted sender_record emitted directly).
+        _ = try v2Store.set(false, item: heldItemID, in: heldSummary.id, actor: .user)
+        _ = try v2Store.set(true, item: heldItemID, in: heldSummary.id, actor: .user)
+        let relDrain = try await bridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
+        let logAfterRelease = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+        guard relDrain, emitted.isEmpty,
+              logAfterRelease.contains("_held-release 550e8400-e29b-41d4-a716-446655440010"),
+              linkStore.load()[heldItemID] == nil else {
+            throw CommandError.failure("Human check did not trigger durable _held-release.")
+        }
+
+        // Offline/restart regression (B1 / C): a human check made while disconnected is replayed
+        // by a brand-new AgentMailBridge instance on reconnect instead of being skipped.
+        let offlineHeld = AgentMailBridge.LocalNotice(
+            id: "n-held-offline", kind: "held", messageID: "550e8400-e29b-41d4-a716-446655440019",
+            sender: "cloud-mystery", via: "unknown", recipient: "cold-peer",
+            reason: nil, requestID: nil, preview: "offline release", idleSeconds: nil, recacheTokens: nil
+        )
+        try bridge.projectLocalNotices([offlineHeld])
+        let offlineItemID = try v2Store.load(heldSummary.id).items.last!.id
+        _ = try v2Store.set(true, item: offlineItemID, in: heldSummary.id, actor: .user)
+        let reconnectedBridge = AgentMailBridge(store: v2Store, mail: v2Mail, linkStore: linkStore, workspace: directory.path)
+        let offlineDrain = try await reconnectedBridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
+        let logAfterOffline = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+        guard offlineDrain,
+              logAfterOffline.contains("_held-release 550e8400-e29b-41d4-a716-446655440019"),
+              linkStore.load()[offlineItemID] == nil else {
+            throw CommandError.failure("Offline human check was lost across AgentMailBridge reconnect.")
+        }
+
+        // Relay hosted hop-6 notice checked while OFFLINE (emitFrame == nil) queues continue_stopped
+        // on disk and flushes on reconnect by a fresh AgentMailBridge instance.
+        let hopNotice = HostedAgentsProtocol.RelayNotice(
+            noticeID: "n-hop-1", kind: "hop_limit", messageID: "550e8400-e29b-41d4-a716-446655440020",
+            sender: "cloud-opus", via: "claude.ai", recipient: "bob",
+            reason: "hop limit", requestID: nil, preview: "stopped reply", createdAt: nil
+        )
+        try reconnectedBridge.projectRelayNotices([hopNotice])
+        let dlSummary = try v2Store.summaries().first(where: { $0.title == AgentMailBridge.deadLettersListTitle })!
+        let hopItemID = try v2Store.load(dlSummary.id).items[0].id
+        _ = try v2Store.set(true, item: hopItemID, in: dlSummary.id, actor: .user)
+        _ = try await reconnectedBridge.handleChecklistEvents(in: try v2Store.lists(), emitFrame: nil)
+        guard linkStore.loadState().pendingStopped == [.init(messageId: "550e8400-e29b-41d4-a716-446655440020", action: "continue")],
+              linkStore.load()[hopItemID] == nil else {
+            throw CommandError.failure("Offline hosted hop-limit action was not persisted.")
+        }
+        emitted.removeAll()
+        let flushedBridge = AgentMailBridge(store: v2Store, mail: v2Mail, linkStore: linkStore, workspace: directory.path)
+        try flushedBridge.flushPendingStopped { emitted.append($0) }
+        guard emitted.count == 1, emitted[0].contains("\"type\":\"continue_stopped\""),
+              emitted[0].contains("\"action\":\"continue\""),
+              linkStore.loadState().pendingStopped.isEmpty else {
+            throw CommandError.failure("Pending hosted hop-limit action did not flush on reconnect.")
+        }
+
+        // Held item removal by human triggers _held-drop (durable outbound dead letter) without adding a dead-letter line.
+        let heldNotice2 = AgentMailBridge.LocalNotice(
+            id: "n-held-2", kind: "held", messageID: "550e8400-e29b-41d4-a716-446655440011",
+            sender: "cloud-mystery", via: "unknown", recipient: "cold-peer",
+            reason: nil, requestID: nil, preview: "drop me", idleSeconds: nil, recacheTokens: nil
+        )
+        try flushedBridge.projectLocalNotices([heldNotice2])
+        let dropItemID = try v2Store.load(heldSummary.id).items.last!.id
+        let dlCountBeforeDrop = try v2Store.load(dlSummary.id).items.count
+        _ = try v2Store.remove(item: dropItemID, in: heldSummary.id, actor: .user)
+        emitted.removeAll()
+        let dropDrain = try await flushedBridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
+        let logAfterDrop = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+        guard dropDrain, emitted.isEmpty,
+              logAfterDrop.contains("_held-drop 550e8400-e29b-41d4-a716-446655440011"),
+              try v2Store.load(dlSummary.id).items.count == dlCountBeforeDrop,
+              linkStore.load()[dropItemID] == nil else {
+            throw CommandError.failure("Human removal did not trigger durable _held-drop without dead-letter notice.")
+        }
+
+        // Legacy flat agent-mail-links.json format decodes cleanly into State.
+        let legacyURL = directory.appendingPathComponent("legacy-links.json")
+        try Data("""
+        {"item-1":{"kind":"held","messageId":"550e8400-e29b-41d4-a716-446655440099","noticeId":"n-legacy","senderChat":"opus"}}
+        """.utf8).write(to: legacyURL)
+        let legacyState = AgentMailLinkStore(url: legacyURL).loadState()
+        guard legacyState.entries["item-1"]?.kind == .held,
+              legacyState.processedRevisions.isEmpty,
+              legacyState.pendingStopped.isEmpty else {
+            throw CommandError.failure("Legacy flat agent-mail-links.json did not decode into State.")
+        }
+
+        // Outbound retry backoff helper (D): doubles from 2s up to 30s cap.
+        guard HostedAgentsLink.nextOutboundRetryDelay(after: 2.0) == 4.0,
+              HostedAgentsLink.nextOutboundRetryDelay(after: 8.0) == 16.0,
+              HostedAgentsLink.nextOutboundRetryDelay(after: 20.0) == 30.0,
+              HostedAgentsLink.nextOutboundRetryDelay(after: 30.0) == 30.0 else {
+            throw CommandError.failure("Outbound retry backoff progression mismatch.")
+        }
+
+        // 7-day held expiry ("not released") closes stale line on "Agent mail: held".
+        let heldNotice3 = AgentMailBridge.LocalNotice(
+            id: "n-held-3", kind: "held", messageID: "550e8400-e29b-41d4-a716-446655440012",
+            sender: "cloud-mystery", via: "unknown", recipient: "cold-peer",
+            reason: nil, requestID: nil, preview: "expire me", idleSeconds: nil, recacheTokens: nil
+        )
+        try bridge.projectLocalNotices([heldNotice3])
+        let expItemID = try v2Store.load(heldSummary.id).items.last!.id
+        let expNotice = AgentMailBridge.LocalNotice(
+            id: "n-exp-3", kind: "dead_letter", messageID: "550e8400-e29b-41d4-a716-446655440012",
+            sender: "cloud-mystery", via: "unknown", recipient: "cold-peer",
+            reason: "not released", requestID: nil, preview: "expire me", idleSeconds: nil, recacheTokens: nil
+        )
+        try bridge.projectLocalNotices([expNotice])
+        guard try v2Store.load(heldSummary.id).items.first(where: { $0.id == expItemID })?.done == true else {
+            throw CommandError.failure("not released notice did not close stale held item.")
+        }
+
+        // agy-is-neon evaluation (A16): Neon -> 0, non-Neon -> 1, unknown -> 1, invalid -> nil (exit 2).
+        let agyHome = GeminiHome(root: directory.appendingPathComponent("agy"))
+        let neonID = "60d6bdb1-a69d-4788-b75a-845eb4d548c6"
+        let carbonID = "70d6bdb1-a69d-4788-b75a-845eb4d548c7"
+        let missingID = "80d6bdb1-a69d-4788-b75a-845eb4d548c8"
+        for (cid, model) in [(neonID, "gemini-4-neon-xhigh"), (carbonID, "gemini-4-hydrogen-high")] {
+            let turl = agyHome.transcriptURL(for: cid)
+            try FileManager.default.createDirectory(at: turl.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let line = #"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T17:45:29Z","model":"\#(model)"}"# + "\n"
+            try Data(line.utf8).write(to: turl)
+        }
+        guard AgyNeonCommand.evaluate(conversationID: "not-a-uuid", home: agyHome) == nil,
+              let rNeon = AgyNeonCommand.evaluate(conversationID: neonID, home: agyHome),
+              rNeon.exitCode == 0, rNeon.output.neon,
+              let rCarbon = AgyNeonCommand.evaluate(conversationID: carbonID, home: agyHome),
+              rCarbon.exitCode == 1, !rCarbon.output.neon,
+              let rMissing = AgyNeonCommand.evaluate(conversationID: missingID, home: agyHome),
+              rMissing.exitCode == 1, !rMissing.output.neon, rMissing.output.model == nil else {
+            throw CommandError.failure("agy-is-neon evaluation did not match A16 contract.")
         }
     }
 }

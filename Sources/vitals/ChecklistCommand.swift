@@ -22,7 +22,7 @@ enum ChecklistCommand {
     Quote titles and item text containing spaces.
     A new checklist uses the current directory as its workspace by default.
     Supply --actor NAME on writes or set VITALS_CHECKLIST_ACTOR (default: cli).
-    For manual human edits from the shell, set VITALS_CHECKLIST_HUMAN=1.
+    CLI writes always record human: false; only interactive edits in the Vitals app mark human: true.
     An item waits for the person when its text starts with "Human:" or it is added with
     --for-human; assign moves an existing item. Waiting lists every open item of that kind.
     Changes start after REVISION. Watch waits for a matching edit or pruned history,
@@ -105,7 +105,7 @@ enum ChecklistCommand {
         var actor: ChecklistActor {
             let environment = ProcessInfo.processInfo.environment
             return ChecklistActor(name: actorName ?? environment["VITALS_CHECKLIST_ACTOR"] ?? "cli",
-                                  human: environment["VITALS_CHECKLIST_HUMAN"] == "1")
+                                  human: false)
         }
 
         init(command: String, arguments: ArraySlice<String>) throws {
