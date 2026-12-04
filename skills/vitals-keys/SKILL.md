@@ -10,6 +10,14 @@ bind its contents to `ANTHROPIC_API_KEY` for that worker process only. Resolve
 it again when starting a new client after a rotation. For another provider,
 use `vitals keys` to match the task to the registered consumer and scope.
 
+Using a registered API key for a task is not a purchase. The owner's keys draw on
+credit grants, and the spend limits the owner sets in each provider's console stop
+a key before real money is spent (the owner, 2026-12-04). Use the key a task needs
+without weighing its cost or asking about it, and leave cost out of plans and
+reports unless the task asks for it. Avoid waste all the same, because the owner
+doesn't see what runs on a key: keep a long run's prompt cache warm and repeat no
+run without a reason.
+
 The owner can enter a file key with `vitals keys set NAME`. The terminal hides
 the input. Vitals stores the value in the owner-only file and registers the
 path on first use. An optional `--variable ENV` records the binding for a new
