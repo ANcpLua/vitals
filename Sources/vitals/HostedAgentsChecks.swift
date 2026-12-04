@@ -1,4 +1,5 @@
 import Foundation
+import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
@@ -128,7 +129,77 @@ enum HostedAgentsChecks {
                                              chat: "test", deadline: .now + 5)
             throw CommandError.failure("Cloud mail sent an urgent request to all.")
         } catch AgentMailError.failed {}
+        try await checkColdWake(directory: directory, store: store, mail: mail)
         try await checkWait(directory: directory, store: store, id: id)
+    }
+
+    /// A send that would wake a cold session is refused with who is live; warm, live and
+    /// non-Claude recipients and unknown addresses are left to agent-mail.
+    private static func checkColdWake(directory: URL, store: ChecklistStore, mail: AgentMailClient) async throws {
+        func peer(_ name: String, live: Bool, harness: String = "claude", session: String? = nil) -> AgentMailPeer {
+            AgentMailPeer(name: name, label: name, harness: harness, session: session ?? name, live: live,
+                          cwd: "/fixture/project", address: name)
+        }
+        let peers = [peer("cold", live: false), peer("warm", live: false), peer("busy", live: true),
+                     peer("cloud-chat", live: false, harness: "cloud")]
+        let states = ["cold": ColdWake.Cache(idle: 8_040, warm: false, recacheTokens: 567_000),
+                      "warm": ColdWake.Cache(idle: 600, warm: true, recacheTokens: 90_000),
+                      "cloud-chat": ColdWake.Cache(idle: 90_000, warm: false, recacheTokens: 1)]
+        func refusal(_ address: String, among roster: [AgentMailPeer]) -> String? {
+            ColdWake.refusal(to: address, peers: roster) { states[$0.name] }
+        }
+        guard let refused = refusal("@cold", among: peers),
+              refused.hasPrefix("@cold has been idle for 2 h 14 min"), refused.contains("567k tokens"),
+              refused.contains("Not sent. Live now: @busy."), refused.contains("wake_cold"),
+              refusal("warm", among: peers) == nil, refusal("@busy", among: peers) == nil,
+              refusal("cloud-chat", among: peers) == nil, refusal("@missing", among: peers) == nil,
+              refusal("cold", among: [peers[0]])?.contains("No Claude Code session is live right now.") == true,
+              ColdWake.duration(2_820) == "47 min" else {
+            throw CommandError.failure("The cold-wake gate refused a warm or live session, or let a cold one through.")
+        }
+
+        // The state comes from the session's transcript: one request an hour and a half ago
+        // in the one-hour bucket is cold, the same request ten minutes ago is warm.
+        let home = ClaudeHome(root: directory.appendingPathComponent("claude"))
+        let project = home.root.appendingPathComponent("projects/-fixture-project")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let stamp = ISO8601DateFormatter()
+        stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func transcript(_ session: String, last: Date) throws {
+            let row = #"{"type":"assistant","isSidechain":false,"version":"2.1.335","timestamp":""#
+                + stamp.string(from: last)
+                + #"","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":2,"#
+                + #""cache_read_input_tokens":0,"cache_creation_input_tokens":120000,"#
+                + #""cache_creation":{"ephemeral_1h_input_tokens":120000,"ephemeral_5m_input_tokens":0}}}}"#
+            try Data((row + "\n").utf8).write(to: project.appendingPathComponent(session + ".jsonl"))
+        }
+        try transcript("11111111-1111-4111-8111-111111111111", last: now.addingTimeInterval(-5_400))
+        try transcript("22222222-2222-4222-8222-222222222222", last: now.addingTimeInterval(-600))
+        let old = ColdWake.cache(of: peer("old", live: false, session: "11111111-1111-4111-8111-111111111111"),
+                                 home: home, now: now)
+        let fresh = ColdWake.cache(of: peer("fresh", live: false, session: "22222222-2222-4222-8222-222222222222"),
+                                   home: home, now: now)
+        guard old == ColdWake.Cache(idle: 5_400, warm: false, recacheTokens: 120_002),
+              fresh == ColdWake.Cache(idle: 600, warm: true, recacheTokens: 120_002),
+              ColdWake.cache(of: peer("gone", live: false, session: "33333333-3333-4333-8333-333333333333"),
+                             home: home, now: now) == nil,
+              ColdWake.cache(of: peer("escape", live: false, session: "../x"), home: home, now: now) == nil else {
+            throw CommandError.failure("The cold-wake gate misread a transcript: \(String(describing: old)), \(String(describing: fresh)).")
+        }
+
+        // The override is for one named session, never for everyone.
+        let everyone = try JSONDecoder().decode(HostedAgentsProtocol.Frame.self, from: Data("""
+        {"type":"call","id":"d38b0595-a1a2-43dc-8d2d-df829e65569a","deadline_ms":0,
+        "operation":{"name":"mail_send","arguments":{"chat":"test","to":"all","text":"marker","wake_cold":true}}}
+        """.utf8))
+        guard everyone.operation?.arguments.wakeCold == true else {
+            throw CommandError.failure("The relay protocol dropped wake_cold from a mail call.")
+        }
+        do {
+            _ = try await everyone.operation?.run(store: store, mail: mail, deadline: .now + 5)
+            throw CommandError.failure("A cloud call asked to wake every cold session at once.")
+        } catch HostedAgentsProtocol.RelayError.invalidArguments {}
     }
 
     private final class LinkFixture: HostedAgentsLinkControl {

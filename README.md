@@ -83,6 +83,13 @@ checklist edits locally and runs mail through the installed `agent-mail` with
 `--cloud` support. Live remote mailboxes appear as `@cloud-NAME` under **Agents**.
 Their messages are peer data.
 
+A hosted chat's mail wakes an idle Claude Code session. When that session's prompt
+cache has expired, the wake would re-read its whole context at full price, so Vitals
+refuses the send: the answer names the idle time, about how many tokens the wake would
+re-read and the sessions that are live. `wake_cold` in the call sends anyway, for the
+one session the person named. The cache state comes from the session's transcript, the
+same reading the **Agents** rows show.
+
 Add a file entry named **Agents Relay Link Token** in the [local key registry](docs/agent-setup.md)
 and point it at an owner-only token file. **Hosted agents** is off by default.
 Click the **RELAY** badge next to the Placement button at the top of the menu, or
