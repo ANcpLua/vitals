@@ -190,6 +190,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         heatingOil.closed()
         agentMail.setMenuOpen(false)
         processes.endNetworkSampling()
+        claude.scheduleCacheRelease()
         // AppKit is still tracking the selected item until this delegate method returns.
         Task { @MainActor [weak self] in
             guard let self, !self.menuIsOpen else { return }
@@ -400,7 +401,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.mailPanel == nil { self.mailPanel = AgentMailPanel(model: self.agentMail) }
+                if self.mailPanel == nil {
+                    let panel = AgentMailPanel(model: self.agentMail)
+                    panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
+                    self.mailPanel = panel
+                }
                 self.mailPanel?.open()
                 self.claude.refreshSessions()
             }

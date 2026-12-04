@@ -306,7 +306,7 @@ private func checkGeminiSessionStoreEndToEnd() {
         let transcript = """
         {"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:59:00Z","model":"gemini-4-neon-xhigh","input_tokens":5000,"cache_read_tokens":45000,"tool_calls":[{"name":"read_file"}]}
         """
-        try transcript.write(to: gHome.transcriptURL(for: liveID), atomically: true, encoding: .utf8)
+        try (transcript + "\n").write(to: gHome.transcriptURL(for: liveID), atomically: true, encoding: .utf8)
 
         var db: OpaquePointer?
         guard sqlite3_open(gHome.summariesDatabaseURL.path, &db) == SQLITE_OK, let db else {
@@ -380,6 +380,36 @@ private func checkGeminiSessionStoreEndToEnd() {
               both.sessions.last?.sessionId == "chat0001" else {
             fail("end-to-end combined discovery mismatch: \(both.sessions)")
         }
+
+        // Appending a new JSONL line must parse incrementally and match a cold full read.
+        let beforeIncremental = GeminiSessionStore.incrementalTranscriptReads.withLock { $0 }
+        let appendedLine = #"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:59:30Z","model":"gemini-4-neon-xhigh","input_tokens":5000,"cache_read_tokens":45000,"content":"All done?"}"# + "\n"
+        let handle = try FileHandle(forUpdating: gHome.transcriptURL(for: liveID))
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(appendedLine.utf8))
+        try handle.synchronize()
+
+        let incremental = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now,
+            lostTerminal: { _ in false }
+        )
+        let afterIncremental = GeminiSessionStore.incrementalTranscriptReads.withLock { $0 }
+        GeminiSessionStore.clearCaches()
+        let cold = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now,
+            lostTerminal: { _ in false }
+        )
+        guard afterIncremental == beforeIncremental + 1,
+              incremental.sessions == cold.sessions,
+              let updated = incremental.sessions.first,
+              updated.status == .idle,
+              updated.asksUser,
+              updated.recentCalls == 2,
+              updated.cacheRequests == 2 else {
+            fail("incremental agy transcript read mismatch: count \(beforeIncremental)->\(afterIncremental), inc=\(incremental.sessions), cold=\(cold.sessions)")
+        }
+        GeminiSessionStore.clearCaches()
     } catch {
         fail("gemini session store fixture error: \(error)")
     }

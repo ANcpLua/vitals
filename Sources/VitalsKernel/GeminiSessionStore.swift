@@ -85,20 +85,27 @@ public enum GeminiSessionStore {
         let mtimeSec: Int
         let mtimeNsec: Int
 
-        init?(url: URL) {
-            var info = stat()
-            guard stat(url.path, &info) == 0 else { return nil }
+        init(info: stat) {
             dev = info.st_dev
             ino = info.st_ino
             size = info.st_size
             mtimeSec = info.st_mtimespec.tv_sec
             mtimeNsec = info.st_mtimespec.tv_nsec
         }
+
+        init?(url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            self.init(info: info)
+        }
     }
 
     private struct CachedTranscript: Sendable {
         let revision: FileRevision
         let parsed: GeminiSessionParser.ParsedAgyTranscript
+        let parsedBytes: off_t
+        let wasFullFile: Bool
+        let endsWithNewline: Bool
     }
 
     private struct CachedAnnotation: Sendable {
@@ -114,6 +121,14 @@ public enum GeminiSessionStore {
     private static let transcriptCache = OSAllocatedUnfairLock(initialState: [String: CachedTranscript]())
     private static let annotationCache = OSAllocatedUnfairLock(initialState: [String: CachedAnnotation]())
     private static let chromiumTabsCache = OSAllocatedUnfairLock(initialState: [String: CachedTabs]())
+    package static let incrementalTranscriptReads = OSAllocatedUnfairLock(initialState: 0)
+
+    /// Releases cached transcripts, annotation titles and Chromium session tabs when no UI is open.
+    public static func clearCaches() {
+        transcriptCache.withLock { $0.removeAll() }
+        annotationCache.withLock { $0.removeAll() }
+        chromiumTabsCache.withLock { $0.removeAll() }
+    }
 
     private static func cachedTranscript(at url: URL) -> GeminiSessionParser.ParsedAgyTranscript {
         let path = url.path
@@ -121,13 +136,90 @@ public enum GeminiSessionStore {
             transcriptCache.withLock { _ = $0.removeValue(forKey: path) }
             return .empty
         }
-        if let hit = transcriptCache.withLock({ $0[path] }), hit.revision == revision {
-            return hit.parsed
+        let existing = transcriptCache.withLock { $0[path] }
+        if let existing, existing.revision == revision {
+            return existing.parsed
         }
-        let text = readTailUTF8(url, maxBytes: maxTranscriptReadBytes) ?? ""
-        let parsed = GeminiSessionParser.parseAgyTranscriptBody(text)
-        transcriptCache.withLock { $0[path] = CachedTranscript(revision: revision, parsed: parsed) }
+        if let existing,
+           existing.wasFullFile,
+           existing.endsWithNewline,
+           existing.revision.dev == revision.dev,
+           existing.revision.ino == revision.ino,
+           revision.size > existing.parsedBytes,
+           revision.size <= off_t(maxTranscriptReadBytes),
+           let appended = readAppendedBytes(url, from: existing.parsedBytes, maxTotalBytes: maxTranscriptReadBytes, expected: existing.revision) {
+            var updated = existing.parsed
+            updated.append(String(decoding: appended.data, as: UTF8.self))
+            let entry = CachedTranscript(
+                revision: appended.revision,
+                parsed: updated,
+                parsedBytes: existing.parsedBytes + off_t(appended.data.count),
+                wasFullFile: true,
+                endsWithNewline: appended.data.last == 10
+            )
+            transcriptCache.withLock { $0[path] = entry }
+            incrementalTranscriptReads.withLock { $0 += 1 }
+            return updated
+        }
+        let snapshot = readTailSnapshot(url, maxBytes: maxTranscriptReadBytes)
+        let parsed = GeminiSessionParser.parseAgyTranscriptBody(snapshot?.text ?? "")
+        let entry = CachedTranscript(
+            revision: snapshot?.revision ?? revision,
+            parsed: parsed,
+            parsedBytes: snapshot?.bytesRead ?? 0,
+            wasFullFile: snapshot?.wasFullFile ?? false,
+            endsWithNewline: snapshot?.endsWithNewline ?? false
+        )
+        transcriptCache.withLock { $0[path] = entry }
         return parsed
+    }
+
+    private static func readAppendedBytes(
+        _ url: URL,
+        from offset: off_t,
+        maxTotalBytes: Int,
+        expected: FileRevision
+    ) -> (data: Data, revision: FileRevision)? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0,
+              info.st_dev == expected.dev,
+              info.st_ino == expected.ino,
+              info.st_size > offset,
+              info.st_size <= off_t(maxTotalBytes) else { return nil }
+        let delta = Int(info.st_size - offset)
+        guard (try? handle.seek(toOffset: UInt64(offset))) != nil,
+              let data = try? handle.read(upToCount: delta), data.count == delta else { return nil }
+        return (data, FileRevision(info: info))
+    }
+
+    private static func readTailSnapshot(
+        _ url: URL,
+        maxBytes: Int
+    ) -> (text: String, revision: FileRevision, bytesRead: off_t, wasFullFile: Bool, endsWithNewline: Bool)? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0 else { return nil }
+        let revision = FileRevision(info: info)
+        guard info.st_size > 0 else {
+            return ("", revision, 0, true, true)
+        }
+        let truncated = info.st_size > off_t(maxBytes)
+        let offset = truncated ? UInt64(info.st_size) - UInt64(maxBytes) : 0
+        guard (try? handle.seek(toOffset: offset)) != nil,
+              let raw = try? handle.read(upToCount: maxBytes), !raw.isEmpty else {
+            return ("", revision, 0, !truncated, true)
+        }
+        let endsWithNewline = raw.last == 10
+        let slice: Data
+        if truncated, let firstNewline = raw.firstIndex(of: 10) {
+            slice = raw[raw.index(after: firstNewline)...]
+        } else {
+            slice = raw
+        }
+        return (String(decoding: slice, as: UTF8.self), revision, off_t(raw.count), !truncated && off_t(raw.count) == info.st_size, endsWithNewline)
     }
 
     private static func cachedAnnotationTitle(at url: URL) -> String? {
@@ -520,20 +612,6 @@ public enum GeminiSessionStore {
         guard let raw = sqlite3_column_text(stmt, index) else { return "" }
         let count = Int(sqlite3_column_bytes(stmt, index))
         return String(decoding: UnsafeBufferPointer(start: raw, count: count), as: UTF8.self)
-    }
-
-    private static func readTailUTF8(_ url: URL, maxBytes: Int) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let end = try? handle.seekToEnd(), end > 0 else { return nil }
-        let truncated = end > UInt64(maxBytes)
-        let offset = truncated ? end - UInt64(maxBytes) : 0
-        try? handle.seek(toOffset: offset)
-        guard var data = try? handle.readToEnd(), !data.isEmpty else { return nil }
-        if truncated, let firstNewline = data.firstIndex(of: 10) {
-            data = data[data.index(after: firstNewline)...]
-        }
-        return String(decoding: data, as: UTF8.self)
     }
 
     private static func profileSessionDirectories(in browserDataDirectory: URL) -> [URL] {

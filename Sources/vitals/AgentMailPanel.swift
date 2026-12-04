@@ -283,6 +283,7 @@ final class AgentMailModel: ObservableObject {
 @MainActor
 final class AgentMailPanel: NSPanel {
     private let model: AgentMailModel
+    var onClose: (() -> Void)?
     init(model: AgentMailModel) {
         self.model = model
         super.init(contentRect: NSRect(x: 0, y: 0, width: 810, height: 510),
@@ -321,6 +322,7 @@ final class AgentMailPanel: NSPanel {
     override func close() {
         model.setPanelOpen(false)
         super.close()
+        onClose?()
         // Release the SwiftUI hosting graph while preserving the model's draft and inbox.
         Task { @MainActor [weak self] in
             guard let self, !self.isVisible else { return }

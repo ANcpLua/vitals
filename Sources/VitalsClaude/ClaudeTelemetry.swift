@@ -250,6 +250,7 @@ public actor ClaudeTelemetryClient {
     )!
 
     private let session: URLSession
+    private var cachedCredential: OAuthCredential?
 
     public init() {
         let configuration = URLSessionConfiguration.ephemeral
@@ -260,10 +261,11 @@ public actor ClaudeTelemetryClient {
     }
 
     public func fetch(
-        includeUsage: Bool = true
+        includeUsage: Bool = true,
+        forceCredentialReload: Bool = false
     ) async -> ClaudeTelemetrySnapshot {
         async let healthResult = fetchHealth()
-        async let usageResult = fetchUsage(includeUsage: includeUsage)
+        async let usageResult = fetchUsage(includeUsage: includeUsage, forceCredentialReload: forceCredentialReload)
         let (health, usage) = await (healthResult, usageResult)
         return ClaudeTelemetrySnapshot(
             health: health,
@@ -287,48 +289,82 @@ public actor ClaudeTelemetryClient {
         }
     }
 
-    private func fetchUsage(includeUsage: Bool) async -> ClaudeUsageState {
+    private func fetchUsage(includeUsage: Bool, forceCredentialReload: Bool) async -> ClaudeUsageState {
         guard includeUsage else {
+            cachedCredential = nil
             return .accessDenied
         }
 
         do {
-            let credential = try await ClaudeCredentialStore.load()
-            let expiry = Date(
-                timeIntervalSince1970: Double(credential.expiresAt) / 1_000
-            )
-            guard expiry > Date().addingTimeInterval(30) else {
+            let (credential, fromCache) = try await activeCredential(forceReload: forceCredentialReload)
+            guard Self.isUsable(credential) else {
+                cachedCredential = nil
                 return .unavailable("Open Claude Code to refresh sign-in")
             }
 
-            var request = URLRequest(url: Self.usageURL)
-            request.setValue(
-                "Bearer \(credential.accessToken)",
-                forHTTPHeaderField: "Authorization"
-            )
-            request.setValue(
-                "oauth-2025-04-20",
-                forHTTPHeaderField: "anthropic-beta"
-            )
-            request.setValue(
-                "application/json",
-                forHTTPHeaderField: "Content-Type"
-            )
-            request.setValue("Vitals/0.5.0", forHTTPHeaderField: "User-Agent")
+            let data: Data
+            do {
+                data = try await usageResponse(for: credential)
+            } catch ClaudeTelemetryError.httpStatus(let code) where fromCache && (code == 401 || code == 403) {
+                cachedCredential = nil
+                let refreshed = try await ClaudeCredentialStore.load()
+                guard Self.isUsable(refreshed) else {
+                    return .unavailable("Open Claude Code to refresh sign-in")
+                }
+                cachedCredential = refreshed
+                guard refreshed.accessToken != credential.accessToken else {
+                    throw ClaudeTelemetryError.httpStatus(code)
+                }
+                data = try await usageResponse(for: refreshed)
+            }
 
-            let data = try await responseData(for: request)
             let rows = try ClaudeUsageParser.parse(data, now: Date())
             guard !rows.isEmpty else {
                 return .unavailable("No Claude usage limits")
             }
             return .available(rows)
         } catch ClaudeTelemetryError.accessDenied {
+            cachedCredential = nil
             return .accessDenied
         } catch let error as ClaudeTelemetryError {
             return .unavailable(error.userMessage)
         } catch {
             return .unavailable("Claude usage is unavailable")
         }
+    }
+
+    private static func isUsable(_ credential: OAuthCredential, now: Date = Date()) -> Bool {
+        Date(timeIntervalSince1970: Double(credential.expiresAt) / 1_000) > now.addingTimeInterval(30)
+    }
+
+    private func activeCredential(forceReload: Bool) async throws -> (OAuthCredential, fromCache: Bool) {
+        if !forceReload, let cached = cachedCredential, Self.isUsable(cached) {
+            return (cached, true)
+        }
+        cachedCredential = nil
+        let loaded = try await ClaudeCredentialStore.load()
+        if Self.isUsable(loaded) {
+            cachedCredential = loaded
+        }
+        return (loaded, false)
+    }
+
+    private func usageResponse(for credential: OAuthCredential) async throws -> Data {
+        var request = URLRequest(url: Self.usageURL)
+        request.setValue(
+            "Bearer \(credential.accessToken)",
+            forHTTPHeaderField: "Authorization"
+        )
+        request.setValue(
+            "oauth-2025-04-20",
+            forHTTPHeaderField: "anthropic-beta"
+        )
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Content-Type"
+        )
+        request.setValue("Vitals/0.5.0", forHTTPHeaderField: "User-Agent")
+        return try await responseData(for: request)
     }
 
     private func responseData(for request: URLRequest) async throws -> Data {

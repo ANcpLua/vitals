@@ -61,6 +61,7 @@ final class ClaudeMonitor {
     private let observer = SessionRegistryObserver()
     private var registryDirty = true
     private var registryEvent: Task<Void, Never>?
+    private var cacheReleaseTask: Task<Void, Never>?
     private var detailsDirty = true
     private var scanInFlight = false
     private var pullRequests: [String: PullRequestStatus] = [:]
@@ -106,20 +107,21 @@ final class ClaudeMonitor {
     deinit {
         pollTask?.cancel()
         registryEvent?.cancel()
+        cacheReleaseTask?.cancel()
     }
 
     func manualRefresh() {
         usageSuspended = false
-        refreshTelemetry()
+        refreshTelemetry(forceCredentialReload: true)
         onChange?()
     }
 
-    private func refreshTelemetry() {
+    private func refreshTelemetry(forceCredentialReload: Bool = false) {
         guard !refreshInFlight else { return }
         refreshInFlight = true
         let includeUsage = !usageSuspended
         Task { [weak self, client] in
-            let result = await client.fetch(includeUsage: includeUsage)
+            let result = await client.fetch(includeUsage: includeUsage, forceCredentialReload: forceCredentialReload)
             guard let self else { return }
             refreshInFlight = false
             if includeUsage {
@@ -158,12 +160,32 @@ final class ClaudeMonitor {
 
     /// Opening a consumer consumes accumulated events. Quiet reopenings reuse the snapshot.
     func refreshSessions() {
+        cacheReleaseTask?.cancel()
+        cacheReleaseTask = nil
         if !observer.isObserving {
             registryDirty = true
             detailsDirty = true
         }
         scanIfNeeded()
         refreshPullRequests()
+    }
+
+    /// Drops transcript and browser-session caches after all UI surfaces remain closed for a minute.
+    /// Keeps `lastScan`'s small rendered summary so reopening shows rows without a blank flash.
+    func scheduleCacheRelease() {
+        cacheReleaseTask?.cancel()
+        guard !isVisible() else {
+            cacheReleaseTask = nil
+            return
+        }
+        cacheReleaseTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(10)) } catch { return }
+            guard let self, !self.isVisible() else { return }
+            self.transcriptScanner.clearCache()
+            GeminiSessionStore.clearCaches()
+            self.detailsDirty = true
+            self.cacheReleaseTask = nil
+        }
     }
 
     private func invalidate(discovery: Bool) {

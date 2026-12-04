@@ -418,19 +418,77 @@ public enum GeminiSessionParser {
             let promptTokens: Int
         }
 
-        let lastModel: String?
-        let lastStepType: String?
-        let lastStepStatus: String?
-        let lastStepToolCalls: Int
-        let lastStepAt: Date?
-        let lastPlannerStatus: String?
-        let lastPlannerAsksQuestion: Bool
-        let lastActivityAt: Date?
-        let lastContext: Int?
-        let cacheRequests: Int
-        let totalInput: Int
-        let totalCacheRead: Int
-        let plannerCalls: [PlannerCall]
+        var lastModel: String?
+        var lastStepType: String?
+        var lastStepStatus: String?
+        var lastStepToolCalls: Int
+        var lastStepAt: Date?
+        var lastPlannerStatus: String?
+        var lastPlannerAsksQuestion: Bool
+        var lastActivityAt: Date?
+        var lastContext: Int?
+        var cacheRequests: Int
+        var totalInput: Int
+        var totalCacheRead: Int
+        var plannerCalls: [PlannerCall]
+
+        /// Incrementally folds newly appended complete JSONL lines into this summary.
+        public mutating func append(_ text: String) {
+            var pendingPlannerText: String?
+            var plannerTextUpdated = false
+            for slice in text.utf8.split(separator: 10) {
+                guard !slice.isEmpty,
+                      let object = try? JSONSerialization.jsonObject(with: Data(slice)) as? [String: Any] else {
+                    continue
+                }
+                let type = object["type"] as? String
+                let status = object["status"] as? String
+                let toolCalls = (object["tool_calls"] as? [Any])?.count ?? 0
+                let createdAt = (object["created_at"] as? String).flatMap(GeminiSessionParser.parseTimestamp)
+                if let createdAt {
+                    lastActivityAt = max(lastActivityAt ?? createdAt, createdAt)
+                }
+
+                if type != "SYSTEM_MESSAGE" {
+                    lastStepType = type
+                    lastStepStatus = status
+                    lastStepToolCalls = toolCalls
+                    lastStepAt = createdAt ?? lastStepAt
+                }
+
+                if type == "PLANNER_RESPONSE" {
+                    if let model = object["model"] as? String, !model.isEmpty {
+                        lastModel = model
+                    }
+                    lastPlannerStatus = status
+                    if toolCalls > 0 {
+                        pendingPlannerText = nil
+                        plannerTextUpdated = true
+                    } else if let content = object["content"] as? String, !content.isEmpty {
+                        pendingPlannerText = content
+                        plannerTextUpdated = true
+                    }
+                    let input = (object["input_tokens"] as? NSNumber)?.intValue ?? 0
+                    let cacheRead = (object["cache_read_tokens"] as? NSNumber)?.intValue ?? 0
+                    let promptTokens = max(0, input) + max(0, cacheRead)
+                    if promptTokens > 0 {
+                        lastContext = promptTokens
+                        cacheRequests += 1
+                        totalInput += max(0, input)
+                        totalCacheRead += max(0, cacheRead)
+                    }
+                    if let createdAt {
+                        plannerCalls.append(PlannerCall(createdAt: createdAt, promptTokens: promptTokens))
+                    }
+                } else if type == "USER_INPUT" {
+                    pendingPlannerText = nil
+                    plannerTextUpdated = true
+                }
+            }
+            if plannerTextUpdated {
+                lastPlannerAsksQuestion = pendingPlannerText.map(GeminiSessionParser.endsOnQuestion) ?? false
+            }
+        }
 
         public static let empty = ParsedAgyTranscript(
             lastModel: nil,
@@ -687,82 +745,9 @@ public enum GeminiSessionParser {
 
     /// Parses the static body of an Antigravity `transcript.jsonl` once for caching.
     public static func parseAgyTranscriptBody(_ text: String) -> ParsedAgyTranscript {
-        var lastModel: String?
-        var lastStepType: String?
-        var lastStepStatus: String?
-        var lastStepToolCalls = 0
-        var lastStepAt: Date?
-        var lastPlannerStatus: String?
-        var lastPlannerText: String?
-        var lastActivityAt: Date?
-        var lastContext: Int?
-        var cacheRequests = 0
-        var totalInput = 0
-        var totalCacheRead = 0
-        var plannerCalls: [ParsedAgyTranscript.PlannerCall] = []
-
-        for slice in text.utf8.split(separator: 10) {
-            guard !slice.isEmpty,
-                  let object = try? JSONSerialization.jsonObject(with: Data(slice)) as? [String: Any] else {
-                continue
-            }
-            let type = object["type"] as? String
-            let status = object["status"] as? String
-            let toolCalls = (object["tool_calls"] as? [Any])?.count ?? 0
-            let createdAt = (object["created_at"] as? String).flatMap(parseTimestamp)
-            if let createdAt {
-                lastActivityAt = max(lastActivityAt ?? createdAt, createdAt)
-            }
-
-            if type != "SYSTEM_MESSAGE" {
-                lastStepType = type
-                lastStepStatus = status
-                lastStepToolCalls = toolCalls
-                lastStepAt = createdAt ?? lastStepAt
-            }
-
-            if type == "PLANNER_RESPONSE" {
-                if let model = object["model"] as? String, !model.isEmpty {
-                    lastModel = model
-                }
-                lastPlannerStatus = status
-                if toolCalls > 0 {
-                    lastPlannerText = nil
-                } else if let content = object["content"] as? String, !content.isEmpty {
-                    lastPlannerText = content
-                }
-                let input = (object["input_tokens"] as? NSNumber)?.intValue ?? 0
-                let cacheRead = (object["cache_read_tokens"] as? NSNumber)?.intValue ?? 0
-                let promptTokens = max(0, input) + max(0, cacheRead)
-                if promptTokens > 0 {
-                    lastContext = promptTokens
-                    cacheRequests += 1
-                    totalInput += max(0, input)
-                    totalCacheRead += max(0, cacheRead)
-                }
-                if let createdAt {
-                    plannerCalls.append(ParsedAgyTranscript.PlannerCall(createdAt: createdAt, promptTokens: promptTokens))
-                }
-            } else if type == "USER_INPUT" {
-                lastPlannerText = nil
-            }
-        }
-
-        return ParsedAgyTranscript(
-            lastModel: lastModel,
-            lastStepType: lastStepType,
-            lastStepStatus: lastStepStatus,
-            lastStepToolCalls: lastStepToolCalls,
-            lastStepAt: lastStepAt,
-            lastPlannerStatus: lastPlannerStatus,
-            lastPlannerAsksQuestion: lastPlannerText.map(endsOnQuestion) ?? false,
-            lastActivityAt: lastActivityAt,
-            lastContext: lastContext,
-            cacheRequests: cacheRequests,
-            totalInput: totalInput,
-            totalCacheRead: totalCacheRead,
-            plannerCalls: plannerCalls
-        )
+        var parsed = ParsedAgyTranscript.empty
+        parsed.append(text)
+        return parsed
     }
 
     /// Extracts model, turn state, recent call burn and implicit cache hit ratio from `transcript.jsonl`.

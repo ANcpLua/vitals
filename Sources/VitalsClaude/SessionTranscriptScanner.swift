@@ -30,6 +30,11 @@ public final class SessionTranscriptScanner: Sendable {
         self.readTail = readTail
     }
 
+    /// Drops cached transcript tails and prompt-cache facts once no UI surface is open.
+    public func clearCache() {
+        state.withLock { $0 = State() }
+    }
+
     public func scan(
         _ sessions: [ClaudeSession], autoFix: [Int32: AutoFixSession], home: ClaudeHome, now: Date
     ) -> SessionTranscriptSnapshot {
