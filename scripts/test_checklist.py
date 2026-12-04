@@ -31,17 +31,57 @@ class ChecklistTests(unittest.TestCase):
     def command(self, *args):
         return [str(EXECUTABLE), 'checklist', *(str(arg) for arg in args)]
 
-    def invoke(self, *args, human=False):
+    def invoke(self, *args, extra_env=None):
         env = self.env.copy()
-        if human:
-            env['VITALS_CHECKLIST_HUMAN'] = '1'
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(self.command(*args), cwd=self.workspace, env=env,
                               capture_output=True, text=True, timeout=20)
 
-    def read(self, *args, human=False):
-        result = self.invoke(*args, human=human)
+    def read(self, *args, extra_env=None):
+        result = self.invoke(*args, extra_env=extra_env)
         self.assertEqual(result.returncode, 0, f'{args}: {result.stderr}')
         return json.loads(result.stdout)
+
+    def simulate_ui_human_edit(self, key, *, action, actor_name='Reviewer', item_id=None, text=None):
+        """Simulate an interactive ChecklistPanel write (the only source of human: true per A14)."""
+        path = self.store / f'{key}.json'
+        data = json.loads(path.read_text())
+        now_ms = int(data['updatedAt']) + 1000
+        rev = data['revision'] + 1
+        data['revision'] = rev
+        data['updatedAt'] = now_ms
+        if action == 'added':
+            import uuid
+            item_id = item_id or str(uuid.uuid4())
+            data['items'].append({'id': item_id, 'text': text, 'done': False, 'forHuman': False})
+        elif action in ('checked', 'unchecked'):
+            for it in data['items']:
+                if it['id'] == item_id:
+                    it['done'] = (action == 'checked')
+                    text = it['text']
+                    break
+        elif action == 'assigned to human':
+            for it in data['items']:
+                if it['id'] == item_id:
+                    it['forHuman'] = True
+                    text = it['text']
+                    break
+        event = {
+            'action': action,
+            'actor': {'human': True, 'name': actor_name},
+            'date': now_ms,
+            'itemID': item_id,
+            'revision': rev,
+            'text': text,
+        }
+        data['audit'].append(event)
+        data['audit'] = data['audit'][-128:]
+        tmp = self.store / '.ui-test.pending'
+        tmp.write_text(json.dumps(data))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        return self.read('show', key)
 
     def watch(self, *args):
         proc = subprocess.Popen(self.command('watch', *args), cwd=self.workspace, env=self.env,
@@ -137,18 +177,41 @@ class ChecklistTests(unittest.TestCase):
         self.read('reopen', key)
         self.assertFalse(self.read('uncheck', key, item)['items'][0]['done'])
 
+    def test_cli_ignores_vitals_checklist_human_env_var(self):
+        # A14: VITALS_CHECKLIST_HUMAN=1 is removed; every CLI write records human: false.
+        spoof = {'VITALS_CHECKLIST_HUMAN': '1'}
+        help_out = self.invoke('--help').stdout
+        self.assertNotIn('VITALS_CHECKLIST_HUMAN', help_out)
+        made = self.read('create', 'Spoof check', extra_env=spoof)
+        self.assertEqual(made['audit'][-1]['actor']['human'], False)
+        key = made['id']
+        added = self.read('add', key, 'Item 1', extra_env=spoof)
+        self.assertEqual(added['audit'][-1]['actor']['human'], False)
+        item_id = added['items'][0]['id']
+        for cmd in (
+            ('assign', key, item_id, 'human'),
+            ('check', key, item_id),
+            ('uncheck', key, item_id),
+            ('check', key, item_id),
+            ('finish', key),
+            ('reopen', key),
+        ):
+            updated = self.read(*cmd, extra_env=spoof)
+            self.assertEqual(updated['audit'][-1]['actor']['human'], False, cmd)
+        self.assertEqual(self.read('changes', key, 0, '--human')['events'], [])
+
     def test_watch_consumes_existing_or_future_human_edits(self):
         made = self.read('create', 'Watch the user')
         key, cursor = made['id'], made['revision']
         proc = self.watch(key, cursor, '--human')
         self.read('add', key, 'Agent edit')
-        self.read('create', 'Another checklist', human=True)
+        self.read('create', 'Another checklist', extra_env={'VITALS_CHECKLIST_HUMAN': '1'})
         filtered = self.read('changes', key, cursor, '--human')
         self.assertEqual(filtered['events'], [])
         self.assertEqual(filtered['revision'], cursor + 1)
         with self.assertRaises(subprocess.TimeoutExpired):
             proc.communicate(timeout=0.3)
-        human_edit = self.read('add', key, 'Human edit', '--actor', 'Reviewer', human=True)
+        human_edit = self.simulate_ui_human_edit(key, action='added', actor_name='Reviewer', text='Human edit')
         item = human_edit['items'][-1]['id']
         result = self.watch_result(proc)
         self.assertEqual(result, self.read('changes', key, cursor, '--human'))
@@ -164,8 +227,8 @@ class ChecklistTests(unittest.TestCase):
         # A resumed subscriber sees checks and unchecks in order, even if an
         # agent writes again before the subscriber reads those human changes.
         cursor = result['revision']
-        self.read('check', key, item, human=True)
-        self.read('uncheck', key, item, human=True)
+        self.simulate_ui_human_edit(key, action='checked', actor_name='Reviewer', item_id=item)
+        self.simulate_ui_human_edit(key, action='unchecked', actor_name='Reviewer', item_id=item)
         last = self.read('add', key, 'Agent follow-up')
         result = self.watch_result(self.watch(key, cursor, '--human'))
         self.assertEqual(result['revision'], last['revision'])
@@ -215,17 +278,17 @@ class ChecklistTests(unittest.TestCase):
                          {(current['title'], current['workspace'])})
 
         # A done item no longer waits, and it waits again once the tick is taken back.
-        self.read('check', key, mine[0]['id'], human=True)
+        self.read('check', key, mine[0]['id'])
         self.assertNotIn(mine[0]['id'], [entry['item'] for entry in self.read('waiting')])
         self.assertEqual(self.read('list')[0]['waitingForHuman'], 6)
-        self.read('uncheck', key, mine[0]['id'], human=True)
+        self.read('uncheck', key, mine[0]['id'])
         self.assertEqual(len(self.read('waiting')), 7)
 
         # Assigning moves one item, records who did it and changes nothing when repeated.
         build = current['items'][-2]
         self.assertEqual((build['text'], build['forHuman']), ('Run the build', False))
         cursor = current['revision'] + 2
-        taken = self.read('assign', key, build['id'], 'human', '--actor', 'Reviewer', human=True)
+        taken = self.simulate_ui_human_edit(key, action='assigned to human', actor_name='Reviewer', item_id=build['id'])
         self.assertTrue(taken['items'][-2]['forHuman'])
         self.assertEqual(taken['revision'], cursor + 1)
         event = taken['audit'][-1]

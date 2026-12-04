@@ -55,10 +55,31 @@ public struct AgentMailClient: Sendable {
 
     public enum CloudMail: Sendable {
         /// `urgent` asks one recipient to answer before its next tool call; it implies a request.
-        case send(to: String, text: String, requestReply: Bool, urgent: Bool = false)
+        case send(
+            to: String,
+            text: String,
+            requestReply: Bool,
+            urgent: Bool = false,
+            wakeCold: Bool = false,
+            key: UUID? = nil,
+            via: String? = nil,
+            thread: UUID? = nil,
+            hop: Int? = nil,
+            queued: Bool = false,
+            inReplyTo: String? = nil,
+            released: Bool = false
+        )
         case read
         case wait(seconds: Int)
-        case reply(id: String, text: String)
+        case reply(
+            id: String,
+            text: String,
+            key: UUID? = nil,
+            via: String? = nil,
+            thread: UUID? = nil,
+            hop: Int? = nil,
+            queued: Bool = false
+        )
     }
 
     /// Preserve agent-mail's full JSON, including its peer-data notes and delivery receipts.
@@ -66,10 +87,21 @@ public struct AgentMailClient: Sendable {
         let arguments: [String]
         let body: String?
         switch operation {
-        case let .send(to, text, requestReply, urgent):
+        case let .send(to, text, requestReply, urgent, wakeCold, key, via, thread, hop, queued, inReplyTo, released):
             let broadcast = ["all", "@all"].contains(to)
             if urgent && broadcast { throw AgentMailError.failed("urgent needs one address, not all") }
-            let flags = (urgent ? ["--urgent"] : []) + (requestReply ? ["--request-reply"] : [])
+            if wakeCold && broadcast { throw AgentMailError.failed("wake_cold needs one address, not all") }
+            var flags: [String] = []
+            if urgent { flags.append("--urgent") }
+            if requestReply { flags.append("--request-reply") }
+            if !broadcast, wakeCold { flags.append("--wake-cold") }
+            if !broadcast, let key { flags += ["--delivery-key", key.uuidString.lowercased()] }
+            if let via, !via.isEmpty { flags += ["--via", via] }
+            if let thread { flags += ["--thread", thread.uuidString.lowercased()] }
+            if let hop { flags += ["--hop", String(hop)] }
+            if !broadcast, queued { flags.append("--queued") }
+            if !broadcast, let inReplyTo, !inReplyTo.isEmpty { flags += ["--in-reply-to", inReplyTo] }
+            if !broadcast, released { flags.append("--released") }
             arguments = broadcast ? ["all"] + flags : ["send"] + flags + ["--", to]
             body = text
         case .read:
@@ -78,8 +110,14 @@ public struct AgentMailClient: Sendable {
         case .wait(let seconds):
             arguments = ["wait", "--seconds", String(seconds)]
             body = nil
-        case let .reply(id, text):
-            arguments = ["reply", "--", id]
+        case let .reply(id, text, key, via, thread, hop, queued):
+            var flags: [String] = []
+            if let key { flags += ["--delivery-key", key.uuidString.lowercased()] }
+            if let via, !via.isEmpty { flags += ["--via", via] }
+            if let thread { flags += ["--thread", thread.uuidString.lowercased()] }
+            if let hop { flags += ["--hop", String(hop)] }
+            if queued { flags.append("--queued") }
+            arguments = ["reply"] + flags + ["--", id]
             body = text
         }
         let lifetime = CloudProcessLifetime()
@@ -90,6 +128,56 @@ public struct AgentMailClient: Sendable {
         } onCancel: {
             lifetime.cancel()
         }
+    }
+
+    // MARK: - Internal agent-mail v2 bridge subcommands
+
+    public func syncHosted(_ jsonArray: Data) async throws -> Data {
+        try await bridge(["_sync-hosted"], body: String(decoding: jsonArray, as: UTF8.self))
+    }
+
+    public func outboundList() async throws -> Data {
+        try await bridge(["_outbound-list"])
+    }
+
+    public func outboundAck(key: String, status: String, reason: String? = nil) async throws -> Data {
+        var args = ["_outbound-ack", key, "--status", status]
+        if let reason, !reason.isEmpty { args += ["--reason", reason] }
+        return try await bridge(args)
+    }
+
+    public func heldRelease(messageID: String) async throws -> Data {
+        try await bridge(["_held-release", messageID])
+    }
+
+    public func heldDrop(messageID: String) async throws -> Data {
+        try await bridge(["_held-drop", messageID])
+    }
+
+    public func stoppedContinue(messageID: String) async throws -> Data {
+        try await bridge(["_stopped-continue", messageID])
+    }
+
+    public func stoppedDismiss(messageID: String) async throws -> Data {
+        try await bridge(["_stopped-dismiss", messageID])
+    }
+
+    public func cancelRequest(requestID: String, reason: String = "request expired") async throws -> Data {
+        try await bridge(["_cancel-request", requestID, "--reason", reason])
+    }
+
+    public func noticesPop() async throws -> Data {
+        try await bridge(["_notices-pop"])
+    }
+
+    public func noticesAck(_ ids: [String]) async throws -> Data {
+        guard !ids.isEmpty else { return Data("{\"acked\":[]}".utf8) }
+        return try await bridge(["_notices-ack"] + ids)
+    }
+
+    private func bridge(_ arguments: [String], body: String? = nil) async throws -> Data {
+        try Task.checkCancellation()
+        return try await Self.blocking { try run(arguments, body: body) }
     }
 
     private func call<Value: Decodable & Sendable>(_ arguments: [String], body: String? = nil) async throws -> Value {

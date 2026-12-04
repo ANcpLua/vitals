@@ -68,6 +68,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         let rawValue: Int
         static let checklists = Self(rawValue: 1)
         static let roster = Self(rawValue: 2)
+        static let mailBridge = Self(rawValue: 4)
     }
 
     private let configuration: HostedAgentsConfiguration
@@ -76,9 +77,12 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     private let monitor = NWPathMonitor()
     private var checklistWatch: DispatchSourceFileSystemObject?
     private lazy var rosterWatch = AgentMailObservation(
-        database: .local, includeInbox: false, coalesce: .milliseconds(250)
-    ) { [weak self] roster, _ in
-        if roster { self?.connection?.mark(.roster) }
+        database: .local, includeInbox: false, includeDatabaseChanges: true, coalesce: .milliseconds(250)
+    ) { [weak self] roster, dbChanged in
+        var flags: Dirty = []
+        if roster { flags.insert(.roster) }
+        if dbChanged { flags.insert(.mailBridge) }
+        if !flags.isEmpty { self?.connection?.mark(flags) }
     }
     private var loop: Task<Void, Never>?
     private var backoff: Task<Void, Never>?
@@ -182,9 +186,11 @@ private final class HostedAgentsConnection {
     private let socket: URLSessionWebSocketTask
     private let store: ChecklistStore
     private let mail: AgentMailClient
+    private let bridge: AgentMailBridge
     private let signals = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private var dirty: HostedAgentsLink.Dirty = []
     private var results: [String] = []
+    private var inFlightOutboundKeys: Set<String> = []
     private var lastRoster: [AgentMailPeer]?
     private var lastInbound = ContinuousClock.now
     private var sentRevisions: [String: Int] = [:]
@@ -204,6 +210,7 @@ private final class HostedAgentsConnection {
         socket = session.webSocketTask(with: request)
         self.store = store
         self.mail = mail
+        self.bridge = AgentMailBridge(store: store, mail: mail)
         self.onReady = onReady
     }
 
@@ -289,6 +296,7 @@ private final class HostedAgentsConnection {
     private func writeFrames() async {
         do {
             let lists = try await loadChecklists()
+            bridge.seedRevisions(from: lists)
             let peers = try await mail.roster(snapshot: true)
             try await send(Wire.encode("snapshot", fields: [
                 "version": Wire.version, "checklists": try Wire.json(lists),
@@ -296,6 +304,8 @@ private final class HostedAgentsConnection {
             ]))
             sentRevisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
             lastRoster = peers
+            // Drain pending local outbound rows and notices on every new connect (A5, A12).
+            await drainMailBridge()
             for await _ in signals.stream {
                 try Task.checkCancellation()
                 let replies = results
@@ -305,9 +315,17 @@ private final class HostedAgentsConnection {
                 dirty = []
                 if changes.contains(.checklists) {
                     let lists = try await loadChecklists()
-                    let revisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
+                    do {
+                        try await bridge.handleChecklistEvents(in: lists) { frame in
+                            try self.enqueue(frame)
+                        }
+                    } catch {
+                        HostedAgentsLink.log.error("Checklist bridge action failed: \(error.localizedDescription, privacy: .public)")
+                    }
+                    let refreshed = (try? await loadChecklists()) ?? lists
+                    let revisions = Dictionary(uniqueKeysWithValues: refreshed.map { ($0.id, $0.revision) })
                     if revisions != sentRevisions {
-                        try await send(Wire.encode("checklists", fields: ["checklists": try Wire.json(lists)]))
+                        try await send(Wire.encode("checklists", fields: ["checklists": try Wire.json(refreshed)]))
                         sentRevisions = revisions
                     }
                 }
@@ -317,6 +335,14 @@ private final class HostedAgentsConnection {
                         try await send(Wire.encode("roster", fields: ["roster": try Wire.rosterJSON(peers)]))
                         lastRoster = peers
                     }
+                }
+                if changes.contains(.mailBridge) {
+                    await drainMailBridge()
+                }
+                if !results.isEmpty {
+                    let queued = results
+                    results.removeAll()
+                    for frame in queued { try await send(frame) }
                 }
             }
         } catch {
@@ -334,15 +360,47 @@ private final class HostedAgentsConnection {
                 lastInbound = .now
                 onReady?(Date())
                 onReady = nil
-                guard message.type == .call else { continue }
-                guard let id = message.id, let deadlineMS = message.deadlineMS, let operation = message.operation else {
-                    throw Wire.RelayError.invalidFrame
-                }
-                let deadline = Date(timeIntervalSince1970: Double(deadlineMS) / 1_000)
-                if operation.name == .mailWait {
-                    try startWait(operation, id: id, deadline: deadline)
-                } else {
-                    try await answer(operation, id: id, deadline: deadline)
+                switch message.type {
+                case .heartbeat:
+                    continue
+                case .hostedRoster:
+                    let inboxes = message.inboxes ?? []
+                    if let payload = try? JSONEncoder().encode(inboxes) {
+                        _ = try? await mail.syncHosted(payload)
+                    }
+                    mark(.mailBridge)
+                case .outboundAck:
+                    guard let key = message.key, let status = message.status else { continue }
+                    inFlightOutboundKeys.remove(key)
+                    if status == "stored" || status == "rejected" {
+                        let reason = message.reason ?? message.errorCode
+                        _ = try? await mail.outboundAck(key: key, status: status, reason: reason)
+                        if status == "rejected" { mark(.mailBridge) }
+                    }
+                case .notices:
+                    let items = message.items ?? []
+                    if !items.isEmpty {
+                        try bridge.projectRelayNotices(items)
+                        try enqueue(Wire.noticesAckFrame(noticeIDs: items.map(\.noticeID)))
+                        mark(.checklists)
+                    }
+                case .cancelRequest:
+                    if let requestID = message.requestID, !requestID.isEmpty {
+                        _ = try? await mail.cancelRequest(
+                            requestID: requestID,
+                            reason: message.reason ?? "request expired"
+                        )
+                    }
+                case .call:
+                    guard let id = message.id, let deadlineMS = message.deadlineMS, let operation = message.operation else {
+                        throw Wire.RelayError.invalidFrame
+                    }
+                    let deadline = Date(timeIntervalSince1970: Double(deadlineMS) / 1_000)
+                    if operation.name == .mailWait {
+                        try startWait(operation, id: id, deadline: deadline)
+                    } else {
+                        try await answer(operation, id: id, deadline: deadline)
+                    }
                 }
             }
         } catch {
@@ -387,15 +445,47 @@ private final class HostedAgentsConnection {
             let outcome = try await operation.run(store: store, mail: mail, deadline: deadline)
             reply = try outcome.frame(id: id)
         } catch {
-            reply = try Wire.errorFrame(id: id, message: error.localizedDescription)
+            reply = try Wire.errorFrame(id: id, for: error)
         }
         try Task.checkCancellation()
         try enqueue(reply)
+        mark(.mailBridge)
+    }
+
+    private func drainMailBridge() async {
+        do {
+            try await bridge.drainLocalNotices { frame in
+                try self.enqueue(frame)
+            }
+        } catch {
+            HostedAgentsLink.log.debug("Local agent-mail notices drain failed")
+        }
+        do {
+            let data = try await mail.outboundList()
+            guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+            for row in rows {
+                guard let key = row["key"] as? String, !key.isEmpty,
+                      !inFlightOutboundKeys.contains(key) else { continue }
+                let kind = (row["kind"] as? String) ?? "message"
+                let frame: String
+                if kind == "dead_letter" || kind == "released",
+                   let toChat = row["to_chat"] as? String,
+                   let record = row["record"] as? [String: Any] {
+                    frame = try Wire.senderRecordFrame(key: key, toChat: toChat, record: record)
+                } else {
+                    frame = try Wire.outboundDeliverFrame(from: row)
+                }
+                inFlightOutboundKeys.insert(key)
+                try enqueue(frame)
+            }
+        } catch {
+            HostedAgentsLink.log.debug("Local agent-mail outbound drain failed")
+        }
     }
 
     private func enqueue(_ reply: String) throws {
         guard !closed else { return }
-        guard results.count < 32 else { throw Wire.RelayError.invalidFrame }
+        guard results.count < 128 else { throw Wire.RelayError.invalidFrame }
         results.append(reply)
         signals.continuation.yield(())
     }
