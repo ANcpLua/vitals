@@ -625,9 +625,11 @@ public enum GeminiSessionStore {
     ) -> [String: [DescendantSummary]] {
         guard !rootIDs.isEmpty, FileManager.default.fileExists(atPath: databaseURL.path) else { return [:] }
         return openSummariesDB(databaseURL: databaseURL) { db in
-            let hasAgentName = tableHasColumn(db: db, table: "conversation_summaries", column: "agent_name")
+            guard let hasAgentName = tableHasColumn(db: db, table: "conversation_summaries", column: "agent_name"),
+                  let hasParentsTable = tableExists(db: db, name: "conversation_parents") else {
+                return nil
+            }
             let agentColumn = hasAgentName ? ", agent_name" : ""
-            let hasParentsTable = tableExists(db: db, name: "conversation_parents")
             var rootOf: [String: String] = [:]
             var frontier: [String] = []
             for root in rootIDs where rootOf[root] == nil {
@@ -644,7 +646,9 @@ public enum GeminiSessionStore {
                     FROM conversation_summaries
                     WHERE parent_conversation_id IN (\(placeholders))
                     """
-                var rows = querySummaries(db: db, sql: directSQL, bindings: frontier, includesAgentName: hasAgentName) ?? [:]
+                guard var rows = querySummaries(db: db, sql: directSQL, bindings: frontier, includesAgentName: hasAgentName) else {
+                    return nil
+                }
                 if hasParentsTable {
                     let linkSQL = """
                         SELECT s.conversation_id, s.title, s.status, s.workspace_uris, s.last_modified_time,
@@ -653,8 +657,10 @@ public enum GeminiSessionStore {
                         JOIN conversation_summaries s ON s.conversation_id = p.conversation_id
                         WHERE p.parent_id IN (\(placeholders))
                         """
-                    for (cid, row) in querySummaries(db: db, sql: linkSQL, bindings: frontier, includesAgentName: hasAgentName) ?? [:]
-                    where rows[cid] == nil {
+                    guard let linked = querySummaries(db: db, sql: linkSQL, bindings: frontier, includesAgentName: hasAgentName) else {
+                        return nil
+                    }
+                    for (cid, row) in linked where rows[cid] == nil {
                         rows[cid] = row
                     }
                 }
@@ -707,20 +713,20 @@ public enum GeminiSessionStore {
         return run(path: databaseURL.path, flags: SQLITE_OPEN_READWRITE, queryOnly: true)
     }
 
-    private static func tableExists(db: OpaquePointer, name: String) -> Bool {
+    private static func tableExists(db: OpaquePointer, name: String) -> Bool? {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1", -1, &stmt, nil) == SQLITE_OK,
-              let stmt else { return false }
+              let stmt else { return nil }
         defer { sqlite3_finalize(stmt) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(stmt, 1, name, -1, transient)
         return sqlite3_step(stmt) == SQLITE_ROW
     }
 
-    private static func tableHasColumn(db: OpaquePointer, table: String, column: String) -> Bool {
+    private static func tableHasColumn(db: OpaquePointer, table: String, column: String) -> Bool? {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table))", -1, &stmt, nil) == SQLITE_OK,
-              let stmt else { return false }
+              let stmt else { return nil }
         defer { sqlite3_finalize(stmt) }
         while sqlite3_step(stmt) == SQLITE_ROW {
             if columnText(stmt, 1) == column { return true }

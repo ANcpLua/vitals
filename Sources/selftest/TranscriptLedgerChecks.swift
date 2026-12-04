@@ -154,7 +154,7 @@ func runTranscriptLedgerChecks() {
             fail("reused PID with different start time merged into wrong entity: \(gReusedPID)")
         }
 
-        // 4. Desktop hostSessionId continuity across restarts and missing-file flagging without loss.
+        // 4. Missing-file flagging without loss and desktop hostSessionId continuity across restarts.
         try fm.removeItem(at: s1)
         let gAfterDelete = ledger.record(AgentTranscriptObservation(
             harness: "claude",
@@ -172,6 +172,45 @@ func runTranscriptLedgerChecks() {
         guard gAfterDelete.earlier.first?.path == s1.path,
               gAfterDelete.earlier.first?.exists == false else {
             fail("deleted earlier .jsonl should remain listed with exists=false: \(gAfterDelete)")
+        }
+
+        let hostA = temp.appendingPathComponent("host-a.jsonl")
+        let hostB = temp.appendingPathComponent("host-b.jsonl")
+        try Data("{\"type\":\"user\"}\n".utf8).write(to: hostA)
+        try Data("{\"type\":\"user\"}\n".utf8).write(to: hostB)
+        var hostLedger = TranscriptEntityLedger()
+        _ = hostLedger.record(AgentTranscriptObservation(
+            harness: "claude",
+            pid: 801,
+            processStartedAt: t0,
+            hostSessionId: "local_desktop_tab_1",
+            sessionId: "44444444-4444-4444-8444-444444444444",
+            currentFile: TranscriptLink(
+                sessionId: "44444444-4444-4444-8444-444444444444",
+                path: hostA.path,
+                firstSeenAt: t0,
+                modifiedAt: t0
+            ),
+            observedAt: t0
+        ))
+        let gHostRestart = hostLedger.record(AgentTranscriptObservation(
+            harness: "claude",
+            pid: 902,
+            processStartedAt: t0.addingTimeInterval(600),
+            hostSessionId: "local_desktop_tab_1",
+            sessionId: "55555555-5555-4555-8555-555555555555",
+            currentFile: TranscriptLink(
+                sessionId: "55555555-5555-4555-8555-555555555555",
+                path: hostB.path,
+                firstSeenAt: t0.addingTimeInterval(600),
+                modifiedAt: t0.addingTimeInterval(600)
+            ),
+            observedAt: t0.addingTimeInterval(600)
+        ))
+        guard hostLedger.entities.count == 1,
+              gHostRestart.current?.path == hostB.path,
+              gHostRestart.earlier.map(\.path) == [hostA.path] else {
+            fail("hostSessionId restart did not merge transcripts into one entity: \(gHostRestart)")
         }
 
         // 5. TranscriptLedgerStore atomic round-trip and idle no-op write skipping.
@@ -240,6 +279,7 @@ func runTranscriptLedgerChecks() {
             fail("could not open synthetic conversation_summaries.db")
         }
         let schema = """
+            PRAGMA journal_mode = WAL;
             CREATE TABLE conversation_summaries (
                 conversation_id TEXT PRIMARY KEY,
                 title TEXT NOT NULL DEFAULT '',
@@ -255,6 +295,7 @@ func runTranscriptLedgerChecks() {
               ('\(rootID)', 'Root', 'CASCADE_RUN_STATUS_RUNNING', '["file:///example"]', '2026-12-04T17:00:00Z', '', '', 0, 0),
               ('\(childID)', '', 'CASCADE_RUN_STATUS_RUNNING', '["file:///example"]', '2026-12-04T17:01:00Z', 'self', '\(rootID)', 1, 0),
               ('\(grandID)', 'Deep Check', 'CASCADE_RUN_STATUS_IDLE', '["file:///example"]', '2026-12-04T17:02:00Z', 'research', '\(childID)', 2, 0);
+            PRAGMA wal_checkpoint(TRUNCATE);
             """
         guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else {
             sqlite3_close(db)
