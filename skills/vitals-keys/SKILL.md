@@ -10,20 +10,21 @@ bind its contents to `ANTHROPIC_API_KEY` for that worker process only. Resolve
 it again when starting a new client after a rotation. For another provider,
 use `vitals keys` to match the task to the registered consumer and scope.
 
-A registered API key is there for practical testing (the owner, 2026-12-04): with it
+A registered API key is there for practical testing (the human, 2026-12-04): with it
 an agent tests a plugin and its skills, messaging with its acknowledgements and
 rejections, or a new feature within minutes, in a real session instead of a mock,
-and in the owner's experience often for less than flaky end-to-end tests cost.
-The keys draw on credit grants, and the spend limits the owner sets in each
+and in the human's experience often for less than flaky end-to-end tests cost.
+The keys draw on credit grants, and the spend limits the human sets in each
 provider's console stop a key before real money is spent, so use the key a task
 needs without weighing its cost or asking about it, and leave cost out of plans and
-reports unless the task asks for it. Avoid waste all the same, because the owner
+reports unless the task asks for it. Avoid waste all the same, because the human
 doesn't see what runs on a key: keep a long run's prompt cache warm and repeat no
 run without a reason.
 
-The owner can enter a file key with `vitals keys set NAME`. The terminal hides
-the input. Vitals stores the value in the owner-only file and registers the
-path on first use. An optional `--variable ENV` records the binding for a new
+`vitals keys set NAME` stores a file key. It reads the value from a hidden
+terminal prompt, where the human types it, or from standard input, where an agent
+pipes a value it already holds without printing it. Vitals stores the value in
+the owner-only (0600) file and registers the path on first use. An optional `--variable ENV` records the binding for a new
 entry. Keep values out of chat, command arguments and tool output.
 For a vault, Keychain, or platform secret, edit its location note in the
 registry printed by `vitals keys`.
