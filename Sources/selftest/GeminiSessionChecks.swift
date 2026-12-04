@@ -104,6 +104,17 @@ private func checkGeminiModelsAndAnnotations() {
 
 private func checkAgyTranscriptParsing() {
     let now = GeminiSessionParser.parseTimestamp("2026-12-04T10:00:00Z")!
+    guard GeminiSessionParser.parseTimestamp("2026-12-04T12:00:00+02:00") == now,
+          GeminiSessionParser.parseTimestamp("2026-12-04T04:30:00-05:30") == now,
+          GeminiSessionParser.parseTimestamp(" 2026-12-04 10:00:00.000000+00:00\n") == now,
+          let frac = GeminiSessionParser.parseTimestamp("2026-12-04T10:00:00.250000Z"),
+          abs(frac.timeIntervalSince(now) - 0.25) < 0.000001,
+          GeminiSessionParser.parseTimestamp("2024-02-29T00:00:00Z") != nil,
+          GeminiSessionParser.parseTimestamp("2026-02-29T00:00:00Z") == nil,
+          GeminiSessionParser.parseTimestamp("2026-13-01T00:00:00Z") == nil,
+          GeminiSessionParser.parseTimestamp("not-a-timestamp") == nil else {
+        fail("Gemini timestamp fast parser mismatch")
+    }
 
     let workingLog = """
     {"step_index":1,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T09:40:00Z"}

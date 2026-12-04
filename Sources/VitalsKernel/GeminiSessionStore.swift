@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import SQLite3
 import VitalsCore
 
@@ -76,6 +77,91 @@ public struct ChromiumBrowser: Equatable, Sendable {
 public enum GeminiSessionStore {
     private static let maxTranscriptReadBytes = 4 * 1024 * 1024
     private static let maxSessionFileBytes = 32 * 1024 * 1024
+
+    private struct FileRevision: Equatable, Sendable {
+        let dev: dev_t
+        let ino: ino_t
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+
+        init?(url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            dev = info.st_dev
+            ino = info.st_ino
+            size = info.st_size
+            mtimeSec = info.st_mtimespec.tv_sec
+            mtimeNsec = info.st_mtimespec.tv_nsec
+        }
+    }
+
+    private struct CachedTranscript: Sendable {
+        let revision: FileRevision
+        let parsed: GeminiSessionParser.ParsedAgyTranscript
+    }
+
+    private struct CachedAnnotation: Sendable {
+        let revision: FileRevision
+        let title: String?
+    }
+
+    private struct CachedTabs: Sendable {
+        let revision: FileRevision
+        let tabs: [ChromiumTab]
+    }
+
+    private static let transcriptCache = OSAllocatedUnfairLock(initialState: [String: CachedTranscript]())
+    private static let annotationCache = OSAllocatedUnfairLock(initialState: [String: CachedAnnotation]())
+    private static let chromiumTabsCache = OSAllocatedUnfairLock(initialState: [String: CachedTabs]())
+
+    private static func cachedTranscript(at url: URL) -> GeminiSessionParser.ParsedAgyTranscript {
+        let path = url.path
+        guard let revision = FileRevision(url: url) else {
+            transcriptCache.withLock { _ = $0.removeValue(forKey: path) }
+            return .empty
+        }
+        if let hit = transcriptCache.withLock({ $0[path] }), hit.revision == revision {
+            return hit.parsed
+        }
+        let text = readTailUTF8(url, maxBytes: maxTranscriptReadBytes) ?? ""
+        let parsed = GeminiSessionParser.parseAgyTranscriptBody(text)
+        transcriptCache.withLock { $0[path] = CachedTranscript(revision: revision, parsed: parsed) }
+        return parsed
+    }
+
+    private static func cachedAnnotationTitle(at url: URL) -> String? {
+        let path = url.path
+        guard let revision = FileRevision(url: url) else {
+            annotationCache.withLock { _ = $0.removeValue(forKey: path) }
+            return nil
+        }
+        if let hit = annotationCache.withLock({ $0[path] }), hit.revision == revision {
+            return hit.title
+        }
+        let title = (try? String(contentsOf: url, encoding: .utf8))
+            .flatMap(GeminiSessionParser.parseAnnotationTitle)
+        annotationCache.withLock { $0[path] = CachedAnnotation(revision: revision, title: title) }
+        return title
+    }
+
+    private static func cachedChromiumTabs(at url: URL) -> [ChromiumTab]? {
+        let path = url.path
+        guard let revision = FileRevision(url: url),
+              revision.size >= 8,
+              revision.size <= off_t(maxSessionFileBytes) else {
+            return nil
+        }
+        if let hit = chromiumTabsCache.withLock({ $0[path] }), hit.revision == revision {
+            return hit.tabs
+        }
+        guard let data = try? Data(contentsOf: url),
+              let parsed = ChromiumSessionParser.parseTabs(data) else {
+            return nil
+        }
+        chromiumTabsCache.withLock { $0[path] = CachedTabs(revision: revision, tabs: parsed) }
+        return parsed
+    }
 
     public static func load(
         home: GeminiHome = GeminiHome(),
@@ -156,17 +242,20 @@ public enum GeminiSessionStore {
         let settingsModel = (try? Data(contentsOf: home.settingsURL)).flatMap(GeminiSessionParser.parseSettingsModel)
 
         var sessions: [GeminiSession] = []
+        var liveTranscriptPaths: Set<String> = []
+        var liveAnnotationPaths: Set<String> = []
         for id in activeIDs {
             let summary = summaries[id]
             if let summary, summary.killed || summary.nestingDepth > 0 || !summary.parentId.isEmpty {
                 continue
             }
-            let annotationTitle = (try? String(contentsOf: home.annotationURL(for: id), encoding: .utf8))
-                .flatMap(GeminiSessionParser.parseAnnotationTitle)
+            let annotationURL = home.annotationURL(for: id)
+            let transcriptURL = home.transcriptURL(for: id)
+            liveAnnotationPaths.insert(annotationURL.path)
+            liveTranscriptPaths.insert(transcriptURL.path)
+            let annotationTitle = cachedAnnotationTitle(at: annotationURL)
             let summaryTitle = summary?.title.flatMap { $0.isEmpty ? nil : $0 }
-            let transcriptText = readTailUTF8(home.transcriptURL(for: id), maxBytes: maxTranscriptReadBytes)
-            let facts = GeminiSessionParser.parseAgyTranscript(
-                transcriptText ?? "",
+            let facts = cachedTranscript(at: transcriptURL).facts(
                 now: now,
                 summaryStatus: summary?.status,
                 summaryUpdatedAt: summary?.lastModifiedAt
@@ -193,6 +282,14 @@ public enum GeminiSessionStore {
                 asksUser: facts.asksUser
             ))
         }
+        let keptTranscripts = liveTranscriptPaths
+        transcriptCache.withLock { cache in
+            for key in cache.keys where !keptTranscripts.contains(key) { cache.removeValue(forKey: key) }
+        }
+        let keptAnnotations = liveAnnotationPaths
+        annotationCache.withLock { cache in
+            for key in cache.keys where !keptAnnotations.contains(key) { cache.removeValue(forKey: key) }
+        }
         return GeminiSessionParser.sorted(sessions)
     }
 
@@ -202,20 +299,22 @@ public enum GeminiSessionStore {
         runningProcessNames: Set<String>
     ) -> [GeminiSession] {
         var all: [GeminiSession] = []
+        var liveSessionPaths: Set<String> = []
         for browser in browsers where !browser.processNames.isDisjoint(with: runningProcessNames) {
             var tabs: [ChromiumTab] = []
             for sessionsDir in profileSessionDirectories(in: browser.dataDirectory) {
                 for file in sessionFilesNewestFirst(in: sessionsDir) {
-                    guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
-                          let size = (attrs[.size] as? NSNumber)?.intValue,
-                          size >= 8, size <= maxSessionFileBytes,
-                          let data = try? Data(contentsOf: file),
-                          let parsed = ChromiumSessionParser.parseTabs(data) else { continue }
+                    guard let parsed = cachedChromiumTabs(at: file) else { continue }
+                    liveSessionPaths.insert(file.path)
                     tabs.append(contentsOf: parsed)
                     break
                 }
             }
             all.append(contentsOf: GeminiSessionParser.geminiAppSessions(from: tabs, browser: browser.displayName))
+        }
+        let keptSessions = liveSessionPaths
+        chromiumTabsCache.withLock { cache in
+            for key in cache.keys where !keptSessions.contains(key) { cache.removeValue(forKey: key) }
         }
         return GeminiSessionParser.sorted(all)
     }

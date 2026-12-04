@@ -1,4 +1,5 @@
 import Foundation
+import VitalsCore
 
 public enum ClaudeHealthLevel: Sendable, Equatable {
     case operational
@@ -446,13 +447,7 @@ public enum ClaudeUsageParser {
     }
 
     private static func parseDate(_ value: String?) -> Date? {
-        guard let value else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: value) {
-            return date
-        }
-        return ISO8601DateFormatter().date(from: value)
+        value.flatMap(GeminiSessionParser.parseTimestamp)
     }
 
     private static func relativeReset(_ date: Date, now: Date) -> String {

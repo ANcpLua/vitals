@@ -387,7 +387,10 @@ public enum GeminiSessionParser {
             return nil
         }
         guard chatId.count >= 4, chatId.count <= 128,
-              chatId.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil else {
+              chatId.utf8.allSatisfy({ byte in
+                  (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+                      || (byte >= 48 && byte <= 57) || byte == 95 || byte == 45
+              }) else {
             return nil
         }
         return (chatId, "https://gemini.google.com/app/\(chatId)")
@@ -407,28 +410,283 @@ public enum GeminiSessionParser {
         return title
     }
 
-    /// Parses RFC 3339 timestamps (`2026-12-04T09:20:42Z`) and SQLite UTC stamps (`2026-12-04 09:16:50.313584+00:00`).
-    public static func parseTimestamp(_ raw: String) -> Date? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let normalized = trimmed.replacingOccurrences(of: " ", with: "T")
-        let withFractional = ISO8601DateFormatter()
-        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFractional.date(from: normalized) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: normalized)
+    /// Pre-parsed summary of an Antigravity `transcript.jsonl` tail that can be cached by
+    /// file revision and re-projected for changing `now` or SQLite summary state without re-reading.
+    public struct ParsedAgyTranscript: Sendable {
+        struct PlannerCall: Sendable {
+            let createdAt: Date
+            let promptTokens: Int
+        }
+
+        let lastModel: String?
+        let lastStepType: String?
+        let lastStepStatus: String?
+        let lastStepToolCalls: Int
+        let lastStepAt: Date?
+        let lastPlannerStatus: String?
+        let lastPlannerAsksQuestion: Bool
+        let lastActivityAt: Date?
+        let lastContext: Int?
+        let cacheRequests: Int
+        let totalInput: Int
+        let totalCacheRead: Int
+        let plannerCalls: [PlannerCall]
+
+        public static let empty = ParsedAgyTranscript(
+            lastModel: nil,
+            lastStepType: nil,
+            lastStepStatus: nil,
+            lastStepToolCalls: 0,
+            lastStepAt: nil,
+            lastPlannerStatus: nil,
+            lastPlannerAsksQuestion: false,
+            lastActivityAt: nil,
+            lastContext: nil,
+            cacheRequests: 0,
+            totalInput: 0,
+            totalCacheRead: 0,
+            plannerCalls: []
+        )
+
+        public func facts(
+            now: Date,
+            window: TimeInterval = 15 * 60,
+            summaryStatus: String? = nil,
+            summaryUpdatedAt: Date? = nil
+        ) -> AgyTranscriptFacts {
+            let cutoff = now.addingTimeInterval(-window)
+            var recentCalls = 0
+            var recentContextSum = 0
+            var recentContextCount = 0
+            for call in plannerCalls where call.createdAt >= cutoff {
+                recentCalls += 1
+                if call.promptTokens > 0 {
+                    recentContextSum += call.promptTokens
+                    recentContextCount += 1
+                }
+            }
+
+            let summaryNewer: Bool = {
+                guard let summaryUpdatedAt else { return lastActivityAt == nil }
+                guard let lastActivityAt else { return true }
+                return summaryUpdatedAt > lastActivityAt
+            }()
+
+            let status: GeminiSession.Status
+            if summaryNewer, summaryStatus == "CASCADE_RUN_STATUS_RUNNING" {
+                status = .working
+            } else if lastStepStatus == "RUNNING" {
+                status = .working
+            } else if let s = lastStepStatus, s == "CANCELED" || s == "ERROR" || s == "INVALID" {
+                status = .idle
+            } else if lastStepType == "PLANNER_RESPONSE" {
+                status = lastStepToolCalls > 0 ? .working : .idle
+            } else if lastStepType == "GENERIC" {
+                let aborted = lastPlannerStatus == "CANCELED" || lastPlannerStatus == "ERROR" || lastPlannerStatus == "INVALID"
+                status = aborted ? .idle : .working
+            } else if lastStepType == "USER_INPUT" {
+                // A rejected prompt or quota error leaves USER_INPUT at the tail while SQLite stays IDLE.
+                let staleUserInput = lastStepAt.map { now.timeIntervalSince($0) > 600 } ?? false
+                if summaryStatus == "CASCADE_RUN_STATUS_IDLE" && (summaryNewer || staleUserInput) {
+                    status = .idle
+                } else {
+                    status = staleUserInput ? .unknown : .working
+                }
+            } else if summaryStatus == "CASCADE_RUN_STATUS_RUNNING" {
+                status = .working
+            } else {
+                status = .idle
+            }
+
+            let asksUser = status == .idle && lastPlannerAsksQuestion
+            let averageContext = recentContextCount > 0 ? recentContextSum / recentContextCount : nil
+            let denominator = totalInput + totalCacheRead
+            let hitRatio = denominator > 0 ? Double(totalCacheRead) / Double(denominator) : nil
+            let activity: Date?
+            if let lastActivityAt, let summaryUpdatedAt {
+                activity = max(lastActivityAt, summaryUpdatedAt)
+            } else {
+                activity = lastActivityAt ?? summaryUpdatedAt
+            }
+
+            return AgyTranscriptFacts(
+                model: lastModel,
+                status: status,
+                lastActivityAt: activity,
+                recentCalls: recentCalls,
+                lastContext: lastContext,
+                averageContext: averageContext,
+                cacheRequests: cacheRequests,
+                cacheHitRatio: hitRatio,
+                asksUser: asksUser
+            )
+        }
     }
 
-    /// Extracts model, turn state, recent call burn and implicit cache hit ratio from `transcript.jsonl`.
-    public static func parseAgyTranscript(
-        _ text: String,
-        now: Date,
-        window: TimeInterval = 15 * 60,
-        summaryStatus: String? = nil,
-        summaryUpdatedAt: Date? = nil
-    ) -> AgyTranscriptFacts {
-        let cutoff = now.addingTimeInterval(-window)
+    private final class FallbackTimestampFormatters: @unchecked Sendable {
+        static let shared = FallbackTimestampFormatters()
+        private let lock = NSLock()
+        private lazy var withFractional: ISO8601DateFormatter = {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter
+        }()
+        private lazy var plain: ISO8601DateFormatter = {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            return formatter
+        }()
+
+        func date(from raw: String) -> Date? {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let normalized = trimmed.replacingOccurrences(of: " ", with: "T")
+            lock.lock()
+            defer { lock.unlock() }
+            return withFractional.date(from: normalized) ?? plain.date(from: normalized)
+        }
+    }
+
+    private static func readASCIIDigits(
+        _ count: Int,
+        index: inout String.UTF8View.Index,
+        end: String.UTF8View.Index,
+        in utf8: String.UTF8View
+    ) -> Int? {
+        var value = 0
+        for _ in 0..<count {
+            guard index < end else { return nil }
+            let byte = utf8[index]
+            guard byte >= 48, byte <= 57 else { return nil }
+            value = value * 10 + Int(byte - 48)
+            utf8.formIndex(after: &index)
+        }
+        return value
+    }
+
+    private static func daysInMonth(year: Int, month: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: return 31
+        case 4, 6, 9, 11: return 30
+        case 2:
+            let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+            return leap ? 29 : 28
+        default: return 0
+        }
+    }
+
+    private enum FastTimestamp {
+        case date(Date)
+        case invalid
+        case fallback
+    }
+
+    private static func parseTimestampFast(_ raw: String) -> FastTimestamp {
+        let utf8 = raw.utf8
+        var i = utf8.startIndex
+        var end = utf8.endIndex
+        while i < end {
+            let b = utf8[i]
+            if b == 32 || b == 9 || b == 10 || b == 13 { utf8.formIndex(after: &i) } else { break }
+        }
+        while end > i {
+            let prev = utf8.index(before: end)
+            let b = utf8[prev]
+            if b == 32 || b == 9 || b == 10 || b == 13 { end = prev } else { break }
+        }
+        guard i < end else { return .invalid }
+        guard let year = readASCIIDigits(4, index: &i, end: end, in: utf8),
+              i < end, utf8[i] == 45 else { return .fallback }
+        utf8.formIndex(after: &i)
+        guard let month = readASCIIDigits(2, index: &i, end: end, in: utf8),
+              i < end, utf8[i] == 45 else { return .fallback }
+        guard month >= 1, month <= 12 else { return .invalid }
+        utf8.formIndex(after: &i)
+        guard let day = readASCIIDigits(2, index: &i, end: end, in: utf8),
+              i < end else { return .fallback }
+        guard day >= 1, day <= daysInMonth(year: year, month: month) else { return .invalid }
+        let sep = utf8[i]
+        guard sep == 84 || sep == 116 || sep == 32 else { return .fallback }
+        utf8.formIndex(after: &i)
+        guard let hour = readASCIIDigits(2, index: &i, end: end, in: utf8),
+              i < end, utf8[i] == 58 else { return .fallback }
+        guard hour <= 23 else { return .invalid }
+        utf8.formIndex(after: &i)
+        guard let minute = readASCIIDigits(2, index: &i, end: end, in: utf8),
+              i < end, utf8[i] == 58 else { return .fallback }
+        guard minute <= 59 else { return .invalid }
+        utf8.formIndex(after: &i)
+        guard let second = readASCIIDigits(2, index: &i, end: end, in: utf8) else { return .fallback }
+        if second == 60 { return .fallback }
+        guard second <= 59 else { return .invalid }
+
+        var nanos = 0
+        if i < end, utf8[i] == 46 {
+            utf8.formIndex(after: &i)
+            var scale = 100_000_000
+            var sawDigit = false
+            while i < end {
+                let b = utf8[i]
+                guard b >= 48, b <= 57 else { break }
+                sawDigit = true
+                if scale > 0 {
+                    nanos += Int(b - 48) * scale
+                    scale /= 10
+                }
+                utf8.formIndex(after: &i)
+            }
+            guard sawDigit else { return .invalid }
+        }
+
+        guard i < end else { return .invalid }
+        let tz = utf8[i]
+        let offsetSeconds: Int
+        if tz == 90 || tz == 122 {
+            utf8.formIndex(after: &i)
+            offsetSeconds = 0
+        } else if tz == 43 || tz == 45 {
+            let sign = tz == 43 ? 1 : -1
+            utf8.formIndex(after: &i)
+            guard let tzHour = readASCIIDigits(2, index: &i, end: end, in: utf8) else { return .invalid }
+            guard tzHour <= 23 else { return .invalid }
+            let tzMinute: Int
+            if i < end {
+                if utf8[i] == 58 { utf8.formIndex(after: &i) }
+                guard let parsedMinute = readASCIIDigits(2, index: &i, end: end, in: utf8),
+                      parsedMinute <= 59 else { return .invalid }
+                tzMinute = parsedMinute
+            } else {
+                tzMinute = 0
+            }
+            offsetSeconds = sign * (tzHour * 3600 + tzMinute * 60)
+        } else {
+            return .fallback
+        }
+        guard i == end else { return .invalid }
+
+        // Civil date to Unix epoch days (Howard Hinnant's algorithm).
+        let y = Int64(year - (month <= 2 ? 1 : 0))
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let m = Int64(month + (month > 2 ? -3 : 9))
+        let doy = (153 * m + 2) / 5 + Int64(day - 1)
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146_097 + doe - 719_468
+        let whole = days * 86_400 + Int64(hour * 3600 + minute * 60 + second - offsetSeconds)
+        return .date(Date(timeIntervalSince1970: Double(whole) + Double(nanos) / 1_000_000_000.0))
+    }
+
+    /// Parses RFC 3339 timestamps (`2026-12-04T09:20:42Z`) and SQLite UTC stamps (`2026-12-04 09:16:50.313584+00:00`).
+    public static func parseTimestamp(_ raw: String) -> Date? {
+        switch parseTimestampFast(raw) {
+        case let .date(date): return date
+        case .invalid: return nil
+        case .fallback: return FallbackTimestampFormatters.shared.date(from: raw)
+        }
+    }
+
+    /// Parses the static body of an Antigravity `transcript.jsonl` once for caching.
+    public static func parseAgyTranscriptBody(_ text: String) -> ParsedAgyTranscript {
         var lastModel: String?
         var lastStepType: String?
         var lastStepStatus: String?
@@ -437,13 +695,11 @@ public enum GeminiSessionParser {
         var lastPlannerStatus: String?
         var lastPlannerText: String?
         var lastActivityAt: Date?
-        var recentCalls = 0
-        var recentContextSum = 0
-        var recentContextCount = 0
         var lastContext: Int?
         var cacheRequests = 0
         var totalInput = 0
         var totalCacheRead = 0
+        var plannerCalls: [ParsedAgyTranscript.PlannerCall] = []
 
         for slice in text.utf8.split(separator: 10) {
             guard !slice.isEmpty,
@@ -484,66 +740,44 @@ public enum GeminiSessionParser {
                     totalInput += max(0, input)
                     totalCacheRead += max(0, cacheRead)
                 }
-                if let createdAt, createdAt >= cutoff {
-                    recentCalls += 1
-                    if promptTokens > 0 {
-                        recentContextSum += promptTokens
-                        recentContextCount += 1
-                    }
+                if let createdAt {
+                    plannerCalls.append(ParsedAgyTranscript.PlannerCall(createdAt: createdAt, promptTokens: promptTokens))
                 }
             } else if type == "USER_INPUT" {
                 lastPlannerText = nil
             }
         }
 
-        let summaryNewer: Bool = {
-            guard let summaryUpdatedAt else { return lastActivityAt == nil }
-            guard let lastActivityAt else { return true }
-            return summaryUpdatedAt > lastActivityAt
-        }()
-
-        let status: GeminiSession.Status
-        if summaryNewer, summaryStatus == "CASCADE_RUN_STATUS_RUNNING" {
-            status = .working
-        } else if lastStepStatus == "RUNNING" {
-            status = .working
-        } else if let s = lastStepStatus, s == "CANCELED" || s == "ERROR" || s == "INVALID" {
-            status = .idle
-        } else if lastStepType == "PLANNER_RESPONSE" {
-            status = lastStepToolCalls > 0 ? .working : .idle
-        } else if lastStepType == "GENERIC" {
-            let aborted = lastPlannerStatus == "CANCELED" || lastPlannerStatus == "ERROR" || lastPlannerStatus == "INVALID"
-            status = aborted ? .idle : .working
-        } else if lastStepType == "USER_INPUT" {
-            // A rejected prompt or quota error leaves USER_INPUT at the tail while SQLite stays IDLE.
-            let staleUserInput = lastStepAt.map { now.timeIntervalSince($0) > 600 } ?? false
-            if summaryStatus == "CASCADE_RUN_STATUS_IDLE" && (summaryNewer || staleUserInput) {
-                status = .idle
-            } else {
-                status = staleUserInput ? .unknown : .working
-            }
-        } else if summaryStatus == "CASCADE_RUN_STATUS_RUNNING" {
-            status = .working
-        } else {
-            status = .idle
-        }
-
-        let asksUser = status == .idle && (lastPlannerText.map(endsOnQuestion) ?? false)
-        let averageContext = recentContextCount > 0 ? recentContextSum / recentContextCount : nil
-        let denominator = totalInput + totalCacheRead
-        let hitRatio = denominator > 0 ? Double(totalCacheRead) / Double(denominator) : nil
-        let activity = [lastActivityAt, summaryUpdatedAt].compactMap { $0 }.max()
-
-        return AgyTranscriptFacts(
-            model: lastModel,
-            status: status,
-            lastActivityAt: activity,
-            recentCalls: recentCalls,
+        return ParsedAgyTranscript(
+            lastModel: lastModel,
+            lastStepType: lastStepType,
+            lastStepStatus: lastStepStatus,
+            lastStepToolCalls: lastStepToolCalls,
+            lastStepAt: lastStepAt,
+            lastPlannerStatus: lastPlannerStatus,
+            lastPlannerAsksQuestion: lastPlannerText.map(endsOnQuestion) ?? false,
+            lastActivityAt: lastActivityAt,
             lastContext: lastContext,
-            averageContext: averageContext,
             cacheRequests: cacheRequests,
-            cacheHitRatio: hitRatio,
-            asksUser: asksUser
+            totalInput: totalInput,
+            totalCacheRead: totalCacheRead,
+            plannerCalls: plannerCalls
+        )
+    }
+
+    /// Extracts model, turn state, recent call burn and implicit cache hit ratio from `transcript.jsonl`.
+    public static func parseAgyTranscript(
+        _ text: String,
+        now: Date,
+        window: TimeInterval = 15 * 60,
+        summaryStatus: String? = nil,
+        summaryUpdatedAt: Date? = nil
+    ) -> AgyTranscriptFacts {
+        parseAgyTranscriptBody(text).facts(
+            now: now,
+            window: window,
+            summaryStatus: summaryStatus,
+            summaryUpdatedAt: summaryUpdatedAt
         )
     }
 
