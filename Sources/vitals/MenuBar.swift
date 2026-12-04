@@ -10,6 +10,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let awake = AwakeMenu()
     private let processes = ProcessMenu()
     private let claude = ClaudeMonitor()
+    private let transcriptsMenu = TranscriptsMenu()
     private let agentMail = AgentMailModel()
     private let hostedAgents = HostedAgentsControl()
     private var mailPanel: AgentMailPanel?
@@ -263,6 +264,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         passphraseItem = nil
         processes.discardViews()
         mcp.discardViews()
+        transcriptsMenu.discard()
     }
 
     private func render() {
@@ -287,9 +289,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
-        let view = ClaudeSectionView(model: claude.model(), width: width)
+        let claudeModel = claude.model()
+        let view = ClaudeSectionView(model: claudeModel, width: width)
         claudeView = view
         view.add(to: menu, expanded: sessionsExpanded)
+        if let transcriptsItem = transcriptsMenu.makeItem(model: claudeModel) {
+            menu.addItem(transcriptsItem)
+        }
         let messages = actionItem("Message agents…", #selector(openMail))
         messages.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil)
         menu.addItem(messages)
@@ -327,7 +333,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func updateClaudeView() {
         guard menuIsOpen else { return }
         refreshItem?.setTitle("Refresh Claude · \(claude.refreshHint)")
-        if claudeView?.update(claude.model()) != true { render() }
+        let model = claude.model()
+        if claudeView?.update(model) != true || !transcriptsMenu.update(model: model) { render() }
     }
 
     private func clipboardItem() -> NSMenuItem {

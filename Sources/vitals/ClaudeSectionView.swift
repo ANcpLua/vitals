@@ -15,13 +15,16 @@ struct ClaudeSectionModel: Equatable {
     var autoFix: [Int32: AutoFixSession] = [:]
     /// By pid; RAM and CPU from the 2 s sample.
     var processes: [Int32: ProcessUsage] = [:]
+    /// By row ``AgentSessionRow/transcriptKey``; `.jsonl` files kept for each agent entity and its subagents.
+    var transcripts: [String: AgentTranscriptGroup] = [:]
     let pendingQuestions: Set<String>
 
     init(telemetry: ClaudeTelemetrySnapshot, sessions: ClaudeSessionsSnapshot, now: Date,
          burns: [Int32: SessionBurn] = [:], caches: [Int32: SessionCache] = [:],
          autoFix: [Int32: AutoFixSession] = [:], processes: [Int32: ProcessUsage] = [:],
          gemini: [GeminiSession] = [],
-         peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = []) {
+         peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = [],
+         transcripts: [String: AgentTranscriptGroup] = [:]) {
         self.telemetry = telemetry
         self.rows = AgentSessionRow.merge(sessions.sessions, gemini: gemini, peers: peers, hiddenSessions: hiddenSessions)
         self.now = now
@@ -29,7 +32,13 @@ struct ClaudeSectionModel: Equatable {
         self.caches = caches
         self.autoFix = autoFix
         self.processes = processes
+        self.transcripts = transcripts
         self.pendingQuestions = pendingQuestions
+    }
+
+    func transcriptGroup(for row: AgentSessionRow) -> AgentTranscriptGroup? {
+        guard !row.addressOnly, let key = row.transcriptKey else { return nil }
+        return transcripts[key]
     }
 
     static let usageRowHeight: CGFloat = 42
@@ -169,6 +178,9 @@ struct ClaudeSectionModel: Equatable {
         }
         if let pid = row.session?.pid, let hint = caches[pid]?.hint {
             lines.append(SessionLine(hint, Palette.detail))
+        }
+        if let compact = transcriptGroup(for: row)?.compactLine {
+            lines.append(SessionLine(compact, Palette.detail))
         }
         for index in lines.indices {
             let textWidth = (lines[index].plain as NSString).size(withAttributes: [.font: Self.detailFont]).width
@@ -353,8 +365,12 @@ final class ClaudeSectionView: NSView {
         copyAllLabel.setAccessibilityLabel("Copy all agents")
         copyAllLabel.onClick = { [weak self] in
             guard let self else { return }
-            Clipboard.copy(self.model.rows.map {
-                $0.record(title: self.model.title($0)) + "\n"
+            Clipboard.copy(self.model.rows.map { row in
+                var block = [row.record(title: self.model.title(row))]
+                if let group = self.model.transcriptGroup(for: row), !group.isEmpty {
+                    block += group.detailPathLines()
+                }
+                return block.joined(separator: "\n") + "\n"
             }.joined())
         }
 
@@ -556,6 +572,7 @@ final class ClaudeSessionRowView: NSView {
     private var lines: [SessionLine] = []
     private var row: AgentSessionRow?
     private var record = ""
+    private var transcriptLines: [String] = []
     private var burn: SessionBurn?
     let exitButton = NSButton(title: "Exit", target: nil, action: nil)
     /// The session whose Exit was clicked once, and until when a second click ends it.
@@ -625,7 +642,10 @@ final class ClaudeSessionRowView: NSView {
 
     @objc private func copySession() {
         guard row != nil else { return }
-        Clipboard.copy(([record] + lines.map(\.plain))
+        let baseLines = lines.map(\.plain).filter { line in
+            transcriptLines.isEmpty || !line.hasPrefix("jsonl: ")
+        }
+        Clipboard.copy(([record] + baseLines + transcriptLines)
             .joined(separator: "\n"))
         flash(self)
     }
@@ -689,6 +709,8 @@ final class ClaudeSessionRowView: NSView {
         let burn = session.flatMap { model.burns[$0.pid] }
         self.row = row
         record = row.record(title: model.title(row))
+        let group = model.transcriptGroup(for: row)
+        transcriptLines = group.map { $0.detailPathLines() } ?? []
         self.lines = lines
         self.burn = burn
         // The turn, not the session's age: working, needs you (a prompt blocks
@@ -794,7 +816,11 @@ final class ClaudeSessionRowView: NSView {
         } else if !row.context.isEmpty {
             hover.append(row.context)
         }
-        toolTip = (hover + lines.map(\.plain) + ["Click to copy"]).joined(separator: "\n")
+        let tooltipLines = lines.map(\.plain).filter { line in
+            group == nil || !line.hasPrefix("jsonl: ")
+        }
+        let pathLines = group.map { $0.detailPathLines(maxSubagents: 12) } ?? []
+        toolTip = (hover + tooltipLines + pathLines + ["Click to copy"]).joined(separator: "\n")
         setAccessibilityLabel(nameLabel.stringValue)
         if let session, !row.addressOnly, session.kind == "interactive" {
             exitButton.isHidden = false

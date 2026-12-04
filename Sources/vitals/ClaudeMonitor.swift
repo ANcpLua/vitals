@@ -49,6 +49,7 @@ final class ClaudeMonitor {
     private let geminiHome = GeminiHome()
     private let client = ClaudeTelemetryClient()
     private let transcriptScanner = SessionTranscriptScanner()
+    private let transcriptLedger = TranscriptLedgerStore()
     private var pollTask: Task<Void, Never>?
     private var telemetry: ClaudeTelemetrySnapshot?
     private var alertState = ClaudeAlertState()
@@ -151,11 +152,21 @@ final class ClaudeMonitor {
         for process in processes where autoFix[process.pid] != nil {
             usage[process.pid] = ProcessUsage(cpuPercent: process.cpuPercent, footprintBytes: process.footprintBytes)
         }
+        let groups = lastScan?.transcriptGroups ?? [:]
+        var stickyTitles: [Int32: String] = [:]
+        for session in lastScan?.discovery.sessions.sessions ?? [] {
+            if let title = groups["claude:\(session.pid)"]?.stickyCustomTitle {
+                stickyTitles[session.pid] = title
+            }
+        }
         return ClaudeSectionModel(telemetry: telemetry, sessions: lastScan?.discovery.sessions ?? .empty, now: Date(),
-                                  burns: lastScan?.transcripts.burns(at: Date()) ?? [:], caches: lastScan?.transcripts.caches ?? [:],
+                                  burns: lastScan?.transcripts.burns(at: Date(), stickyCustomTitles: stickyTitles) ?? [:],
+                                  caches: lastScan?.transcripts.caches ?? [:],
                                   autoFix: autoFix, processes: usage,
                                   gemini: lastScan?.gemini.sessions ?? [],
-                                  peers: peers, pendingQuestions: pendingQuestions, hiddenSessions: lastScan?.discovery.hidden ?? [])
+                                  peers: peers, pendingQuestions: pendingQuestions,
+                                  hiddenSessions: lastScan?.discovery.hidden ?? [],
+                                  transcripts: groups)
     }
 
     /// Opening a consumer consumes accumulated events. Quiet reopenings reuse the snapshot.
@@ -210,10 +221,10 @@ final class ClaudeMonitor {
         let browsers = runningBrowsers
         // Replay events from before the read when new roots are installed.
         let since = FSEventsGetCurrentEventId()
-        let task = Task.detached(priority: .utility) { [home, geminiHome, transcriptScanner] in
+        let task = Task.detached(priority: .utility) { [home, geminiHome, transcriptScanner, transcriptLedger] in
             Self.scanSessions(candidates: candidates, agyPIDs: agyCandidates, runningBrowsers: browsers,
                               root: home.root, geminiRoot: geminiHome.root, now: Date(),
-                              scanner: transcriptScanner, discovery: prior)
+                              scanner: transcriptScanner, ledgerStore: transcriptLedger, discovery: prior)
         }
         Task { [weak self] in
             let result = await task.value
@@ -241,6 +252,7 @@ final class ClaudeMonitor {
         let gemini: GeminiSessionsSnapshot
         let paths: SessionEventPaths
         let transcripts: SessionTranscriptSnapshot
+        let transcriptGroups: [String: AgentTranscriptGroup]
     }
 
     nonisolated static func scanSessions(
@@ -251,6 +263,7 @@ final class ClaudeMonitor {
         geminiRoot: URL = GeminiHome().root,
         now: Date,
         scanner: SessionTranscriptScanner = SessionTranscriptScanner(),
+        ledgerStore: TranscriptLedgerStore? = nil,
         discovery: Discovery? = nil
     ) -> Scan {
         let home = ClaudeHome(root: root)
@@ -261,12 +274,85 @@ final class ClaudeMonitor {
         let browserDirs = GeminiSessionStore.activeBrowserSessionDirectories(
             runningProcessNames: runningBrowsers ?? GeminiSessionStore.watchedBrowserProcessNames
         )
+        let existingLedger = ledgerStore?.load() ?? TranscriptEntityLedger()
+        var earlierByPID: [Int32: [String]] = [:]
+        for session in sessions {
+            let procStart = session.processStartedAt ?? ClaudeSessionStore.processStartedAt(session.pid)
+            let known = existingLedger.knownSessionIds(
+                harness: "claude",
+                pid: session.pid,
+                processStartedAt: procStart,
+                hostSessionId: session.hostSessionId,
+                sessionId: session.sessionId
+            )
+            if known.count > 1 { earlierByPID[session.pid] = known }
+        }
+        let scanned = scanner.scan(
+            sessions, autoFix: agents.fixes, home: home, now: now, earlierSessionIds: earlierByPID
+        )
+        let groups: [String: AgentTranscriptGroup]
+        if let ledgerStore {
+            groups = ledgerStore.update { ledger in
+                recordAll(scanned: scanned, gemini: gemini.sessions, now: now, into: &ledger)
+            }
+        } else {
+            var transient = TranscriptEntityLedger()
+            groups = recordAll(scanned: scanned, gemini: gemini.sessions, now: now, into: &transient)
+        }
         let paths = SessionEventPaths(home: home, desktop: DesktopSessionStore.directory(),
                                       sessions: sessions, fixes: agents.fixes,
                                       geminiHome: gHome, geminiSessions: gemini.sessions,
                                       browserSessionDirectories: browserDirs)
         return Scan(discovery: agents, gemini: gemini, paths: paths,
-                    transcripts: scanner.scan(sessions, autoFix: agents.fixes, home: home, now: now))
+                    transcripts: scanned, transcriptGroups: groups)
+    }
+
+    private nonisolated static func recordAll(
+        scanned: SessionTranscriptSnapshot,
+        gemini: [GeminiSession],
+        now: Date,
+        into ledger: inout TranscriptEntityLedger
+    ) -> [String: AgentTranscriptGroup] {
+        var groups: [String: AgentTranscriptGroup] = [:]
+        for (pid, observation) in scanned.observations {
+            let group = ledger.record(observation)
+            if !group.isEmpty {
+                groups["claude:\(pid)"] = group
+            }
+        }
+        for entry in gemini where entry.environment == .antigravity {
+            let currentFile: TranscriptLink? = entry.transcriptPath.map { path in
+                let exists = FileManager.default.fileExists(atPath: path)
+                let modified = (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                    ?? entry.lastActiveAt
+                return TranscriptLink(
+                    sessionId: entry.sessionId,
+                    path: path,
+                    fullPath: entry.fullTranscriptPath,
+                    firstSeenAt: modified ?? now,
+                    modifiedAt: modified,
+                    exists: exists,
+                    knownTitle: entry.title,
+                    isCurrent: true
+                )
+            }
+            let observation = AgentTranscriptObservation(
+                harness: "agy",
+                pid: entry.pid,
+                processStartedAt: entry.processStartedAt,
+                sessionId: entry.sessionId,
+                currentFile: currentFile,
+                subagents: entry.subagents,
+                customTitle: entry.title,
+                observedAt: now
+            )
+            let group = ledger.record(observation)
+            if !group.isEmpty {
+                groups["agy:\(entry.sessionId.lowercased())"] = group
+            }
+        }
+        ledger.prune(now: now)
+        return groups
     }
 
     private nonisolated static func discover(home: ClaudeHome, candidates: [Int32], now: Date) -> Discovery {

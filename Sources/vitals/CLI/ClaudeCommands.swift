@@ -107,6 +107,115 @@ enum ClaudeCommands {
         }
     }
 
+    static func transcripts(_ arguments: [String]) throws {
+        let asJSON: Bool
+        switch arguments {
+        case []: asJSON = false
+        case ["--json"]: asJSON = true
+        default: throw CommandError.usage("transcripts [--json]")
+        }
+        let now = Date()
+        let home = ClaudeHome()
+        let ledgerStore = TranscriptLedgerStore()
+        let sample = try? SystemCommands.sample()
+        let claudePIDs = (sample?.processes ?? []).filter { $0.name == "claude" }.map(\.pid)
+        let agyPIDs = (sample?.processes ?? []).filter { $0.name == "agy" }.map(\.pid)
+        let browsers = Set((sample?.processes ?? []).map(\.name))
+        let scan = ClaudeMonitor.scanSessions(
+            candidates: claudePIDs,
+            agyPIDs: sample == nil ? nil : agyPIDs,
+            runningBrowsers: sample == nil ? nil : browsers,
+            root: home.root,
+            now: now,
+            ledgerStore: ledgerStore
+        )
+        let peers = RegisteredRoster.snapshot()
+        let rows = AgentSessionRow.merge(
+            scan.discovery.sessions.sessions,
+            gemini: scan.gemini.sessions,
+            peers: peers,
+            hiddenSessions: scan.discovery.hidden
+        )
+        var sticky: [Int32: String] = [:]
+        for s in scan.discovery.sessions.sessions {
+            if let t = scan.transcriptGroups["claude:\(s.pid)"]?.stickyCustomTitle { sticky[s.pid] = t }
+        }
+        let burns = scan.transcripts.burns(at: now, stickyCustomTitles: sticky)
+
+        struct RowPayload: Encodable {
+            let name: String
+            let harness: String
+            let pid: Int32?
+            let sessionId: String
+            let title: String?
+            let customTitle: String?
+            let entityKey: String
+            let files: [TranscriptLink]
+            let subagents: [SubagentTranscript]
+        }
+
+        var payloads: [RowPayload] = []
+        for row in rows {
+            guard let key = row.transcriptKey, let group = scan.transcriptGroups[key], !group.isEmpty else { continue }
+            if let session = row.session {
+                let burn = burns[session.pid]
+                let title = burn?.title
+                let custom = burn?.customTitle ?? group.stickyCustomTitle
+                payloads.append(RowPayload(
+                    name: row.primary(title: custom ?? title),
+                    harness: "claude",
+                    pid: session.pid,
+                    sessionId: session.sessionId,
+                    title: title,
+                    customTitle: custom,
+                    entityKey: group.entityKey,
+                    files: group.files,
+                    subagents: group.subagents
+                ))
+            } else if let gemini = row.gemini, gemini.environment == .antigravity {
+                payloads.append(RowPayload(
+                    name: row.primary(title: gemini.title),
+                    harness: "agy",
+                    pid: gemini.pid,
+                    sessionId: gemini.sessionId,
+                    title: gemini.title,
+                    customTitle: group.stickyCustomTitle,
+                    entityKey: group.entityKey,
+                    files: group.files,
+                    subagents: group.subagents
+                ))
+            }
+        }
+
+        if asJSON {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(payloads)
+            Printer.out(String(decoding: data, as: UTF8.self))
+            return
+        }
+        if payloads.isEmpty {
+            Printer.out("transcripts  none running")
+            return
+        }
+        for payload in payloads {
+            let pidPart = payload.pid.map { " pid \($0)" } ?? ""
+            let group = AgentTranscriptGroup(
+                entityKey: payload.entityKey,
+                files: payload.files,
+                subagents: payload.subagents,
+                stickyCustomTitle: payload.customTitle
+            )
+            let earlierPart = group.earlier.isEmpty ? "" : " · +\(group.earlier.count) earlier"
+            let subPart = group.subagents.isEmpty ? "" : " · \(group.subagents.count) \(group.subagents.count == 1 ? "subagent" : "subagents")"
+            Printer.out("\(payload.name)  (\(payload.harness)\(pidPart)\(earlierPart)\(subPart))")
+            for line in group.detailPathLines() {
+                Printer.out("  \(line)")
+            }
+        }
+    }
+
     static func mcp(refresh: Bool) {
         let directories = ClaudeSessionStore.load().sessions.map(\.cwd)
         let snapshot = MCPConfigStore.load(sessionDirectories: directories)

@@ -39,7 +39,8 @@ enum PreviewCommands {
             processes: processes,
             gemini: scan.gemini.sessions,
             peers: RegisteredRoster.snapshot(),
-            hiddenSessions: scan.discovery.hidden
+            hiddenSessions: scan.discovery.hidden,
+            transcripts: scan.transcriptGroups
         )
         let liveURL = directory.appendingPathComponent("live.png")
         let samplesURL = directory.appendingPathComponent("samples.png")

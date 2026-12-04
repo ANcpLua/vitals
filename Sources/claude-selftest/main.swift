@@ -908,6 +908,65 @@ do {
            "the short burn text shows the context per call, or the last context without calls")
 }
 
+// Transcript lineage (`derived-from`), fallback project resolution, and earlier/nested subagents.
+do {
+    let header = """
+        {"type":"file-history-snapshot"}
+        {"type":"derived-from","v":1,"sessionId":"cur","sessions":[{"type":"claude_code_session","id":"parent-fork","via":"fork"},{"type":"claude_code_session","id":"parent-sub","via":"subprocess"},{"type":"claude_code_session","id":"parent-launch","via":"launch"},{"type":"claude_code_session","id":"parent-compact","via":"compact"},{"type":"claude_code_session","id":"cur","via":"fork"}]}
+        """
+    let ancestors = ClaudeTranscriptLineage.ancestorSessionIDs(inHeader: header, excluding: "cur")
+    expect(ancestors == ["parent-fork", "parent-compact"],
+           "derived-from must keep continuation links and ignore subprocess/launch: got \(ancestors)")
+
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("claude-lineage-\(UUID().uuidString)", isDirectory: true)
+    defer { try? fm.removeItem(at: root) }
+    let home = ClaudeHome(root: root)
+    let altProject = root.appendingPathComponent("projects/-real-project-path", isDirectory: true)
+    let oldSubDir = altProject.appendingPathComponent("old-sess/subagents", isDirectory: true)
+    let curNestedDir = altProject.appendingPathComponent("cur-sess/subagents/workflows/wf_1", isDirectory: true)
+    try fm.createDirectory(at: oldSubDir, withIntermediateDirectories: true)
+    try fm.createDirectory(at: curNestedDir, withIntermediateDirectories: true)
+
+    let oldFile = altProject.appendingPathComponent("old-sess.jsonl")
+    let curFile = altProject.appendingPathComponent("cur-sess.jsonl")
+    try Data("{\"type\":\"custom-title\",\"customTitle\":\"Renamed\"}\n".utf8).write(to: oldFile)
+    try Data("{\"type\":\"derived-from\",\"v\":1,\"sessionId\":\"cur-sess\",\"sessions\":[{\"type\":\"claude_code_session\",\"id\":\"old-sess\",\"via\":\"fork\"}]}\n".utf8)
+        .write(to: curFile)
+    try Data("{}\n".utf8).write(to: oldSubDir.appendingPathComponent("agent-old.jsonl"))
+    try Data("{\"description\":\"Old worker\"}\n".utf8).write(to: oldSubDir.appendingPathComponent("agent-old.meta.json"))
+    try Data("{}\n".utf8).write(to: curNestedDir.appendingPathComponent("agent-deep.jsonl"))
+    try Data("{\"description\":\"Nested workflow\",\"spawnDepth\":2}\n".utf8)
+        .write(to: curNestedDir.appendingPathComponent("agent-deep.meta.json"))
+
+    let session = ClaudeSession(
+        pid: 4242,
+        sessionId: "cur-sess",
+        name: "renamed-cli",
+        status: .idle,
+        cwd: "/symlink/project/path",
+        startedAt: Date(timeIntervalSince1970: 1_796_400_000),
+        updatedAt: Date(timeIntervalSince1970: 1_796_400_000),
+        version: "2.1.336",
+        processStartedAt: Date(timeIntervalSince1970: 1_796_399_990)
+    )
+    let scanner = SessionTranscriptScanner()
+    let snap = scanner.scan([session], autoFix: [:], home: home, now: Date(timeIntervalSince1970: 1_796_400_010))
+    let obs = snap.observations[4242]
+    expect(obs?.currentFile?.path == curFile.standardizedFileURL.path,
+           "cwd fallback did not resolve cur-sess.jsonl in sibling project folder: \(String(describing: obs?.currentFile))")
+    expect(obs?.ancestorFiles.map(\.sessionId) == ["old-sess"],
+           "fork ancestor old-sess not attached: \(String(describing: obs?.ancestorFiles))")
+    let subLabels = Set((obs?.subagents ?? []).map(\.label))
+    expect(subLabels == ["Old worker", "Nested workflow"],
+           "subagents across current nested dir and ancestor session missing: \(subLabels)")
+    let stickyBurn = snap.burns(at: Date(timeIntervalSince1970: 1_796_400_010), stickyCustomTitles: [4242: "Kept Title"])[4242]
+    expect(stickyBurn?.customTitle == "Kept Title",
+           "stickyCustomTitle did not project onto SessionBurn when tail lacked custom-title")
+} catch {
+    failures.append("transcript lineage fixture threw: \(error)")
+}
+
 if failures.isEmpty {
     print("claude selftest: ok")
     exit(0)

@@ -78,11 +78,13 @@ public struct SubagentCache: Codable, Equatable, Sendable {
     public let id: String
     public let label: String
     public let cache: PromptCache
+    public let path: String?
 
-    public init(id: String, label: String, cache: PromptCache) {
+    public init(id: String, label: String, cache: PromptCache, path: String? = nil) {
         self.id = id
         self.label = label
         self.cache = cache
+        self.path = path
     }
 }
 
@@ -284,10 +286,16 @@ public enum PromptCacheScanner {
     }
 
     static func label(meta: URL, id: String) -> String {
+        metaInfo(meta: meta, id: id).label
+    }
+
+    static func metaInfo(meta: URL, id: String) -> (label: String, depth: Int?) {
         guard let data = try? Data(contentsOf: meta),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return id }
-        return (object["description"] as? String) ?? (object["agentType"] as? String) ?? id
+        else { return (id, nil) }
+        let label = (object["description"] as? String) ?? (object["agentType"] as? String) ?? id
+        let depth = (object["spawnDepth"] as? Int) ?? (object["depth"] as? Int)
+        return (label, depth)
     }
 }
 

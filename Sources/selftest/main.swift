@@ -707,6 +707,7 @@ runNumberChecks()
 runChecklistChecks()
 runChecklistTextChecks()
 runGeminiSessionChecks()
+runTranscriptLedgerChecks()
 
 do { try await runAgentMailChecks() }
 catch { fail("agent-mail commands: \(error.localizedDescription)") }

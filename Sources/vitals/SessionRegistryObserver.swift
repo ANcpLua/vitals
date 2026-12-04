@@ -24,6 +24,7 @@ struct SessionEventPaths: Equatable, Sendable {
             inputs.append(URL(fileURLWithPath: geminiHome.summariesDatabaseURL.path + "-wal"))
             for entry in geminiSessions where entry.environment == .antigravity {
                 inputs.append(geminiHome.transcriptURL(for: entry.sessionId))
+                inputs.append(geminiHome.fullTranscriptURL(for: entry.sessionId))
             }
         }
         discovery.append(contentsOf: browserSessionDirectories)

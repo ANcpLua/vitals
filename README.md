@@ -73,8 +73,8 @@ line that resumes it (its folder, session ID and name) on the clipboard and send
 session whose terminal is gone. `vitals end-session PID` does the same and prints that line. **Needs you** marks a blocked turn. **Asks you** marks a pending question
 or a turn that ended with one. Hover over a session for recent model
 calls, URL or context details. The usage bars show Anthropic's reported limits.
-In the terminal, `vitals gemini` lists detected `agy` and `gemini.app` sessions, `vitals burn` summarizes recent calls from local transcripts and
-`vitals claude` also requests current usage.
+In the terminal, `vitals gemini` lists detected `agy` and `gemini.app` sessions, `vitals burn` summarizes recent calls from local transcripts, `vitals transcripts [--json]` lists each running agent's current and earlier `.jsonl` files (kept together across `/compact`, `/clear`, `/rename` and `--resume` in `~/Library/Application Support/Vitals/agent-transcripts.json`) plus subagent transcripts, and
+`vitals claude` also requests current usage. Under **Agents**, the **Transcripts** submenu reveals or copies any agent or subagent `.jsonl` path (including `transcript_full.jsonl` for `agy`).
 
 ## Hosted agents
 

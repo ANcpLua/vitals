@@ -42,6 +42,14 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
     public let cacheRequests: Int
     public let cacheHitRatio: Double?
     public let asksUser: Bool
+    /// Kernel start time of `pid`, when resolved, for process-scoped transcript grouping.
+    public let processStartedAt: Date?
+    /// Compact `transcript.jsonl` path for local `agy` sessions, when known.
+    public let transcriptPath: String?
+    /// Companion `transcript_full.jsonl` path for local `agy` sessions, when present on disk.
+    public let fullTranscriptPath: String?
+    /// Child subagent transcripts owned by this `agy` conversation.
+    public let subagents: [SubagentTranscript]
 
     public var id: String { "\(environment.rawValue):\(sessionId.lowercased())" }
 
@@ -67,7 +75,11 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         averageContext: Int? = nil,
         cacheRequests: Int = 0,
         cacheHitRatio: Double? = nil,
-        asksUser: Bool = false
+        asksUser: Bool = false,
+        processStartedAt: Date? = nil,
+        transcriptPath: String? = nil,
+        fullTranscriptPath: String? = nil,
+        subagents: [SubagentTranscript] = []
     ) {
         self.environment = environment
         self.sessionId = sessionId
@@ -93,6 +105,10 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         self.cacheRequests = cacheRequests
         self.cacheHitRatio = cacheHitRatio
         self.asksUser = asksUser
+        self.processStartedAt = processStartedAt
+        self.transcriptPath = transcriptPath.flatMap { $0.isEmpty ? nil : $0 }
+        self.fullTranscriptPath = fullTranscriptPath.flatMap { $0.isEmpty ? nil : $0 }
+        self.subagents = subagents
     }
 
     /// Compact model label such as `neon xhigh` for `gemini-4-neon-xhigh` or `Gemini 4 Neon (XHigh)`.

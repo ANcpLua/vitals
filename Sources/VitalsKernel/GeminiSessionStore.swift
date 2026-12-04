@@ -46,6 +46,10 @@ public struct GeminiHome: Sendable, Equatable {
     public func transcriptURL(for conversationId: String) -> URL {
         brainDirectory.appendingPathComponent("\(conversationId)/.system_generated/logs/transcript.jsonl")
     }
+
+    public func fullTranscriptURL(for conversationId: String) -> URL {
+        brainDirectory.appendingPathComponent("\(conversationId)/.system_generated/logs/transcript_full.jsonl")
+    }
 }
 
 /// Chromium browser definitions checked only while that browser process is running.
@@ -331,18 +335,21 @@ public enum GeminiSessionStore {
 
         let owners = agyPIDs.isEmpty ? [:] : pidsByLockPath(agyPIDs, home.presenceDirectory)
         let summaries = readSummaries(databaseURL: home.summariesDatabaseURL, ids: Set(activeIDs))
+        let topLevelIDs = activeIDs.filter { id in
+            guard let summary = summaries[id] else { return true }
+            return !summary.killed && summary.nestingDepth == 0 && summary.parentId.isEmpty
+        }
+        let childrenByRoot = readDescendantSummaries(databaseURL: home.summariesDatabaseURL, rootIDs: topLevelIDs)
         let settingsModel = (try? Data(contentsOf: home.settingsURL)).flatMap(GeminiSessionParser.parseSettingsModel)
 
         var sessions: [GeminiSession] = []
         var liveTranscriptPaths: Set<String> = []
         var liveAnnotationPaths: Set<String> = []
-        for id in activeIDs {
+        for id in topLevelIDs {
             let summary = summaries[id]
-            if let summary, summary.killed || summary.nestingDepth > 0 || !summary.parentId.isEmpty {
-                continue
-            }
             let annotationURL = home.annotationURL(for: id)
             let transcriptURL = home.transcriptURL(for: id)
+            let fullTranscriptURL = home.fullTranscriptURL(for: id)
             liveAnnotationPaths.insert(annotationURL.path)
             liveTranscriptPaths.insert(transcriptURL.path)
             let annotationTitle = cachedAnnotationTitle(at: annotationURL)
@@ -353,9 +360,40 @@ public enum GeminiSessionStore {
                 summaryUpdatedAt: summary?.lastModifiedAt
             )
             let pid = lockPaths[id].flatMap { owners[$0] }
+            let procStart = pid.flatMap(processStartedAt)
             let closed = pid.map(lostTerminal) ?? false
             let cwd = summary.flatMap { GeminiSessionParser.parseWorkspacePath($0.workspaceURIs) }
                 ?? pid.flatMap(processWorkingDirectory)
+            let transcriptExists = fm.fileExists(atPath: transcriptURL.path)
+            let fullExists = fm.fileExists(atPath: fullTranscriptURL.path)
+            let subagents: [SubagentTranscript] = (childrenByRoot[id] ?? []).map { child in
+                let childAnnotationURL = home.annotationURL(for: child.id)
+                liveAnnotationPaths.insert(childAnnotationURL.path)
+                let childAnnotation = cachedAnnotationTitle(at: childAnnotationURL)
+                let childTranscriptURL = home.transcriptURL(for: child.id)
+                let childFullURL = home.fullTranscriptURL(for: child.id)
+                let childRev = FileRevision(url: childTranscriptURL)
+                let childExists = childRev != nil
+                let childFullExists = fm.fileExists(atPath: childFullURL.path)
+                let shortId = String(child.id.prefix(8))
+                let label = childAnnotation
+                    ?? child.row.title
+                    ?? child.row.agentName.flatMap { $0.isEmpty ? nil : "\($0) (\(shortId))" }
+                    ?? shortId
+                let modified = childRev.map { Date(timeIntervalSince1970: TimeInterval($0.mtimeSec)) }
+                    ?? child.row.lastModifiedAt
+                return SubagentTranscript(
+                    id: child.id,
+                    label: label,
+                    parentSessionId: child.row.parentId.isEmpty ? id : child.row.parentId,
+                    path: childTranscriptURL.path,
+                    fullPath: childFullExists ? childFullURL.path : nil,
+                    depth: max(1, child.depth),
+                    status: subagentStatus(child.row.status, killed: child.row.killed),
+                    modifiedAt: modified,
+                    exists: childExists
+                )
+            }
             sessions.append(GeminiSession(
                 environment: .antigravity,
                 sessionId: id,
@@ -371,7 +409,11 @@ public enum GeminiSessionStore {
                 averageContext: facts.averageContext,
                 cacheRequests: facts.cacheRequests,
                 cacheHitRatio: facts.cacheHitRatio,
-                asksUser: facts.asksUser
+                asksUser: facts.asksUser,
+                processStartedAt: procStart,
+                transcriptPath: (transcriptExists || fullExists) ? transcriptURL.path : nil,
+                fullTranscriptPath: fullExists ? fullTranscriptURL.path : nil,
+                subagents: subagents
             ))
         }
         let keptTranscripts = liveTranscriptPaths
@@ -476,6 +518,14 @@ public enum GeminiSessionStore {
         return path.hasPrefix("/dev/ttys")
     }
 
+    /// Kernel start time of `pid`, or nil if unavailable.
+    public static func processStartedAt(_ pid: Int32) -> Date? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec))
+    }
+
     /// Current working directory of a running process via `libproc`, used when SQLite has no row yet.
     public static func processWorkingDirectory(_ pid: Int32) -> String? {
         var info = proc_vnodepathinfo()
@@ -530,6 +580,26 @@ public enum GeminiSessionStore {
         let parentId: String
         let nestingDepth: Int
         let killed: Bool
+        let agentName: String?
+    }
+
+    private struct DescendantSummary {
+        let id: String
+        let depth: Int
+        let row: SummaryRow
+    }
+
+    private static func subagentStatus(_ raw: String?, killed: Bool) -> String? {
+        if killed { return "stopped" }
+        guard let raw, !raw.isEmpty else { return nil }
+        let lower = raw.lowercased()
+        if lower.contains("running") || lower.contains("working") || lower.contains("in_progress") {
+            return "working"
+        }
+        if lower.contains("idle") || lower.contains("done") || lower.contains("completed") {
+            return "idle"
+        }
+        return nil
     }
 
     private static func readSummaries(databaseURL: URL, ids: Set<String>) -> [String: SummaryRow] {
@@ -541,8 +611,87 @@ public enum GeminiSessionStore {
             FROM conversation_summaries
             WHERE conversation_id IN (\(placeholders))
             """
-        if let rows = querySummaries(path: databaseURL.path, flags: SQLITE_OPEN_READONLY, queryOnly: false, sql: sql, ids: ids) {
-            return rows
+        return openSummariesDB(databaseURL: databaseURL) { db in
+            querySummaries(db: db, sql: sql, bindings: Array(ids))
+        } ?? [:]
+    }
+
+    /// Walks child conversations from `conversation_summaries.parent_conversation_id` (and the
+    /// optional `conversation_parents` table when populated), grouping descendants under each root.
+    private static func readDescendantSummaries(
+        databaseURL: URL,
+        rootIDs: [String],
+        maxDepth: Int = 8
+    ) -> [String: [DescendantSummary]] {
+        guard !rootIDs.isEmpty, FileManager.default.fileExists(atPath: databaseURL.path) else { return [:] }
+        return openSummariesDB(databaseURL: databaseURL) { db in
+            let hasAgentName = tableHasColumn(db: db, table: "conversation_summaries", column: "agent_name")
+            let agentColumn = hasAgentName ? ", agent_name" : ""
+            let hasParentsTable = tableExists(db: db, name: "conversation_parents")
+            var rootOf: [String: String] = [:]
+            var frontier: [String] = []
+            for root in rootIDs where rootOf[root] == nil {
+                rootOf[root] = root
+                frontier.append(root)
+            }
+            var grouped: [String: [DescendantSummary]] = [:]
+            var depth = 1
+            while !frontier.isEmpty, depth <= maxDepth {
+                let placeholders = Array(repeating: "?", count: frontier.count).joined(separator: ",")
+                let directSQL = """
+                    SELECT conversation_id, title, status, workspace_uris, last_modified_time,
+                           parent_conversation_id, nesting_depth, killed\(agentColumn)
+                    FROM conversation_summaries
+                    WHERE parent_conversation_id IN (\(placeholders))
+                    """
+                var rows = querySummaries(db: db, sql: directSQL, bindings: frontier, includesAgentName: hasAgentName) ?? [:]
+                if hasParentsTable {
+                    let linkSQL = """
+                        SELECT s.conversation_id, s.title, s.status, s.workspace_uris, s.last_modified_time,
+                               p.parent_id, s.nesting_depth, s.killed\(hasAgentName ? ", s.agent_name" : "")
+                        FROM conversation_parents p
+                        JOIN conversation_summaries s ON s.conversation_id = p.conversation_id
+                        WHERE p.parent_id IN (\(placeholders))
+                        """
+                    for (cid, row) in querySummaries(db: db, sql: linkSQL, bindings: frontier, includesAgentName: hasAgentName) ?? [:]
+                    where rows[cid] == nil {
+                        rows[cid] = row
+                    }
+                }
+                var nextFrontier: [String] = []
+                for (cid, row) in rows where rootOf[cid] == nil {
+                    guard let root = rootOf[row.parentId] else { continue }
+                    rootOf[cid] = root
+                    grouped[root, default: []].append(DescendantSummary(
+                        id: cid,
+                        depth: max(depth, row.nestingDepth),
+                        row: row
+                    ))
+                    nextFrontier.append(cid)
+                }
+                frontier = nextFrontier
+                depth += 1
+            }
+            return grouped
+        } ?? [:]
+    }
+
+    private static func openSummariesDB<T>(databaseURL: URL, _ body: (OpaquePointer) -> T?) -> T? {
+        func run(path: String, flags: Int32, queryOnly: Bool) -> T? {
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK, let db else {
+                if let db { sqlite3_close(db) }
+                return nil
+            }
+            defer { sqlite3_close(db) }
+            sqlite3_busy_timeout(db, 250)
+            if queryOnly {
+                _ = sqlite3_exec(db, "PRAGMA query_only = ON", nil, nil, nil)
+            }
+            return body(db)
+        }
+        if let value = run(path: databaseURL.path, flags: SQLITE_OPEN_READONLY, queryOnly: false) {
+            return value
         }
         // A cleanly checkpointed WAL database has no `-shm` file, which makes plain SQLITE_OPEN_READONLY
         // fail with SQLITE_CANTOPEN (14) on prepare. Use `immutable=1` when no non-empty `-wal` exists;
@@ -551,36 +700,45 @@ public enum GeminiSessionStore {
         let walSize = ((try? FileManager.default.attributesOfItem(atPath: walPath))?[.size] as? NSNumber)?.intValue ?? 0
         if walSize == 0 {
             let uri = databaseURL.absoluteString + "?mode=ro&immutable=1"
-            if let rows = querySummaries(path: uri, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, queryOnly: false, sql: sql, ids: ids) {
-                return rows
+            if let value = run(path: uri, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, queryOnly: false) {
+                return value
             }
         }
-        return querySummaries(path: databaseURL.path, flags: SQLITE_OPEN_READWRITE, queryOnly: true, sql: sql, ids: ids) ?? [:]
+        return run(path: databaseURL.path, flags: SQLITE_OPEN_READWRITE, queryOnly: true)
+    }
+
+    private static func tableExists(db: OpaquePointer, name: String) -> Bool {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else { return false }
+        defer { sqlite3_finalize(stmt) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(stmt, 1, name, -1, transient)
+        return sqlite3_step(stmt) == SQLITE_ROW
+    }
+
+    private static func tableHasColumn(db: OpaquePointer, table: String, column: String) -> Bool {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table))", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else { return false }
+        defer { sqlite3_finalize(stmt) }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if columnText(stmt, 1) == column { return true }
+        }
+        return false
     }
 
     private static func querySummaries(
-        path: String,
-        flags: Int32,
-        queryOnly: Bool,
+        db: OpaquePointer,
         sql: String,
-        ids: Set<String>
+        bindings: [String],
+        includesAgentName: Bool = false
     ) -> [String: SummaryRow]? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK, let db else {
-            if let db { sqlite3_close(db) }
-            return nil
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 250)
-        if queryOnly {
-            _ = sqlite3_exec(db, "PRAGMA query_only = ON", nil, nil, nil)
-        }
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
         defer { sqlite3_finalize(stmt) }
-        let ordered = Array(ids)
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        for (idx, id) in ordered.enumerated() {
+        for (idx, id) in bindings.enumerated() {
             sqlite3_bind_text(stmt, Int32(idx + 1), id, -1, transient)
         }
 
@@ -595,6 +753,7 @@ public enum GeminiSessionStore {
             let parent = columnText(stmt, 5)
             let depth = Int(sqlite3_column_int(stmt, 6))
             let killed = sqlite3_column_int(stmt, 7) != 0
+            let agentName = includesAgentName ? columnText(stmt, 8) : ""
             result[id] = SummaryRow(
                 title: title.isEmpty ? nil : title,
                 status: status.isEmpty ? nil : status,
@@ -602,7 +761,8 @@ public enum GeminiSessionStore {
                 lastModifiedAt: modified,
                 parentId: parent,
                 nestingDepth: depth,
-                killed: killed
+                killed: killed,
+                agentName: agentName.isEmpty ? nil : agentName
             )
         }
         return result

@@ -21,6 +21,13 @@ struct AgentSessionRow: Equatable {
 
     var addressOnly: Bool { peer?.harness == "app" || peer?.name == "app" }
 
+    /// Key linking this row to its ``AgentTranscriptGroup`` in ``ClaudeSectionModel/transcripts``.
+    var transcriptKey: String? {
+        if let session { return "claude:\(session.pid)" }
+        if let gemini, gemini.environment == .antigravity { return "agy:\(gemini.sessionId.lowercased())" }
+        return nil
+    }
+
     static func relayIDs(_ sessions: [ClaudeSession], arguments: [Int32: [String]],
                          directory: URL = FileManager.default.homeDirectoryForCurrentUser
                             .appendingPathComponent(".local/state/agent-mail")) -> Set<String> {

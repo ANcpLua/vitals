@@ -1,0 +1,294 @@
+import Foundation
+import SQLite3
+import VitalsCore
+import VitalsKernel
+
+func runTranscriptLedgerChecks() {
+    let fm = FileManager.default
+    let t0 = Date(timeIntervalSince1970: 1_796_400_000)
+    let procStartA = Date(timeIntervalSince1970: 1_796_399_000)
+    let procStartB = Date(timeIntervalSince1970: 1_796_405_000)
+    let temp = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("vitals-transcript-checks-\(UUID().uuidString)", isDirectory: true)
+    defer { try? fm.removeItem(at: temp) }
+
+    do {
+        try fm.createDirectory(at: temp, withIntermediateDirectories: true)
+        let s1 = temp.appendingPathComponent("11111111-1111-4111-8111-111111111111.jsonl")
+        let s2 = temp.appendingPathComponent("22222222-2222-4222-8222-222222222222.jsonl")
+        let s3 = temp.appendingPathComponent("33333333-3333-4333-8333-333333333333.jsonl")
+        let sub1 = temp.appendingPathComponent("agent-a1.jsonl")
+        let sub2 = temp.appendingPathComponent("agent-a2.jsonl")
+        for url in [s1, s2, s3, sub1, sub2] {
+            try Data("{}\n".utf8).write(to: url)
+        }
+
+        // 1. Single terminal entity across /rename, /compact (tail scrolls off custom-title),
+        //    and session rotation (/clear or /compact new sessionId) keeps every .jsonl file.
+        var ledger = TranscriptEntityLedger()
+        let g1 = ledger.record(AgentTranscriptObservation(
+            harness: "claude",
+            pid: 500,
+            processStartedAt: procStartA,
+            sessionId: "11111111-1111-4111-8111-111111111111",
+            currentFile: TranscriptLink(
+                sessionId: "11111111-1111-4111-8111-111111111111",
+                path: s1.path,
+                firstSeenAt: t0,
+                modifiedAt: t0,
+                knownTitle: "initial"
+            ),
+            subagents: [SubagentTranscript(
+                id: "agent-a1",
+                label: "First helper",
+                parentSessionId: "11111111-1111-4111-8111-111111111111",
+                path: sub1.path,
+                depth: 1,
+                modifiedAt: t0
+            )],
+            customTitle: "My Renamed Agent",
+            observedAt: t0
+        ))
+        guard g1.files.count == 1, g1.current?.path == s1.path, g1.stickyCustomTitle == "My Renamed Agent",
+              g1.subagents.count == 1 else {
+            fail("initial transcript group mismatch: \(g1)")
+        }
+
+        // After /rename and /compact, customTitle falls out of the 1 MB tail (nil here); sticky title & link stay.
+        let gRenamed = ledger.record(AgentTranscriptObservation(
+            harness: "claude",
+            pid: 500,
+            processStartedAt: procStartA.addingTimeInterval(1), // 1 s clock rounding tolerance
+            sessionId: "11111111-1111-4111-8111-111111111111",
+            currentFile: TranscriptLink(
+                sessionId: "11111111-1111-4111-8111-111111111111",
+                path: s1.path,
+                firstSeenAt: t0,
+                modifiedAt: t0.addingTimeInterval(120),
+                knownTitle: "renamed-in-registry"
+            ),
+            subagents: [SubagentTranscript(
+                id: "agent-a1",
+                label: "First helper",
+                parentSessionId: "11111111-1111-4111-8111-111111111111",
+                path: sub1.path,
+                depth: 1,
+                modifiedAt: t0
+            )],
+            customTitle: nil,
+            observedAt: t0.addingTimeInterval(120)
+        ))
+        guard ledger.entities.count == 1,
+              gRenamed.files.count == 1,
+              gRenamed.current?.path == s1.path,
+              gRenamed.stickyCustomTitle == "My Renamed Agent" else {
+            fail("transcript link or sticky title did not survive /rename and /compact: \(gRenamed)")
+        }
+
+        // Same terminal process switches to a second sessionId (e.g. /clear, /resume or compact rotation).
+        let gRotated = ledger.record(AgentTranscriptObservation(
+            harness: "claude",
+            pid: 500,
+            processStartedAt: procStartA,
+            sessionId: "22222222-2222-4222-8222-222222222222",
+            currentFile: TranscriptLink(
+                sessionId: "22222222-2222-4222-8222-222222222222",
+                path: s2.path,
+                firstSeenAt: t0.addingTimeInterval(240),
+                modifiedAt: t0.addingTimeInterval(240)
+            ),
+            subagents: [SubagentTranscript(
+                id: "agent-a2",
+                label: "Second helper",
+                parentSessionId: "22222222-2222-4222-8222-222222222222",
+                path: sub2.path,
+                depth: 2,
+                modifiedAt: t0.addingTimeInterval(240)
+            )],
+            observedAt: t0.addingTimeInterval(240)
+        ))
+        guard ledger.entities.count == 1,
+              gRotated.current?.path == s2.path,
+              gRotated.earlier.map(\.path) == [s1.path],
+              Set(gRotated.subagents.map(\.path)) == [sub1.path, sub2.path],
+              gRotated.compactLine == "jsonl: 22222222….jsonl · +1 earlier · 2 subagents" else {
+            fail("session rotation inside one terminal dropped earlier .jsonl or subagent: \(gRotated)")
+        }
+
+        // 2. New process resumes session 2 (`claude --resume s2`): merges into same entity, keeps s1 + s2.
+        let gResumed = ledger.record(AgentTranscriptObservation(
+            harness: "claude",
+            pid: 777,
+            processStartedAt: procStartB,
+            sessionId: "22222222-2222-4222-8222-222222222222",
+            currentFile: TranscriptLink(
+                sessionId: "22222222-2222-4222-8222-222222222222",
+                path: s2.path,
+                firstSeenAt: t0.addingTimeInterval(400),
+                modifiedAt: t0.addingTimeInterval(400)
+            ),
+            observedAt: t0.addingTimeInterval(400)
+        ))
+        guard ledger.entities.count == 1,
+              gResumed.files.map(\.path) == [s2.path, s1.path],
+              Set(gResumed.subagents.map(\.path)) == [sub1.path, sub2.path] else {
+            fail("resume in new PID did not preserve prior .jsonl chain: \(gResumed)")
+        }
+
+        // 3. PID 500 reused much later for an unrelated session must NOT merge into the first entity.
+        let gReusedPID = ledger.record(AgentTranscriptObservation(
+            harness: "claude",
+            pid: 500,
+            processStartedAt: procStartB,
+            sessionId: "33333333-3333-4333-8333-333333333333",
+            currentFile: TranscriptLink(
+                sessionId: "33333333-3333-4333-8333-333333333333",
+                path: s3.path,
+                firstSeenAt: t0.addingTimeInterval(500),
+                modifiedAt: t0.addingTimeInterval(500)
+            ),
+            observedAt: t0.addingTimeInterval(500)
+        ))
+        guard ledger.entities.count == 2,
+              gReusedPID.files.map(\.path) == [s3.path],
+              gReusedPID.subagents.isEmpty else {
+            fail("reused PID with different start time merged into wrong entity: \(gReusedPID)")
+        }
+
+        // 4. Desktop hostSessionId continuity across restarts and missing-file flagging without loss.
+        try fm.removeItem(at: s1)
+        let gAfterDelete = ledger.record(AgentTranscriptObservation(
+            harness: "claude",
+            pid: 777,
+            processStartedAt: procStartB,
+            sessionId: "22222222-2222-4222-8222-222222222222",
+            currentFile: TranscriptLink(
+                sessionId: "22222222-2222-4222-8222-222222222222",
+                path: s2.path,
+                firstSeenAt: t0.addingTimeInterval(400),
+                modifiedAt: t0.addingTimeInterval(400)
+            ),
+            observedAt: t0.addingTimeInterval(405)
+        ))
+        guard gAfterDelete.earlier.first?.path == s1.path,
+              gAfterDelete.earlier.first?.exists == false else {
+            fail("deleted earlier .jsonl should remain listed with exists=false: \(gAfterDelete)")
+        }
+
+        // 5. TranscriptLedgerStore atomic round-trip and idle no-op write skipping.
+        let storeURL = temp.appendingPathComponent("agent-transcripts.json")
+        let store = TranscriptLedgerStore(fileURL: storeURL)
+        store.update { $0 = ledger }
+        let mtime1 = try storeURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let inode1 = try fm.attributesOfItem(atPath: storeURL.path)[.systemFileNumber] as? NSNumber
+        // Same observation 10 s later (under 5 min throttle) must skip rewriting the file.
+        store.update { state in
+            _ = state.record(AgentTranscriptObservation(
+                harness: "claude",
+                pid: 777,
+                processStartedAt: procStartB,
+                sessionId: "22222222-2222-4222-8222-222222222222",
+                currentFile: TranscriptLink(
+                    sessionId: "22222222-2222-4222-8222-222222222222",
+                    path: s2.path,
+                    firstSeenAt: t0.addingTimeInterval(400),
+                    modifiedAt: t0.addingTimeInterval(400)
+                ),
+                observedAt: t0.addingTimeInterval(415)
+            ))
+        }
+        let inode2 = try fm.attributesOfItem(atPath: storeURL.path)[.systemFileNumber] as? NSNumber
+        let mtime2 = try storeURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        guard inode1 == inode2, mtime1 == mtime2, store.load() == ledger else {
+            fail("TranscriptLedgerStore rewrote disk on unchanged observation or lost data on round-trip")
+        }
+
+        // 6. Pruning drops only retired entities whose tracked .jsonl files are all gone.
+        var prunable = ledger
+        prunable.prune(now: t0.addingTimeInterval(40 * 86_400))
+        guard prunable.entities.count == 2 else {
+            fail("prune dropped entities that still have existing .jsonl files on disk")
+        }
+        try fm.removeItem(at: s3)
+        prunable.prune(now: t0.addingTimeInterval(40 * 86_400))
+        guard prunable.entities.count == 1 else {
+            fail("prune did not drop expired entity after its .jsonl file was deleted")
+        }
+
+        // 7. Antigravity (agy) transcript.jsonl + transcript_full.jsonl + child/nested subagent discovery.
+        let agyRoot = temp.appendingPathComponent("agy", isDirectory: true)
+        let gHome = GeminiHome(root: agyRoot)
+        try fm.createDirectory(at: gHome.presenceDirectory, withIntermediateDirectories: true)
+        try fm.createDirectory(at: gHome.annotationsDirectory, withIntermediateDirectories: true)
+        let rootID = "aaaaaaaa-0000-4000-8000-000000000001"
+        let childID = "bbbbbbbb-0000-4000-8000-000000000002"
+        let grandID = "cccccccc-0000-4000-8000-000000000003"
+        let lockURL = gHome.presenceDirectory.appendingPathComponent("\(rootID).lock")
+        try Data().write(to: lockURL)
+        for cid in [rootID, childID, grandID] {
+            let logs = gHome.transcriptURL(for: cid).deletingLastPathComponent()
+            try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+            try Data("{\"type\":\"planner_response\",\"status\":\"done\"}\n".utf8)
+                .write(to: gHome.transcriptURL(for: cid))
+            try Data("{\"type\":\"planner_response\",\"full\":true}\n".utf8)
+                .write(to: gHome.fullTranscriptURL(for: cid))
+        }
+        try Data("title: \"Parent Neon Chat\"\n".utf8).write(to: gHome.annotationURL(for: rootID))
+        try Data("title: \"Tool Researcher\"\n".utf8).write(to: gHome.annotationURL(for: childID))
+
+        var db: OpaquePointer?
+        guard sqlite3_open(gHome.summariesDatabaseURL.path, &db) == SQLITE_OK, let db else {
+            fail("could not open synthetic conversation_summaries.db")
+        }
+        let schema = """
+            CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT '',
+                workspace_uris TEXT NOT NULL DEFAULT '[]',
+                last_modified_time TEXT NOT NULL DEFAULT '',
+                agent_name TEXT NOT NULL DEFAULT '',
+                parent_conversation_id TEXT NOT NULL DEFAULT '',
+                nesting_depth INTEGER NOT NULL DEFAULT 0,
+                killed INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO conversation_summaries VALUES
+              ('\(rootID)', 'Root', 'CASCADE_RUN_STATUS_RUNNING', '["file:///example"]', '2026-12-04T17:00:00Z', '', '', 0, 0),
+              ('\(childID)', '', 'CASCADE_RUN_STATUS_RUNNING', '["file:///example"]', '2026-12-04T17:01:00Z', 'self', '\(rootID)', 1, 0),
+              ('\(grandID)', 'Deep Check', 'CASCADE_RUN_STATUS_IDLE', '["file:///example"]', '2026-12-04T17:02:00Z', 'research', '\(childID)', 2, 0);
+            """
+        guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else {
+            sqlite3_close(db)
+            fail("failed seeding synthetic conversation_summaries.db")
+        }
+        sqlite3_close(db)
+
+        let loaded = GeminiSessionStore.loadAntigravity(
+            home: gHome,
+            agyPIDs: [],
+            now: t0,
+            isLockHeld: { $0.lastPathComponent == lockURL.lastPathComponent },
+            pidsByLockPath: { _, _ in [:] },
+            lostTerminal: { _ in false }
+        )
+        guard loaded.count == 1,
+              let root = loaded.first,
+              root.transcriptPath == gHome.transcriptURL(for: rootID).path,
+              root.fullTranscriptPath == gHome.fullTranscriptURL(for: rootID).path,
+              root.subagents.count == 2,
+              let direct = root.subagents.first(where: { $0.id == childID }),
+              direct.label == "Tool Researcher",
+              direct.depth == 1,
+              direct.status == "working",
+              direct.fullPath == gHome.fullTranscriptURL(for: childID).path,
+              let nested = root.subagents.first(where: { $0.id == grandID }),
+              nested.label == "Deep Check",
+              nested.depth == 2,
+              nested.status == "idle" else {
+            fail("agy transcript and nested subagent discovery mismatch: \(loaded)")
+        }
+        GeminiSessionStore.clearCaches()
+        print("ok    transcript ledger: /rename, /compact, multi-.jsonl grouping, resume, PID reuse, store no-op, agy full+subagents")
+    } catch {
+        fail("transcript ledger fixture error: \(error)")
+    }
+}

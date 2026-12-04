@@ -14,6 +14,7 @@ enum MenuInteractionChecks {
         try checkSessions()
         try checkAgentRows()
         try checkGeminiAgentRows()
+        try checkTranscriptsMenu()
         try checkRegistryEvents()
         try checkFirstRunBurn()
         try checkServersAndTools()
@@ -297,6 +298,67 @@ enum MenuInteractionChecks {
         rowView.update(agyRow, model: model, lines: model.detailLines(agyRow, width: 320))
         guard rowView.exitButton.isHidden else {
             throw CommandError.failure("Gemini rows must not show Claude's Exit button.")
+        }
+    }
+
+    private static func checkTranscriptsMenu() throws {
+        let now = Date(timeIntervalSince1970: 100_000)
+        let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "TEST", detail: ""),
+                                               usage: .unavailable("fixture"), capturedAt: now)
+        let session = ClaudeSession(pid: 99, sessionId: "22222222-2222-4222-8222-222222222222",
+                                    name: "worker-renamed", status: .idle, cwd: "/example",
+                                    startedAt: now, updatedAt: now, version: "2.1.336")
+        let group = AgentTranscriptGroup(
+            entityKey: "claude:pid:99@100000",
+            files: [
+                TranscriptLink(sessionId: "22222222-2222-4222-8222-222222222222",
+                               path: "/example/22222222-2222-4222-8222-222222222222.jsonl",
+                               firstSeenAt: now, isCurrent: true),
+                TranscriptLink(sessionId: "11111111-1111-4111-8111-111111111111",
+                               path: "/example/11111111-1111-4111-8111-111111111111.jsonl",
+                               firstSeenAt: now.addingTimeInterval(-600), isCurrent: false)
+            ],
+            subagents: [
+                SubagentTranscript(id: "agent-1", label: "Explore fixture",
+                                   parentSessionId: "11111111-1111-4111-8111-111111111111",
+                                   path: "/example/subagents/agent-1.jsonl", depth: 1)
+            ],
+            stickyCustomTitle: "Renamed"
+        )
+        let model = ClaudeSectionModel(
+            telemetry: telemetry,
+            sessions: ClaudeSessionsSnapshot(sessions: [session], capturedAt: now),
+            now: now,
+            transcripts: ["claude:99": group]
+        )
+        guard let row = model.rows.first else {
+            throw CommandError.failure("Missing row in transcript menu check.")
+        }
+        let lines = model.detailLines(row, width: 320).map(\.plain)
+        guard lines.contains("jsonl: 22222222….jsonl · +1 earlier · 1 subagent") else {
+            throw CommandError.failure("Compact transcript line missing on agent row: \(lines)")
+        }
+        let rowView = ClaudeSessionRowView()
+        rowView.update(row, model: model, lines: model.detailLines(row, width: 320))
+        guard let tip = rowView.toolTip,
+              tip.contains("22222222-2222-4222-8222-222222222222.jsonl"),
+              tip.contains("earlier jsonl: /example/11111111-1111-4111-8111-111111111111.jsonl"),
+              tip.contains("Explore fixture: /example/subagents/agent-1.jsonl") else {
+            throw CommandError.failure("Row tooltip did not list current, earlier and subagent .jsonl paths.")
+        }
+        let transcriptsMenu = TranscriptsMenu()
+        guard let rootItem = transcriptsMenu.makeItem(model: model),
+              rootItem.attributedTitle?.string == "Transcripts · 3 files",
+              let rootSub = rootItem.submenu,
+              let agentSub = rootSub.items.first?.submenu,
+              agentSub.items.contains(where: { $0.title.contains("22222222-2222-4222-8222-222222222222.jsonl") }),
+              agentSub.items.contains(where: { $0.title.contains("11111111….jsonl") }),
+              agentSub.items.contains(where: { $0.title.contains("Explore fixture") }) else {
+            throw CommandError.failure("Transcripts submenu did not expose current, earlier and subagent .jsonl items.")
+        }
+        let emptyModel = ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now)
+        guard !transcriptsMenu.update(model: emptyModel) else {
+            throw CommandError.failure("TranscriptsMenu.update should request re-render when transcripts disappear.")
         }
     }
 
