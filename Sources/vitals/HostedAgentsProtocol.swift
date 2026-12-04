@@ -56,12 +56,14 @@ enum HostedAgentsProtocol {
             let text: String?
             let requestReply: Bool?
             let urgent: Bool?
+            let wakeCold: Bool?
             let seconds: Int?
             let replyID: String?
 
             enum CodingKeys: String, CodingKey {
                 case chat, list, action, item, to, text, seconds, urgent
                 case requestReply = "request_reply"
+                case wakeCold = "wake_cold"
                 case replyID = "reply_id"
             }
         }
@@ -86,7 +88,16 @@ enum HostedAgentsProtocol {
                     throw RelayError.invalidArguments
                 }
                 let urgent = arguments.urgent ?? false
-                guard !urgent || !["all", "@all"].contains(to) else { throw RelayError.invalidArguments }
+                let wakeCold = arguments.wakeCold ?? false
+                let broadcast = ["all", "@all"].contains(to)
+                guard !(urgent || wakeCold) || !broadcast else { throw RelayError.invalidArguments }
+                // A broadcast reaches live chats only and wakes nobody.
+                if !broadcast, !wakeCold {
+                    let peers = (try? await mail.roster(snapshot: true)) ?? []
+                    if let refusal = ColdWake.refusal(to: to, peers: peers, cache: { ColdWake.cache(of: $0) }) {
+                        throw AgentMailError.failed(refusal)
+                    }
+                }
                 command = .send(to: to, text: text, requestReply: arguments.requestReply ?? false, urgent: urgent)
             case .mailRead:
                 command = .read

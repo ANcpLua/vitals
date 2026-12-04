@@ -1,5 +1,9 @@
 # Vitals changes
 
+## 2026-12-04
+
+- A hosted chat can no longer wake a Claude Code session whose prompt cache is cold without saying so. `mail_send` to one idle session whose cache has expired is refused: the sender reads how long the session has been idle, about how many tokens the wake would re-read at full price and which sessions are live, and picks one of those or queues the work. `wake_cold` sends anyway, for the one session the person named. Live sessions, idle sessions with a warm cache, broadcasts and other inboxes are unaffected. Before, the mail woke the session and the receipt said so afterwards. Mail between local agents through `agent-mail` is not gated yet.
+
 ## 2026-12-03
 
 - A terminal session's row under **Agents** has an **Exit** button. The first click asks, the second puts the command that resumes the session (folder, session ID and name) on the clipboard and sends SIGINT. For a session whose terminal is gone it first discards the unread output that kept the process from seeing the signal. `vitals end-session PID` does the same from the command line.
