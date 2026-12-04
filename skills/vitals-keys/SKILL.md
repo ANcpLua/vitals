@@ -10,7 +10,7 @@ bind its contents to `ANTHROPIC_API_KEY` for that worker process only. Resolve
 it again when starting a new client after a rotation. For another provider,
 use `vitals keys` to match the task to the registered consumer and scope.
 
-A registered API key is there for practical testing (the human, 2026-12-04): with it
+A registered API key is there for practical testing: with it
 an agent tests a plugin and its skills, messaging with its acknowledgements and
 rejections, or a new feature within minutes, in a real session instead of a mock,
 and in the human's experience often for less than flaky end-to-end tests cost.
