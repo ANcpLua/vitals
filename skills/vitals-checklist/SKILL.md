@@ -1,6 +1,6 @@
 ---
 name: vitals-checklist
-description: Start or resume a shared Vitals checklist for multi-step work. Keep its progress current and act on edits the user makes in the menu while the work is running.
+description: Start or resume a shared Vitals checklist for multi-step work. Keep its progress current and act on edits Alexander makes in the menu while the work is running.
 ---
 
 Use one Vitals list for the piece of work. Run `vitals checklist list`, then use
@@ -16,7 +16,7 @@ vitals checklist create "Ship the release"
 
 Choose a descriptive actor for this session and keep using it on writes. Commands
 return JSON. Take the list `id` and initial `revision` from the result. Add a short
-line for each outcome the user can verify. Give collaborators the same list ID
+line for each outcome Alexander can verify. Give collaborators the same list ID
 and the item IDs they own. Use this list as the task plan throughout the session.
 
 ```sh
@@ -24,7 +24,7 @@ vitals checklist add "$list_id" "Run the release build"
 vitals checklist check "$list_id" "$item_id"
 ```
 
-Keep a cursor at the last revision whose human edits you have considered. Before
+Keep a cursor at the last revision whose edits by Alexander you have considered. Before
 starting the next item and before finishing, read
 `vitals checklist changes "$list_id" "$revision" --human`. During a long-running
 step, start `vitals checklist watch "$list_id" "$revision" --human` alongside it.
@@ -32,29 +32,29 @@ The watch sleeps until there is steering to read and exits after delivering it.
 Rearm it from the returned revision after acting on the changes. End a pending
 watch when leaving the task.
 
-When a step needs the human, such as a decision, a sign-in or a check only they can
+When a step needs Alexander, such as a decision, a sign-in or a check only they can
 make, add it as its own line that starts with `Human:` and says the one thing to do.
-Vitals collects these lines from every list under **Waiting for you**, so the human
+Vitals collects these lines from every list under **Waiting for you**, so Alexander
 sees them without opening each list. Add records, results and notes as agent lines,
-or the human's block fills with things they cannot act on.
+or Alexander's block fills with things they cannot act on.
 
 ```sh
 vitals checklist add "$list_id" "Human: choose the release day"
 vitals checklist assign "$list_id" "$item_id" human
 ```
 
-Vitals announces each new item of this kind to the human with a banner and a sound and
-counts the open ones in the menu bar, so add one only when the human really has to act.
+Vitals announces each new item of this kind to Alexander with a banner and a sound and
+counts the open ones in the menu bar, so add one only when Alexander really has to act.
 `assign` with `human` or `agents` moves an existing item. Each item's `forHuman`
 shows whose it is, and `vitals checklist waiting` lists every open item that waits
-for the human. In a human-only change, `assigned to agents` hands you that item and
-`assigned to human` means the human took it over.
+for Alexander. In a change made only by Alexander, `assigned to agents` hands you that item and
+`assigned to human` means Alexander took it over.
 
-Accept a human check as completed work. An uncheck brings the item back into
+Accept Alexander's check as completed work. An uncheck brings the item back into
 scope. A new line is an instruction for the agents on this list. Reread
 `show` and coordinate that work before continuing. If `historyPruned` is
 true, reconcile with the full current list and take its revision as the new
-cursor. Advancing the cursor from an unrelated write can skip a human edit.
+cursor. Advancing the cursor from an unrelated write can skip an edit by Alexander.
 
 Check each outcome as it is achieved. With all items complete and steering
 accounted for, run `vitals checklist finish "$list_id"`. Use

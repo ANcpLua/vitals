@@ -33,7 +33,7 @@ or a banner with one of the system sounds, which plays when you choose it. The b
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
 to yourself stays quiet.
 
-**Message agents…** opens the human mailbox. Select one or several working addresses,
+**Message agents…** opens your mailbox, `@human`. Select one or several working addresses,
 or choose **All working agents**. **Peer mail** uses the local agent-mail installation.
 **Request a reply** tracks the request until the recipient answers or it expires.
 Incoming messages appear in **Inbox**. **Keep on top** pins the window above other apps.
@@ -78,7 +78,7 @@ In the terminal, `vitals gemini` lists detected `agy` and `gemini.app` sessions,
 
 ## Hosted agents
 
-Vitals can open an outbound WebSocket to an owner's hosted agents relay. The
+Vitals can open an outbound WebSocket to a hosted agents relay you run. The
 relay mirrors checklist contents and the agent-mail roster. Vitals commits
 checklist edits locally and runs mail through the installed `agent-mail` with
 `--cloud` support. Live remote mailboxes appear as `@cloud-NAME` under **Agents**.
@@ -88,7 +88,7 @@ A hosted chat's mail wakes an idle Claude Code session. When that session's prom
 cache has expired, the wake would re-read its whole context at full price, so Vitals
 refuses the send: the answer names the idle time, about how many tokens the wake would
 re-read and the sessions that are live. `wake_cold` in the call sends anyway, for the
-one session the person named. The cache state comes from the session's transcript, the
+one session you named. The cache state comes from the session's transcript, the
 same reading the **Agents** rows show.
 
 Add a file entry named **Agents Relay Link Token** in the [local key registry](docs/agent-setup.md)
@@ -105,8 +105,8 @@ arrives within five seconds.
 **Copy relay passphrase** in the same submenu copies the file entry named
 **Agents Relay owner passphrase** for the relay's login page. The copy is marked
 concealed, stays on this Mac, and is cleared after two minutes if the clipboard
-still holds it. The button is a convenience, not a lock: processes running as the
-owner can read that file as well. **Turn off** is what keeps the relay away from this
+still holds it. The button is a convenience, not a lock: processes running as your
+macOS user can read that file as well. **Turn off** is what keeps the relay away from this
 Mac. A new passphrase only affects new logins.
 
 The default URL is `wss://agents.otel.cc/link`. For local testing, set

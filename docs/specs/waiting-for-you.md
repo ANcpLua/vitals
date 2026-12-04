@@ -8,11 +8,11 @@ date: "2026-11-30"
 
 ## Goal
 
-Keep today's behaviour. This spec records how Vitals handles checklist items that wait for the
-person as of 2026-11-30, and the person set no goal beyond it (Q1, person, 2026-11-30, relayed by the
+Keep today's behaviour. This spec records how Vitals handles checklist items that wait for
+Alexander as of 2026-11-30, and Alexander set no goal beyond it (Q1, Alexander, 2026-11-30, relayed by the
 chat `cloud-opus-docreq-r8k3`).
 
-Requested by the person on 2026-11-30, relayed by the hosted chat `cloud-opus-docreq-r8k3`: describe
+Requested by Alexander on 2026-11-30, relayed by the hosted chat `cloud-opus-docreq-r8k3`: describe
 what Vitals does today with evidence from the repository, and leave goals and next steps open. The
 request also serves as the live test of one checklist item: a document request from a claude.ai
 chat reaches a freshly started Claude Code session and comes back with an artifact link.
@@ -22,7 +22,7 @@ chat reaches a freshly started Claude Code session and comes back with an artifa
 - Agent sessions that wait for input (`waitingFor` in `Sources/VitalsClaude/ClaudeSessions.swift`).
   That is a session status in the Claude section of the menu, not a checklist item.
 - Questions and polls (**Questions** in the menu), which answer an agent's question in its own chat.
-- The human mailbox (**Message agents…**). Mail to `@human` does not create checklist items.
+- Alexander's mailbox (**Message agents…**). Mail to `@human` does not create checklist items.
 - Anything Vitals does not do today. Changes wait for the goals (Q1).
 
 ## Today
@@ -31,14 +31,14 @@ Read at commit `087ba01` on 2026-11-30. CLI results were measured the same day w
 `vitals` against a scratch store (`VITALS_CHECKLIST_DIR`), so no real checklist was touched.
 
 - **Data.** Each checklist item carries `forHuman` (`Sources/VitalsCore/Checklist.swift:19-20`). An
-  item waits for the person while `forHuman` is true and the item is not done
+  item waits for Alexander while `forHuman` is true and the item is not done
   (`Checklist.swift:145-146`). A list saved before the field existed derives it from the item text
   when read (`Checklist.swift:48-49`).
 - **Text convention.** Without an explicit flag, the text decides (`Checklist.swift:154-160`). It
   matches `Human:`, `Human (…):` and `Human, …:` with the colon at most 40 characters after the
   comma, the same with `Mensch`, case-insensitive (`Checklist.swift:22-37`). Measured:
   `Human: choose the release day`, `Human (optional): read the notes` and
-  `Mensch, morgen: unterschreiben` wait for the person; `Humane review of the copy` and
+  `Mensch, morgen: unterschreiben` wait for Alexander; `Humane review of the copy` and
   `Human, after the build and the release notes are done: sign` (comma form longer than 40
   characters) do not.
 - **CLI.** `vitals checklist add ID TEXT --for-human` sets the flag regardless of the text.
@@ -56,7 +56,7 @@ Read at commit `087ba01` on 2026-11-30. CLI results were measured the same day w
   while items wait, with their count as badge (`Sources/vitals/ChecklistPanel.swift:426-431`). Its
   view groups the open items by list under the heading "N open items in M checklists"
   (`ChecklistPanel.swift:698-706`). An item ticked there stays visible until the selection changes
-  (`ChecklistPanel.swift:312-317`). Inside a list the person's items are grouped under **For you**
+  (`ChecklistPanel.swift:312-317`). Inside a list Alexander's items are grouped under **For you**
   and the rest under **For agents** (`ChecklistPanel.swift:622-628`). Right-click offers
   **Assign to me** or **Hand to agents** (`ChecklistPanel.swift:664-665`).
 - **Menu bar and menu.** While items wait, the menu bar title ends in `YOU N`
@@ -64,22 +64,22 @@ Read at commit `087ba01` on 2026-11-30. CLI results were measured the same day w
   `Progress checklists… · N for you`. A click on the count opens the **Waiting for you** view; a
   click anywhere else opens the menu (`Sources/vitals/MenuBar.swift:64-75`).
 - **Banner.** On every change to the checklist folder Vitals compares the open items with the ones
-  it already knew and announces those an agent put in front of the person: added, assigned to the
-  person or unchecked by a non-human actor. What the person did themselves stays quiet
+  it already knew and announces those an agent put in front of Alexander: added, assigned to
+  Alexander or unchecked by a non-human actor. What Alexander did themselves stays quiet
   (`Checklist.swift:236-259`, `MenuBar.swift:146-158`). The known set is saved in user defaults under
   `ChecklistWaitingKnown`, so items added while Vitals was not running are announced at its next
   start (`MenuBar.swift:27-28`, `:149`). One item gives the title "Waiting for you" and the text
   "item · list"; several give "N new items wait for you" (`Checklist.swift:261-265`). The bell in
   the checklist window chooses no notification, a silent banner, or a banner with a system sound,
   `Glass` by default (`Sources/vitals/WaitingAlert.swift:6-35`).
-- **Finishing.** `finish` refuses while any item is open, including items that wait for the person
+- **Finishing.** `finish` refuses while any item is open, including items that wait for Alexander
   (`Checklist.swift:183-186`). Measured: "Check the remaining items before finishing this
   checklist.", exit status 1.
 
 ## Behaviour
 
-Agents mark a step that needs the person by starting its text with `Human:`, or with `--for-human`.
-The person sees the count in the menu bar, gets one banner per new item, and works through the items
+Agents mark a step that needs Alexander by starting its text with `Human:`, or with `--for-human`.
+Alexander sees the count in the menu bar, gets one banner per new item, and works through the items
 in **Waiting for you** without opening each list. A tick there is saved in the item's own list.
 
 ```sh
@@ -91,8 +91,8 @@ $ vitals checklist waiting
 The output above is from a synthetic list measured on 2026-11-30; the IDs differ on every run.
 
 Agents use the CLI or, from claude.ai, the relay's `checklist_update`. They can add items, assign
-them to the person and back, and check or uncheck them. A list with an item still waiting for the
-person cannot be finished. The person's own edits from the window are recorded as human, so an agent
+them to Alexander and back, and check or uncheck them. A list with an item still waiting for
+Alexander cannot be finished. Alexander's own edits from the window are recorded with a human actor, so an agent
 reads them with `vitals checklist changes ID REVISION --human`.
 
 ## Acceptance criteria
@@ -114,7 +114,7 @@ preserves drafts, collects the person's items and returns after a restart` (pass
 
 When an item's text starts with `Humane`, or uses the comma form with the colon more than 40
 characters after the comma, then the item stays with the agents. The `Human` and `Mensch` forms
-listed under Today wait for the person, and an explicit `--for-human` or its absence overrides the
+listed under Today wait for Alexander, and an explicit `--for-human` or its absence overrides the
 text.
 
 **Proof:** `.build/debug/selftest` (after `swift build --product selftest`) prints `ok    checklist
@@ -125,8 +125,8 @@ expected when one expectation was reversed on purpose.
 
 ### A3
 
-When an agent adds, assigns or unchecks an item for the person, then Vitals shows one banner for it.
-When the person does the same, or the item was already waiting, there is no banner. Items added while
+When an agent adds, assigns or unchecks an item for Alexander, then Vitals shows one banner for it.
+When Alexander does the same, or the item was already waiting, there is no banner. Items added while
 Vitals was not running are announced once it starts.
 
 **Proof:** `.build/debug/selftest` (after `swift build --product selftest`) prints `ok    checklist
@@ -152,22 +152,22 @@ for this spec; `./pack.sh check` runs it on CI for every pushed revision.
 
 ### A6
 
-When any item of a list waits for the person, then `vitals checklist finish` fails with "Check the
+When any item of a list waits for Alexander, then `vitals checklist finish` fails with "Check the
 remaining items before finishing this checklist." and exit status 1.
 
 **Proof:** scratch-store run of 2026-11-30.
 
 ### A7
 
-When `YOU N` shows in the menu bar and the person clicks the count, then the **Waiting for you**
+When `YOU N` shows in the menu bar and Alexander clicks the count, then the **Waiting for you**
 view opens; a click on the readings left of it opens the menu.
 
-**Proof:** manual, by decision (Q3): the person's next click on the count of the installed app
+**Proof:** manual, by decision (Q3): Alexander's next click on the count of the installed app
 shows it, and a broken click shows itself there.
 
 ## Open questions
 
-None open. All four were answered on 2026-11-30 by the person, relayed by the chat
+None open. All four were answered on 2026-11-30 by Alexander, relayed by the chat
 `cloud-opus-docreq-r8k3`; they stay here so their IDs keep their meaning.
 
 - **Q1** What should **Waiting for you** achieve beyond today's behaviour? Answered: nothing
@@ -177,6 +177,6 @@ None open. All four were answered on 2026-11-30 by the person, relayed by the ch
   criteria, or wait until goals exist? Answered: `agreed` now, with A1 to A7.
 - **Q3** Should a self-test pin the text convention (A2) and the click on the count (A7)? Answered:
   a self-test for A2, which now exists and is A2's proof; A7 stays manual.
-- **Q4** Should an item that waits for the person block `finish` differently from an agent's open
+- **Q4** Should an item that waits for Alexander block `finish` differently from an agent's open
   item? Answered: no. `finish` keeps blocking every open item alike (A6); `vitals checklist
-  waiting` and the window already show what waits for the person.
+  waiting` and the window already show what waits for Alexander.
