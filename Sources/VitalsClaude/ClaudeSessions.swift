@@ -150,13 +150,14 @@ public struct ClaudeSessionsSnapshot: Sendable, Equatable {
         case needsYou = "needs you"
         case asksYou = "asks you"
         case done
+        case open
         case terminalClosed = "terminal closed"
         case unknown
 
         public var needsUser: Bool { self == .needsYou || self == .asksYou }
 
         /// The order of the counts in a summary line.
-        public static let summaryOrder: [Turn] = [.working, .needsYou, .asksYou, .done, .terminalClosed, .unknown]
+        public static let summaryOrder: [Turn] = [.working, .needsYou, .asksYou, .done, .open, .terminalClosed, .unknown]
     }
 
     public static func turn(_ status: ClaudeSession.Status, asksUser: Bool, terminalClosed: Bool = false) -> Turn {

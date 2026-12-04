@@ -20,9 +20,10 @@ struct ClaudeSectionModel: Equatable {
     init(telemetry: ClaudeTelemetrySnapshot, sessions: ClaudeSessionsSnapshot, now: Date,
          burns: [Int32: SessionBurn] = [:], caches: [Int32: SessionCache] = [:],
          autoFix: [Int32: AutoFixSession] = [:], processes: [Int32: ProcessUsage] = [:],
+         gemini: [GeminiSession] = [],
          peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = []) {
         self.telemetry = telemetry
-        self.rows = AgentSessionRow.merge(sessions.sessions, peers: peers, hiddenSessions: hiddenSessions)
+        self.rows = AgentSessionRow.merge(sessions.sessions, gemini: gemini, peers: peers, hiddenSessions: hiddenSessions)
         self.now = now
         self.burns = burns
         self.caches = caches
@@ -60,10 +61,24 @@ struct ClaudeSectionModel: Equatable {
 
     func status(_ row: AgentSessionRow) -> AgentRowStatus {
         let pending = row.peer.map { pendingQuestions.contains($0.name) } ?? false
-        let turn = row.session.map {
-            ClaudeSessionsSnapshot.turn($0.status, asksUser: burns[$0.pid]?.asksUser == true,
-                                        terminalClosed: $0.terminalClosed)
-        } ?? .unknown
+        let turn: ClaudeSessionsSnapshot.Turn
+        if let session = row.session {
+            turn = ClaudeSessionsSnapshot.turn(session.status, asksUser: burns[session.pid]?.asksUser == true,
+                                               terminalClosed: session.terminalClosed)
+        } else if let gemini = row.gemini {
+            if gemini.terminalClosed {
+                turn = .terminalClosed
+            } else {
+                switch gemini.status {
+                case .working: turn = .working
+                case .idle: turn = gemini.asksUser ? .asksYou : .done
+                case .open: turn = .open
+                case .unknown: turn = .unknown
+                }
+            }
+        } else {
+            turn = .unknown
+        }
         return AgentRowStatus(turn: pending && turn != .terminalClosed ? .asksYou : turn, pendingQuestion: pending,
                               cache: row.session.flatMap { caches[$0.pid]?.main })
     }
@@ -80,6 +95,9 @@ struct ClaudeSectionModel: Equatable {
             if let own = burn.customTitle, fresh(own) { titles.append(("your rename", own)) }
             if let auto = burn.title, auto != burn.customTitle, fresh(auto) { titles.append(("auto title", auto)) }
             if !titles.isEmpty { return titles }
+        }
+        if let gemini = row.gemini, row.peer != nil, let title = gemini.title, fresh(title) {
+            return [("title", title)]
         }
         if let label = row.peer?.label, fresh(label) { return [("label", label)] }
         return []
@@ -127,11 +145,27 @@ struct ClaudeSectionModel: Equatable {
                 lines.append(SessionLine("its terminal is gone, nobody can type to it · pid \(session.pid)", Palette.coral))
             }
             lines += sessionDetails(session)
+        } else if let gemini = row.gemini {
+            if gemini.terminalClosed {
+                let suffix = gemini.pid.map { " · pid \($0)" } ?? ""
+                lines.append(SessionLine("its terminal is gone, nobody can type to it\(suffix)", Palette.coral))
+            }
+            switch gemini.environment {
+            case .antigravity:
+                lines.append(SessionLine(gemini.cacheSummary ?? cacheText, Palette.detail))
+            case .geminiApp:
+                var parts: [String] = []
+                if gemini.isActiveTab { parts.append("active tab") }
+                if let shortURL = gemini.shortURL { parts.append(shortURL) }
+                if !parts.isEmpty { lines.append(SessionLine(parts.joined(separator: " · "), Palette.detail)) }
+            }
         }
-        if let cache = status.cache {
-            lines.append(cacheLine(cacheText, cache))
-        } else {
-            lines.append(SessionLine(cacheText, Palette.detail))
+        if row.gemini == nil {
+            if let cache = status.cache {
+                lines.append(cacheLine(cacheText, cache))
+            } else {
+                lines.append(SessionLine(cacheText, Palette.detail))
+            }
         }
         if let pid = row.session?.pid, let hint = caches[pid]?.hint {
             lines.append(SessionLine(hint, Palette.detail))
@@ -666,16 +700,37 @@ final class ClaudeSessionRowView: NSView {
         case .working: color = Palette.blue
         case .needsYou, .asksYou: color = Palette.amber
         case .done: color = Palette.mint
+        case .open: color = Palette.secondary
         case .terminalClosed: color = Palette.coral
         case .unknown: color = Palette.secondary
         }
         nameLabel.stringValue = row.primary(title: model.title(row))
-        nameLabel.textColor = turn == .unknown ? Palette.primary : color
+        nameLabel.textColor = (turn == .unknown || turn == .open) ? Palette.primary : color
         cwdLabel.stringValue = row.context
         cwdLabel.textColor = Palette.detail
         turnLabel.stringValue = status.turnText
         turnLabel.textColor = color
-        burnLabel.stringValue = row.addressOnly ? "" : (burn?.short ?? "")
+        if row.addressOnly {
+            burnLabel.stringValue = ""
+        } else if let burn {
+            burnLabel.stringValue = burn.short
+        } else if let gemini = row.gemini {
+            switch gemini.environment {
+            case .antigravity:
+                burnLabel.stringValue = gemini.shortBurn
+            case .geminiApp:
+                if gemini.isActiveTab {
+                    burnLabel.stringValue = "active"
+                } else if let at = gemini.lastActiveAt {
+                    let age = Format.age(since: at, now: model.now)
+                    burnLabel.stringValue = age == "just now" ? age : "\(age) ago"
+                } else {
+                    burnLabel.stringValue = ""
+                }
+            }
+        } else {
+            burnLabel.stringValue = ""
+        }
         burnLabel.textColor = Palette.detail
 
         if !row.addressOnly, let session, let fix = model.autoFix[session.pid], let state = model.autoFixState(session) {
@@ -720,6 +775,22 @@ final class ClaudeSessionRowView: NSView {
             if let version = session.version { hover.append("Claude Code \(version)") }
             if let burn { hover.append(burn.long) }
             if let cache = model.cacheTooltip(session) { hover.append(cache) }
+        } else if let gemini = row.gemini, !row.addressOnly {
+            hover.append(row.context)
+            switch gemini.environment {
+            case .antigravity:
+                if let pid = gemini.pid { hover.append("pid \(pid)") }
+                if let cwd = gemini.cwd { hover.append(cwd) }
+                hover.append("conversation \(gemini.sessionId)")
+                if let modelName = gemini.model { hover.append("model \(modelName)") }
+                if !gemini.shortBurn.isEmpty { hover.append(gemini.shortBurn) }
+            case .geminiApp:
+                if let url = gemini.url { hover.append(url) }
+                if let at = gemini.lastActiveAt {
+                    let clock = DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short)
+                    hover.append("last active \(clock)")
+                }
+            }
         } else if !row.context.isEmpty {
             hover.append(row.context)
         }

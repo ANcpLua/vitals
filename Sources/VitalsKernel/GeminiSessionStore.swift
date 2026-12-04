@@ -1,0 +1,484 @@
+import Darwin
+import Foundation
+import SQLite3
+import VitalsCore
+
+/// Resolves the local Antigravity CLI (`~/.gemini/antigravity-cli`) directory layout.
+public struct GeminiHome: Sendable, Equatable {
+    public let root: URL
+
+    public init(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: URL = GeminiHome.defaultHomeDirectory()
+    ) {
+        if let override = environment["ANTIGRAVITY_HOME"], !override.isEmpty {
+            root = URL(fileURLWithPath: override, isDirectory: true)
+        } else {
+            root = homeDirectory.appendingPathComponent(".gemini/antigravity-cli", isDirectory: true)
+        }
+    }
+
+    public init(root: URL) {
+        self.root = root
+    }
+
+    /// Honors `HOME` when tests isolate the environment, falling back to `FileManager`.
+    public static func defaultHomeDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let raw = environment["HOME"], raw.hasPrefix("/") {
+            return URL(fileURLWithPath: raw, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    public var presenceDirectory: URL { root.appendingPathComponent("presence", isDirectory: true) }
+    public var annotationsDirectory: URL { root.appendingPathComponent("annotations", isDirectory: true) }
+    public var brainDirectory: URL { root.appendingPathComponent("brain", isDirectory: true) }
+    public var summariesDatabaseURL: URL { root.appendingPathComponent("conversation_summaries.db") }
+    public var settingsURL: URL { root.appendingPathComponent("settings.json") }
+
+    public func annotationURL(for conversationId: String) -> URL {
+        annotationsDirectory.appendingPathComponent("\(conversationId).pbtxt")
+    }
+
+    public func transcriptURL(for conversationId: String) -> URL {
+        brainDirectory.appendingPathComponent("\(conversationId)/.system_generated/logs/transcript.jsonl")
+    }
+}
+
+/// Chromium browser definitions checked only while that browser process is running.
+public struct ChromiumBrowser: Equatable, Sendable {
+    public let displayName: String
+    public let processNames: Set<String>
+    public let dataDirectory: URL
+
+    public init(displayName: String, processNames: Set<String>, dataDirectory: URL) {
+        self.displayName = displayName
+        self.processNames = processNames
+        self.dataDirectory = dataDirectory
+    }
+
+    public static func defaults(homeDirectory: URL = GeminiHome.defaultHomeDirectory()) -> [Self] {
+        let support = homeDirectory.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return [
+            Self(displayName: "Chrome", processNames: ["Google Chrome"], dataDirectory: support.appendingPathComponent("Google/Chrome", isDirectory: true)),
+            Self(displayName: "Brave", processNames: ["Brave Browser"], dataDirectory: support.appendingPathComponent("BraveSoftware/Brave-Browser", isDirectory: true)),
+            Self(displayName: "Arc", processNames: ["Arc"], dataDirectory: support.appendingPathComponent("Arc/User Data", isDirectory: true)),
+            Self(displayName: "Vivaldi", processNames: ["Vivaldi"], dataDirectory: support.appendingPathComponent("Vivaldi", isDirectory: true)),
+            Self(displayName: "Edge", processNames: ["Microsoft Edge"], dataDirectory: support.appendingPathComponent("Microsoft Edge", isDirectory: true))
+        ]
+    }
+}
+
+/// Reads live Gemini sessions across the two supported Google environments:
+/// Antigravity CLI (`agy`) and `gemini.google.com/app/<id>` (`gemini.app`).
+public enum GeminiSessionStore {
+    private static let maxTranscriptReadBytes = 4 * 1024 * 1024
+    private static let maxSessionFileBytes = 32 * 1024 * 1024
+
+    public static func load(
+        home: GeminiHome = GeminiHome(),
+        browsers: [ChromiumBrowser] = ChromiumBrowser.defaults(),
+        agyPIDs: [Int32]? = nil,
+        runningProcessNames: Set<String>? = nil,
+        now: Date = Date(),
+        isLockHeld: (URL) -> Bool = fileIsFlocked,
+        pidsByLockPath: ([Int32], URL) -> [String: Int32] = openLockPIDs,
+        lostTerminal: (Int32) -> Bool = hasLostTerminal
+    ) -> GeminiSessionsSnapshot {
+        let resolvedProcesses: (agy: [Int32], names: Set<String>)
+        if let agyPIDs, let runningProcessNames {
+            resolvedProcesses = (agyPIDs, runningProcessNames)
+        } else {
+            let live = runningProcesses()
+            resolvedProcesses = (agyPIDs ?? live.agy, runningProcessNames ?? live.names)
+        }
+        let agy = loadAntigravity(
+            home: home,
+            agyPIDs: resolvedProcesses.agy,
+            now: now,
+            isLockHeld: isLockHeld,
+            pidsByLockPath: pidsByLockPath,
+            lostTerminal: lostTerminal
+        )
+        let web = loadGeminiApp(browsers: browsers, runningProcessNames: resolvedProcesses.names)
+        return GeminiSessionsSnapshot(sessions: GeminiSessionParser.sorted(agy + web), capturedAt: now)
+    }
+
+    /// Profile `Sessions` directories for browsers that are currently running, used for FSEvents watching.
+    public static func activeBrowserSessionDirectories(
+        browsers: [ChromiumBrowser] = ChromiumBrowser.defaults(),
+        runningProcessNames: Set<String>
+    ) -> [URL] {
+        var directories: [URL] = []
+        for browser in browsers where !browser.processNames.isDisjoint(with: runningProcessNames) {
+            directories.append(contentsOf: profileSessionDirectories(in: browser.dataDirectory))
+        }
+        return directories
+    }
+
+    /// Reads currently open Antigravity CLI conversations via `presence/<uuid>.lock` `flock` state.
+    public static func loadAntigravity(
+        home: GeminiHome = GeminiHome(),
+        agyPIDs: [Int32],
+        now: Date = Date(),
+        isLockHeld: (URL) -> Bool = fileIsFlocked,
+        pidsByLockPath: ([Int32], URL) -> [String: Int32] = openLockPIDs,
+        lostTerminal: (Int32) -> Bool = hasLostTerminal
+    ) -> [GeminiSession] {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: home.presenceDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+
+        let lockFiles = entries.filter { $0.pathExtension == "lock" }
+        guard !lockFiles.isEmpty else { return [] }
+
+        var activeIDs: [String] = []
+        var lockDates: [String: Date] = [:]
+        var lockPaths: [String: String] = [:]
+        for file in lockFiles {
+            let id = file.deletingPathExtension().lastPathComponent
+            guard !id.isEmpty, isLockHeld(file) else { continue }
+            activeIDs.append(id)
+            lockPaths[id] = canonicalPath(file)
+            if let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
+                lockDates[id] = mtime
+            }
+        }
+        guard !activeIDs.isEmpty else { return [] }
+
+        let owners = agyPIDs.isEmpty ? [:] : pidsByLockPath(agyPIDs, home.presenceDirectory)
+        let summaries = readSummaries(databaseURL: home.summariesDatabaseURL, ids: Set(activeIDs))
+        let settingsModel = (try? Data(contentsOf: home.settingsURL)).flatMap(GeminiSessionParser.parseSettingsModel)
+
+        var sessions: [GeminiSession] = []
+        for id in activeIDs {
+            let summary = summaries[id]
+            if let summary, summary.killed || summary.nestingDepth > 0 || !summary.parentId.isEmpty {
+                continue
+            }
+            let annotationTitle = (try? String(contentsOf: home.annotationURL(for: id), encoding: .utf8))
+                .flatMap(GeminiSessionParser.parseAnnotationTitle)
+            let summaryTitle = summary?.title.flatMap { $0.isEmpty ? nil : $0 }
+            let transcriptText = readTailUTF8(home.transcriptURL(for: id), maxBytes: maxTranscriptReadBytes)
+            let facts = GeminiSessionParser.parseAgyTranscript(
+                transcriptText ?? "",
+                now: now,
+                summaryStatus: summary?.status,
+                summaryUpdatedAt: summary?.lastModifiedAt
+            )
+            let pid = lockPaths[id].flatMap { owners[$0] }
+            let closed = pid.map(lostTerminal) ?? false
+            let cwd = summary.flatMap { GeminiSessionParser.parseWorkspacePath($0.workspaceURIs) }
+                ?? pid.flatMap(processWorkingDirectory)
+            sessions.append(GeminiSession(
+                environment: .antigravity,
+                sessionId: id,
+                pid: pid,
+                title: annotationTitle ?? summaryTitle,
+                model: facts.model ?? settingsModel,
+                status: facts.status,
+                cwd: cwd,
+                terminalClosed: closed,
+                lastActiveAt: facts.lastActivityAt ?? lockDates[id],
+                recentCalls: facts.recentCalls,
+                lastContext: facts.lastContext,
+                averageContext: facts.averageContext,
+                cacheRequests: facts.cacheRequests,
+                cacheHitRatio: facts.cacheHitRatio,
+                asksUser: facts.asksUser
+            ))
+        }
+        return GeminiSessionParser.sorted(sessions)
+    }
+
+    /// Reads open `https://gemini.google.com/app/<id>` tabs from running Chromium browsers.
+    public static func loadGeminiApp(
+        browsers: [ChromiumBrowser] = ChromiumBrowser.defaults(),
+        runningProcessNames: Set<String>
+    ) -> [GeminiSession] {
+        var all: [GeminiSession] = []
+        for browser in browsers where !browser.processNames.isDisjoint(with: runningProcessNames) {
+            var tabs: [ChromiumTab] = []
+            for sessionsDir in profileSessionDirectories(in: browser.dataDirectory) {
+                for file in sessionFilesNewestFirst(in: sessionsDir) {
+                    guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+                          let size = (attrs[.size] as? NSNumber)?.intValue,
+                          size >= 8, size <= maxSessionFileBytes,
+                          let data = try? Data(contentsOf: file),
+                          let parsed = ChromiumSessionParser.parseTabs(data) else { continue }
+                    tabs.append(contentsOf: parsed)
+                    break
+                }
+            }
+            all.append(contentsOf: GeminiSessionParser.geminiAppSessions(from: tabs, browser: browser.displayName))
+        }
+        return GeminiSessionParser.sorted(all)
+    }
+
+    /// All browser process names monitored for `gemini.app` detection.
+    public static let watchedBrowserProcessNames: Set<String> = Set(
+        ChromiumBrowser.defaults().flatMap(\.processNames)
+    )
+
+    /// True when another process holds an `flock` on `url` (opens read-only, never writes).
+    public static func fileIsFlocked(_ url: URL) -> Bool {
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            flock(fd, LOCK_UN)
+            return false
+        }
+        return errno == EWOULDBLOCK
+    }
+
+    /// Maps canonical lock file paths inside `presenceDirectory` to the live `agy` PID holding them.
+    public static func openLockPIDs(for pids: [Int32], in presenceDirectory: URL) -> [String: Int32] {
+        let prefix = canonicalPath(presenceDirectory) + "/"
+        var map: [String: Int32] = [:]
+        for pid in pids where pid > 0 {
+            let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+            guard needed > 0 else { continue }
+            let stride = MemoryLayout<proc_fdinfo>.stride
+            var descriptors = Array(repeating: proc_fdinfo(), count: Int(needed) / stride + 8)
+            let actual = descriptors.withUnsafeMutableBytes { buffer in
+                proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer.baseAddress, Int32(buffer.count))
+            }
+            guard actual > 0 else { continue }
+            let count = Int(actual) / stride
+            for i in 0..<count where descriptors[i].proc_fdtype == PROX_FDTYPE_VNODE {
+                var info = vnode_fdinfowithpath()
+                let infoSize = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
+                guard proc_pidfdinfo(pid, descriptors[i].proc_fd, PROC_PIDFDVNODEPATHINFO, &info, infoSize) == infoSize else {
+                    continue
+                }
+                let path = withUnsafeBytes(of: info.pvip.vip_path) {
+                    String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+                }
+                if path.hasPrefix(prefix), path.hasSuffix(".lock"), map[path] == nil {
+                    map[path] = pid
+                }
+            }
+        }
+        return map
+    }
+
+    /// Mirrors `ClaudeSessionStore.hasLostTerminal`: stdin is a `/dev/ttys*` while `e_tdev` is detached.
+    public static func hasLostTerminal(_ pid: Int32) -> Bool {
+        var info = proc_bsdinfo()
+        let infoSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, infoSize) == infoSize,
+              info.e_tdev == UInt32.max else { return false }
+        var input = vnode_fdinfowithpath()
+        let inputSize = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
+        guard proc_pidfdinfo(pid, STDIN_FILENO, PROC_PIDFDVNODEPATHINFO, &input, inputSize) == inputSize else {
+            return false
+        }
+        let path = withUnsafeBytes(of: input.pvip.vip_path) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return path.hasPrefix("/dev/ttys")
+    }
+
+    /// Current working directory of a running process via `libproc`, used when SQLite has no row yet.
+    public static func processWorkingDirectory(_ pid: Int32) -> String? {
+        var info = proc_vnodepathinfo()
+        let infoSize = Int32(MemoryLayout<proc_vnodepathinfo>.stride)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, infoSize) == infoSize else {
+            return nil
+        }
+        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return path.isEmpty ? nil : path
+    }
+
+    private static func runningProcesses() -> (agy: [Int32], names: Set<String>) {
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return ([], []) }
+        var pids = Array(repeating: pid_t(0), count: Int(count) + 64)
+        let returned = pids.withUnsafeMutableBytes { buffer in
+            proc_listallpids(buffer.baseAddress, Int32(buffer.count))
+        }
+        guard returned > 0 else { return ([], []) }
+        var agy: [Int32] = []
+        var names: Set<String> = []
+        let watched = watchedBrowserProcessNames
+        for pid in pids.prefix(Int(returned)) where pid > 0 {
+            var nameBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            let len = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
+            let name: String
+            if len > 0 {
+                let raw = nameBuf.prefix(Int(len)).map { UInt8(bitPattern: $0) }
+                name = String(decoding: raw, as: UTF8.self)
+            } else if let exe = Sampler.executablePath(pid) {
+                name = URL(fileURLWithPath: exe).lastPathComponent
+            } else {
+                continue
+            }
+            if name == "agy" {
+                agy.append(pid)
+                names.insert(name)
+            } else if watched.contains(name) {
+                names.insert(name)
+            }
+        }
+        return (agy, names)
+    }
+
+    private struct SummaryRow {
+        let title: String?
+        let status: String?
+        let workspaceURIs: String
+        let lastModifiedAt: Date?
+        let parentId: String
+        let nestingDepth: Int
+        let killed: Bool
+    }
+
+    private static func readSummaries(databaseURL: URL, ids: Set<String>) -> [String: SummaryRow] {
+        guard !ids.isEmpty, FileManager.default.fileExists(atPath: databaseURL.path) else { return [:] }
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        let sql = """
+            SELECT conversation_id, title, status, workspace_uris, last_modified_time,
+                   parent_conversation_id, nesting_depth, killed
+            FROM conversation_summaries
+            WHERE conversation_id IN (\(placeholders))
+            """
+        if let rows = querySummaries(path: databaseURL.path, flags: SQLITE_OPEN_READONLY, queryOnly: false, sql: sql, ids: ids) {
+            return rows
+        }
+        // A cleanly checkpointed WAL database has no `-shm` file, which makes plain SQLITE_OPEN_READONLY
+        // fail with SQLITE_CANTOPEN (14) on prepare. Use `immutable=1` when no non-empty `-wal` exists;
+        // otherwise open read-write with `PRAGMA query_only = ON` so live WAL frames are still read.
+        let walPath = databaseURL.path + "-wal"
+        let walSize = ((try? FileManager.default.attributesOfItem(atPath: walPath))?[.size] as? NSNumber)?.intValue ?? 0
+        if walSize == 0 {
+            let uri = databaseURL.absoluteString + "?mode=ro&immutable=1"
+            if let rows = querySummaries(path: uri, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, queryOnly: false, sql: sql, ids: ids) {
+                return rows
+            }
+        }
+        return querySummaries(path: databaseURL.path, flags: SQLITE_OPEN_READWRITE, queryOnly: true, sql: sql, ids: ids) ?? [:]
+    }
+
+    private static func querySummaries(
+        path: String,
+        flags: Int32,
+        queryOnly: Bool,
+        sql: String,
+        ids: Set<String>
+    ) -> [String: SummaryRow]? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 250)
+        if queryOnly {
+            _ = sqlite3_exec(db, "PRAGMA query_only = ON", nil, nil, nil)
+        }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        let ordered = Array(ids)
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (idx, id) in ordered.enumerated() {
+            sqlite3_bind_text(stmt, Int32(idx + 1), id, -1, transient)
+        }
+
+        var result: [String: SummaryRow] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let id = columnText(stmt, 0)
+            guard !id.isEmpty else { continue }
+            let title = columnText(stmt, 1)
+            let status = columnText(stmt, 2)
+            let workspaces = columnText(stmt, 3)
+            let modified = GeminiSessionParser.parseTimestamp(columnText(stmt, 4))
+            let parent = columnText(stmt, 5)
+            let depth = Int(sqlite3_column_int(stmt, 6))
+            let killed = sqlite3_column_int(stmt, 7) != 0
+            result[id] = SummaryRow(
+                title: title.isEmpty ? nil : title,
+                status: status.isEmpty ? nil : status,
+                workspaceURIs: workspaces,
+                lastModifiedAt: modified,
+                parentId: parent,
+                nestingDepth: depth,
+                killed: killed
+            )
+        }
+        return result
+    }
+
+    private static func columnText(_ stmt: OpaquePointer, _ index: Int32) -> String {
+        guard let raw = sqlite3_column_text(stmt, index) else { return "" }
+        let count = Int(sqlite3_column_bytes(stmt, index))
+        return String(decoding: UnsafeBufferPointer(start: raw, count: count), as: UTF8.self)
+    }
+
+    private static func readTailUTF8(_ url: URL, maxBytes: Int) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd(), end > 0 else { return nil }
+        let truncated = end > UInt64(maxBytes)
+        let offset = truncated ? end - UInt64(maxBytes) : 0
+        try? handle.seek(toOffset: offset)
+        guard var data = try? handle.readToEnd(), !data.isEmpty else { return nil }
+        if truncated, let firstNewline = data.firstIndex(of: 10) {
+            data = data[data.index(after: firstNewline)...]
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func profileSessionDirectories(in browserDataDirectory: URL) -> [URL] {
+        let fm = FileManager.default
+        guard let children = try? fm.contentsOfDirectory(
+            at: browserDataDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        var dirs: [URL] = []
+        for child in children {
+            let name = child.lastPathComponent
+            guard name == "Default" || name.hasPrefix("Profile ") else { continue }
+            let sessions = child.appendingPathComponent("Sessions", isDirectory: true)
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: sessions.path, isDirectory: &isDir), isDir.boolValue {
+                dirs.append(sessions)
+            }
+        }
+        return dirs.sorted { $0.path < $1.path }
+    }
+
+    private static func sessionFilesNewestFirst(in sessionsDirectory: URL) -> [URL] {
+        guard let children = try? FileManager.default.contentsOfDirectory(
+            at: sessionsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        let candidates = children.filter { $0.lastPathComponent.hasPrefix("Session_") }
+        return candidates.sorted { left, right in
+            let lStamp = UInt64(left.lastPathComponent.dropFirst("Session_".count))
+            let rStamp = UInt64(right.lastPathComponent.dropFirst("Session_".count))
+            if let lStamp, let rStamp, lStamp != rStamp { return lStamp > rStamp }
+            let lDate = (try? left.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            let rDate = (try? right.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            return lDate > rDate
+        }
+    }
+
+    private static func canonicalPath(_ url: URL) -> String {
+        if let resolved = realpath(url.path, nil) {
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
+        return url.standardizedFileURL.path
+    }
+}

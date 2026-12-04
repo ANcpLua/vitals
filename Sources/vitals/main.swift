@@ -52,6 +52,7 @@ do {
     case "watch": try SystemCommands.watch(arguments)
     case "awake": SystemCommands.awake()
     case "claude": ClaudeCommands.telemetry()
+    case "gemini": ClaudeCommands.gemini()
     case "burn": ClaudeCommands.burn()
     case "end-session": try ClaudeCommands.endSession(arguments)
     case "mcp": ClaudeCommands.mcp(refresh: arguments.first == "refresh")
@@ -127,7 +128,7 @@ do {
         controller.start()
         withExtendedLifetime(controller) { application.run() }
     default:
-        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | burn | end-session PID | checklist | poll-status REQUEST_ID | dotfiles | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
+        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | end-session PID | checklist | poll-status REQUEST_ID | dotfiles | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
     }
 } catch let CommandError.usage(syntax) {
     Printer.err("usage: vitals \(syntax)")

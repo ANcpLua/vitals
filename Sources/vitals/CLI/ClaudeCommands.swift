@@ -1,5 +1,7 @@
 import Foundation
 import VitalsClaude
+import VitalsCore
+import VitalsKernel
 import VitalsMCP
 
 enum ClaudeCommands {
@@ -23,6 +25,14 @@ enum ClaudeCommands {
                 let age = column(Format.age(since: session.startedAt), 9)
                 Printer.out("  \(name) \(status) \(age) \(session.abbreviatedCwd())")
             }
+            let geminiSessions = rows.compactMap(\.gemini)
+            if !geminiSessions.isEmpty {
+                let snapshot = GeminiSessionsSnapshot(sessions: geminiSessions, capturedAt: now)
+                Printer.out("gemini    \(snapshot.summary)")
+                for row in rows where row.gemini != nil {
+                    Printer.out("  " + row.record(title: nil))
+                }
+            }
             done.signal()
         }
         done.wait()
@@ -40,15 +50,60 @@ enum ClaudeCommands {
         if outcome == .stillRunning { throw CommandError.failure("The session did not exit on SIGINT.") }
     }
 
+    static func gemini() {
+        let now = Date()
+        let snapshot = GeminiSessionStore.load(now: now)
+        let peers = RegisteredRoster.snapshot()
+        let rows = AgentSessionRow.merge([], gemini: snapshot.sessions, peers: peers, hiddenSessions: [])
+            .filter { $0.gemini != nil || ($0.peer.map { $0.harness == "agy" || GeminiSessionParser.isNeonCloudPeer($0) } == true) }
+        if rows.isEmpty {
+            Printer.out("gemini    none detected")
+            return
+        }
+        let relayCount = rows.filter { $0.gemini == nil && ($0.peer.map(GeminiSessionParser.isNeonCloudPeer) == true) }.count
+        let agyOnlyCount = rows.filter { $0.gemini == nil && $0.peer?.harness == "agy" }.count
+        var parts: [String] = []
+        let agyTotal = snapshot.antigravityCount + agyOnlyCount
+        if agyTotal > 0 { parts.append("\(agyTotal) agy") }
+        if snapshot.geminiAppCount > 0 { parts.append("\(snapshot.geminiAppCount) gemini.app") }
+        if relayCount > 0 { parts.append("\(relayCount) relay") }
+        Printer.out("gemini    \(parts.joined(separator: " · "))")
+        for row in rows {
+            if let gemini = row.gemini {
+                var detail = row.record(title: nil)
+                if gemini.environment == .antigravity {
+                    if row.peer != nil, let title = gemini.title { detail += "  ·  title \(title)" }
+                    if !gemini.shortBurn.isEmpty { detail += "  ·  \(gemini.shortBurn)" }
+                    if let cache = gemini.cacheSummary { detail += "  ·  \(cache)" }
+                } else if let at = gemini.lastActiveAt, !gemini.isActiveTab {
+                    let age = Format.age(since: at, now: now)
+                    detail += "  ·  " + (age == "just now" ? age : "\(age) ago")
+                }
+                Printer.out("  \(detail)")
+            } else {
+                Printer.out("  \(row.record(title: nil))")
+            }
+        }
+    }
+
     static func burn() {
         let now = Date()
         let home = ClaudeHome()
         let rows = AgentSessionRow.localRows(home: home, now: now)
-        if rows.isEmpty { Printer.out("session   none running") }
-        for row in rows {
-            guard let session = row.session else { continue }
-            let burn = ClaudeTranscripts.burn(for: session, home: home, now: now)
-            Printer.out("session   \(row.primary(title: burn.title)) pid \(session.pid)  \(burn.long) · \(session.abbreviatedCwd())")
+        let printed = rows.filter { $0.session != nil || $0.gemini?.environment == .antigravity }
+        if printed.isEmpty { Printer.out("session   none running") }
+        for row in printed {
+            if let session = row.session {
+                let burn = ClaudeTranscripts.burn(for: session, home: home, now: now)
+                Printer.out("session   \(row.primary(title: burn.title)) pid \(session.pid)  \(burn.long) · \(session.abbreviatedCwd())")
+            } else if let gemini = row.gemini, gemini.environment == .antigravity {
+                let pidText = gemini.pid.map { " pid \($0)" } ?? ""
+                let summary = [gemini.displayModel, gemini.shortBurn.isEmpty ? "no calls in the last 15 min" : gemini.shortBurn,
+                               gemini.cacheSummary, gemini.abbreviatedCwd()]
+                    .compactMap { $0 }
+                    .joined(separator: " · ")
+                Printer.out("session   \(row.primary(title: gemini.title))\(pidText)  agy · \(summary)")
+            }
         }
     }
 

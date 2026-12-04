@@ -13,6 +13,7 @@ enum MenuInteractionChecks {
         try checkMembers(snapshot)
         try checkSessions()
         try checkAgentRows()
+        try checkGeminiAgentRows()
         try checkRegistryEvents()
         try checkFirstRunBurn()
         try checkServersAndTools()
@@ -218,6 +219,84 @@ enum MenuInteractionChecks {
               !chat.isMailWorker(arguments: nil, directory: directory),
               !sessions[0].isMailWorker(arguments: ["claude", "-p"], directory: directory) else {
             throw CommandError.failure("Inbox worker identification must match the launch mode and directory.")
+        }
+    }
+
+    private static func checkGeminiAgentRows() throws {
+        let now = Date(timeIntervalSince1970: 100_000)
+        let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "TEST", detail: ""),
+                                               usage: .unavailable("fixture"), capturedAt: now)
+        let agySession = GeminiSession(
+            environment: .antigravity,
+            sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            pid: 55_001,
+            title: "agy-neon-sample",
+            model: "gemini-4-neon-xhigh",
+            status: .working,
+            cwd: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("example").path,
+            lastActiveAt: now,
+            recentCalls: 6,
+            lastContext: 180_000,
+            averageContext: 180_000,
+            cacheRequests: 10,
+            cacheHitRatio: 0.91
+        )
+        let webSession = GeminiSession(
+            environment: .geminiApp,
+            sessionId: "deadbeef12345678",
+            title: "Fixture Web Chat",
+            status: .open,
+            url: "https://gemini.google.com/app/deadbeef12345678",
+            browser: "Chrome",
+            isActiveTab: true,
+            lastActiveAt: now.addingTimeInterval(-120)
+        )
+        // Expired agent-mail lease for a still-locked local agy chat must still merge into one row.
+        let agyPeer = AgentMailPeer(
+            name: "neon-example-0123456789", label: "neon-example-0123456789", harness: "agy",
+            session: agySession.sessionId.uppercased(), live: false, cwd: agySession.cwd ?? ""
+        )
+        let neonCloud = AgentMailPeer(
+            name: "cloud-neon-web-1a2b", label: "neon-web-1a2b", harness: "cloud",
+            session: "neon-web-1a2b", live: true, cwd: ""
+        )
+        let claudeCloud = AgentMailPeer(
+            name: "cloud-fable-web-3c4d", label: "fable-web-3c4d", harness: "cloud",
+            session: "fable-web-3c4d", live: true, cwd: ""
+        )
+        let model = ClaudeSectionModel(
+            telemetry: telemetry,
+            sessions: .empty,
+            now: now,
+            gemini: [agySession, webSession],
+            peers: [agyPeer, neonCloud, claudeCloud]
+        )
+        guard model.rows.count == 4,
+              let agyRow = model.rows.first(where: { $0.gemini?.environment == .antigravity }),
+              agyRow.primary(title: model.title(agyRow)) == "@neon-example-0123456789",
+              agyRow.context == "agy · neon xhigh · ~/example",
+              model.status(agyRow).turn == .working,
+              model.detailLines(agyRow, width: 320).map(\.plain) == [
+                  "title: agy-neon-sample",
+                  "implicit cache · hit 91% · 10 reqs"
+              ],
+              let webRow = model.rows.first(where: { $0.gemini?.environment == .geminiApp }),
+              webRow.primary(title: model.title(webRow)) == "Fixture Web Chat",
+              webRow.context == "gemini.app · Chrome",
+              model.status(webRow).turn == .open,
+              model.detailLines(webRow, width: 320).map(\.plain) == [
+                  "active tab · gemini.google.com/app/deadbeef12345678"
+              ],
+              webRow.record(title: nil).contains("https://gemini.google.com/app/deadbeef12345678"),
+              model.rows.first(where: { $0.peer?.name == "cloud-neon-web-1a2b" })?.context == "gemini.app · cloud",
+              model.rows.first(where: { $0.peer?.name == "cloud-fable-web-3c4d" })?.context == "cloud" else {
+            throw CommandError.failure("Gemini Neon rows (agy, gemini.app or relay peer) did not merge or render as expected.")
+        }
+
+        let rowView = ClaudeSessionRowView()
+        rowView.update(agyRow, model: model, lines: model.detailLines(agyRow, width: 320))
+        guard rowView.exitButton.isHidden else {
+            throw CommandError.failure("Gemini rows must not show Claude's Exit button.")
         }
     }
 

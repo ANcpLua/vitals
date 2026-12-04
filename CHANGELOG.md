@@ -2,6 +2,8 @@
 
 ## 2026-12-04
 
+- **Agents** now detects Gemini Neon sessions across the two supported Google environments: local Antigravity CLI (`agy`) conversations via their active `presence/*.lock` flock, `annotations/*.pbtxt` title, `conversation_summaries.db` workspace metadata and `transcript.jsonl` model, turn state, recent call burn and implicit cache hit ratio (merged with matching `agent-mail` `agy` addresses even after the hourly lease expires); and open `https://gemini.google.com/app/<id>` tabs (`gemini.app`) read directly from running Chromium browsers' `Session_*` restore logs without Apple Events or Accessibility prompts. Live hosted `@cloud-neon-*` mailboxes show `gemini.app · cloud`. `vitals gemini` prints detected Gemini sessions in the terminal, and `vitals burn` includes local `agy` sessions.
+
 - A hosted chat can no longer wake a Claude Code session whose prompt cache is cold without saying so. `mail_send` to one idle session whose cache has expired is refused: the sender reads how long the session has been idle, about how many tokens the wake would re-read at full price and which sessions are live, and picks one of those or queues the work. `wake_cold` sends anyway, for the one session the person named. Live sessions, idle sessions with a warm cache, broadcasts and other inboxes are unaffected. Before, the mail woke the session and the receipt said so afterwards. Mail between local agents through `agent-mail` is not gated yet.
 
 ## 2026-12-03

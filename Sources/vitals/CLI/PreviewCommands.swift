@@ -14,7 +14,15 @@ enum PreviewCommands {
         )
         let sample = try? SystemCommands.sample()
         let candidates = (sample?.processes ?? []).filter { $0.name == "claude" }.map(\.pid)
-        let scan = ClaudeMonitor.scanSessions(candidates: candidates, root: ClaudeHome().root, now: now)
+        let agyPIDs = (sample?.processes ?? []).filter { $0.name == "agy" }.map(\.pid)
+        let browsers = Set((sample?.processes ?? []).map(\.name))
+        let scan = ClaudeMonitor.scanSessions(
+            candidates: candidates,
+            agyPIDs: sample == nil ? nil : agyPIDs,
+            runningBrowsers: sample == nil ? nil : browsers,
+            root: ClaudeHome().root,
+            now: now
+        )
         var autoFix = scan.transcripts.autoFix
         for (pid, fix) in autoFix { autoFix[pid]?.status = GitHubPullRequests.fetch(fix.pr, now: now) }
         var processes: [Int32: ProcessUsage] = [:]
@@ -29,6 +37,7 @@ enum PreviewCommands {
             caches: scan.transcripts.caches,
             autoFix: autoFix,
             processes: processes,
+            gemini: scan.gemini.sessions,
             peers: RegisteredRoster.snapshot(),
             hiddenSessions: scan.discovery.hidden
         )

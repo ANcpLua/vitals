@@ -10,22 +10,29 @@ final class ClaudeMonitor {
         didSet {
             // The existing CPU sample already observes process arrival and exit.
             let pids = Set(processes.filter { $0.name == "claude" }.map(\.pid))
+            let agy = Set(processes.filter { $0.name == "agy" }.map(\.pid))
+            let browsers = Set(processes.map(\.name)).intersection(GeminiSessionStore.watchedBrowserProcessNames)
             let tracked = lastScan?.discovery.sessions.sessions.map(\.pid) ?? []
             let present = Set(processes.map(\.pid)).intersection(tracked)
-            if pids != claudePIDs || present != presentSessions {
+            if pids != claudePIDs || agy != agyPIDs || browsers != runningBrowsers || present != presentSessions {
                 claudePIDs = pids
+                agyPIDs = agy
+                runningBrowsers = browsers
                 presentSessions = present
                 invalidate(discovery: true)
             }
         }
     }
     private var claudePIDs: Set<Int32> = []
+    private var agyPIDs: Set<Int32> = []
+    private var runningBrowsers: Set<String> = []
     private var presentSessions: Set<Int32> = []
     var isVisible: () -> Bool = { false }
     var onChange: (() -> Void)?
     var onAuthentication: ((ClaudeTelemetrySnapshot) -> Void)?
 
     private let home = ClaudeHome()
+    private let geminiHome = GeminiHome()
     private let client = ClaudeTelemetryClient()
     private let transcriptScanner = SessionTranscriptScanner()
     private var pollTask: Task<Void, Never>?
@@ -131,6 +138,7 @@ final class ClaudeMonitor {
         return ClaudeSectionModel(telemetry: telemetry, sessions: lastScan?.discovery.sessions ?? .empty, now: Date(),
                                   burns: lastScan?.transcripts.burns(at: Date()) ?? [:], caches: lastScan?.transcripts.caches ?? [:],
                                   autoFix: autoFix, processes: usage,
+                                  gemini: lastScan?.gemini.sessions ?? [],
                                   peers: peers, pendingQuestions: pendingQuestions, hiddenSessions: lastScan?.discovery.hidden ?? [])
     }
 
@@ -162,10 +170,13 @@ final class ClaudeMonitor {
         registryDirty = false
         detailsDirty = false
         let candidates = Array(claudePIDs)
+        let agyCandidates = Array(agyPIDs)
+        let browsers = runningBrowsers
         // Replay events from before the read when new roots are installed.
         let since = FSEventsGetCurrentEventId()
-        let task = Task.detached(priority: .utility) { [home, transcriptScanner] in
-            Self.scanSessions(candidates: candidates, root: home.root, now: Date(),
+        let task = Task.detached(priority: .utility) { [home, geminiHome, transcriptScanner] in
+            Self.scanSessions(candidates: candidates, agyPIDs: agyCandidates, runningBrowsers: browsers,
+                              root: home.root, geminiRoot: geminiHome.root, now: Date(),
                               scanner: transcriptScanner, discovery: prior)
         }
         Task { [weak self] in
@@ -191,19 +202,35 @@ final class ClaudeMonitor {
 
     struct Scan: Sendable {
         let discovery: Discovery
+        let gemini: GeminiSessionsSnapshot
         let paths: SessionEventPaths
         let transcripts: SessionTranscriptSnapshot
     }
 
     nonisolated static func scanSessions(
-        candidates: [Int32], root: URL, now: Date, scanner: SessionTranscriptScanner = SessionTranscriptScanner(),
+        candidates: [Int32],
+        agyPIDs: [Int32]? = nil,
+        runningBrowsers: Set<String>? = nil,
+        root: URL,
+        geminiRoot: URL = GeminiHome().root,
+        now: Date,
+        scanner: SessionTranscriptScanner = SessionTranscriptScanner(),
         discovery: Discovery? = nil
     ) -> Scan {
         let home = ClaudeHome(root: root)
+        let gHome = GeminiHome(root: geminiRoot)
         let agents = discovery ?? discover(home: home, candidates: candidates, now: now)
         let sessions = agents.sessions.sessions
-        let paths = SessionEventPaths(home: home, desktop: DesktopSessionStore.directory(), sessions: sessions, fixes: agents.fixes)
-        return Scan(discovery: agents, paths: paths, transcripts: scanner.scan(sessions, autoFix: agents.fixes, home: home, now: now))
+        let gemini = GeminiSessionStore.load(home: gHome, agyPIDs: agyPIDs, runningProcessNames: runningBrowsers, now: now)
+        let browserDirs = GeminiSessionStore.activeBrowserSessionDirectories(
+            runningProcessNames: runningBrowsers ?? GeminiSessionStore.watchedBrowserProcessNames
+        )
+        let paths = SessionEventPaths(home: home, desktop: DesktopSessionStore.directory(),
+                                      sessions: sessions, fixes: agents.fixes,
+                                      geminiHome: gHome, geminiSessions: gemini.sessions,
+                                      browserSessionDirectories: browserDirs)
+        return Scan(discovery: agents, gemini: gemini, paths: paths,
+                    transcripts: scanner.scan(sessions, autoFix: agents.fixes, home: home, now: now))
     }
 
     private nonisolated static func discover(home: ClaudeHome, candidates: [Int32], now: Date) -> Discovery {

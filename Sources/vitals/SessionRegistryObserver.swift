@@ -2,6 +2,8 @@ import CoreServices
 import Darwin
 import Foundation
 import VitalsClaude
+import VitalsCore
+import VitalsKernel
 
 /// FileEvents reports individual paths, including creations below a missing directory.
 struct SessionEventPaths: Equatable, Sendable {
@@ -9,9 +11,23 @@ struct SessionEventPaths: Equatable, Sendable {
     var transcriptTrees: Set<String> = []
     var files: Set<String> = []
 
-    init(home: ClaudeHome, desktop: URL, sessions: [ClaudeSession], fixes: [Int32: AutoFixSession]) {
-        discoveryTrees = Self.paths([home.sessionsDirectory, desktop])
+    init(home: ClaudeHome, desktop: URL, sessions: [ClaudeSession], fixes: [Int32: AutoFixSession],
+         geminiHome: GeminiHome? = nil, geminiSessions: [GeminiSession] = [],
+         browserSessionDirectories: [URL] = []) {
+        var discovery = [home.sessionsDirectory, desktop]
         var inputs = [home.settingsURL]
+        if let geminiHome {
+            discovery.append(geminiHome.presenceDirectory)
+            discovery.append(geminiHome.annotationsDirectory)
+            inputs.append(geminiHome.settingsURL)
+            inputs.append(geminiHome.summariesDatabaseURL)
+            inputs.append(URL(fileURLWithPath: geminiHome.summariesDatabaseURL.path + "-wal"))
+            for entry in geminiSessions where entry.environment == .antigravity {
+                inputs.append(geminiHome.transcriptURL(for: entry.sessionId))
+            }
+        }
+        discovery.append(contentsOf: browserSessionDirectories)
+        discoveryTrees = Self.paths(discovery)
         var nested: [URL] = []
         for session in sessions {
             let project = home.root.appendingPathComponent("projects/\(ClaudeTranscripts.slug(session.cwd))")

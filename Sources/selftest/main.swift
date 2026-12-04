@@ -693,6 +693,7 @@ do {
 runNumberChecks()
 runChecklistChecks()
 runChecklistTextChecks()
+runGeminiSessionChecks()
 
 do { try await runAgentMailChecks() }
 catch { fail("agent-mail commands: \(error.localizedDescription)") }
