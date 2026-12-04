@@ -3,22 +3,27 @@ public enum Derive {
         let wallDelta = current.monotonicNanos >= previous.monotonicNanos
             ? current.monotonicNanos - previous.monotonicNanos
             : 0
-        let prevCpuByPid = Dictionary(
-            previous.processes.map { ($0.pid, $0.cpuNanos) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let views = current.processes.map { process -> ProcessView in
-            ProcessView(
+        var prevCpuByPid: [Int32: UInt64] = [:]
+        prevCpuByPid.reserveCapacity(previous.processes.count)
+        for process in previous.processes where prevCpuByPid[process.pid] == nil {
+            prevCpuByPid[process.pid] = process.cpuNanos
+        }
+        var views: [ProcessView] = []
+        views.reserveCapacity(current.processes.count)
+        var attributed = 0.0
+        for process in current.processes {
+            let cpu = cpuPercent(pid: process.pid, current: process.cpuNanos, previous: prevCpuByPid, wallDelta: wallDelta)
+            if let cpu { attributed += cpu }
+            views.append(ProcessView(
                 pid: process.pid,
                 ppid: process.ppid,
                 name: process.name,
-                cpuPercent: cpuPercent(pid: process.pid, current: process.cpuNanos, previous: prevCpuByPid, wallDelta: wallDelta),
+                cpuPercent: cpu,
                 footprintBytes: process.footprintBytes,
                 residentBytes: process.residentBytes
-            )
+            ))
         }
-        let sorted = views.sorted(by: ranked)
-        let attributed = views.reduce(0.0) { $0 + ($1.cpuPercent ?? 0) }
+        views.sort(by: ranked)
         return Snapshot(
             cpuPercent: overallCpuPercent(previous: previous.cpu, current: current.cpu),
             attributedCpuPercent: attributed,
@@ -29,7 +34,7 @@ public enum Derive {
                 available: current.disk.availableBytes,
                 total: current.disk.totalBytes
             ),
-            processes: sorted
+            processes: views
         )
     }
 

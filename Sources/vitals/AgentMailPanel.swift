@@ -292,15 +292,25 @@ final class AgentMailPanel: NSPanel {
         hidesOnDeactivate = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .canJoinAllApplications]
         contentMinSize = NSSize(width: 660, height: 410)
-        contentView = NSHostingView(rootView: AgentMailBrowser(model: model, questions: model.questions, setPinned: { [weak self] pin in
-            self?.level = pin ? .floating : .normal
-        }))
+        contentView = makeContentView()
         center()
+    }
+
+    private func makeContentView() -> NSView {
+        NSHostingView(rootView: AgentMailBrowser(
+            model: model,
+            questions: model.questions,
+            initiallyPinned: level == .floating,
+            setPinned: { [weak self] pin in
+                self?.level = pin ? .floating : .normal
+            }
+        ))
     }
 
     override var canBecomeKey: Bool { true }
 
     func open() {
+        if contentView == nil { contentView = makeContentView() }
         model.setPanelOpen(true)
         makeKeyAndOrderFront(nil)
         // A status-menu selection can leave the other application active.
@@ -311,6 +321,11 @@ final class AgentMailPanel: NSPanel {
     override func close() {
         model.setPanelOpen(false)
         super.close()
+        // Release the SwiftUI hosting graph while preserving the model's draft and inbox.
+        Task { @MainActor [weak self] in
+            guard let self, !self.isVisible else { return }
+            self.contentView = nil
+        }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -337,7 +352,14 @@ private struct AgentMailBrowser: View {
     @ObservedObject var model: AgentMailModel
     @ObservedObject var questions: AgentQuestionsModel
     let setPinned: (Bool) -> Void
-    @MailViewState private var pinned = false
+    @MailViewState private var pinned: Bool
+
+    init(model: AgentMailModel, questions: AgentQuestionsModel, initiallyPinned: Bool = false, setPinned: @escaping (Bool) -> Void) {
+        self._model = ObservedObject(wrappedValue: model)
+        self._questions = ObservedObject(wrappedValue: questions)
+        self.setPinned = setPinned
+        self._pinned = MailViewState(initialValue: initiallyPinned)
+    }
 
     private var refreshLabel: String {
         if model.showingQuestions { return "Refresh questions and replies" }

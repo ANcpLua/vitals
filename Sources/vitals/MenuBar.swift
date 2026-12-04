@@ -23,6 +23,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var checklistsWaiting = 0
     private let checklistStore = ChecklistStore()
     private var checklistWatch: DispatchSourceFileSystemObject?
+    private var checklistReloadTask: Task<Void, Never>?
+    private var checklistReloadDirty = false
     private var waitingClickMonitor: Any?
     private var waitingWatch = WaitingWatch(
         known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
@@ -60,7 +62,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         awake.apply(PowerSampler.context())
         clipboard.start()
-        checklistPanel.restoreIfLeftOpen()
+        if ChecklistPanel.wasLeftOpen(in: .standard) { checklistPanel.restoreIfLeftOpen() }
         // A click on the count opens the person's items. Every other click still reaches the
         // status item, which opens the menu as before.
         waitingClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
@@ -122,7 +124,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refresh()
         Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                do { try await Task.sleep(for: .seconds(2), tolerance: .milliseconds(300)) } catch { return }
                 guard let self else { return }
                 self.refresh()
             }
@@ -139,17 +141,35 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func checklistsChanged() {
-        guard let lists = try? checklistStore.lists() else { return }
-        let new = waitingWatch.update(lists)
-        UserDefaults.standard.set(waitingWatch.known.map(Array.init), forKey: WaitingAlert.knownKey)
-        let waiting = lists.reduce(0) { $0 + $1.waitingForHuman.count }
-        if waiting != checklistsWaiting {
-            checklistsWaiting = waiting
-            if let snapshot { statusItem.button?.updateTitle(snapshot, waiting: waiting) }
-            if menuIsOpen { render() }
-        }
-        if let notice = WaitingWatch.notice(for: new) {
-            WaitingAlert.announce(title: notice.title, message: notice.message)
+        checklistReloadDirty = true
+        guard checklistReloadTask == nil else { return }
+        let store = checklistStore
+        checklistReloadTask = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                self.checklistReloadDirty = false
+                let lists = await Task.detached(priority: .utility) { try? store.lists() }.value
+                guard !Task.isCancelled else { return }
+                if let lists {
+                    let previousKnown = self.waitingWatch.known
+                    let new = self.waitingWatch.update(lists)
+                    if self.waitingWatch.known != previousKnown {
+                        UserDefaults.standard.set(self.waitingWatch.known.map(Array.init), forKey: WaitingAlert.knownKey)
+                    }
+                    let waiting = lists.reduce(0) { $0 + $1.waitingForHuman.count }
+                    if waiting != self.checklistsWaiting {
+                        self.checklistsWaiting = waiting
+                        if let snapshot = self.snapshot {
+                            self.statusItem.button?.updateTitle(snapshot, waiting: waiting)
+                        }
+                        if self.menuIsOpen { self.render() }
+                    }
+                    if let notice = WaitingWatch.notice(for: new) {
+                        WaitingAlert.announce(title: notice.title, message: notice.message)
+                    }
+                }
+            } while self.checklistReloadDirty
+            self.checklistReloadTask = nil
         }
     }
 
@@ -158,6 +178,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         agentMail.setMenuOpen(true)
         claude.refreshSessions()
         processes.refreshNetwork()
+        refresh(refreshPurgeableDisk: true)
         Task { @MainActor [weak self] in
             guard let self, self.menuIsOpen else { return }
             self.dotfiles.refreshIfNeeded()
@@ -177,14 +198,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    private func refresh() {
+    private func refresh(refreshPurgeableDisk: Bool = false) {
         guard !sampling else { return }
         sampling = true
         if menuIsOpen { processes.refreshNetwork() }
         let previous = previous
         Task { [weak self] in
             let (result, power) = await Task.detached(priority: .utility) {
-                (SystemObservation.capture(previous: previous), PowerSampler.context())
+                (SystemObservation.capture(previous: previous, refreshPurgeableDisk: refreshPurgeableDisk), PowerSampler.context())
             }.value
             guard let self else { return }
             self.sampling = false

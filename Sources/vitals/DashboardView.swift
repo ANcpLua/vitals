@@ -30,6 +30,8 @@ extension NSStatusBarButton {
         return bounds.contains(point) && point.x >= cell.titleRect(forBounds: bounds).minX + start
     }
 
+    private static let statusTitleFont = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .medium)
+
     func updateTitle(_ snapshot: Snapshot, waiting: Int = 0) {
         let cpuFraction = snapshot.cpuFraction
         let diskAvailableGB = Double(snapshot.disk.available) / 1_000_000_000.0
@@ -44,10 +46,25 @@ extension NSStatusBarButton {
         let diskUsedFraction = snapshot.disk.total == 0
             ? 0
             : 1 - Double(snapshot.disk.available) / Double(snapshot.disk.total)
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .medium)
+        let cpuText = String(format: " %.0f%%", cpuFraction * 100)
+        let diskText = "SSD \(diskAvailable)"
+        let you = Self.waitingTitle(waiting)
+        let cpuColor = Palette.usage(cpuFraction)
+        let diskColor = Palette.usage(diskUsedFraction)
+        let plain = you.map { "\(cpuText)  \(ramState)  \(diskText)  \($0)" }
+            ?? "\(cpuText)  \(ramState)  \(diskText)"
+        let diskOffset = cpuText.utf16.count + 2 + ramState.utf16.count + 2
+        let current = attributedTitle
+        if current.string == plain,
+           current.length > diskOffset,
+           (current.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor) == cpuColor,
+           (current.attribute(.foregroundColor, at: diskOffset, effectiveRange: nil) as? NSColor) == diskColor {
+            return
+        }
+        let font = Self.statusTitleFont
         let title = NSMutableAttributedString(
-            string: String(format: " %.0f%%", cpuFraction * 100),
-            attributes: [.foregroundColor: Palette.usage(cpuFraction), .font: font]
+            string: cpuText,
+            attributes: [.foregroundColor: cpuColor, .font: font]
         )
         title.append(NSAttributedString(
             string: "  ",
@@ -62,10 +79,10 @@ extension NSStatusBarButton {
             attributes: [.foregroundColor: Palette.secondary, .font: font]
         ))
         title.append(NSAttributedString(
-            string: "SSD \(diskAvailable)",
-            attributes: [.foregroundColor: Palette.usage(diskUsedFraction), .font: font]
+            string: diskText,
+            attributes: [.foregroundColor: diskColor, .font: font]
         ))
-        if let you = Self.waitingTitle(waiting) {
+        if let you {
             title.append(NSAttributedString(
                 string: "  " + you,
                 attributes: [.foregroundColor: Palette.amber, .font: font]

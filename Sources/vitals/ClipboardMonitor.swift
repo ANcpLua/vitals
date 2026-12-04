@@ -40,7 +40,7 @@ final class ClipboardMonitor {
     func start() {
         Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(500), tolerance: .milliseconds(250)) } catch { return }
                 guard let self else { return }
                 poll()
             }

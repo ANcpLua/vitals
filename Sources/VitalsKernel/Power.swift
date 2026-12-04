@@ -11,19 +11,20 @@ public enum PowerSampler {
     public static func context() -> PowerContext {
         let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         defer { if root != 0 { IOObjectRelease(root) } }
+        let powerInfo = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
         return PowerContext(
             lidClosed: bool(root, "AppleClamshellState"),
             lidClosesSleep: bool(root, "AppleClamshellCausesSleep"),
-            source: source(),
+            source: source(from: powerInfo),
             externalDisplays: externalDisplays(),
-            batteryPercent: batteryPercent(),
+            batteryPercent: batteryPercent(from: powerInfo),
             lowBatteryWarning: IOPSGetBatteryWarningLevel() != kIOPSLowBatteryWarningNone
         )
     }
 
     /// Charge of the internal battery, nil on a Mac without one.
-    static func batteryPercent() -> Int? {
-        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+    static func batteryPercent(from info: CFTypeRef? = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()) -> Int? {
+        guard let info,
               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
         else { return nil }
         for source in sources {
@@ -45,8 +46,8 @@ public enum PowerSampler {
         return (value as? Bool) ?? ((value as? NSNumber)?.boolValue ?? false)
     }
 
-    static func source() -> PowerContext.Source {
-        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+    static func source(from info: CFTypeRef? = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()) -> PowerContext.Source {
+        guard let info,
               let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?
         else { return .unknown }
         switch type {

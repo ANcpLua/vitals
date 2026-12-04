@@ -37,9 +37,7 @@ final class ProcessMenu: NSObject {
         networkTask = Task { [weak self] in
             defer { self?.networkTask = nil }
             guard !Task.isCancelled else { return }
-            let network = await Task.detached(priority: .utility) {
-                try? NetworkSampler.capture().get()
-            }.value
+            let network = await NetworkSampler.captureAsync().flatMap { try? $0.get() }
             guard !Task.isCancelled, let self, let network else { return }
             if let previousNetwork {
                 networkRates = Network.rates(previous: previousNetwork, current: network)

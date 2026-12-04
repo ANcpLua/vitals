@@ -15,10 +15,41 @@ public enum Sampler {
         ticks &* timebase.numer / timebase.denom
     }
 
-    public static func capture() -> Result<Frame, MetricsError> {
+    private static let hostPort = mach_host_self()
+
+    private static let cachedCoreCount: Int32? = {
+        var cores: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("hw.ncpu", &cores, &size, nil, 0) == 0 && cores > 0 ? cores : nil
+    }()
+
+    private static let cachedPageSize: UInt64? = {
+        var pageSize: vm_size_t = 0
+        return host_page_size(hostPort, &pageSize) == KERN_SUCCESS ? UInt64(pageSize) : nil
+    }()
+
+    private static let cachedTotalMemory: UInt64? = {
+        var total: UInt64 = 0
+        var size = MemoryLayout<UInt64>.size
+        return sysctlbyname("hw.memsize", &total, &size, nil, 0) == 0 ? total : nil
+    }()
+
+    private struct PurgeableDiskCache {
+        let monotonicNanos: UInt64
+        let freeBytes: UInt64
+        let purgeableBytes: UInt64
+    }
+
+    private static let purgeableDiskTTL: UInt64 = 30_000_000_000
+    private static let purgeableFreeShift: UInt64 = 64 * 1024 * 1024
+    private static let purgeableDiskCache = OSAllocatedUnfairLock(initialState: [String: PurgeableDiskCache]())
+    package static let purgeableDiskFetches = OSAllocatedUnfairLock(initialState: 0)
+    private static let lastPidCapacity = OSAllocatedUnfairLock(initialState: 512)
+
+    public static func capture(refreshPurgeableDisk: Bool = true) -> Result<Frame, MetricsError> {
         cpu().flatMap { cpuFrame in
             memory().flatMap { memoryFrame in
-                disk("/System/Volumes/Data").flatMap { diskFrame in
+                disk("/System/Volumes/Data", refreshPurgeable: refreshPurgeableDisk).flatMap { diskFrame in
                     processes().map { procs in
                         Frame(
                             monotonicNanos: clock_gettime_nsec_np(CLOCK_UPTIME_RAW),
@@ -33,23 +64,45 @@ public enum Sampler {
         }
     }
 
-    package static func disk(_ path: String) -> Result<DiskFrame, MetricsError> {
+    package static func disk(_ path: String, refreshPurgeable: Bool = true) -> Result<DiskFrame, MetricsError> {
         var stats = statfs()
         guard statfs(path, &stats) == 0 else {
             return .failure(.syscall(name: "statfs(\(path))", code: errno))
         }
         let block = UInt64(stats.f_bsize)
         let freeBytes = UInt64(stats.f_bavail) * block
+        let totalBytes = UInt64(stats.f_blocks) * block
+        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        if !refreshPurgeable,
+           let cached = purgeableDiskCache.withLock({ $0[path] }),
+           now >= cached.monotonicNanos,
+           now - cached.monotonicNanos < purgeableDiskTTL {
+            let delta = freeBytes >= cached.freeBytes ? freeBytes - cached.freeBytes : cached.freeBytes - freeBytes
+            if delta < purgeableFreeShift {
+                let (sum, overflow) = freeBytes.addingReportingOverflow(cached.purgeableBytes)
+                let availableBytes = overflow ? totalBytes : min(totalBytes, sum)
+                return .success(DiskFrame(
+                    freeBytes: freeBytes,
+                    availableBytes: availableBytes,
+                    totalBytes: totalBytes
+                ))
+            }
+        }
+        purgeableDiskFetches.withLock { $0 += 1 }
         let resourceValues = try? URL(fileURLWithPath: path, isDirectory: true)
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         let availableBytes = resourceValues?
             .volumeAvailableCapacityForImportantUsage
             .flatMap { $0 >= 0 ? UInt64($0) : nil }
             ?? freeBytes
+        let purgeableBytes = availableBytes >= freeBytes ? availableBytes - freeBytes : 0
+        purgeableDiskCache.withLock {
+            $0[path] = PurgeableDiskCache(monotonicNanos: now, freeBytes: freeBytes, purgeableBytes: purgeableBytes)
+        }
         return .success(DiskFrame(
             freeBytes: freeBytes,
             availableBytes: availableBytes,
-            totalBytes: UInt64(stats.f_blocks) * block
+            totalBytes: totalBytes
         ))
     }
 
@@ -58,17 +111,23 @@ public enum Sampler {
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.stride / MemoryLayout<integer_t>.stride)
         let result = withUnsafeMutablePointer(to: &info) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, rebound, &count)
+                host_statistics(hostPort, HOST_CPU_LOAD_INFO, rebound, &count)
             }
         }
         guard result == KERN_SUCCESS else {
             return .failure(.syscall(name: "host_statistics(HOST_CPU_LOAD_INFO)", code: result))
         }
 
-        var cores: Int32 = 0
-        var coresSize = MemoryLayout<Int32>.size
-        guard sysctlbyname("hw.ncpu", &cores, &coresSize, nil, 0) == 0, cores > 0 else {
-            return .failure(.syscall(name: "sysctlbyname(hw.ncpu)", code: errno))
+        let cores: Int32
+        if let cachedCoreCount {
+            cores = cachedCoreCount
+        } else {
+            var queried: Int32 = 0
+            var coresSize = MemoryLayout<Int32>.size
+            guard sysctlbyname("hw.ncpu", &queried, &coresSize, nil, 0) == 0, queried > 0 else {
+                return .failure(.syscall(name: "sysctlbyname(hw.ncpu)", code: errno))
+            }
+            cores = queried
         }
 
         return .success(CpuFrame(
@@ -81,23 +140,35 @@ public enum Sampler {
     }
 
     static func memory() -> Result<MemoryFrame, MetricsError> {
-        var pageSize: vm_size_t = 0
-        let pageResult = host_page_size(mach_host_self(), &pageSize)
-        guard pageResult == KERN_SUCCESS else {
-            return .failure(.syscall(name: "host_page_size", code: pageResult))
+        let pageSize: UInt64
+        if let cachedPageSize {
+            pageSize = cachedPageSize
+        } else {
+            var queried: vm_size_t = 0
+            let pageResult = host_page_size(hostPort, &queried)
+            guard pageResult == KERN_SUCCESS else {
+                return .failure(.syscall(name: "host_page_size", code: pageResult))
+            }
+            pageSize = UInt64(queried)
         }
 
-        var total: UInt64 = 0
-        var totalSize = MemoryLayout<UInt64>.size
-        guard sysctlbyname("hw.memsize", &total, &totalSize, nil, 0) == 0 else {
-            return .failure(.syscall(name: "sysctlbyname(hw.memsize)", code: errno))
+        let total: UInt64
+        if let cachedTotalMemory {
+            total = cachedTotalMemory
+        } else {
+            var queried: UInt64 = 0
+            var totalSize = MemoryLayout<UInt64>.size
+            guard sysctlbyname("hw.memsize", &queried, &totalSize, nil, 0) == 0 else {
+                return .failure(.syscall(name: "sysctlbyname(hw.memsize)", code: errno))
+            }
+            total = queried
         }
 
         var stats = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
         let result = withUnsafeMutablePointer(to: &stats) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, rebound, &count)
+                host_statistics64(hostPort, HOST_VM_INFO64, rebound, &count)
             }
         }
         guard result == KERN_SUCCESS else {
@@ -136,22 +207,87 @@ public enum Sampler {
     }
 
     static func processes() -> Result<[ProcessFrame], MetricsError> {
-        let needed = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
-        guard needed > 0 else {
-            return .failure(.syscall(name: "proc_listpids(size)", code: errno))
+        let stride = MemoryLayout<pid_t>.stride
+        let guess = max(lastPidCapacity.withLock { $0 } + 64, 512)
+        var pids = [pid_t](repeating: 0, count: guess)
+        var bufferBytes = Int32(guess * stride)
+        var written = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &pids, bufferBytes)
+        if written <= 0 || written >= bufferBytes {
+            let needed = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
+            guard needed > 0 else {
+                return .failure(.syscall(name: "proc_listpids(size)", code: errno))
+            }
+            let capacity = Int(needed) / stride + 32
+            pids = [pid_t](repeating: 0, count: capacity)
+            bufferBytes = Int32(capacity * stride)
+            written = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &pids, bufferBytes)
+            guard written > 0 else {
+                return .failure(.syscall(name: "proc_listpids(fill)", code: errno))
+            }
         }
-        let capacity = Int(needed) / MemoryLayout<pid_t>.stride
-        var pids = [pid_t](repeating: 0, count: capacity)
-        let written = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &pids, needed)
-        guard written > 0 else {
-            return .failure(.syscall(name: "proc_listpids(fill)", code: errno))
+        let count = Int(written) / stride
+        lastPidCapacity.withLock { $0 = count }
+
+        // O(1) dictionary snapshot avoids taking the lock once per PID.
+        let cached = names.withLock { $0 }
+        var frames: [ProcessFrame] = []
+        frames.reserveCapacity(count)
+        var misses: [(pid_t, Identity)] = []
+        var fetchedCount = 0
+        var cacheHits = 0
+        var info = proc_taskallinfo()
+        let infoSize = Int32(MemoryLayout<proc_taskallinfo>.stride)
+        var nameBuffer = [UInt8](repeating: 0, count: 256)
+
+        for i in 0..<count {
+            let pid = pids[i]
+            guard pid > 0 else { continue }
+            guard proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &info, infoSize) == infoSize else {
+                continue
+            }
+            let started = info.pbsd.pbi_start_tvsec
+            let name: String
+            if started != 0, let hit = cached[pid], hit.startSeconds == started {
+                name = hit.name
+                cacheHits += 1
+            } else {
+                fetchedCount += 1
+                name = readName(pid, buffer: &nameBuffer)
+                if started != 0 {
+                    misses.append((pid, Identity(startSeconds: started, name: name)))
+                }
+            }
+            frames.append(ProcessFrame(
+                pid: pid,
+                ppid: Int32(bitPattern: info.pbsd.pbi_ppid),
+                name: name,
+                cpuNanos: machToNanos(info.ptinfo.pti_total_user &+ info.ptinfo.pti_total_system),
+                residentBytes: info.ptinfo.pti_resident_size,
+                footprintBytes: footprint(pid)
+            ))
         }
-        let live = pids.prefix(Int(written) / MemoryLayout<pid_t>.stride).filter { $0 > 0 }
-        let frames = live.compactMap(sample)
-        let livePids = Set(live)
-        names.withLock { cache in
-            for pid in cache.keys where !livePids.contains(pid) {
-                cache.removeValue(forKey: pid)
+        if fetchedCount > 0 {
+            let delta = fetchedCount
+            nameFetches.withLock { $0 += delta }
+        }
+        let needsEviction = cacheHits != cached.count
+        if !misses.isEmpty || needsEviction {
+            var livePids: Set<pid_t> = []
+            if needsEviction {
+                livePids.reserveCapacity(frames.count)
+                for frame in frames { livePids.insert(frame.pid) }
+            }
+            let liveSet = livePids
+            let newEntries = misses
+            names.withLock { cache in
+                if needsEviction {
+                    for pid in cache.keys where !liveSet.contains(pid) {
+                        cache.removeValue(forKey: pid)
+                    }
+                }
+                for (pid, identity) in newEntries {
+                    cache[pid] = identity
+                }
             }
         }
         return .success(frames)
@@ -171,49 +307,15 @@ public enum Sampler {
     // Test hook for the selftest target: proc_name fetches (cache misses) so far.
     package static let nameFetches = OSAllocatedUnfairLock(initialState: 0)
 
-    static func sample(_ pid: pid_t) -> ProcessFrame? {
-        var task = proc_taskinfo()
-        let taskSize = Int32(MemoryLayout<proc_taskinfo>.stride)
-        guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, taskSize) == taskSize else {
-            return nil
-        }
-
-        var bsd = proc_bsdinfo()
-        let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
-        let hasBsd = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize) == bsdSize
-        let ppid: Int32 = hasBsd ? Int32(bitPattern: bsd.pbi_ppid) : -1
-        let started: UInt64 = hasBsd ? bsd.pbi_start_tvsec : 0
-
-        return ProcessFrame(
-            pid: pid,
-            ppid: ppid,
-            name: memoizedName(pid, startedSeconds: started),
-            cpuNanos: machToNanos(task.pti_total_user &+ task.pti_total_system),
-            residentBytes: task.pti_resident_size,
-            footprintBytes: footprint(pid)
-        )
-    }
-
-    static func memoizedName(_ pid: pid_t, startedSeconds: UInt64) -> String {
-        if startedSeconds != 0,
-           let hit = names.withLock({ $0[pid] }),
-           hit.startSeconds == startedSeconds {
-            return hit.name
-        }
-        nameFetches.withLock { $0 += 1 }
-        var buffer = [UInt8](repeating: 0, count: 256)
+    private static func readName(_ pid: pid_t, buffer: inout [UInt8]) -> String {
         let length = buffer.withUnsafeMutableBytes { raw in
             proc_name(pid, raw.baseAddress, UInt32(raw.count))
         }
         let decoded = String(decoding: buffer.prefix(Int(max(length, 0))), as: UTF8.self)
         let kernelName = decoded.isEmpty ? "pid \(pid)" : decoded
-        let name = ProcessName.isVersionNumber(kernelName)
+        return ProcessName.isVersionNumber(kernelName)
             ? executablePath(pid).map { ProcessName.display(kernelName: kernelName, executablePath: $0) } ?? kernelName
             : kernelName
-        if startedSeconds != 0 {
-            names.withLock { $0[pid] = Identity(startSeconds: startedSeconds, name: name) }
-        }
-        return name
     }
 
     /// The executable's full path; nil when the process exited or belongs to

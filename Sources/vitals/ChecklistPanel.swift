@@ -16,6 +16,10 @@ final class ChecklistPanel: NSPanel {
     private static let openKey = "ChecklistPanelOpen"
     private static let selectionKey = "ChecklistPanelSelection"
 
+    static func wasLeftOpen(in defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: openKey)
+    }
+
     static func menuTitle(waiting: Int) -> String {
         waiting == 0 ? "Progress checklists…" : "Progress checklists… · \(waiting) for you"
     }
@@ -223,15 +227,21 @@ final class ChecklistPanel: NSPanel {
         hidesOnDeactivate = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         contentMinSize = NSSize(width: 560, height: 360)
-        contentView = NSHostingView(rootView: ChecklistBrowser(model: model))
         center()
         // In the menu app the panel keeps its place and size across restarts.
         if defaults != nil { setFrameAutosaveName("ChecklistPanel") }
     }
 
+    private func attachContentIfNeeded() {
+        if contentView == nil {
+            contentView = NSHostingView(rootView: ChecklistBrowser(model: model))
+        }
+    }
+
     override var canBecomeKey: Bool { true }
 
     func open() {
+        attachContentIfNeeded()
         if !isVisible { model.startObserving() }
         defaults?.set(true, forKey: Self.openKey)
         makeKeyAndOrderFront(nil)
@@ -250,6 +260,7 @@ final class ChecklistPanel: NSPanel {
     /// where it was, behind the application the human is working in.
     func restoreIfLeftOpen() {
         guard defaults?.bool(forKey: Self.openKey) == true, !isVisible else { return }
+        attachContentIfNeeded()
         model.startObserving()
         orderFront(nil)
     }
@@ -257,7 +268,13 @@ final class ChecklistPanel: NSPanel {
     override func close() {
         defaults?.set(false, forKey: Self.openKey)
         model.stopObserving()
+        model.releaseData()
         super.close()
+        // Release the SwiftUI hosting graph after AppKit unwinds the closing event.
+        Task { @MainActor [weak self] in
+            guard let self, !self.isVisible else { return }
+            self.contentView = nil
+        }
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -366,6 +383,14 @@ private final class ChecklistPanelModel: ObservableObject {
     func stopObserving() {
         watcher?.cancel()
         watcher = nil
+    }
+
+    func releaseData() {
+        lists.removeAll()
+        tickedHere.removeAll()
+        creating = false
+        loadError = nil
+        editError = nil
     }
 
     private func reload() {

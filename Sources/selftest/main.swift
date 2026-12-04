@@ -36,6 +36,19 @@ print(
         + "\(second.disk.freeBytes) bytes free now"
 )
 
+let diskFetchesBefore = Sampler.purgeableDiskFetches.withLock { $0 }
+guard case let .success(cachedDisk) = Sampler.disk("/System/Volumes/Data", refreshPurgeable: false) else {
+    fail("cached disk read errored")
+}
+guard cachedDisk.freeBytes <= cachedDisk.availableBytes,
+      cachedDisk.availableBytes <= cachedDisk.totalBytes else {
+    fail("cached disk capacity out of bounds")
+}
+guard Sampler.purgeableDiskFetches.withLock({ $0 }) == diskFetchesBefore else {
+    fail("cached disk read did not reuse purgeable capacity within TTL")
+}
+print("ok    disk purgeable capacity stays cached within TTL")
+
 // Object identity: only observable for heap-backed strings; names within
 // Swift's 15-byte small-string limit live inline and never allocate.
 let firstNames = Dictionary(

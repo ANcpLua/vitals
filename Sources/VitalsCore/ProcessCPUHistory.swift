@@ -29,29 +29,58 @@ public struct ProcessCPUHistory: Sendable {
     }
 
     private struct Ring: Sendable {
-        var slots: [Double?]
+        // NaN represents a missing reading (nil), halving slot storage vs [Double?].
+        var slots: [Double]
         var next = 0
         var missing = 0
+        var lastSeen: UInt64
         var last: ProcessView
 
-        init(capacity: Int, last: ProcessView) {
-            slots = Array(repeating: nil, count: capacity)
+        init(capacity: Int, last: ProcessView, generation: UInt64) {
+            slots = Array(repeating: .nan, count: capacity)
+            self.lastSeen = generation
             self.last = last
         }
 
         mutating func push(_ value: Double?) {
-            slots[next] = value
-            next = (next + 1) % slots.count
+            slots[next] = value ?? .nan
+            next += 1
+            if next == slots.count { next = 0 }
+        }
+
+        mutating func record(_ value: Double?, last: ProcessView, generation: UInt64) {
+            push(value)
+            missing = 0
+            lastSeen = generation
+            self.last = last
+        }
+
+        mutating func recordMissing(grace: Int) -> Bool {
+            missing += 1
+            if missing > grace { return true }
+            push(nil)
+            return false
         }
 
         var ordered: [Double?] {
-            Array(slots[next...] + slots[..<next])
+            var result: [Double?] = []
+            result.reserveCapacity(slots.count)
+            for i in next..<slots.count {
+                let value = slots[i]
+                result.append(value.isNaN ? nil : value)
+            }
+            for i in 0..<next {
+                let value = slots[i]
+                result.append(value.isNaN ? nil : value)
+            }
+            return result
         }
     }
 
     public let capacity: Int
     public let grace: Int
     private var rings: [Identity: Ring] = [:]
+    private var generation: UInt64 = 0
 
     public init(capacity: Int = 30, grace: Int = 5) {
         precondition(capacity > 0)
@@ -63,25 +92,23 @@ public struct ProcessCPUHistory: Sendable {
     /// identity that vanished. Identities missing for more than `grace`
     /// samples are dropped.
     public mutating func record(_ processes: [ProcessView]) {
-        var seen = Set<Identity>()
-        seen.reserveCapacity(processes.count)
+        generation &+= 1
+        let current = generation
         for process in processes {
             let identity = Identity(process)
-            seen.insert(identity)
-            var ring = rings[identity] ?? Ring(capacity: capacity, last: process)
-            ring.push(process.cpuPercent)
-            ring.missing = 0
-            ring.last = process
-            rings[identity] = ring
-        }
-        for (identity, ring) in rings where !seen.contains(identity) {
-            var ring = ring
-            ring.missing += 1
-            if ring.missing > grace {
-                rings.removeValue(forKey: identity)
-            } else {
-                ring.push(nil)
+            if rings[identity]?.record(process.cpuPercent, last: process, generation: current) == nil {
+                var ring = Ring(capacity: capacity, last: process, generation: current)
+                ring.push(process.cpuPercent)
                 rings[identity] = ring
+            }
+        }
+        var vanished: [Identity] = []
+        for (identity, ring) in rings where ring.lastSeen != current {
+            vanished.append(identity)
+        }
+        for identity in vanished {
+            if rings[identity]?.recordMissing(grace: grace) == true {
+                rings.removeValue(forKey: identity)
             }
         }
     }
@@ -103,9 +130,17 @@ public struct ProcessCPUHistory: Sendable {
         var sum = [Double?](repeating: nil, count: capacity)
         for identity in identities {
             guard let ring = rings[identity] else { continue }
-            for (index, value) in ring.ordered.enumerated() {
-                guard let value else { continue }
-                sum[index] = (sum[index] ?? 0) + value
+            let count = ring.slots.count
+            var out = 0
+            for i in ring.next..<count {
+                let value = ring.slots[i]
+                if !value.isNaN { sum[out] = (sum[out] ?? 0) + value }
+                out += 1
+            }
+            for i in 0..<ring.next {
+                let value = ring.slots[i]
+                if !value.isNaN { sum[out] = (sum[out] ?? 0) + value }
+                out += 1
             }
         }
         return sum

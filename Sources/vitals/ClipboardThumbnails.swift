@@ -54,4 +54,9 @@ final class ClipboardThumbnails {
             tasks.removeValue(forKey: digest)?.cancel()
         }
     }
+
+    func forgetAll() {
+        for task in tasks.values { task.cancel() }
+        tasks.removeAll()
+    }
 }

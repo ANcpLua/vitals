@@ -9,11 +9,25 @@ final class ClaudeMonitor {
     var processes: [ProcessView] = [] {
         didSet {
             // The existing CPU sample already observes process arrival and exit.
-            let pids = Set(processes.filter { $0.name == "claude" }.map(\.pid))
-            let agy = Set(processes.filter { $0.name == "agy" }.map(\.pid))
-            let browsers = Set(processes.map(\.name)).intersection(GeminiSessionStore.watchedBrowserProcessNames)
-            let tracked = lastScan?.discovery.sessions.sessions.map(\.pid) ?? []
-            let present = Set(processes.map(\.pid)).intersection(tracked)
+            let watchedBrowsers = GeminiSessionStore.watchedBrowserProcessNames
+            let tracked = lastScan.map { Set($0.discovery.sessions.sessions.map(\.pid)) } ?? []
+            var pids: Set<Int32> = []
+            var agy: Set<Int32> = []
+            var browsers: Set<String> = []
+            var present: Set<Int32> = []
+            for process in processes {
+                let name = process.name
+                if name == "claude" {
+                    pids.insert(process.pid)
+                } else if name == "agy" {
+                    agy.insert(process.pid)
+                } else if watchedBrowsers.contains(name) {
+                    browsers.insert(name)
+                }
+                if !tracked.isEmpty, tracked.contains(process.pid) {
+                    present.insert(process.pid)
+                }
+            }
             if pids != claudePIDs || agy != agyPIDs || browsers != runningBrowsers || present != presentSessions {
                 claudePIDs = pids
                 agyPIDs = agy
@@ -81,7 +95,7 @@ final class ClaudeMonitor {
         refreshTelemetry()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(5)) } catch { return }
                 guard let self else { return }
                 self.refreshTelemetry()
                 if self.isVisible() { self.refreshPullRequests() }

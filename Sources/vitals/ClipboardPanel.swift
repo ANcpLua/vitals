@@ -99,6 +99,7 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         items.removeAll()
         recentSearches.removeAll()
         rows.removeAll()
+        thumbnails.forgetAll()
         table.reloadData()
     }
 

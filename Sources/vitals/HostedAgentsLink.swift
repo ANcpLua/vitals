@@ -75,7 +75,9 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     private let mail: AgentMailClient
     private let monitor = NWPathMonitor()
     private var checklistWatch: DispatchSourceFileSystemObject?
-    private lazy var rosterWatch = AgentMailObservation(database: .local) { [weak self] roster, _ in
+    private lazy var rosterWatch = AgentMailObservation(
+        database: .local, includeInbox: false, coalesce: .milliseconds(250)
+    ) { [weak self] roster, _ in
         if roster { self?.connection?.mark(.roster) }
     }
     private var loop: Task<Void, Never>?
