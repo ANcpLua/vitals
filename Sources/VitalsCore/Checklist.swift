@@ -85,6 +85,7 @@ public struct ChecklistSummary: Encodable, Sendable {
     public let itemCount: Int
     public let completedCount: Int
     public let waitingForHuman: Int
+    public let createdBy: ChecklistActor?
 
     public init(_ list: WorkChecklist) {
         id = list.id
@@ -96,6 +97,7 @@ public struct ChecklistSummary: Encodable, Sendable {
         itemCount = list.items.count
         completedCount = list.items.lazy.filter(\.done).count
         waitingForHuman = list.waitingForHuman.count
+        createdBy = list.creator
     }
 }
 
@@ -122,6 +124,7 @@ public struct WorkChecklist: Codable, Sendable {
     public let title: String
     public let workspace: String
     public let createdAt: Date
+    public let createdBy: ChecklistActor?
     public private(set) var updatedAt: Date
     public private(set) var finishedAt: Date?
     public private(set) var revision: Int
@@ -135,11 +138,53 @@ public struct WorkChecklist: Codable, Sendable {
         formatVersion = 1
         id = UUID().uuidString.lowercased()
         createdAt = date
+        createdBy = actor
         updatedAt = date
         revision = 0
         items = []
         audit = []
         record("created", text: self.title, actor: actor, date: date)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case formatVersion, id, title, workspace, createdAt, createdBy, updatedAt, finishedAt, revision, items, audit
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        formatVersion = try values.decode(Int.self, forKey: .formatVersion)
+        id = try values.decode(String.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        workspace = try values.decode(String.self, forKey: .workspace)
+        createdAt = try values.decode(Date.self, forKey: .createdAt)
+        updatedAt = try values.decode(Date.self, forKey: .updatedAt)
+        finishedAt = try values.decodeIfPresent(Date.self, forKey: .finishedAt)
+        revision = try values.decode(Int.self, forKey: .revision)
+        items = try values.decode([ChecklistItem].self, forKey: .items)
+        audit = try values.decode([ChecklistEvent].self, forKey: .audit)
+        // Lists created before createdBy existed keep their creator in the first audit entry until pruned.
+        createdBy = try values.decodeIfPresent(ChecklistActor.self, forKey: .createdBy)
+            ?? audit.first(where: { $0.action == "created" })?.actor
+    }
+
+    /// Creator stored on the list, or recovered from the unpruned creation audit entry.
+    public var creator: ChecklistActor? {
+        createdBy ?? audit.first(where: { $0.action == "created" })?.actor
+    }
+
+    /// Formats a checklist creator using the registered agent-mail roster when available.
+    public static func displayCreator(
+        _ actor: ChecklistActor,
+        peers: [AgentMailPeer] = []
+    ) -> (label: String, detail: String?, isLive: Bool) {
+        guard !actor.human else { return (actor.name, nil, false) }
+        if let peer = peers.first(where: { $0.answers(to: actor.name) }) {
+            let bare = actor.name.trimmingCharacters(in: .whitespaces)
+            let stripped = bare.hasPrefix("@") ? String(bare.dropFirst()) : bare
+            let renamed = peer.messagingName.lowercased() != stripped.lowercased()
+            return ("@" + peer.messagingName, renamed ? "created as \(actor.name)" : nil, peer.live)
+        }
+        return (actor.name, nil, false)
     }
 
     /// Open items the person has to act on. A finished list has none, because finishing needs every item done.
@@ -178,6 +223,15 @@ public struct WorkChecklist: Codable, Sendable {
         guard items[index].done != done else { return }
         items[index].done = done
         record(done ? "checked" : "unchecked", text: items[index].text, itemID: itemID, actor: actor, date: date)
+    }
+
+    @discardableResult
+    public mutating func remove(item itemID: String, actor: ChecklistActor, date: Date = Date()) throws -> ChecklistItem {
+        try requireOpen(actor)
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
+        let removed = items.remove(at: index)
+        record("removed", text: removed.text, itemID: itemID, actor: actor, date: date)
+        return removed
     }
 
     public mutating func finish(actor: ChecklistActor, date: Date = Date()) throws {
@@ -263,5 +317,109 @@ public struct WaitingWatch: Sendable {
         let text = first.text.count > 160 ? first.text.prefix(159) + "…" : first.text
         if items.count == 1 { return ("Waiting for you", "\(text) · \(first.title)") }
         return ("\(items.count) new items wait for you", "\(text), and \(items.count - 1) more")
+    }
+}
+
+/// Pure filename and Markdown formatting for checklist items archived on removal.
+public enum ChecklistArchive {
+    public static func filename(for item: ChecklistItem, date: Date = Date(), suffix: Int = 0) -> String {
+        let day = utcDateString(date)
+        let slug = makeSlug(from: stripHumanPrefix(item.text))
+        let shortID = String(item.id.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8))
+        let idPart = shortID.isEmpty ? "" : "-\(shortID)"
+        let extra = suffix > 1 ? "-\(suffix)" : ""
+        return "\(day)-\(slug)\(idPart)\(extra).md"
+    }
+
+    public static func markdown(
+        item: ChecklistItem,
+        in list: WorkChecklist,
+        removedBy actor: ChecklistActor,
+        at date: Date = Date(),
+        creatorDisplay: String? = nil
+    ) -> String {
+        var lines: [String] = [
+            "# \(list.title)",
+            "",
+            "- **Checklist ID:** `\(list.id)`",
+        ]
+        if let creator = list.creator {
+            let shown = creatorDisplay ?? creator.name
+            let kind = creator.human ? "human" : "agent"
+            lines.append("- **Created by:** \(shown) (\(kind))")
+        }
+        if !list.workspace.isEmpty {
+            lines.append("- **Workspace:** `\(list.workspace)`")
+        }
+        lines.append(contentsOf: [
+            "- **Item ID:** `\(item.id)`",
+            "- **Assigned to:** \(item.forHuman ? "human" : "agents")",
+            "- **Status when removed:** \(item.done ? "done" : "open")",
+            "- **Removed at:** \(utcTimestampString(date))",
+            "- **Removed by:** \(actor.name)",
+            "",
+            "## Item",
+            "",
+            "- [\(item.done ? "x" : " ")] \(item.text)",
+            "",
+        ])
+        return lines.joined(separator: "\n")
+    }
+
+    private static func stripHumanPrefix(_ text: String) -> String {
+        guard ChecklistItem.addressesHuman(text), let colon = text.firstIndex(of: ":") else { return text }
+        let rest = text[text.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return rest.isEmpty ? text : rest
+    }
+
+    private static func makeSlug(from text: String, maxLength: Int = 48) -> String {
+        var out = ""
+        out.reserveCapacity(min(text.count, maxLength))
+        var pendingDash = false
+        for ch in text.lowercased() {
+            let mapped: String
+            switch ch {
+            case "ä": mapped = "ae"
+            case "ö": mapped = "oe"
+            case "ü": mapped = "ue"
+            case "ß": mapped = "ss"
+            default:
+                if ch.isASCII, ch.isLetter || ch.isNumber {
+                    mapped = String(ch)
+                } else {
+                    if !out.isEmpty { pendingDash = true }
+                    continue
+                }
+            }
+            if pendingDash, out.count + 1 < maxLength {
+                out.append("-")
+                pendingDash = false
+            }
+            if out.count + mapped.count > maxLength { break }
+            out.append(mapped)
+        }
+        while out.hasSuffix("-") { out.removeLast() }
+        return out.isEmpty ? "item" : out
+    }
+
+    private static func utcParts(_ date: Date) -> tm {
+        var raw = time_t(date.timeIntervalSince1970.rounded(.towardZero))
+        var parts = tm()
+        gmtime_r(&raw, &parts)
+        return parts
+    }
+
+    private static func utcDateString(_ date: Date) -> String {
+        let p = utcParts(date)
+        return String(format: "%04d-%02d-%02d", Int(p.tm_year) + 1900, Int(p.tm_mon) + 1, Int(p.tm_mday))
+    }
+
+    private static func utcTimestampString(_ date: Date) -> String {
+        let p = utcParts(date)
+        return String(
+            format: "%04d-%02d-%02dT%02d:%02d:%02dZ",
+            Int(p.tm_year) + 1900, Int(p.tm_mon) + 1, Int(p.tm_mday),
+            Int(p.tm_hour), Int(p.tm_min), Int(p.tm_sec)
+        )
     }
 }

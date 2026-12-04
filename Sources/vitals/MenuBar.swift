@@ -18,7 +18,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
     private let heatingOil = HeatingOilMenu()
-    private lazy var checklistPanel = ChecklistPanel(remembering: .standard)
+    private var checklistPanelLoaded = false
+    private lazy var checklistPanel: ChecklistPanel = {
+        checklistPanelLoaded = true
+        let panel = ChecklistPanel(remembering: .standard)
+        panel.updatePeers(agentMail.peers)
+        return panel
+    }()
     /// Kept current by a watch on the checklist folder, for the menu bar, the menu line and the banner.
     private var checklistsWaiting = 0
     private let checklistStore = ChecklistStore()
@@ -112,7 +118,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 updateClaudeView()
             }
         }
-        agentMail.onRoster = { [weak self] peers in self?.claude.setRoster(peers) }
+        agentMail.onRoster = { [weak self] peers in
+            self?.claude.setRoster(peers)
+            if self?.checklistPanelLoaded == true {
+                self?.checklistPanel.updatePeers(peers)
+            }
+        }
         hostedAgents.onChange = { [weak self] in self?.updateHostedAgentsItem() }
         hostedAgents.refresh()
         agentMail.questions.onPendingChange = { [weak self] in

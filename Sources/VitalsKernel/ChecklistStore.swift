@@ -74,6 +74,10 @@ public struct ChecklistStore: Sendable {
         try update(id) { try $0.set(done, item: itemID, actor: actor) }
     }
 
+    public func remove(item itemID: String, in id: String, actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { _ = try $0.remove(item: itemID, actor: actor) }
+    }
+
     public func finish(_ id: String, actor: ChecklistActor) throws -> WorkChecklist {
         try update(id) { try $0.finish(actor: actor) }
     }
@@ -180,5 +184,64 @@ public struct ChecklistStore: Sendable {
 
     private static func systemError() -> NSError {
         NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+}
+
+/// Saves removed checklist items as Markdown files under `~/Downloads/vitalschecklist`.
+/// Tries `O_CREAT | O_EXCL` directly without pre-checking the folder and creates it only
+/// on `ENOENT`, so existing folders are neither re-checked nor overwritten.
+public struct ChecklistArchiveWriter: Sendable {
+    public let directory: URL
+
+    public init(directory: URL? = nil) {
+        self.directory = directory
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Downloads/vitalschecklist", isDirectory: true)
+    }
+
+    @discardableResult
+    public func save(
+        item: ChecklistItem,
+        from list: WorkChecklist,
+        removedBy actor: ChecklistActor,
+        at date: Date = Date(),
+        creatorDisplay: String? = nil
+    ) throws -> URL {
+        let content = ChecklistArchive.markdown(
+            item: item, in: list, removedBy: actor, at: date, creatorDisplay: creatorDisplay
+        )
+        let data = Data(content.utf8)
+        var createdDirectory = false
+        var suffix = 0
+        while suffix <= 1000 {
+            let name = ChecklistArchive.filename(for: item, date: date, suffix: suffix)
+            let url = directory.appendingPathComponent(name, isDirectory: false)
+            let fd = Darwin.open(url.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            if fd >= 0 {
+                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                do {
+                    try handle.write(contentsOf: data)
+                    try handle.synchronize()
+                    try handle.close()
+                    return url
+                } catch {
+                    try? handle.close()
+                    _ = Darwin.unlink(url.path)
+                    throw error
+                }
+            }
+            let code = errno
+            if code == ENOENT, !createdDirectory {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                createdDirectory = true
+                continue
+            }
+            if code == EEXIST {
+                suffix = suffix == 0 ? 2 : suffix + 1
+                continue
+            }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        }
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(EEXIST))
     }
 }

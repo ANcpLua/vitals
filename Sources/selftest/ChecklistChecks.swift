@@ -102,6 +102,33 @@ func runChecklistTextChecks() {
         if list.items.suffix(2).map(\.forHuman) != [false, true] {
             fail("checklist text: an explicit flag did not override the text")
         }
+        // Creator persists past the 128-event audit window and resolves renamed roster peers.
+        for i in 0..<130 { try list.add("Step \(i)", actor: agent) }
+        if list.audit.contains(where: { $0.action == "created" }) || list.creator != agent {
+            fail("checklist creator did not survive audit pruning")
+        }
+        let renamedPeer = AgentMailPeer(
+            name: "claude-orig-1234", label: "orig", harness: "claude", session: "s1",
+            live: true, cwd: "/work", address: "release-lead", aliases: ["Test agent"]
+        )
+        let shown = WorkChecklist.displayCreator(agent, peers: [renamedPeer])
+        if shown.label != "@release-lead" || shown.detail != "created as Test agent" || !shown.isLive {
+            fail("checklist creator roster lookup failed: \(shown)")
+        }
+        // Archive filename folds German umlauts, strips Human: prefix and disambiguates suffixes.
+        let sampleItem = list.items.first!
+        let fixed = Date(timeIntervalSince1970: 1_796_342_400) // 2026-12-04T00:00:00Z
+        let name1 = ChecklistArchive.filename(for: sampleItem, date: fixed)
+        let name2 = ChecklistArchive.filename(for: sampleItem, date: fixed, suffix: 2)
+        if !name1.hasPrefix("2026-12-04-choose-the-release-day-") || !name1.hasSuffix(".md")
+            || !name2.hasSuffix("-2.md") {
+            fail("checklist archive filename unexpected: \(name1) / \(name2)")
+        }
+        let removed = try list.remove(item: sampleItem.id, actor: .user, date: fixed)
+        if removed.id != sampleItem.id || list.items.contains(where: { $0.id == sampleItem.id })
+            || list.audit.last?.action != "removed" {
+            fail("checklist remove did not drop the item or record an audit event")
+        }
     } catch {
         fail("checklist text: \(error.localizedDescription)")
     }

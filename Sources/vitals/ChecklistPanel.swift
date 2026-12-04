@@ -35,8 +35,9 @@ final class ChecklistPanel: NSPanel {
     static func selectionSelftest() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = ChecklistStore(directory: directory)
-        let model = ChecklistPanelModel(store: store)
+        let store = ChecklistStore(directory: directory.appendingPathComponent("store"))
+        let archiveDir = directory.appendingPathComponent("vitalschecklist")
+        let model = ChecklistPanelModel(store: store, archive: ChecklistArchiveWriter(directory: archiveDir))
         model.startObserving()
         defer { model.stopObserving() }
 
@@ -64,7 +65,64 @@ final class ChecklistPanel: NSPanel {
             throw CommandError.failure("An agent update interrupted the new checklist draft.")
         }
         try forYouSelftest(store: store, model: model, list: first)
+        try removeArchiveSelftest(store: store, model: model, archiveDir: archiveDir, list: second)
         try restartSelftest(store: store, selecting: second)
+    }
+
+    private static func removeArchiveSelftest(
+        store: ChecklistStore,
+        model: ChecklistPanelModel,
+        archiveDir: URL,
+        list id: String
+    ) throws {
+        let agent = ChecklistActor(name: "claude-release-agent", human: false)
+        let added = try store.add("Human: prüfen ob alles passt", to: id, actor: agent)
+        let item = added.items.last!
+        let second = try store.add("Second item to archive", to: id, actor: agent).items.last!
+        guard !FileManager.default.fileExists(atPath: archiveDir.path) else {
+            throw CommandError.failure("Archive folder existed before the first removal.")
+        }
+        let current = try store.load(id)
+        model.remove(item: item, from: current)
+        guard let saved = model.lastArchived,
+              saved.deletingLastPathComponent().standardizedFileURL == archiveDir.standardizedFileURL,
+              saved.pathExtension == "md",
+              saved.lastPathComponent.contains("-pruefen-ob-alles-passt-"),
+              let markdown = try? String(contentsOf: saved, encoding: .utf8),
+              markdown.contains(current.title),
+              markdown.contains("Test agent"),
+              markdown.contains(item.text),
+              !(try store.load(id).items.contains(where: { $0.id == item.id })),
+              try store.load(id).audit.last?.action == "removed" else {
+            throw CommandError.failure("Removing a checklist item did not create its Markdown archive cleanly.")
+        }
+        // An existing file in the archive folder must remain untouched on subsequent removals.
+        let sentinel = archiveDir.appendingPathComponent("keep.txt")
+        try "keep".write(to: sentinel, atomically: true, encoding: .utf8)
+        let next = try store.load(id)
+        model.remove(item: second, from: next)
+        guard let secondSaved = model.lastArchived,
+              secondSaved != saved,
+              FileManager.default.fileExists(atPath: saved.path),
+              (try? String(contentsOf: sentinel, encoding: .utf8)) == "keep",
+              !(try store.load(id).items.contains(where: { $0.id == second.id })) else {
+            throw CommandError.failure("Subsequent removal overwrote existing files in the archive folder.")
+        }
+        // Writing the exact same item on the same fixed UTC day must get -2 and -3 suffixes without overwriting.
+        let fixed = Date(timeIntervalSince1970: 1_700_000_000) // 2023-11-14T22:13:20Z, distinct from today's removal above.
+        let writer = ChecklistArchiveWriter(directory: archiveDir)
+        let firstCopy = try writer.save(item: second, from: next, removedBy: .user, at: fixed)
+        let secondCopy = try writer.save(item: second, from: next, removedBy: .user, at: fixed)
+        let thirdCopy = try writer.save(item: second, from: next, removedBy: .user, at: fixed)
+        guard firstCopy != secondCopy,
+              secondCopy != thirdCopy,
+              !firstCopy.lastPathComponent.hasSuffix("-2.md"),
+              secondCopy.lastPathComponent.hasSuffix("-2.md"),
+              thirdCopy.lastPathComponent.hasSuffix("-3.md") else {
+            throw CommandError.failure(
+                "Colliding Markdown archive name was not disambiguated: \(firstCopy.lastPathComponent), \(secondCopy.lastPathComponent), \(thirdCopy.lastPathComponent)"
+            )
+        }
     }
 
     /// One saved choice decides the notification; an unknown or missing value falls back to the standard sound.
@@ -219,9 +277,11 @@ final class ChecklistPanel: NSPanel {
         guard !closed.isVisible else { throw CommandError.failure("A panel the human closed returned after a restart.") }
     }
 
-    init(store: ChecklistStore = ChecklistStore(), remembering defaults: UserDefaults? = nil) {
+    init(store: ChecklistStore = ChecklistStore(),
+         archive: ChecklistArchiveWriter = ChecklistArchiveWriter(),
+         remembering defaults: UserDefaults? = nil) {
         self.defaults = defaults
-        model = ChecklistPanelModel(store: store)
+        model = ChecklistPanelModel(store: store, archive: archive)
         model.selection = defaults?.string(forKey: Self.selectionKey)
         model.selectionChanged = { [defaults] id in defaults?.set(id, forKey: Self.selectionKey) }
         super.init(
@@ -244,6 +304,10 @@ final class ChecklistPanel: NSPanel {
         if !(contentView is NSHostingView<ChecklistBrowser>) {
             contentView = NSHostingView(rootView: ChecklistBrowser(model: model))
         }
+    }
+
+    func updatePeers(_ peers: [AgentMailPeer]) {
+        model.updatePeers(peers)
     }
 
     override var canBecomeKey: Bool { true }
@@ -315,8 +379,10 @@ final class ChecklistPanel: NSPanel {
 @MainActor
 private final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var lists: [WorkChecklist] = []
+    @Published private(set) var peers: [AgentMailPeer] = []
     @Published private(set) var loadError: String?
     @Published var editError: String?
+    @Published var lastArchived: URL?
     @Published var selection: String? {
         didSet {
             guard selection != oldValue else { return }
@@ -357,15 +423,40 @@ private final class ChecklistPanelModel: ObservableObject {
     func assign(item: String, toHuman: Bool, in list: String) {
         save { try $0.assign(item: item, toHuman: toHuman, in: list, actor: .user) }
     }
+
+    func remove(item: ChecklistItem, from list: WorkChecklist) {
+        guard list.finishedAt == nil else { return }
+        let creatorLabel = list.creator.map { WorkChecklist.displayCreator($0, peers: peers).label }
+        do {
+            let exported = try archive.save(
+                item: item, from: list, removedBy: .user, creatorDisplay: creatorLabel
+            )
+            if save({ try $0.remove(item: item.id, in: list.id, actor: .user) }) != nil {
+                tickedHere.remove(item.id)
+                lastArchived = exported
+            } else {
+                try? FileManager.default.removeItem(at: exported)
+            }
+        } catch {
+            editError = "Could not save item to \(archive.directory.path): \(error.localizedDescription)"
+        }
+    }
+
+    func updatePeers(_ updated: [AgentMailPeer]) {
+        if peers != updated { peers = updated }
+    }
+
     var selectionChanged: ((String?) -> Void)?
     @Published var creating = false
     /// Items ticked in the block during this visit. They stay in view until the person moves on.
     @Published private(set) var tickedHere: Set<String> = []
     let store: ChecklistStore
+    private let archive: ChecklistArchiveWriter
     private var watcher: DispatchSourceFileSystemObject?
 
-    init(store: ChecklistStore) {
+    init(store: ChecklistStore, archive: ChecklistArchiveWriter = ChecklistArchiveWriter()) {
         self.store = store
+        self.archive = archive
     }
 
     func didEditDraftTitle(_ title: String) {
@@ -399,6 +490,7 @@ private final class ChecklistPanelModel: ObservableObject {
         creating = false
         loadError = nil
         editError = nil
+        lastArchived = nil
     }
 
     private func reload() {
@@ -518,6 +610,35 @@ private struct ChecklistBrowser: View {
                 }
                 .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
             }
+            if let saved = model.lastArchived {
+                Divider()
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text")
+                        .foregroundStyle(.secondary)
+                    Text("Saved \(saved.lastPathComponent) to Downloads/vitalschecklist")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([saved])
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    Button {
+                        model.lastArchived = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dismiss")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+            }
             if let error = model.loadError {
                 Divider()
                 HStack {
@@ -543,10 +664,27 @@ private struct ChecklistBrowser: View {
         if !lists.isEmpty {
             Section(heading) {
                 ForEach(lists, id: \.id) { list in
-                    Text(list.title)
-                        .lineLimit(2)
-                        .help(list.title)
-                        .tag(list.id)
+                    let shown = list.creator.map { WorkChecklist.displayCreator($0, peers: model.peers) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(list.title)
+                            .lineLimit(2)
+                        if let shown {
+                            HStack(spacing: 4) {
+                                if shown.isLive {
+                                    Circle()
+                                        .fill(Color.green)
+                                        .frame(width: 5, height: 5)
+                                }
+                                Text(shown.label)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                    }
+                    .help(shown.map { "\(list.title)\nCreated by \($0.label)" + ($0.detail.map { " (\($0))" } ?? "") } ?? list.title)
+                    .tag(list.id)
                 }
             }
         }
@@ -631,6 +769,31 @@ private struct ChecklistDetail: View {
                 .lineLimit(3)
                 .textSelection(.enabled)
                 .help(list.title)
+            if let creator = list.creator {
+                let shown = WorkChecklist.displayCreator(creator, peers: model.peers)
+                HStack(spacing: 6) {
+                    if shown.isLive {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 6, height: 6)
+                            .help("Agent is currently live")
+                    }
+                    Label(shown.label, systemImage: creator.human ? "person" : "terminal")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    if let detail = shown.detail {
+                        Text("· \(detail)")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .help("Created by \(shown.label)" + (shown.detail.map { " (\($0))" } ?? ""))
+            }
             if !list.workspace.isEmpty {
                 Label(list.workspace, systemImage: "folder")
                     .font(.caption)
@@ -688,16 +851,38 @@ private struct ChecklistDetail: View {
 
     private func rows(_ items: [ChecklistItem]) -> some View {
         ForEach(items, id: \.id) { item in
-            Toggle(item.text, isOn: Binding(
-                get: { item.done },
-                set: { done in model.save { try $0.set(done, item: item.id, in: list.id, actor: .user) } }
-            ))
-            .toggleStyle(.checkbox)
-            .disabled(list.finishedAt != nil)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Toggle(item.text, isOn: Binding(
+                    get: { item.done },
+                    set: { done in model.save { try $0.set(done, item: item.id, in: list.id, actor: .user) } }
+                ))
+                .toggleStyle(.checkbox)
+                .disabled(list.finishedAt != nil)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if list.finishedAt == nil {
+                    Button {
+                        model.remove(item: item, from: list)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(3)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove item and save as Markdown to ~/Downloads/vitalschecklist")
+                    .accessibilityLabel("Remove \(item.text)")
+                }
+            }
             .contextMenu {
                 Button("Copy") { copyChecklistText(item.text) }
                 Button(item.forHuman ? "Hand to agents" : "Assign to me") {
                     model.assign(item: item.id, toHuman: !item.forHuman, in: list.id)
+                }
+                .disabled(list.finishedAt != nil)
+                Divider()
+                Button("Remove (save to Downloads)", role: .destructive) {
+                    model.remove(item: item, from: list)
                 }
                 .disabled(list.finishedAt != nil)
             }
@@ -744,25 +929,57 @@ private struct ForYouDetail: View {
                 ForEach(groups) { group in
                     Section {
                         ForEach(group.items, id: \.id) { item in
-                            Toggle(item.text, isOn: Binding(
-                                get: { item.done },
-                                set: { done in model.setFromForYou(done, item: item.id, in: group.list.id) }
-                            ))
-                            .toggleStyle(.checkbox)
-                            .disabled(group.list.finishedAt != nil)
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Toggle(item.text, isOn: Binding(
+                                    get: { item.done },
+                                    set: { done in model.setFromForYou(done, item: item.id, in: group.list.id) }
+                                ))
+                                .toggleStyle(.checkbox)
+                                .disabled(group.list.finishedAt != nil)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                if group.list.finishedAt == nil {
+                                    Button {
+                                        model.remove(item: item, from: group.list)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(3)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Remove item and save as Markdown to ~/Downloads/vitalschecklist")
+                                    .accessibilityLabel("Remove \(item.text)")
+                                }
+                            }
                             .contextMenu {
                                 Button("Copy") { copyChecklistText(item.text) }
                                 Button("Hand to agents") {
                                     model.assign(item: item.id, toHuman: false, in: group.list.id)
                                 }
                                 .disabled(group.list.finishedAt != nil)
+                                Divider()
+                                Button("Remove (save to Downloads)", role: .destructive) {
+                                    model.remove(item: item, from: group.list)
+                                }
+                                .disabled(group.list.finishedAt != nil)
                             }
                         }
                     } header: {
-                        Button(group.list.title) { model.selection = group.list.id }
-                            .buttonStyle(.link)
-                            .lineLimit(1)
-                            .help("Show this checklist")
+                        HStack(spacing: 6) {
+                            Button(group.list.title) { model.selection = group.list.id }
+                                .buttonStyle(.link)
+                                .lineLimit(1)
+                                .help("Show this checklist")
+                            if let creator = group.list.creator {
+                                let shown = WorkChecklist.displayCreator(creator, peers: model.peers)
+                                Text("· \(shown.label)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
                     }
                 }
             }

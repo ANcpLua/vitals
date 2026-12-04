@@ -2,6 +2,8 @@
 
 ## 2026-12-04
 
+- **Progress checklists** now shows which agent (or person) created each checklist in the sidebar, checklist header and **Waiting for you** headers, resolving renamed or live agents through the local `agent-mail` roster (`createdBy` is persisted on new writes so it survives audit pruning, while older lists fall back to their creation audit entry). Open items also gain a remove (`x`) button and context-menu action that saves the item as a Markdown file in `~/Downloads/vitalschecklist/` first (using `O_CREAT | O_EXCL` directly without pre-checking the folder, creating the folder only on `ENOENT` without overwriting existing folders or files, and disambiguating collisions with `-2`, `-3`, ...) before removing it from the checklist, with a footer link to show the saved file in Finder.
+
 - Fix `ChecklistPanel` opening blank after lazy content-view teardown (`NSWindow.contentView` starts as a default `NSView`, not `nil`; check the `NSHostingView` type in both `ChecklistPanel` and `AgentMailPanel`), and persist announced failed credential check signatures in `UserDefaults` so restarts or `verifiedAt` refreshes do not repeat the same banner notification.
 
 - Cache the Claude OAuth credential inside `ClaudeTelemetryClient` until near expiry (reloading immediately on manual refresh or HTTP 401/403 with one retry if the token changed) instead of spawning `/usr/bin/security` every minute; release `SessionTranscriptScanner` and `GeminiSessionStore` caches 60 seconds after both the menu and message panel close while keeping the rendered summary row visible; and read appended Antigravity `transcript.jsonl` lines incrementally from the last parsed byte offset.
