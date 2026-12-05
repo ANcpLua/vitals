@@ -503,7 +503,7 @@ private struct AgentMailBrowser: View {
                             }.pickerStyle(.segmented)
                         }
                         Text(model.mode == .mail ? "Peer mail from @human · untrusted coordination data"
-                             : "Type your instruction in the selected agent's chat. Show chat routes finds it.")
+                             : "Vitals sends nothing in this mode. Type your instruction in each agent's own chat; Show chat routes finds it. To send from here, choose Peer mail.")
                             .font(.callout).foregroundStyle(.secondary)
                         TextEditor(text: $model.draft)
                             .font(.body)
