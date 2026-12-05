@@ -628,5 +628,33 @@ enum HostedAgentsChecks {
               rMissing.exitCode == 1, !rMissing.output.neon, rMissing.output.model == nil else {
             throw CommandError.failure("agy-is-neon evaluation did not match A16 contract.")
         }
+
+        // agy-is-neon model hint precedence: hookModel > transcript > cliModel > settings.json.
+        let freshID = "90d6bdb1-a69d-4788-b75a-845eb4d548c9"
+        try FileManager.default.createDirectory(at: agyHome.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: agyHome.presenceDirectory, withIntermediateDirectories: true)
+        try Data(#"{"model": "Gemini 4 Neon (Low)"}"#.utf8).write(to: agyHome.settingsURL)
+        try Data().write(to: agyHome.presenceDirectory.appendingPathComponent("\(freshID).lock"))
+
+        guard let rHookOverridesSettings = AgyNeonCommand.evaluate(conversationID: freshID, hookModel: "gemini-4-hydrogen-low", home: agyHome),
+              rHookOverridesSettings.exitCode == 1, !rHookOverridesSettings.output.neon, rHookOverridesSettings.output.model == "gemini-4-hydrogen-low",
+              let rAutoFallsBackToCli = AgyNeonCommand.evaluate(conversationID: freshID, hookModel: "auto", cliModel: "gemini-4-hydrogen-low", home: agyHome),
+              rAutoFallsBackToCli.exitCode == 1, !rAutoFallsBackToCli.output.neon, rAutoFallsBackToCli.output.model == "gemini-4-hydrogen-low",
+              let rHookOverridesTranscript = AgyNeonCommand.evaluate(conversationID: carbonID, hookModel: "gemini-4-neon-xhigh", home: agyHome),
+              rHookOverridesTranscript.exitCode == 0, rHookOverridesTranscript.output.neon,
+              let rTranscriptOverridesCli = AgyNeonCommand.evaluate(conversationID: neonID, cliModel: "gemini-4-hydrogen-low", home: agyHome),
+              rTranscriptOverridesCli.exitCode == 0, rTranscriptOverridesCli.output.neon, rTranscriptOverridesCli.output.model == "gemini-4-neon-xhigh" else {
+            throw CommandError.failure("agy-is-neon model hint precedence failed with Neon settings.json.")
+        }
+
+        try Data(#"{"model": "Gemini 4 Hydrogen (Low)"}"#.utf8).write(to: agyHome.settingsURL)
+        guard let rHookNeon = AgyNeonCommand.evaluate(conversationID: freshID, hookModel: "gemini-4-neon-low", home: agyHome),
+              rHookNeon.exitCode == 0, rHookNeon.output.neon,
+              let rCliNeon = AgyNeonCommand.evaluate(conversationID: freshID, cliModel: "gemini-4-neon", home: agyHome),
+              rCliNeon.exitCode == 0, rCliNeon.output.neon,
+              AgyNeonCommand.run([freshID, "--hook-model", "gemini-4-neon-low"], home: agyHome) == 0,
+              AgyNeonCommand.run([freshID, "--bogus"], home: agyHome) == 2 else {
+            throw CommandError.failure("agy-is-neon model hint precedence failed with Hydrogen settings.json or CLI flags.")
+        }
     }
 }

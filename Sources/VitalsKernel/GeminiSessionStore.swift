@@ -288,15 +288,29 @@ public enum GeminiSessionStore {
         return GeminiSessionsSnapshot(sessions: GeminiSessionParser.sorted(agy + web), capturedAt: now)
     }
 
+    private static func usableModel(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed.lowercased() != "auto" else {
+            return nil
+        }
+        return trimmed
+    }
+
     /// Resolves the current model identifier for one local Antigravity conversation UUID.
-    /// Prefers the latest model seen in its transcript; falls back to `settings.json` only when
-    /// the conversation already exists on disk (brain folder, presence lock, or annotation).
+    /// Precedence: hook `modelName` > latest transcript model > CLI `--model` > `settings.json`
+    /// (only when the conversation already exists on disk).
     public static func antigravityModel(
         for conversationID: String,
+        hookModel: String? = nil,
+        cliModel: String? = nil,
         home: GeminiHome = GeminiHome(),
         now: Date = Date()
     ) -> String? {
         guard let uuid = UUID(uuidString: conversationID) else { return nil }
+        if let hook = usableModel(hookModel) {
+            return hook
+        }
         let id = uuid.uuidString.lowercased()
         let fm = FileManager.default
         let transcriptURL = home.transcriptURL(for: id)
@@ -305,6 +319,9 @@ public enum GeminiSessionStore {
             if let model = facts.model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
                 return model
             }
+        }
+        if let cli = usableModel(cliModel) {
+            return cli
         }
         let brainDir = home.brainDirectory.appendingPathComponent(id, isDirectory: true)
         let lockFile = home.presenceDirectory.appendingPathComponent("\(id).lock")
