@@ -129,6 +129,35 @@ enum HostedAgentsChecks {
                                              chat: "test", deadline: .now + 5)
             throw CommandError.failure("Cloud mail sent an urgent request to all.")
         } catch AgentMailError.failed {}
+        // The relay's request ID reaches agent-mail as --request-id (item E, 2026-12-05).
+        let requestID = "0123456789abcdef0123456789abcdef"
+        let requestHelper = directory.appendingPathComponent("agent-mail-request-id")
+        try Data("""
+        #!/bin/sh
+        set -eu
+        case " $* " in
+            *" --request-reply "*" --request-id \(requestID) -- @fixture "*) ;;
+            *) exit 3 ;;
+        esac
+        printf '{"acceptedByLocalInbox":["fixture"],"requestID":"\(requestID)"}'
+        """.utf8).write(to: requestHelper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: requestHelper.path)
+        let queuedQuestion = try JSONDecoder().decode(HostedAgentsProtocol.Operation.self, from: Data("""
+        {"name":"mail_send","arguments":{"chat":"test","to":"@fixture","text":"q","request_reply":true,"request_id":"\(requestID)","via":"claude.ai","key":"550e8400-e29b-41d4-a716-446655440003","queued":true}}
+        """.utf8))
+        let questionFrame = try await queuedQuestion
+            .run(store: store, mail: AgentMailClient(executable: requestHelper), deadline: .now + 5)
+            .frame(id: UUID())
+        guard questionFrame.contains("\"requestID\":\"\(requestID)\"") else {
+            throw CommandError.failure("The relay's request ID did not reach agent-mail: \(questionFrame)")
+        }
+        let badQuestion = try JSONDecoder().decode(HostedAgentsProtocol.Operation.self, from: Data("""
+        {"name":"mail_send","arguments":{"chat":"test","to":"@fixture","text":"q","request_reply":true,"request_id":"550e8400-e29b-41d4-a716-446655440003","via":"claude.ai","queued":true}}
+        """.utf8))
+        do {
+            _ = try await badQuestion.run(store: store, mail: AgentMailClient(executable: requestHelper), deadline: .now + 5)
+            throw CommandError.failure("A request ID that is not 32 hex characters reached agent-mail.")
+        } catch HostedAgentsProtocol.RelayError.invalidArguments {}
         try await checkColdWake(directory: directory, store: store, mail: mail)
         try await checkWait(directory: directory, store: store, id: id)
         try await checkV2ProtocolAndBridge(directory: directory)

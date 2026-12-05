@@ -2,6 +2,8 @@
 
 ## 2026-12-05
 
+- **Hosted agents link** passes the relay's `request_id` of a hosted question to agent-mail as `send --request-id` (32 hex characters, otherwise the call is refused). The relay names the request before the Mac sees it, so a `queuedForMac` receipt and the answer's `in_reply_to` now carry the same ID (item E of the Agent-Post v2 list; agent-mail takes the flag since dotfiles `3992435`). Covered in `hosted-agents-selftest`.
+
 - **Hosted agents link** mirrors only the inboxes that read mail now to the relay, in agent-mail's short form (`agent-mail list --json --snapshot --reachable`: address, harness, `state` working or waiting, folder and title), instead of every registration ever made. claude.ai's `mail_roster` carried 65 inboxes (26,375 bytes) that night, 9 of them reachable. One-shot `claude -p` and `agy -p` runs and ended sessions no longer appear there. Vitals' own panels still read the long form.
 
 ## 2026-12-04

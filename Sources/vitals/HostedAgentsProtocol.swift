@@ -127,10 +127,12 @@ enum HostedAgentsProtocol {
             let queued: Bool?
             let inReplyTo: String?
             let released: String?
+            let requestID: String?
 
             enum CodingKeys: String, CodingKey {
                 case chat, list, action, item, to, text, seconds, urgent, key, via, thread, hop, queued, released
                 case requestReply = "request_reply"
+                case requestID = "request_id"
                 case wakeCold = "wake_cold"
                 case replyID = "reply_id"
                 case inReplyTo = "in_reply_to"
@@ -166,6 +168,10 @@ enum HostedAgentsProtocol {
                     throw RelayError.invalidArguments
                 }
                 if let hop = arguments.hop, hop < 0 { throw RelayError.invalidArguments }
+                if let requestID = arguments.requestID,
+                   requestID.range(of: "\\A[a-f0-9]{32}\\z", options: .regularExpression) == nil {
+                    throw RelayError.invalidArguments
+                }
                 let urgent = arguments.urgent ?? false
                 let wakeCold = arguments.wakeCold ?? false
                 let queued = arguments.queued ?? false
@@ -201,7 +207,8 @@ enum HostedAgentsProtocol {
                     hop: arguments.hop,
                     queued: queued,
                     inReplyTo: arguments.inReplyTo,
-                    released: arguments.released == HostedAgentsProtocol.releasedText
+                    released: arguments.released == HostedAgentsProtocol.releasedText,
+                    requestID: arguments.requestID
                 )
             case .mailRead:
                 command = .read

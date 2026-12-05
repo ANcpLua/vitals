@@ -72,7 +72,10 @@ public struct AgentMailClient: Sendable {
             hop: Int? = nil,
             queued: Bool = false,
             inReplyTo: String? = nil,
-            released: Bool = false
+            released: Bool = false,
+            /// The relay's request ID, used as the request's tag so its queuedForMac receipt and
+            /// the answer's in_reply_to agree (agent-mail `send --request-id`, 2026-12-05).
+            requestID: String? = nil
         )
         case read
         case wait(seconds: Int)
@@ -92,7 +95,8 @@ public struct AgentMailClient: Sendable {
         let arguments: [String]
         let body: String?
         switch operation {
-        case let .send(to, text, requestReply, urgent, wakeCold, key, via, thread, hop, queued, inReplyTo, released):
+        case let .send(to, text, requestReply, urgent, wakeCold, key, via, thread, hop, queued, inReplyTo, released,
+                       requestID):
             let broadcast = ["all", "@all"].contains(to)
             if urgent && broadcast { throw AgentMailError.failed("urgent needs one address, not all") }
             if wakeCold && broadcast { throw AgentMailError.failed("wake_cold needs one address, not all") }
@@ -107,6 +111,9 @@ public struct AgentMailClient: Sendable {
             if !broadcast, queued { flags.append("--queued") }
             if !broadcast, let inReplyTo, !inReplyTo.isEmpty { flags += ["--in-reply-to", inReplyTo] }
             if !broadcast, released { flags.append("--released") }
+            if !broadcast, requestReply || urgent, let requestID, !requestID.isEmpty {
+                flags += ["--request-id", requestID]
+            }
             arguments = broadcast ? ["all"] + flags : ["send"] + flags + ["--", to]
             body = text
         case .read:
