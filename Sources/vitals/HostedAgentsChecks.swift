@@ -653,7 +653,12 @@ enum HostedAgentsChecks {
               let rCliNeon = AgyNeonCommand.evaluate(conversationID: freshID, cliModel: "gemini-4-neon", home: agyHome),
               rCliNeon.exitCode == 0, rCliNeon.output.neon,
               AgyNeonCommand.run([freshID, "--hook-model", "gemini-4-neon-low"], home: agyHome) == 0,
-              AgyNeonCommand.run([freshID, "--bogus"], home: agyHome) == 2 else {
+              AgyNeonCommand.run([freshID, "--bogus"], home: agyHome) == 2,
+              AgyNeonCommand.run([freshID, "--hook-model", "--cli-model=gemini-4-neon"], home: agyHome) == 2,
+              AgyNeonCommand.run([freshID, "--hook-model", "--bogus"], home: agyHome) == 2,
+              AgyNeonCommand.run([freshID, "--cli-model", "--bogus"], home: agyHome) == 2,
+              AgyNeonCommand.run([freshID, "--hook-model=--bogus"], home: agyHome) == 2,
+              AgyNeonCommand.run([freshID, "--cli-model= -x"], home: agyHome) == 2 else {
             throw CommandError.failure("agy-is-neon model hint precedence failed with Hydrogen settings.json or CLI flags.")
         }
     }

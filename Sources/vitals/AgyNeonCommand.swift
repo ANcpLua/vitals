@@ -43,6 +43,11 @@ enum AgyNeonCommand {
         return (Output(conversation: canonical, model: model, neon: isNeon), isNeon ? 0 : 1)
     }
 
+    private static func validModelFlagValue(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("-") ? nil : trimmed
+    }
+
     static func run(_ args: [String], home: GeminiHome = GeminiHome()) -> Int32 {
         let usage = "usage: vitals agy-is-neon <conversation-uuid> [--hook-model <model>] [--cli-model <model>]"
         var conversationID: String?
@@ -52,32 +57,36 @@ enum AgyNeonCommand {
         while i < args.count {
             let arg = args[i]
             if arg == "--hook-model" {
-                guard hookModel == nil, i + 1 < args.count else {
+                guard hookModel == nil, i + 1 < args.count,
+                      let value = validModelFlagValue(args[i + 1]) else {
                     Printer.err(usage)
                     return 2
                 }
-                hookModel = args[i + 1]
+                hookModel = value
                 i += 2
             } else if arg.hasPrefix("--hook-model=") {
-                guard hookModel == nil else {
+                guard hookModel == nil,
+                      let value = validModelFlagValue(String(arg.dropFirst("--hook-model=".count))) else {
                     Printer.err(usage)
                     return 2
                 }
-                hookModel = String(arg.dropFirst("--hook-model=".count))
+                hookModel = value
                 i += 1
             } else if arg == "--cli-model" {
-                guard cliModel == nil, i + 1 < args.count else {
+                guard cliModel == nil, i + 1 < args.count,
+                      let value = validModelFlagValue(args[i + 1]) else {
                     Printer.err(usage)
                     return 2
                 }
-                cliModel = args[i + 1]
+                cliModel = value
                 i += 2
             } else if arg.hasPrefix("--cli-model=") {
-                guard cliModel == nil else {
+                guard cliModel == nil,
+                      let value = validModelFlagValue(String(arg.dropFirst("--cli-model=".count))) else {
                     Printer.err(usage)
                     return 2
                 }
-                cliModel = String(arg.dropFirst("--cli-model=".count))
+                cliModel = value
                 i += 1
             } else if arg.hasPrefix("-") || conversationID != nil {
                 Printer.err(usage)
