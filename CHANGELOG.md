@@ -2,6 +2,8 @@
 
 ## 2026-12-05
 
+- **`vitals agy-is-neon`** counts a `--hook-model` or `--cli-model` hint only for a conversation that exists on disk (transcript, `brain/<id>`, `presence/<id>.lock` or annotation file), like every other model source. Before, a Neon hint made any UUID, even a made-up one, a Neon conversation (review of the `agy-mail` landing). Covered in `hosted-agents-selftest`.
+
 - **`vitals agy-is-neon`** accepts optional `--hook-model` and `--cli-model` hints and resolves model precedence as hook `modelName` > transcript > CLI `--model` > `settings.json`, ignoring empty or `auto` values. Covered in `hosted-agents-selftest`.
 
 - **Hosted agents link** passes the relay's `request_id` of a hosted question to agent-mail as `send --request-id` (32 hex characters, otherwise the call is refused). The relay names the request before the Mac sees it, so a `queuedForMac` receipt and the answer's `in_reply_to` now carry the same ID (item E of the Agent-Post v2 list; agent-mail takes the flag since dotfiles `3992435`). Covered in `hosted-agents-selftest`.

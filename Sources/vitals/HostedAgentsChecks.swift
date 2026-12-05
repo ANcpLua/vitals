@@ -661,5 +661,18 @@ enum HostedAgentsChecks {
               AgyNeonCommand.run([freshID, "--cli-model= -x"], home: agyHome) == 2 else {
             throw CommandError.failure("agy-is-neon model hint precedence failed with Hydrogen settings.json or CLI flags.")
         }
+
+        // A hint counts only for a conversation on disk: a made-up ID stays unknown (exit 1),
+        // even with a Neon hint and a Neon settings.json.
+        try Data(#"{"model": "Gemini 4 Neon (Low)"}"#.utf8).write(to: agyHome.settingsURL)
+        guard let rHookMissing = AgyNeonCommand.evaluate(conversationID: missingID, hookModel: "gemini-4-neon-low", home: agyHome),
+              rHookMissing.exitCode == 1, !rHookMissing.output.neon, rHookMissing.output.model == nil,
+              let rCliMissing = AgyNeonCommand.evaluate(conversationID: missingID, cliModel: "gemini-4-neon", home: agyHome),
+              rCliMissing.exitCode == 1, !rCliMissing.output.neon, rCliMissing.output.model == nil,
+              AgyNeonCommand.run([missingID, "--hook-model", "gemini-4-neon-low"], home: agyHome) == 1,
+              let rHookFresh = AgyNeonCommand.evaluate(conversationID: freshID, hookModel: "gemini-4-neon-low", home: agyHome),
+              rHookFresh.exitCode == 0, rHookFresh.output.neon else {
+            throw CommandError.failure("agy-is-neon accepted a model hint for a conversation that is not on disk.")
+        }
     }
 }
