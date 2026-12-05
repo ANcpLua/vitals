@@ -1,5 +1,25 @@
 import Foundation
 
+/// An inbox that reads mail now, in agent-mail's short form (`agent-mail list --json --reachable`).
+/// The relay mirrors this list for hosted chats: on 2026-12-05 the long form held 65 inboxes
+/// (26,375 bytes in claude.ai's `mail_roster`), of which 9 were reachable.
+public struct AgentMailReachablePeer: Codable, Equatable, Sendable {
+    public let address: String
+    public let harness: String
+    /// `working` while the chat is in a turn, `waiting` while it waits and still reads its mail.
+    public let state: String
+    public let folder: String?
+    public let title: String?
+
+    public init(address: String, harness: String, state: String, folder: String? = nil, title: String? = nil) {
+        self.address = address
+        self.harness = harness
+        self.state = state
+        self.folder = folder
+        self.title = title
+    }
+}
+
 public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     /// The inbox's original address. It never changes, so polls and selections key by it.
     public let name: String

@@ -26,6 +26,11 @@ public struct AgentMailClient: Sendable {
         try await call(snapshot ? ["list", "--json", "--snapshot"] : ["list", "--json"])
     }
 
+    /// The inboxes that read mail now, read without reconciling turns, for the relay's mirror.
+    public func reachableRoster() async throws -> [AgentMailReachablePeer] {
+        try await call(["list", "--json", "--snapshot", "--reachable"])
+    }
+
     public func read(retainingReplies: Bool = false) async throws -> [AgentMailMessage] {
         try await call(retainingReplies ? ["--human", "read", "--retain-replies"] : ["--human", "read"])
     }

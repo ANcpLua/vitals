@@ -246,7 +246,7 @@ private final class HostedAgentsConnection {
     private var outboundRetryAfter: [String: ContinuousClock.Instant] = [:]
     private var outboundRetryTask: Task<Void, Never>?
     private var outboundRetryDelay = 2.0
-    private var lastRoster: [AgentMailPeer]?
+    private var lastRoster: [AgentMailReachablePeer]?
     private var lastInbound = ContinuousClock.now
     private var sentRevisions: [String: Int] = [:]
     private var onReady: ((Date) -> Void)?
@@ -362,10 +362,10 @@ private final class HostedAgentsConnection {
                 HostedAgentsLink.log.error("Initial checklist bridge replay failed: \(error.localizedDescription, privacy: .public)")
             }
             let lists = (try? await loadChecklists()) ?? initialLists
-            let peers = try await mail.roster(snapshot: true)
+            let peers = try await mail.reachableRoster()
             try await send(Wire.encode("snapshot", fields: [
                 "version": Wire.version, "checklists": try Wire.json(lists),
-                "roster": try Wire.rosterJSON(peers)
+                "roster": try Wire.json(peers)
             ]))
             sentRevisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
             lastRoster = peers
@@ -396,9 +396,9 @@ private final class HostedAgentsConnection {
                     }
                 }
                 if changes.contains(.roster) {
-                    let peers = try await mail.roster(snapshot: true)
+                    let peers = try await mail.reachableRoster()
                     if peers != lastRoster {
-                        try await send(Wire.encode("roster", fields: ["roster": try Wire.rosterJSON(peers)]))
+                        try await send(Wire.encode("roster", fields: ["roster": try Wire.json(peers)]))
                         lastRoster = peers
                     }
                 }

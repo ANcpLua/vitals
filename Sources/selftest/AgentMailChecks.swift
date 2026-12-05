@@ -23,6 +23,9 @@ func runAgentMailChecks() async throws {
         sys.stderr.write("fixture diagnostic\n" * 8000)
         result = [{"name":"fixture-one","label":"Build review","harness":"other",
                    "session":"sample-session","live":True,"cwd":"/tmp/" + "a"*100000}]
+    elif args == ["list", "--json", "--snapshot", "--reachable"] and not body:
+        result = [{"address":"fixture-one","harness":"claude","state":"working","folder":"repo","title":"Build review"},
+                  {"address":"human","harness":"human","state":"working"}]
     elif args == ["--human","read"] and not body:
         result = [{"from":"fixture-one","text":"plain"},
                   {"from":"fixture-two","text":"question","reply_id":"sample-id"}]
@@ -63,6 +66,14 @@ func runAgentMailChecks() async throws {
           !peer.answers(to: "onboarding [ffffff]"), !peer.answers(to: "other"),
           try JSONDecoder().decode(AgentMailPeer.self, from: JSONEncoder().encode(peer)) == peer else {
         throw MailCheckFailure("session names")
+    }
+    let reachable = try await client.reachableRoster()
+    guard reachable == [AgentMailReachablePeer(address: "fixture-one", harness: "claude", state: "working",
+                                               folder: "repo", title: "Build review"),
+                        AgentMailReachablePeer(address: "human", harness: "human", state: "working")],
+          let shortForm = String(data: try JSONEncoder().encode(reachable[1]), encoding: .utf8),
+          !shortForm.contains("folder"), !shortForm.contains("title") else {
+        throw MailCheckFailure("reachable roster")
     }
     let messages = try await client.read()
     guard messages == [AgentMailMessage(from: "fixture-one", text: "plain"),

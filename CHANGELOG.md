@@ -1,5 +1,9 @@
 # Vitals changes
 
+## 2026-12-05
+
+- **Hosted agents link** mirrors only the inboxes that read mail now to the relay, in agent-mail's short form (`agent-mail list --json --snapshot --reachable`: address, harness, `state` working or waiting, folder and title), instead of every registration ever made. claude.ai's `mail_roster` carried 65 inboxes (26,375 bytes) that night, 9 of them reachable. One-shot `claude -p` and `agy -p` runs and ended sessions no longer appear there. Vitals' own panels still read the long form.
+
 ## 2026-12-04
 
 - **Message agents:** in **Human instruction** mode the window now says that Vitals sends nothing from there and that **Peer mail** brings back the Send button (Alexander looked for it on 2026-12-05).

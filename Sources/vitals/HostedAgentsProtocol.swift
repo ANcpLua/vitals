@@ -402,9 +402,4 @@ enum HostedAgentsProtocol {
         return try encode("outbound_deliver", fields: fields)
     }
 
-    static func rosterJSON(_ peers: [AgentMailPeer]) throws -> Any {
-        // The remote roster needs addresses and status. Folder paths are local UI context.
-        let rows = try json(peers) as? [[String: Any]] ?? []
-        return rows.map { row in row.filter { $0.key != "cwd" } }
-    }
 }
