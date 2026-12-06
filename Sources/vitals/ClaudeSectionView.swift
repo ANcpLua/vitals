@@ -714,9 +714,8 @@ final class ClaudeSessionRowView: NSView {
         if let session = row.session, session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { summary.append(reason) }
         if let burn {
             summary.append(burn.long)
-            if burn.counts.calls == 0, let context = burn.lastContext, context > 0 {
-                summary.append("Last context \(ClaudeBurn.tokens(Double(context))) tokens")
-            }
+        } else if let gemini = row.gemini, gemini.environment == .antigravity, !gemini.shortBurn.isEmpty {
+            summary.append(gemini.shortBurn)
         }
         if !marker.isHidden { summary.append(marker.stringValue) }
         return (summary + spokenLines).joined(separator: "\n")

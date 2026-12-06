@@ -473,7 +473,9 @@ expect(counted.total == 122 && counted.context == 60 && abs(counted.weighted - (
 
 // Burn presentation.
 let burn = SessionBurn(pid: 4242, name: "ancplua-a4", cwd: "/Users/ancplua/x", counts: TokenCounts(calls: 10, input: 320, output: 16_976, cacheWrite: 20_621, cacheRead: 3_542_066), minutes: 15)
-expect(burn.short == "×10 · 356k ctx" && abs(burn.outputPerMinute - 1_131.7) < 0.1 && abs(burn.tokensPerMinute - 238_665.5) < 0.1, "burn presentation: \(burn.short) \(burn.outputPerMinute)")
+expect(burn.short == "×10 · 356k (36%) ctx" && burn.long.contains("356k (36%) context each")
+       && abs(burn.outputPerMinute - 1_131.7) < 0.1 && abs(burn.tokensPerMinute - 238_665.5) < 0.1,
+       "burn presentation: \(burn.short) | \(burn.long) | \(burn.outputPerMinute)")
 
 // Transcript facts: title, latest context, and whether the turn ended on a question.
 do {
@@ -517,7 +519,8 @@ do {
     let summary = ClaudeSessionsSnapshot(sessions: [a, b, c], capturedAt: now).turnSummary { $0.pid == 1 }
     expect(summary == "1 working · 1 asks you · 1 done", "turn summary: \(summary)")
     let quiet = SessionBurn(pid: 1, name: "x", cwd: "/x", counts: TokenCounts(), minutes: 15, lastContext: 230_000)
-    expect(quiet.short == "230k ctx", "without calls in the window the latest context still shows: \(quiet.short)")
+    expect(quiet.short == "230k (23%) ctx" && quiet.long == "no calls in the last 15 min, last context 230k (23%)",
+           "without calls in the window the latest context still shows with % of 1M: \(quiet.short) | \(quiet.long)")
 }
 
 // A closed terminal tab leaves the process reading from a terminal it no longer controls.
@@ -902,10 +905,15 @@ do {
     expect(abs(rates.tokensPerMinute - 238_665.53) < 0.01 && abs(rates.outputPerMinute - 1_131.73) < 0.01
            && abs(rates.weightedPerMinute - 31_012.19) < 0.01 && ClaudeBurn.window == 15 * 60,
            "per-minute rates over a 15-minute window: \(rates.tokensPerMinute), \(rates.outputPerMinute), \(rates.weightedPerMinute)")
-    expect(rates.short == "×10 · 356k ctx"
-           && SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15, lastContext: 230_400).short == "230k ctx"
-           && SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15).short.isEmpty,
-           "the short burn text shows the context per call, or the last context without calls")
+    let fullBurn = SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15, lastContext: 1_000_000)
+    let emptyBurn = SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15)
+    expect(rates.short == "×10 · 356k (36%) ctx"
+           && SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15, lastContext: 230_400).short == "230k (23%) ctx"
+           && fullBurn.short == "1.0M (100%) ctx"
+           && fullBurn.long == "no calls in the last 15 min, last context 1.0M (100%)"
+           && emptyBurn.short.isEmpty
+           && emptyBurn.long == "no calls in the last 15 min",
+           "the short burn text shows the context per call with % of 1M, or the last context without calls")
 }
 
 // Transcript lineage (`derived-from`), fallback project resolution, and earlier/nested subagents.

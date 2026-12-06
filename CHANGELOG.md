@@ -1,5 +1,9 @@
 # Vitals changes
 
+## 2026-12-06
+
+- **Agents** shows a context-window percentage (decimal 1M base, nearest whole percent) next to context tokens for both Claude Code and local Antigravity (`agy`) Gemini sessions: menu rows render `×N · 356k (36%) ctx` or `230k (23%) ctx` (`1.0M (100%) ctx` at 1,000,000), `vitals burn` and `vitals gemini` include the same share, idle Claude rows show `last context ... (%)` in `burn.long` / tooltips / accessibility, and Gemini rows expose `shortBurn` in accessibility. Shared formatting moved to `TokenFormat` in `VitalsCore`.
+
 ## 2026-12-05
 
 - **`vitals agy-is-neon`** counts a `--hook-model` or `--cli-model` hint only for a conversation that exists on disk (transcript, `brain/<id>`, `presence/<id>.lock` or annotation file), like every other model source. Before, a Neon hint made any UUID, even a made-up one, a Neon conversation (review of the `agy-mail` landing). Covered in `hosted-agents-selftest`.

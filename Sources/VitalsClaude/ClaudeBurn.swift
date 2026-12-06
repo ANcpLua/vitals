@@ -1,4 +1,5 @@
 import Foundation
+import VitalsCore
 
 // MARK: - Per-session token burn from the local transcripts
 
@@ -72,21 +73,25 @@ public struct SessionBurn: Codable, Equatable, Sendable {
     public var outputPerMinute: Double { Double(counts.output) / minutes }
     public var weightedPerMinute: Double { counts.weighted / minutes }
 
-    /// "×10 · 350k ctx": calls in the window and the context each carried.
-    /// Without calls in the window, the context of the latest call: "230k ctx".
+    /// "×10 · 350k (35%) ctx": calls in the window and the context each carried against the 1M base.
+    /// Without calls in the window, the context of the latest call: "230k (23%) ctx".
     /// Empty when the transcript has no call at all.
     public var short: String {
-        if counts.calls > 0 { return "×\(counts.calls) · \(ClaudeBurn.tokens(Double(counts.context))) ctx" }
-        if let lastContext, lastContext > 0 { return "\(ClaudeBurn.tokens(Double(lastContext))) ctx" }
+        if counts.calls > 0 { return "×\(counts.calls) · \(TokenFormat.shortContext(counts.context))" }
+        if let lastContext, lastContext > 0 { return TokenFormat.shortContext(lastContext) }
         return ""
     }
 
     public var long: String {
-        let calls = counts.calls == 0 ? "no calls in the last \(Int(minutes)) min" :
-            "\(counts.calls) calls in \(Int(minutes)) min, \(ClaudeBurn.tokens(Double(counts.context))) context each, "
+        if counts.calls == 0 {
+            if let lastContext, lastContext > 0 {
+                return "no calls in the last \(Int(minutes)) min, last context \(TokenFormat.contextWithPercent(lastContext))"
+            }
+            return "no calls in the last \(Int(minutes)) min"
+        }
+        return "\(counts.calls) calls in \(Int(minutes)) min, \(TokenFormat.contextWithPercent(counts.context)) context each, "
             + "\(ClaudeBurn.tokens(outputPerMinute)) output/min, \(ClaudeBurn.tokens(Double(counts.cacheRead) / minutes)) cache read/min, "
             + "weighted \(ClaudeBurn.tokens(weightedPerMinute))/min"
-        return calls
     }
 }
 
@@ -94,11 +99,7 @@ public enum ClaudeBurn {
     public static let window: TimeInterval = 15 * 60
 
     public static func tokens(_ value: Double) -> String {
-        // Each threshold is where the smaller unit would print as the next one ("1000k", "10.0k", "1000").
-        if value >= 999_500 { return String(format: "%.1fM", value / 1_000_000) }
-        if value >= 9_950 { return String(format: "%.0fk", value / 1_000) }
-        if value >= 999.5 { return String(format: "%.1fk", value / 1_000) }
-        return String(format: "%.0f", value)
+        TokenFormat.count(value)
     }
 }
 

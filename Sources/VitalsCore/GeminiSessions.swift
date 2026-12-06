@@ -141,16 +141,16 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         return cwd
     }
 
-    /// Compact burn text matching the `×N · 180k ctx` convention used on Claude rows.
+    /// Compact burn text matching the `×N · 180k (18%) ctx` convention used on Claude rows.
     public var shortBurn: String {
         if recentCalls > 0, let ctx = averageContext ?? lastContext, ctx > 0 {
-            return "×\(recentCalls) · \(GeminiSessionParser.formatTokens(Double(ctx))) ctx"
+            return "×\(recentCalls) · \(TokenFormat.shortContext(ctx))"
         }
         if recentCalls > 0 {
             return "×\(recentCalls)"
         }
         if let lastContext, lastContext > 0 {
-            return "\(GeminiSessionParser.formatTokens(Double(lastContext))) ctx"
+            return TokenFormat.shortContext(lastContext)
         }
         return ""
     }
@@ -283,10 +283,7 @@ public struct ChromiumTab: Equatable, Sendable {
 public enum GeminiSessionParser {
     /// Matches ClaudeBurn's threshold rule so token labels stay consistent across the app.
     public static func formatTokens(_ value: Double) -> String {
-        if value >= 999_500 { return String(format: "%.1fM", value / 1_000_000) }
-        if value >= 9_950 { return String(format: "%.0fk", value / 1_000) }
-        if value >= 999.5 { return String(format: "%.1fk", value / 1_000) }
-        return String(format: "%.0f", value)
+        TokenFormat.count(value)
     }
 
     public static func isNeonModel(_ model: String?) -> Bool {

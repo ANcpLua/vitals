@@ -100,6 +100,19 @@ private func checkGeminiModelsAndAnnotations() {
           GeminiSessionParser.formatTokens(420) == "420" else {
         fail("Gemini token unit threshold mismatch")
     }
+
+    let full1M = GeminiSession(environment: .antigravity, sessionId: "full-1m", status: .idle, lastContext: 1_000_000)
+    let idle281k = GeminiSession(environment: .antigravity, sessionId: "idle-281k", status: .idle, lastContext: 281_000)
+    let activeHalf = GeminiSession(environment: .antigravity, sessionId: "active-half", status: .working, recentCalls: 2, averageContext: 500_000)
+    let callsOnly = GeminiSession(environment: .antigravity, sessionId: "calls-only", status: .working, recentCalls: 2)
+    let emptyCtx = GeminiSession(environment: .antigravity, sessionId: "empty-ctx", status: .idle)
+    guard full1M.shortBurn == "1.0M (100%) ctx",
+          idle281k.shortBurn == "281k (28%) ctx",
+          activeHalf.shortBurn == "×2 · 500k (50%) ctx",
+          callsOnly.shortBurn == "×2",
+          emptyCtx.shortBurn.isEmpty else {
+        fail("Gemini shortBurn 1M percentage formatting mismatch: \(full1M.shortBurn) / \(idle281k.shortBurn) / \(activeHalf.shortBurn)")
+    }
 }
 
 private func checkAgyTranscriptParsing() {
@@ -364,7 +377,7 @@ private func checkGeminiSessionStoreEndToEnd() {
               agy.displayModel == "neon xhigh",
               agy.isNeon,
               agy.status == .working,
-              agy.shortBurn == "×1 · 50k ctx",
+              agy.shortBurn == "×1 · 50k (5%) ctx",
               agy.cacheSummary == "implicit cache · hit 90% · 1 req" else {
             fail("end-to-end agy discovery mismatch: \(cliOnly.sessions)")
         }

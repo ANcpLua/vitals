@@ -111,4 +111,38 @@ func runNumberChecks() {
         }
     }
     print("ok    network: Mbit/s and MB are decimal, a minute at the limit, bytes per second over the interval")
+
+    // Context tokens: percentages use the decimal 1M (1 000 000) base, rounded to the nearest whole percent.
+    guard TokenFormat.defaultContextWindow == 1_000_000 else {
+        fail("defaultContextWindow must be 1_000_000 (decimal 1M), got \(TokenFormat.defaultContextWindow)")
+    }
+    let contextShares: [(tokens: Int, percent: Int, short: String, mistake: String)] = [
+        (-10, 0, "-10 (0%) ctx", "negative context must clamp to 0%"),
+        (0, 0, "0 (0%) ctx", "empty context"),
+        (4_999, 0, "5.0k (0%) ctx", "0.4999% rounds down to 0%"),
+        (5_000, 1, "5.0k (1%) ctx", "0.5% rounds up to 1%"),
+        (46_000, 5, "46k (5%) ctx", "23% would divide by 200k instead of 1M"),
+        (180_000, 18, "180k (18%) ctx", "90% would divide by 200k instead of 1M"),
+        (250_000, 25, "250k (25%) ctx", "125% would divide by 200k instead of 1M"),
+        (356_300, 36, "356k (36%) ctx", "178% would be 200k base, 35% would truncate"),
+        (500_000, 50, "500k (50%) ctx", "half of 1M"),
+        (999_500, 100, "1.0M (100%) ctx", "threshold where token label rolls to 1.0M"),
+        (1_000_000, 100, "1.0M (100%) ctx", "95% would divide by binary 1 048 576"),
+        (1_250_000, 125, "1.2M (125%) ctx", "100% would hide overflow past 1M")
+    ]
+    for row in contextShares {
+        let gotPercent = TokenFormat.contextPercent(row.tokens)
+        let gotShort = TokenFormat.shortContext(row.tokens)
+        guard gotPercent == row.percent, gotShort == row.short else {
+            fail("context share of \(row.tokens): got percent=\(String(describing: gotPercent)) short=\"\(gotShort)\", "
+                + "want percent=\(row.percent) short=\"\(row.short)\" (\(row.mistake))")
+        }
+    }
+    guard TokenFormat.contextPercent(100_000, window: 200_000) == 50,
+          TokenFormat.contextPercent(100_000, window: 0) == nil,
+          TokenFormat.contextPercent(100_000, window: -1) == nil,
+          TokenFormat.contextWithPercent(100_000, window: 0) == "100k" else {
+        fail("custom or non-positive context windows did not format cleanly")
+    }
+    print("ok    tokens: context percent uses decimal 1M base with nearest-integer rounding")
 }

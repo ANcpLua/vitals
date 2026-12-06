@@ -296,8 +296,33 @@ enum MenuInteractionChecks {
 
         let rowView = ClaudeSessionRowView()
         rowView.update(agyRow, model: model, lines: model.detailLines(agyRow, width: 320))
-        guard rowView.exitButton.isHidden else {
-            throw CommandError.failure("Gemini rows must not show Claude's Exit button.")
+        let agyTexts = rowView.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue)
+        guard rowView.exitButton.isHidden,
+              agyTexts.contains("×6 · 180k (18%) ctx"),
+              (rowView.accessibilityValue() as? String)?.contains("×6 · 180k (18%) ctx") == true else {
+            throw CommandError.failure("Gemini rows must hide Exit and show token usage with 1M-base percentage.")
+        }
+
+        let claudeSession = ClaudeSession(
+            pid: 55_002, sessionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", name: "claude-1m",
+            status: .idle, cwd: "/example", startedAt: now, updatedAt: now, version: "2.1.337"
+        )
+        let claudeBurn = SessionBurn(
+            pid: claudeSession.pid, name: claudeSession.name, cwd: claudeSession.cwd,
+            counts: TokenCounts(), minutes: 15, lastContext: 1_000_000
+        )
+        let claudeModel = ClaudeSectionModel(
+            telemetry: telemetry,
+            sessions: ClaudeSessionsSnapshot(sessions: [claudeSession], capturedAt: now),
+            now: now,
+            burns: [claudeSession.pid: claudeBurn]
+        )
+        let claudeRow = claudeModel.rows[0]
+        rowView.update(claudeRow, model: claudeModel, lines: claudeModel.detailLines(claudeRow, width: 320))
+        let claudeTexts = rowView.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue)
+        guard claudeTexts.contains("1.0M (100%) ctx"),
+              (rowView.accessibilityValue() as? String)?.contains("last context 1.0M (100%)") == true else {
+            throw CommandError.failure("Claude rows must show token usage with 1M-base percentage.")
         }
     }
 
