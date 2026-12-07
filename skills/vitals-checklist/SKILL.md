@@ -32,14 +32,18 @@ The watch sleeps until there is steering to read and exits after delivering it.
 Rearm it from the returned revision after acting on the changes. End a pending
 watch when leaving the task.
 
-When a step needs Alexander, such as a decision, a sign-in or a check only they can
-make, add it as its own line that starts with `Human:` and says the one thing to do.
-Vitals collects these lines from every list under **Waiting for you**, so Alexander
-sees them without opening each list. Add records, results and notes as agent lines,
-or Alexander's block fills with things they cannot act on.
+Add a `Human:` line only for what "What stays Alexander's" in `~/.claude/CLAUDE.md`
+reserves: money, messages or public posts outside `github.com/ANcpLua` in Alexander's own
+voice, `~/Desktop`, a device prompt or pasted secret (Touch ID, passkey, 2FA code, macOS
+privacy prompt, client secret), or a product goal or taste fork. Any choice the agent can
+make on its own (such as picking a release day, an implementation detail or a routine
+cleanup) is made under your Vollmacht and recorded as an agent line with the reading
+noted. Vitals collects `Human:` lines from every list under **Waiting for you**, so add
+records, results, notes and agent decisions as agent lines; otherwise Alexander's block
+fills with things they do not need to decide.
 
 ```sh
-vitals checklist add "$list_id" "Human: choose the release day"
+vitals checklist add "$list_id" "Human: confirm the passkey prompt in Chrome for the GitHub App"
 vitals checklist assign "$list_id" "$item_id" human
 ```
 
