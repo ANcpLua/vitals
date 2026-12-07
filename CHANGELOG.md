@@ -1,5 +1,9 @@
 # Vitals changes
 
+## 2026-12-08
+
+- **Agents** row copies, **Copy all**, and hover tooltips now format each session with explicit field headers (`Address & harness` or `Name & harness`, `Original address`, `Earlier name(s)`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`), separated by a blank line in **Copy all**, so pasted agent summaries stay unambiguous across Claude Code, `agy`, `gemini.app`, and hosted relay rows. Pure formatting lives in `AgentSessionCopy` in `VitalsCore`, covered in `selftest` and `menu-overflow-selftest`.
+
 ## 2026-12-07
 
 - Eliminate idle energy drain and Python subprocess churn in the menu bar app:

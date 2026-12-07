@@ -302,6 +302,171 @@ struct ClaudeSectionModel: Equatable {
         if !cache.subagents.isEmpty { text += "\nsubagents get 5m unless subagentPromptCacheTtl says otherwise" }
         return text
     }
+
+    /// Structured labeled summary used by row click copy, Copy all, and hover tooltips.
+    func sessionCopy(
+        for row: AgentSessionRow,
+        maxSubagents: Int? = nil,
+        includeCacheDetail: Bool = false
+    ) -> AgentSessionCopy {
+        let primary = row.primary(title: title(row))
+        let isAddress = row.peer != nil
+        let rowStatus = status(row)
+        let cacheText = rowStatus.cacheText(at: now)
+        let group = transcriptGroup(for: row)
+        let transcriptPaths = group?.detailPathLines(maxSubagents: maxSubagents) ?? []
+
+        if row.addressOnly {
+            return AgentSessionCopy(
+                primary: primary,
+                isAddress: isAddress,
+                harness: row.peer?.harness,
+                cacheStats: cacheText
+            )
+        }
+
+        let harness: String?
+        var modelLabel: String?
+        var hasEffort = false
+        var state: String?
+        var pid: Int32?
+        var workspace: String?
+        var conversationId: String?
+        var sessionId: String?
+        var url: String?
+        var contextBurn: String?
+        var autoFixLines: [String] = []
+        var cacheStats: String?
+        var cacheDetailLines: [String] = []
+        var cacheHint: String?
+
+        if let session = row.session {
+            let base = row.peer?.harness ?? "claude"
+            var meta = [session.displayKind]
+            if let version = session.version { meta.append("Claude Code \(version)") }
+            harness = "\(base) (\(meta.joined(separator: ", ")))"
+            pid = session.pid
+            if session.terminalClosed {
+                state = session.statusText
+            } else if rowStatus.turn == .asksYou && session.status == .idle {
+                state = "idle (asks you)"
+            } else {
+                state = session.statusText
+            }
+            workspace = session.cwd
+            sessionId = session.sessionId
+            if let burn = burns[session.pid] { contextBurn = burn.long }
+            autoFixLines = autoFixSummaryLines(for: session)
+            cacheStats = cacheText
+            if includeCacheDetail, let detail = cacheTooltip(session) {
+                cacheDetailLines = detail.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            }
+            cacheHint = caches[session.pid]?.hint
+        } else if let gemini = row.gemini {
+            switch gemini.environment {
+            case .antigravity:
+                harness = gemini.environment.rawValue
+                if let displayModel = gemini.displayModel {
+                    modelLabel = displayModel
+                    hasEffort = AgentSessionCopy.hasEffort(forDisplayModel: displayModel)
+                }
+                pid = gemini.pid
+                if gemini.terminalClosed {
+                    state = gemini.statusText
+                } else if rowStatus.turn == .asksYou && gemini.status == .idle {
+                    state = "asks you"
+                } else {
+                    state = gemini.statusText
+                }
+                workspace = gemini.cwd ?? (row.peer?.cwd.isEmpty == false ? row.peer?.cwd : nil)
+                conversationId = gemini.sessionId
+                if !gemini.shortBurn.isEmpty { contextBurn = gemini.shortBurn }
+                cacheStats = gemini.cacheSummary ?? cacheText
+            case .geminiApp:
+                harness = [gemini.environment.rawValue, gemini.browser].compactMap { $0 }.joined(separator: " · ")
+                var tabState = gemini.isActiveTab ? "active tab" : gemini.status.rawValue
+                if let at = gemini.lastActiveAt {
+                    if !gemini.isActiveTab {
+                        let age = Format.age(since: at, now: now)
+                        let ageText = age == "just now" ? age : "\(age) ago"
+                        tabState += " · last active \(ageText)"
+                    } else if includeCacheDetail {
+                        let clock = DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short)
+                        tabState += " · last active \(clock)"
+                    }
+                }
+                state = tabState
+                url = gemini.url
+            }
+        } else if let peer = row.peer, peer.harness == "cloud" {
+            harness = row.context
+            if let at = peer.lastCallAt {
+                let age = Format.age(since: at, now: now)
+                let ageText = age == "just now" ? age : "\(age) ago"
+                state = "hosted · last call \(ageText)"
+            } else {
+                state = "hosted · hosted relay inbox"
+            }
+        } else {
+            harness = row.peer?.harness
+            state = rowStatus.pendingQuestion ? "asks you" : nil
+            if let cwd = row.peer?.cwd, !cwd.isEmpty { workspace = cwd }
+            cacheStats = cacheText
+        }
+
+        let labeledTitles = titles(row).filter { $0.text != primary }.map {
+            AgentSessionCopy.LabeledValue(label: $0.label, value: $0.text)
+        }
+
+        return AgentSessionCopy(
+            primary: primary,
+            isAddress: isAddress,
+            harness: harness,
+            originalAddress: row.originalAddress,
+            earlierNames: row.earlierNames,
+            model: modelLabel,
+            hasEffort: hasEffort,
+            state: state,
+            pid: pid,
+            workspace: workspace,
+            conversationId: conversationId,
+            sessionId: sessionId,
+            url: url,
+            titles: labeledTitles,
+            contextBurn: contextBurn,
+            autoFixLines: autoFixLines,
+            cacheStats: cacheStats,
+            cacheDetailLines: cacheDetailLines,
+            cacheHint: cacheHint,
+            transcriptPaths: transcriptPaths
+        )
+    }
+
+    func copyText(for row: AgentSessionRow) -> String {
+        sessionCopy(for: row).text
+    }
+
+    func copyAllText() -> String {
+        AgentSessionCopy.joinBlocks(rows.map { copyText(for: $0) })
+    }
+
+    func tooltipLines(for row: AgentSessionRow) -> [String] {
+        sessionCopy(for: row, maxSubagents: 12, includeCacheDetail: true).lines()
+    }
+
+    private func autoFixSummaryLines(for session: ClaudeSession) -> [String] {
+        guard let fix = autoFix[session.pid], let fixState = autoFixState(session) else { return [] }
+        var lines = [
+            "\(fixState.label) · \(AutoFix.reference(fix.pr))",
+            AutoFix.checks(fix)
+        ]
+        var process = AutoFix.event(fix.activity, now: now, working: fixState == .working)
+        let usage = processes[session.pid]
+        if let bytes = usage?.footprintBytes { process += " · \(Format.megabytes(bytes))" }
+        if let cpu = usage?.cpuPercent { process += " · \(String(format: "%.1f", cpu))% CPU" }
+        lines.append(process)
+        return lines
+    }
 }
 
 struct ProcessUsage: Equatable {
@@ -368,6 +533,8 @@ final class ClaudeSectionView: NSView {
     private(set) var sessionsExpanded = false
     private var details: [[SessionLine]]
     private var model: ClaudeSectionModel
+    /// Replaced by interaction checks so clipboard tests never touch the user's pasteboard.
+    var copyText: @MainActor (String) -> Void = Clipboard.copy
 
     init(model: ClaudeSectionModel, width: CGFloat = 352) {
         self.model = model
@@ -401,17 +568,11 @@ final class ClaudeSectionView: NSView {
         moreButton.target = self
         moreButton.action = #selector(toggleRemainingSessions)
 
-        copyAllLabel.toolTip = "Copy every agent, including hidden ones, one line each"
+        copyAllLabel.toolTip = "Copy every agent, including hidden ones"
         copyAllLabel.setAccessibilityLabel("Copy all agents")
         copyAllLabel.onClick = { [weak self] in
             guard let self else { return }
-            Clipboard.copy(self.model.rows.map { row in
-                var block = [row.record(title: self.model.title(row))]
-                if let group = self.model.transcriptGroup(for: row), !group.isEmpty {
-                    block += group.detailPathLines()
-                }
-                return block.joined(separator: "\n") + "\n"
-            }.joined())
+            self.copyText(self.model.copyAllText())
         }
 
         addSubview(sectionLabel)
@@ -467,6 +628,7 @@ final class ClaudeSectionView: NSView {
                 continue
             }
             let row = ClaudeSessionRowView(horizontalInset: Self.horizontalInset)
+            row.copyText = { [weak self] text in self?.copyText(text) }
             row.frame.size.height = height
             row.update(session, model: model, lines: lines)
             let item = NSMenuItem.wrapping(row, width: frame.width)
@@ -498,7 +660,11 @@ final class ClaudeSectionView: NSView {
         usageRows.forEach { $0.removeFromSuperview() }
         sessionRows.forEach { $0.removeFromSuperview() }
         usageRows = model.telemetry.usage.rows.map { _ in MetricBarView() }
-        sessionRows = model.visibleSessions.map { _ in ClaudeSessionRowView() }
+        sessionRows = model.visibleSessions.map { _ in
+            let row = ClaudeSessionRowView()
+            row.copyText = { [weak self] text in self?.copyText(text) }
+            return row
+        }
         usageRows.forEach(addSubview)
         sessionRows.forEach(addSubview)
     }
@@ -611,14 +777,14 @@ final class ClaudeSessionRowView: NSView {
     private var lineLabels: [NSTextField] = []
     private var lines: [SessionLine] = []
     private var row: AgentSessionRow?
-    private var record = ""
-    private var transcriptLines: [String] = []
+    private var copiedText = ""
     private var burn: SessionBurn?
     let exitButton = NSButton(title: "Exit", target: nil, action: nil)
     /// The session whose Exit was clicked once, and until when a second click ends it.
     private var armed: (sessionId: String, until: Date)?
     private var exiting: String?
     /// Replaced by the interaction checks, which must neither signal a process nor take the clipboard.
+    var copyText: @MainActor (String) -> Void = Clipboard.copy
     var endSession: @MainActor (ClaudeSession, @escaping @MainActor @Sendable (ClaudeSessionExit.Outcome) -> Void) -> Void = { session, finished in
         Clipboard.copy(ClaudeSessionExit.resumeCommand(session))
         DispatchQueue.global(qos: .userInitiated).async {
@@ -681,12 +847,8 @@ final class ClaudeSessionRowView: NSView {
     }
 
     @objc private func copySession() {
-        guard row != nil else { return }
-        let baseLines = lines.map(\.plain).filter { line in
-            transcriptLines.isEmpty || !line.hasPrefix("jsonl: ")
-        }
-        Clipboard.copy(([record] + baseLines + transcriptLines)
-            .joined(separator: "\n"))
+        guard row != nil, !copiedText.isEmpty else { return }
+        copyText(copiedText)
         flash(self)
     }
 
@@ -747,9 +909,7 @@ final class ClaudeSessionRowView: NSView {
         let session = row.session
         let burn = session.flatMap { model.burns[$0.pid] }
         self.row = row
-        record = row.record(title: model.title(row))
-        let group = model.transcriptGroup(for: row)
-        transcriptLines = group.map { $0.detailPathLines() } ?? []
+        copiedText = model.copyText(for: row)
         self.lines = lines
         self.burn = burn
         // The turn, not the session's age: working, needs you (a prompt blocks
@@ -832,37 +992,7 @@ final class ClaudeSessionRowView: NSView {
             label.toolTip = line.plain
         }
 
-        var hover = [nameLabel.stringValue]
-        if let session, !row.addressOnly {
-            hover += ["\(session.name) · pid \(session.pid) · \(session.cwd)", "session \(session.sessionId)",
-                      "\(session.displayKind) · \(session.statusText)"]
-            if let version = session.version { hover.append("Claude Code \(version)") }
-            if let burn { hover.append(burn.long) }
-            if let cache = model.cacheTooltip(session) { hover.append(cache) }
-        } else if let gemini = row.gemini, !row.addressOnly {
-            hover.append(row.context)
-            switch gemini.environment {
-            case .antigravity:
-                if let pid = gemini.pid { hover.append("pid \(pid)") }
-                if let cwd = gemini.cwd { hover.append(cwd) }
-                hover.append("conversation \(gemini.sessionId)")
-                if let modelName = gemini.model { hover.append("model \(modelName)") }
-                if !gemini.shortBurn.isEmpty { hover.append(gemini.shortBurn) }
-            case .geminiApp:
-                if let url = gemini.url { hover.append(url) }
-                if let at = gemini.lastActiveAt {
-                    let clock = DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short)
-                    hover.append("last active \(clock)")
-                }
-            }
-        } else if !row.context.isEmpty {
-            hover.append(row.context)
-        }
-        let tooltipLines = lines.map(\.plain).filter { line in
-            group == nil || !line.hasPrefix("jsonl: ")
-        }
-        let pathLines = group.map { $0.detailPathLines(maxSubagents: 12) } ?? []
-        toolTip = (hover + tooltipLines + pathLines + ["Click to copy"]).joined(separator: "\n")
+        toolTip = (model.tooltipLines(for: row) + ["Click to copy"]).joined(separator: "\n")
         setAccessibilityLabel(nameLabel.stringValue)
         if let session, !row.addressOnly, session.kind == "interactive" {
             exitButton.isHidden = false

@@ -726,6 +726,7 @@ runNumberChecks()
 runChecklistChecks()
 runChecklistTextChecks()
 runGeminiSessionChecks()
+runAgentSessionCopyChecks()
 runTranscriptLedgerChecks()
 
 do { try await runAgentMailChecks() }

@@ -170,6 +170,26 @@ enum MenuInteractionChecks {
               row.record(title: named.title(row)).hasPrefix("@Onboarding-guide") else {
             throw CommandError.failure("A renamed session does not lead with its messaging name and label the rest.")
         }
+        let renamedView = ClaudeSessionRowView()
+        var renamedCopied: String?
+        renamedView.copyText = { renamedCopied = $0 }
+        renamedView.update(row, model: named, lines: named.detailLines(row, width: 320))
+        guard renamedView.accessibilityPerformPress(),
+              let claudeCopied = renamedCopied,
+              claudeCopied.contains("Address & harness: @Onboarding-guide · claude ("),
+              claudeCopied.contains("Original address: @claude-example-0123456789"),
+              claudeCopied.contains("Earlier name: example-6b"),
+              claudeCopied.contains("State & PID: "),
+              claudeCopied.contains("Workspace: \(sessions[0].cwd)"),
+              claudeCopied.contains("Session: \(sessions[0].sessionId)"),
+              claudeCopied.contains("Auto title: Track prompt cache changes in the menu"),
+              claudeCopied.contains("Cache stats: "),
+              let claudeTip = renamedView.toolTip,
+              claudeTip.contains("Address & harness: @Onboarding-guide · claude ("),
+              claudeTip.contains("prompt cache: TTL "),
+              claudeTip.hasSuffix("\nClick to copy") else {
+            throw CommandError.failure("Renamed Claude row copy or tooltip lost labeled headers: \(renamedCopied ?? "nil")")
+        }
 
         let orphan = ClaudeSession(pid: 9, sessionId: "orphan", name: "closed-tab", status: .waiting, cwd: "/example",
                                    startedAt: now, updatedAt: now, version: nil, waitingFor: "dialog open",
@@ -265,12 +285,25 @@ enum MenuInteractionChecks {
             name: "cloud-fable-web-3c4d", label: "fable-web-3c4d", harness: "cloud",
             session: "fable-web-3c4d", live: true, cwd: ""
         )
+        let agyTranscript = AgentTranscriptGroup(
+            entityKey: "agy:\(agySession.sessionId)",
+            files: [
+                TranscriptLink(
+                    sessionId: agySession.sessionId,
+                    path: "/example/transcript.jsonl",
+                    fullPath: "/example/transcript_full.jsonl",
+                    firstSeenAt: now,
+                    isCurrent: true
+                )
+            ]
+        )
         let model = ClaudeSectionModel(
             telemetry: telemetry,
             sessions: .empty,
             now: now,
             gemini: [agySession, webSession],
-            peers: [agyPeer, neonCloud, claudeCloud]
+            peers: [agyPeer, neonCloud, claudeCloud],
+            transcripts: ["agy:\(agySession.sessionId)": agyTranscript]
         )
         guard model.rows.count == 4,
               let agyRow = model.rows.first(where: { $0.gemini?.environment == .antigravity }),
@@ -279,7 +312,8 @@ enum MenuInteractionChecks {
               model.status(agyRow).turn == .working,
               model.detailLines(agyRow, width: 320).map(\.plain) == [
                   "title: agy-neon-sample",
-                  "implicit cache · hit 91% · 10 reqs"
+                  "implicit cache · hit 91% · 10 reqs",
+                  "jsonl: transcript.jsonl (+full)"
               ],
               let webRow = model.rows.first(where: { $0.gemini?.environment == .geminiApp }),
               webRow.primary(title: model.title(webRow)) == "Fixture Web Chat",
@@ -292,6 +326,19 @@ enum MenuInteractionChecks {
               model.rows.first(where: { $0.peer?.name == "cloud-neon-web-1a2b" })?.context == "gemini.app · cloud",
               model.rows.first(where: { $0.peer?.name == "cloud-fable-web-3c4d" })?.context == "cloud" else {
             throw CommandError.failure("Gemini Neon rows (agy, gemini.app or relay peer) did not merge or render as expected.")
+        }
+
+        let sectionView = ClaudeSectionView(model: model)
+        var copiedAll: String?
+        sectionView.copyText = { copiedAll = $0 }
+        guard let copyAllButton = sectionView.subviews.first(where: { $0.accessibilityLabel() == "Copy all agents" }),
+              copyAllButton.accessibilityPerformPress(),
+              let allText = copiedAll,
+              allText.contains("Address & harness: @neon-example-0123456789 · agy\nModel & effort: neon xhigh\nState & PID: working · pid 55001\n"),
+              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (18%) ctx\nCache stats: implicit cache · hit 91% · 10 reqs\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
+              allText.contains("\n\nName & harness: Fixture Web Chat · gemini.app · Chrome\nState: active tab\nURL: https://gemini.google.com/app/deadbeef12345678"),
+              allText.contains("Address & harness: @cloud-neon-web-1a2b · gemini.app · cloud\nState: hosted · hosted relay inbox") else {
+            throw CommandError.failure("Copy all did not emit labeled multi-block headers: \(copiedAll ?? "nil")")
         }
 
         // Hosted relay freshness, platform via provenance, clean detail lines, and 60-min composer activity.
@@ -338,12 +385,17 @@ enum MenuInteractionChecks {
         }
 
         let rowView = ClaudeSessionRowView()
+        var agyCopied: String?
+        rowView.copyText = { agyCopied = $0 }
         rowView.update(agyRow, model: model, lines: model.detailLines(agyRow, width: 320))
         let agyTexts = rowView.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue)
         guard rowView.exitButton.isHidden,
               agyTexts.contains("×6 · 180k (18%) ctx"),
-              (rowView.accessibilityValue() as? String)?.contains("×6 · 180k (18%) ctx") == true else {
-            throw CommandError.failure("Gemini rows must hide Exit and show token usage with 1M-base percentage.")
+              (rowView.accessibilityValue() as? String)?.contains("×6 · 180k (18%) ctx") == true,
+              rowView.accessibilityPerformPress(),
+              agyCopied == model.copyText(for: agyRow),
+              rowView.toolTip?.contains("Model & effort: neon xhigh") == true else {
+            throw CommandError.failure("Gemini rows must hide Exit, show token usage with 1M-base percentage, and copy labeled headers.")
         }
 
         let claudeSession = ClaudeSession(
