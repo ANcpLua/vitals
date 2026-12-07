@@ -570,26 +570,38 @@ private struct RecipientLabel: View {
             Text("@" + peer.messagingName).font(.headline)
             if peer.harness != "app" {
                 let original = peer.messagingName == peer.name ? "" : "@" + peer.name
-                let label = [peer.name, peer.messagingName].contains(peer.label) ? "" : peer.label
-                let context = [peer.harness, label, peer.displayFolder, original]
+                let redundantCloudLabel = peer.harness == "cloud"
+                    && peer.name.lowercased() == "cloud-\(peer.label.lowercased())"
+                let label = (redundantCloudLabel || [peer.name, peer.messagingName].contains(peer.label)) ? "" : peer.label
+                let platform = peer.harness == "cloud" ? (peer.via ?? "") : ""
+                let context = [platform, peer.harness, label, peer.displayFolder, original]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
                 Text(context).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).help(context)
             }
             HStack(spacing: 6) {
-                Text(status?.turnText ?? "no question seen")
-                Text("·")
-                if let cache = status?.cache {
-                    TimelineView(.explicit([Date.now, cache.expiresAt])) { clock in
-                        if cache.isWarm(now: clock.date) {
-                            HStack(spacing: 3) {
-                                Text("Cache")
-                                Text(timerInterval: cache.lastRequestAt...cache.expiresAt, countsDown: true)
-                                    .monospacedDigit()
-                            }
-                        } else { Text("Cache expired") }
+                if peer.harness == "cloud" {
+                    Text(status?.pendingQuestion == true ? "asks you" : "hosted")
+                    if let at = peer.lastCallAt {
+                        let age = Format.age(since: at, now: .now)
+                        Text("·")
+                        Text("last call \(age == "just now" ? age : "\(age) ago")")
                     }
-                } else { Text("Cache expiry not reported") }
+                } else {
+                    Text(status?.turnText ?? "no question seen")
+                    Text("·")
+                    if let cache = status?.cache {
+                        TimelineView(.explicit([Date.now, cache.expiresAt])) { clock in
+                            if cache.isWarm(now: clock.date) {
+                                HStack(spacing: 3) {
+                                    Text("Cache")
+                                    Text(timerInterval: cache.lastRequestAt...cache.expiresAt, countsDown: true)
+                                        .monospacedDigit()
+                                }
+                            } else { Text("Cache expired") }
+                        }
+                    } else { Text("Cache expiry not reported") }
+                }
             }.font(.caption).foregroundStyle(.secondary)
         }.padding(.vertical, 3)
     }

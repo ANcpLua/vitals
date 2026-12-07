@@ -304,10 +304,13 @@ public enum GeminiSessionParser {
         return "neon"
     }
 
-    /// Recognizes hosted relay mailboxes opened by Gemini Neon web chats (`@cloud-neon-...`),
-    /// without touching Claude hosted chats such as `@cloud-fable-...` or generic `@cloud-...`.
+    /// Recognizes hosted relay mailboxes opened by Gemini web chats (`via == "gemini-web"`),
+    /// falling back to the legacy `@cloud-neon-...` name prefix when `via` is absent.
     public static func isNeonCloudPeer(_ peer: AgentMailPeer) -> Bool {
         guard peer.harness == "cloud" else { return false }
+        if let via = peer.via?.lowercased(), !via.isEmpty {
+            return via == "gemini-web"
+        }
         let name = peer.name.lowercased()
         let label = peer.label.lowercased()
         return name == "cloud-neon" || name.hasPrefix("cloud-neon-")

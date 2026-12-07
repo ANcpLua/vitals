@@ -35,6 +35,10 @@ struct AgentSessionRow: Equatable {
             .map { $0.sessionId.lowercased() })
     }
 
+    /// Maximum age since `lastCallAt` for a hosted `@cloud-*` relay inbox to appear in Active Sessions
+    /// (matches `CLOUD_LIVE_TTL` in agent-mail: 10 minutes).
+    static let cloudFreshnessLimit: TimeInterval = 10 * 60
+
     /// CLI session listings only inspect argv in the worker directory.
     static func localRows(home: ClaudeHome, geminiHome: GeminiHome = GeminiHome(),
                           browsers: [ChromiumBrowser] = ChromiumBrowser.defaults(), now: Date) -> [Self] {
@@ -46,12 +50,12 @@ struct AgentSessionRow: Equatable {
             arguments[session.pid] = ProcessArguments.read(session.pid)
         }
         let hidden = relayIDs(sessions, arguments: arguments, directory: directory)
-        return merge(sessions, gemini: gemini, peers: RegisteredRoster.snapshot(), hiddenSessions: hidden)
+        return merge(sessions, gemini: gemini, peers: RegisteredRoster.snapshot(), hiddenSessions: hidden, now: now)
             .filter { $0.session != nil || $0.gemini != nil || $0.peer?.harness == "cloud" || $0.peer?.harness == "agy" }
     }
 
     static func merge(_ sessions: [ClaudeSession], gemini: [GeminiSession] = [],
-                      peers: [AgentMailPeer], hiddenSessions: Set<String>) -> [Self] {
+                      peers: [AgentMailPeer], hiddenSessions: Set<String>, now: Date = .now) -> [Self] {
         let sorted = peers.filter { !$0.name.isEmpty && $0.name != "human" }.sorted {
             if $0.live != $1.live { return $0.live }
             return $0.name < $1.name
@@ -108,12 +112,27 @@ struct AgentSessionRow: Equatable {
         rows.append(contentsOf: otherAgy)
 
         var sessionsByHarness: [String: Set<String>] = ["claude": claudeIDs, "agy": agyIDs]
+        var cloudRows: [Self] = []
         for peer in roster where peer.live {
             if !peer.session.isEmpty,
                !sessionsByHarness[peer.harness, default: []].insert(peer.session.lowercased()).inserted { continue }
             guard names.insert(peer.name).inserted else { continue }
-            rows.append(Self(peer: peer, session: nil))
+            if peer.harness == "cloud" {
+                if let lastCallAt = peer.lastCallAt, now.timeIntervalSince(lastCallAt) >= Self.cloudFreshnessLimit {
+                    continue
+                }
+                cloudRows.append(Self(peer: peer, session: nil))
+            } else {
+                rows.append(Self(peer: peer, session: nil))
+            }
         }
+        cloudRows.sort { left, right in
+            let lTime = left.peer?.lastCallAt ?? .distantPast
+            let rTime = right.peer?.lastCallAt ?? .distantPast
+            if lTime != rTime { return lTime > rTime }
+            return (left.peer?.name ?? "") < (right.peer?.name ?? "")
+        }
+        rows.append(contentsOf: cloudRows)
         rows.append(contentsOf: webRows)
         return rows
     }
@@ -153,11 +172,13 @@ struct AgentSessionRow: Equatable {
                     .joined(separator: " · ")
             }
         }
-        if let peer, GeminiSessionParser.isNeonCloudPeer(peer) {
-            return "gemini.app · cloud"
+        if let peer, peer.harness == "cloud" {
+            if GeminiSessionParser.isNeonCloudPeer(peer) { return "gemini.app · cloud" }
+            if peer.via?.lowercased() == "claude.ai" { return "claude.ai · cloud" }
+            return "cloud"
         }
         let harness = peer?.harness ?? "claude"
-        let folder = peer?.harness == "cloud" ? "" : session?.abbreviatedCwd() ?? peer?.displayFolder ?? ""
+        let folder = session?.abbreviatedCwd() ?? peer?.displayFolder ?? ""
         return [harness, folder].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -176,8 +197,18 @@ struct AgentRowStatus: Equatable, Sendable {
     let turn: ClaudeSessionsSnapshot.Turn
     let pendingQuestion: Bool
     let cache: PromptCache?
+    let isHosted: Bool
+
+    init(turn: ClaudeSessionsSnapshot.Turn, pendingQuestion: Bool, cache: PromptCache?, isHosted: Bool = false) {
+        self.turn = turn
+        self.pendingQuestion = pendingQuestion
+        self.cache = cache
+        self.isHosted = isHosted
+    }
+
     var turnText: String {
-        turn == .unknown ? "no question seen" : turn.rawValue
+        if turn == .unknown { return isHosted ? "hosted" : "no question seen" }
+        return turn.rawValue
     }
 
     func cacheText(at now: Date) -> String {

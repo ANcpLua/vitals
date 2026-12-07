@@ -294,6 +294,49 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Gemini Neon rows (agy, gemini.app or relay peer) did not merge or render as expected.")
         }
 
+        // Hosted relay freshness, platform via provenance, clean detail lines, and 60-min composer activity.
+        let freshGemini = AgentMailPeer(
+            name: "cloud-gemini-skillcheck-4m9x", label: "gemini-skillcheck-4m9x", harness: "cloud",
+            session: "gemini-skillcheck-4m9x", live: true, cwd: "",
+            via: "gemini-web", lastCallAt: now.addingTimeInterval(-120)
+        )
+        let freshClaude = AgentMailPeer(
+            name: "cloud-opus-check-1a2b", label: "opus-check-1a2b", harness: "cloud",
+            session: "opus-check-1a2b", live: true, cwd: "",
+            via: "claude.ai", lastCallAt: now.addingTimeInterval(-60)
+        )
+        let staleCloud = AgentMailPeer(
+            name: "cloud-opus-rollout-v2k7", label: "opus-rollout-v2k7", harness: "cloud",
+            session: "opus-rollout-v2k7", live: true, cwd: "",
+            via: "claude.ai", lastCallAt: now.addingTimeInterval(-30 * 60)
+        )
+        let ancientCloud = AgentMailPeer(
+            name: "cloud-opus-old-9z9z", label: "opus-old-9z9z", harness: "cloud",
+            session: "opus-old-9z9z", live: false, cwd: "",
+            via: "claude.ai", lastCallAt: now.addingTimeInterval(-3 * 86_400)
+        )
+        let hostedModel = ClaudeSectionModel(
+            telemetry: telemetry, sessions: .empty, now: now,
+            peers: [freshGemini, freshClaude, staleCloud, ancientCloud]
+        )
+        let hostedRecipients = AgentMailRecipients.select(
+            [freshGemini, freshClaude, staleCloud, ancientCloud],
+            activity: hostedModel.mailActivity,
+            filter: AgentMailRecipientFilter(),
+            now: now
+        ).map(\.name)
+        guard hostedModel.rows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x"],
+              let claudeHostedRow = hostedModel.rows.first,
+              let geminiHostedRow = hostedModel.rows.last,
+              claudeHostedRow.context == "claude.ai · cloud",
+              geminiHostedRow.context == "gemini.app · cloud",
+              hostedModel.status(claudeHostedRow).turnText == "hosted",
+              hostedModel.detailLines(claudeHostedRow, width: 320).map(\.plain) == ["last call 1m ago · hosted relay inbox"],
+              hostedModel.detailLines(geminiHostedRow, width: 320).map(\.plain) == ["last call 2m ago · hosted relay inbox"],
+              hostedRecipients == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x", "cloud-opus-rollout-v2k7"] else {
+            throw CommandError.failure("Hosted relay freshness, via platform or composer quiet filter did not match: rows=\(hostedModel.rows.map { $0.peer?.name ?? "" }), recipients=\(hostedRecipients)")
+        }
+
         let rowView = ClaudeSessionRowView()
         rowView.update(agyRow, model: model, lines: model.detailLines(agyRow, width: 320))
         let agyTexts = rowView.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue)

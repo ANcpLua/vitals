@@ -57,14 +57,22 @@ func runAgentMailChecks() async throws {
     // A roster from before agent-mail named sessions has no address; a newer one does.
     let named = try JSONDecoder().decode([AgentMailPeer].self, from: Data(#"""
     [{"name":"claude-example-0123456789","address":"onboarding","ref":"00cf40","aliases":["consoleapp1-56"],
-      "label":"onboarding","harness":"claude","session":"sample","live":true,"cwd":"/tmp"}]
+      "label":"onboarding","harness":"claude","session":"sample","live":true,"cwd":"/tmp"},
+     {"name":"cloud-gemini-skillcheck-4m9x","address":"cloud-gemini-skillcheck-4m9x","ref":"92ae49","aliases":[],
+      "label":"gemini-skillcheck-4m9x","harness":"cloud","session":"gemini-skillcheck-4m9x","live":false,"cwd":"",
+      "via":"gemini-web","lastCallAt":"2026-12-07T21:29:42Z"}]
     """#.utf8))
+    let expectedLastCall = GeminiSessionParser.parseTimestamp("2026-12-07T21:29:42Z")
     guard roster[0].address.isEmpty, roster[0].aliases.isEmpty, roster[0].messagingName == "fixture-one",
+          roster[0].via == nil, roster[0].lastCallAt == nil,
+          named.count == 2,
           let peer = named.first, peer.messagingName == "onboarding", peer.ref == "00cf40",
           ["@onboarding", "Onboarding", "consoleapp1-56", "@claude-example-0123456789", "onboarding [00cf40]"]
             .allSatisfy(peer.answers(to:)),
           !peer.answers(to: "onboarding [ffffff]"), !peer.answers(to: "other"),
-          try JSONDecoder().decode(AgentMailPeer.self, from: JSONEncoder().encode(peer)) == peer else {
+          try JSONDecoder().decode(AgentMailPeer.self, from: JSONEncoder().encode(peer)) == peer,
+          let cloudPeer = named.last, cloudPeer.via == "gemini-web", cloudPeer.lastCallAt == expectedLastCall,
+          try JSONDecoder().decode(AgentMailPeer.self, from: JSONEncoder().encode(cloudPeer)) == cloudPeer else {
         throw MailCheckFailure("session names")
     }
     let reachable = try await client.reachableRoster()

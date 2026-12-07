@@ -34,13 +34,18 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     public let ref: String
     /// Earlier names that still reach this inbox.
     public let aliases: [String]
+    /// OAuth-bound platform for hosted relay peers (`claude.ai`, `gemini-web`, `unknown`).
+    public let via: String?
+    /// Most recent MCP call timestamp for hosted relay peers (`lastCallAt` in `agent-mail list --json`).
+    public let lastCallAt: Date?
 
     public var id: String { name }
     /// The one name to show for this inbox.
     public var messagingName: String { address.isEmpty ? name : address }
 
     public init(name: String, label: String, harness: String, session: String, live: Bool, cwd: String,
-                address: String = "", ref: String = "", aliases: [String] = []) {
+                address: String = "", ref: String = "", aliases: [String] = [],
+                via: String? = nil, lastCallAt: Date? = nil) {
         self.name = name
         self.label = label
         self.harness = harness
@@ -50,14 +55,19 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         self.address = address
         self.ref = ref
         self.aliases = aliases
+        let trimmedVia = via?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.via = (trimmedVia?.isEmpty == false) ? trimmedVia : nil
+        self.lastCallAt = lastCallAt
     }
 
     enum CodingKeys: String, CodingKey {
-        case name, label, harness, session, live, cwd, address, ref, aliases
+        case name, label, harness, session, live, cwd, address, ref, aliases, via, lastCallAt
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let rawLastCall = try values.decodeIfPresent(String.self, forKey: .lastCallAt)
+        let parsedLastCall = rawLastCall.flatMap(GeminiSessionParser.parseTimestamp)
         self.init(name: try values.decode(String.self, forKey: .name),
                   label: try values.decode(String.self, forKey: .label),
                   harness: try values.decode(String.self, forKey: .harness),
@@ -66,7 +76,26 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
                   cwd: try values.decode(String.self, forKey: .cwd),
                   address: try values.decodeIfPresent(String.self, forKey: .address) ?? "",
                   ref: try values.decodeIfPresent(String.self, forKey: .ref) ?? "",
-                  aliases: try values.decodeIfPresent([String].self, forKey: .aliases) ?? [])
+                  aliases: try values.decodeIfPresent([String].self, forKey: .aliases) ?? [],
+                  via: try values.decodeIfPresent(String.self, forKey: .via),
+                  lastCallAt: parsedLastCall)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(label, forKey: .label)
+        try container.encode(harness, forKey: .harness)
+        try container.encode(session, forKey: .session)
+        try container.encode(live, forKey: .live)
+        try container.encode(cwd, forKey: .cwd)
+        try container.encode(address, forKey: .address)
+        try container.encode(ref, forKey: .ref)
+        try container.encode(aliases, forKey: .aliases)
+        try container.encodeIfPresent(via, forKey: .via)
+        if let lastCallAt {
+            try container.encode(Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(lastCallAt), forKey: .lastCallAt)
+        }
     }
 
     /// Whether a name such as a message's `from` (`@name`, `name [ref]`) names this inbox.

@@ -18,6 +18,9 @@ struct ClaudeSectionModel: Equatable {
     /// By row ``AgentSessionRow/transcriptKey``; `.jsonl` files kept for each agent entity and its subagents.
     var transcripts: [String: AgentTranscriptGroup] = [:]
     let pendingQuestions: Set<String>
+    /// All hosted relay peers from the roster, kept so `mailActivity` feeds `lastCallAt` to Message agents'
+    /// 60-min quiet filter even after a hosted chat leaves Active Sessions.
+    private let hostedPeers: [AgentMailPeer]
 
     init(telemetry: ClaudeTelemetrySnapshot, sessions: ClaudeSessionsSnapshot, now: Date,
          burns: [Int32: SessionBurn] = [:], caches: [Int32: SessionCache] = [:],
@@ -26,7 +29,7 @@ struct ClaudeSectionModel: Equatable {
          peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = [],
          transcripts: [String: AgentTranscriptGroup] = [:]) {
         self.telemetry = telemetry
-        self.rows = AgentSessionRow.merge(sessions.sessions, gemini: gemini, peers: peers, hiddenSessions: hiddenSessions)
+        self.rows = AgentSessionRow.merge(sessions.sessions, gemini: gemini, peers: peers, hiddenSessions: hiddenSessions, now: now)
         self.now = now
         self.burns = burns
         self.caches = caches
@@ -34,6 +37,7 @@ struct ClaudeSectionModel: Equatable {
         self.processes = processes
         self.transcripts = transcripts
         self.pendingQuestions = pendingQuestions
+        self.hostedPeers = peers.filter { $0.harness == "cloud" }
     }
 
     func transcriptGroup(for row: AgentSessionRow) -> AgentTranscriptGroup? {
@@ -83,6 +87,11 @@ struct ClaudeSectionModel: Equatable {
                 if let modified = child.modifiedAt { activity.lastActive[child.id.lowercased()] = modified }
             }
         }
+        for peer in hostedPeers {
+            if let last = peer.lastCallAt {
+                activity.lastActive[peer.session.lowercased()] = last
+            }
+        }
         return activity
     }
 
@@ -107,7 +116,8 @@ struct ClaudeSectionModel: Equatable {
             turn = .unknown
         }
         return AgentRowStatus(turn: pending && turn != .terminalClosed ? .asksYou : turn, pendingQuestion: pending,
-                              cache: row.session.flatMap { caches[$0.pid]?.main })
+                              cache: row.session.flatMap { caches[$0.pid]?.main },
+                              isHosted: row.peer?.harness == "cloud")
     }
 
     /// The row's titles, each with what it is, so none passes for a name to send to. A name
@@ -125,6 +135,10 @@ struct ClaudeSectionModel: Equatable {
         }
         if let gemini = row.gemini, row.peer != nil, let title = gemini.title, fresh(title) {
             return [("title", title)]
+        }
+        if let peer = row.peer, peer.harness == "cloud",
+           peer.name.lowercased() == "cloud-\(peer.label.lowercased())" {
+            return []
         }
         if let label = row.peer?.label, fresh(label) { return [("label", label)] }
         return []
@@ -187,7 +201,15 @@ struct ClaudeSectionModel: Equatable {
                 if !parts.isEmpty { lines.append(SessionLine(parts.joined(separator: " · "), Palette.detail)) }
             }
         }
-        if row.gemini == nil {
+        if let peer = row.peer, peer.harness == "cloud" {
+            if let at = peer.lastCallAt {
+                let age = Format.age(since: at, now: now)
+                let ageText = age == "just now" ? age : "\(age) ago"
+                lines.append(SessionLine("last call \(ageText) · hosted relay inbox", Palette.detail))
+            } else {
+                lines.append(SessionLine("hosted relay inbox", Palette.detail))
+            }
+        } else if row.gemini == nil {
             if let cache = status.cache {
                 lines.append(cacheLine(cacheText, cache))
             } else {
@@ -767,6 +789,9 @@ final class ClaudeSessionRowView: NSView {
                     burnLabel.stringValue = ""
                 }
             }
+        } else if let peer = row.peer, peer.harness == "cloud", let at = peer.lastCallAt {
+            let age = Format.age(since: at, now: model.now)
+            burnLabel.stringValue = age == "just now" ? age : "\(age) ago"
         } else {
             burnLabel.stringValue = ""
         }

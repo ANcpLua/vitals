@@ -84,11 +84,17 @@ private func checkGeminiModelsAndAnnotations() {
 
     let neonPeer = AgentMailPeer(name: "cloud-neon-sample-1a2b", label: "neon-sample-1a2b", harness: "cloud",
                                  session: "neon-sample-1a2b", live: true, cwd: "")
+    let geminiViaPeer = AgentMailPeer(name: "cloud-gemini-skillcheck-4m9x", label: "gemini-skillcheck-4m9x", harness: "cloud",
+                                      session: "gemini-skillcheck-4m9x", live: false, cwd: "", via: "gemini-web")
+    let claudeViaNeonName = AgentMailPeer(name: "cloud-neon-spoof-1a2b", label: "neon-spoof-1a2b", harness: "cloud",
+                                          session: "neon-spoof-1a2b", live: true, cwd: "", via: "claude.ai")
     let claudeCloud = AgentMailPeer(name: "cloud-fable-sample-3c4d", label: "fable-sample-3c4d", harness: "cloud",
                                     session: "fable-sample-3c4d", live: true, cwd: "")
     let genericCloud = AgentMailPeer(name: "cloud-review", label: "Review", harness: "cloud",
                                      session: "review", live: true, cwd: "")
     guard GeminiSessionParser.isNeonCloudPeer(neonPeer),
+          GeminiSessionParser.isNeonCloudPeer(geminiViaPeer),
+          !GeminiSessionParser.isNeonCloudPeer(claudeViaNeonName),
           !GeminiSessionParser.isNeonCloudPeer(claudeCloud),
           !GeminiSessionParser.isNeonCloudPeer(genericCloud) else {
         fail("hosted cloud peer classifier mislabeled a mailbox")
