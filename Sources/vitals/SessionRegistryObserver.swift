@@ -10,12 +10,17 @@ struct SessionEventPaths: Equatable, Sendable {
     var discoveryTrees: Set<String> = []
     var transcriptTrees: Set<String> = []
     var files: Set<String> = []
+    /// Instruction files (`CLAUDE.md`, `AGENTS.md`, etc.) are watched directly via
+    /// per-file vnode sources rather than adding broad workspace directories such as
+    /// `~/RiderProjects` to the recursive FSEventStream.
+    var instructionFiles: Set<String> = []
 
     init(home: ClaudeHome, desktop: URL, sessions: [ClaudeSession], fixes: [Int32: AutoFixSession],
          geminiHome: GeminiHome? = nil, geminiSessions: [GeminiSession] = [],
          browserSessionDirectories: [URL] = []) {
         var discovery = [home.sessionsDirectory, desktop]
         var inputs = [home.settingsURL]
+        var instructions: [URL] = []
         if let geminiHome {
             discovery.append(geminiHome.presenceDirectory)
             discovery.append(geminiHome.annotationsDirectory)
@@ -35,9 +40,10 @@ struct SessionEventPaths: Equatable, Sendable {
             nested.append(project.appendingPathComponent(session.sessionId))
             inputs.append(project.appendingPathComponent("\(session.sessionId).jsonl"))
             if let id = fixes[session.pid]?.cliSessionId { inputs.append(project.appendingPathComponent("\(id).jsonl")) }
-            inputs += PromptCacheScanner.instructionFiles(home: home, cwd: session.cwd, agentsFiles: true)
+            instructions += PromptCacheScanner.instructionFiles(home: home, cwd: session.cwd, agentsFiles: true)
         }
         files = Self.paths(inputs)
+        instructionFiles = Self.paths(instructions)
         transcriptTrees = Self.paths(nested)
     }
 
@@ -60,8 +66,11 @@ struct SessionEventPaths: Equatable, Sendable {
             path == tree || path.hasPrefix(tree + "/") || tree.hasPrefix(path + "/")
         }
         if discoveryTrees.contains(where: covers) { return true }
-        if transcriptTrees.contains(where: covers) || files.contains(path)
-            || files.contains(where: { $0.hasPrefix(path + "/") }) { return false }
+        if transcriptTrees.contains(where: covers)
+            || files.contains(path) || files.contains(where: { $0.hasPrefix(path + "/") })
+            || instructionFiles.contains(path) || instructionFiles.contains(where: { $0.hasPrefix(path + "/") }) {
+            return false
+        }
         return nil
     }
 
@@ -98,6 +107,7 @@ final class SessionRegistryObserver {
     }
 
     private var stream: ActiveStream?
+    private var instructionWatches: [String: DispatchSourceFileSystemObject] = [:]
     var isObserving: Bool { stream != nil }
     private var paths: SessionEventPaths?
     private var roots: [String] = []
@@ -129,10 +139,47 @@ final class SessionRegistryObserver {
         FSEventStreamSetDispatchQueue(created, queue)
         if FSEventStreamStart(created) {
             stream = ActiveStream(created)
+            installInstructionWatches(paths.instructionFiles, changed: changed)
         } else {
             FSEventStreamInvalidate(created)
             FSEventStreamRelease(created)
         }
+    }
+
+    private func installInstructionWatches(_ paths: Set<String>,
+                                           changed: @escaping @MainActor @Sendable (Bool) -> Void) {
+        var seenInodes: Set<String> = []
+        for path in paths.sorted() {
+            var info = stat()
+            guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
+            let key = "\(info.st_dev):\(info.st_ino)"
+            guard seenInodes.insert(key).inserted else { continue }
+            watchInstructionFile(path: path, changed: changed)
+        }
+    }
+
+    private func watchInstructionFile(path: String, changed: @escaping @MainActor @Sendable (Bool) -> Void) {
+        instructionWatches.removeValue(forKey: path)?.cancel()
+        let fd = open(path, O_EVTONLY | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .extend, .delete, .rename, .revoke, .attrib],
+            queue: .main
+        )
+        source.setCancelHandler { close(fd) }
+        source.setEventHandler { [weak self, weak source] in
+            MainActor.assumeIsolated {
+                guard let self, let source, self.isObserving, self.instructionWatches[path] === source else { return }
+                let replaced = !source.data.intersection([.delete, .rename, .revoke]).isEmpty
+                if replaced {
+                    self.watchInstructionFile(path: path, changed: changed)
+                }
+                changed(false)
+            }
+        }
+        instructionWatches[path] = source
+        source.resume()
     }
 
     private nonisolated static func create(handler: Handler, roots: [String],
@@ -173,5 +220,7 @@ final class SessionRegistryObserver {
 
     func stop() {
         stream = nil
+        for source in instructionWatches.values { source.cancel() }
+        instructionWatches.removeAll()
     }
 }

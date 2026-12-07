@@ -17,6 +17,8 @@ final class ClipboardMonitor {
     private let writer: ClipboardWriter
     private var changeCount: Int
     private var pending: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
+    private var workspaceObserver: NSObjectProtocol?
     private var latestAction = 0
 
     init(url: URL = ClipboardStore.url(), pasteboard: NSPasteboard = .general) {
@@ -38,12 +40,29 @@ final class ClipboardMonitor {
     }
 
     func start() {
-        Task { [weak self] in
+        guard pollTask == nil else { return }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.poll() }
+        }
+        pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(500), tolerance: .milliseconds(250)) } catch { return }
+                do { try await Task.sleep(for: .seconds(2), tolerance: .milliseconds(500)) } catch { return }
                 guard let self else { return }
                 poll()
             }
+        }
+    }
+
+    func stop() {
+        pollTask?.cancel()
+        pollTask = nil
+        if let workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
+            self.workspaceObserver = nil
         }
     }
 

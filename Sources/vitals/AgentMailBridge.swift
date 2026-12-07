@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import VitalsCore
 import VitalsKernel
 
@@ -41,7 +42,33 @@ struct AgentMailLinkStore: Sendable {
         }
     }
 
+    private struct FileRevision: Equatable, Sendable {
+        let dev: dev_t
+        let ino: ino_t
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+
+        static func read(_ path: String) -> Self? {
+            var info = stat()
+            guard stat(path, &info) == 0 else { return nil }
+            return Self(
+                dev: info.st_dev,
+                ino: info.st_ino,
+                size: info.st_size,
+                mtimeSec: info.st_mtimespec.tv_sec,
+                mtimeNsec: info.st_mtimespec.tv_nsec
+            )
+        }
+    }
+
+    private struct CachedState: Sendable {
+        let revision: FileRevision
+        let state: State
+    }
+
     let url: URL
+    private let cache = OSAllocatedUnfairLock<CachedState?>(initialState: nil)
 
     init(url: URL = AgentMailLinkStore.defaultURL()) {
         self.url = url
@@ -53,16 +80,31 @@ struct AgentMailLinkStore: Sendable {
     }
 
     func loadState() -> State {
-        guard let data = try? Data(contentsOf: url) else {
+        guard let revision = FileRevision.read(url.path) else {
+            cache.withLock { $0 = nil }
             return State()
         }
+        if let hit = cache.withLock({ $0 }), hit.revision == revision {
+            return hit.state
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            cache.withLock { $0 = nil }
+            return State()
+        }
+        let decoded: State
         if let state = try? JSONDecoder().decode(State.self, from: data) {
-            return state
+            decoded = state
+        } else if let legacy = try? JSONDecoder().decode([String: Entry].self, from: data) {
+            decoded = State(entries: legacy)
+        } else {
+            decoded = State()
         }
-        if let legacy = try? JSONDecoder().decode([String: Entry].self, from: data) {
-            return State(entries: legacy)
+        if let after = FileRevision.read(url.path), after == revision {
+            cache.withLock { $0 = CachedState(revision: revision, state: decoded) }
+        } else {
+            cache.withLock { $0 = nil }
         }
-        return State()
+        return decoded
     }
 
     func saveState(_ state: State) throws {
@@ -87,6 +129,11 @@ struct AgentMailLinkStore: Sendable {
         try handle.close()
         guard Darwin.rename(staging.path, url.path) == 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        if let revision = FileRevision.read(url.path) {
+            cache.withLock { $0 = CachedState(revision: revision, state: state) }
+        } else {
+            cache.withLock { $0 = nil }
         }
     }
 

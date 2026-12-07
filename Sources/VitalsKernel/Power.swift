@@ -8,9 +8,13 @@ import VitalsCore
 /// Lid, power source and display facts from IOKit and CoreGraphics. No
 /// process spawns; every call is a registry or framework read.
 public enum PowerSampler {
+    private static let cachedRootDomain: io_service_t = IOServiceGetMatchingService(
+        kIOMainPortDefault,
+        IOServiceMatching("IOPMrootDomain")
+    )
+
     public static func context() -> PowerContext {
-        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
-        defer { if root != 0 { IOObjectRelease(root) } }
+        let root = cachedRootDomain
         let powerInfo = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
         return PowerContext(
             lidClosed: bool(root, "AppleClamshellState"),
@@ -88,11 +92,22 @@ public final class AwakeAssertions {
     public var holdsSystem: Bool { system != 0 }
     public var holdsDisplay: Bool { display != 0 }
 
-    public func apply(_ decision: AwakeDecision) {
+    /// Decide whether `kPMSetClamshellSleepState` needs a kernel IPC call on this tick.
+    /// Avoids repeating the call every tick when the override is already armed and the
+    /// kernel reports `AppleClamshellCausesSleep == No`, while still self-healing if
+    /// another process resets the shared kernel flag.
+    public nonisolated static func needsLidSleepCall(wanted: Bool, current: Bool, lidClosesSleep: Bool?) -> Bool {
+        if wanted {
+            return !current || lidClosesSleep != false
+        }
+        return current
+    }
+
+    public func apply(_ decision: AwakeDecision, lidClosesSleep: Bool? = nil) {
         lastError = nil
         toggle(&system, kIOPMAssertionTypePreventUserIdleSystemSleep as String, wanted: decision.holdSystem)
         toggle(&display, kIOPMAssertionTypePreventUserIdleDisplaySleep as String, wanted: decision.holdDisplay)
-        overrideLidSleep(decision.overrideLidSleep)
+        overrideLidSleep(decision.overrideLidSleep, lidClosesSleep: lidClosesSleep)
     }
 
     public func releaseAll() {
@@ -104,8 +119,9 @@ public final class AwakeAssertions {
     /// the kernel's clamshell-sleep-disable mask, 0 clears it, and the kernel
     /// sleeps at once if the lid is closed on battery when the mask empties.
     /// `AppleClamshellCausesSleep` in the registry reflects the result.
-    private func overrideLidSleep(_ wanted: Bool) {
-        guard wanted || overridesLidSleep, connectRootDomain() else { return }
+    private func overrideLidSleep(_ wanted: Bool, lidClosesSleep: Bool?) {
+        guard Self.needsLidSleepCall(wanted: wanted, current: overridesLidSleep, lidClosesSleep: lidClosesSleep),
+              connectRootDomain() else { return }
         var state: UInt64 = wanted ? 1 : 0
         let result = IOConnectCallScalarMethod(rootDomain, UInt32(kPMSetClamshellSleepState), &state, 1, nil, nil)
         if result == kIOReturnSuccess {

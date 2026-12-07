@@ -82,16 +82,16 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     private let monitor = NWPathMonitor()
     private var checklistWatch: DispatchSourceFileSystemObject?
     private lazy var rosterWatch = AgentMailObservation(
-        database: .local, includeInbox: false, includeDatabaseChanges: true, coalesce: .milliseconds(250)
-    ) { [weak self] roster, dbChanged in
+        database: .local, includeInbox: false, includeBridgeChanges: true, coalesce: .milliseconds(250)
+    ) { [weak self] roster, bridgeChanged in
         guard let self else { return }
         var flags: Dirty = []
         if roster { flags.insert(.roster) }
-        if dbChanged { flags.insert(.mailBridge) }
+        if bridgeChanged { flags.insert(.mailBridge) }
         guard !flags.isEmpty else { return }
         if let connection = self.connection {
             connection.mark(flags)
-        } else if dbChanged {
+        } else if bridgeChanged {
             self.scheduleOfflineBridgeSync()
         }
     }

@@ -11,19 +11,32 @@ struct MailDatabase: Sendable {
         return Self(url: directory.appendingPathComponent("mail.sqlite"))
     }
 
+    struct BridgeSignature: Equatable, Sendable {
+        let outbound: [String]
+        let notices: [String]
+        let cancellations: [String]
+
+        static let empty = Self(outbound: [], notices: [], cancellations: [])
+
+        var isEmpty: Bool {
+            outbound.isEmpty && notices.isEmpty && cancellations.isEmpty
+        }
+    }
+
     struct Signature: Sendable {
         let roster: [[String]]
         let incoming: Set<String>
+        let bridge: BridgeSignature
         let nextExpiry: TimeInterval?
         let dataVersion: Int64
     }
 
     // Read a transactionally consistent projection. Exclude lease heartbeats,
     // reconciliation caches and human_peer's renewal of the human registration.
-    func signature(includeInbox: Bool = true) -> Signature? {
+    func signature(includeInbox: Bool = true, includeBridge: Bool = false) -> Signature? {
         let reader = MailDatabaseReader(url: url)
         defer { reader.close() }
-        return reader.signature(includeInbox: includeInbox, allowCachedVersion: false)
+        return reader.signature(includeInbox: includeInbox, includeBridge: includeBridge, allowCachedVersion: false)
     }
 }
 
@@ -45,8 +58,13 @@ final class MailDatabaseReader: @unchecked Sendable {
     private var schemaVersionStmt: OpaquePointer?
     private var peersStmt: OpaquePointer?
     private var incomingStmt: OpaquePointer?
+    private var outboundStmt: OpaquePointer?
+    private var noticesStmt: OpaquePointer?
+    private var cancellationsStmt: OpaquePointer?
+    private var bridgePrepared = false
     private var lastDataVersion: Int64?
     private var lastIncludedInbox = false
+    private var lastIncludedBridge = false
     private var lastSignature: MailDatabase.Signature?
 
     init(url: URL) {
@@ -63,7 +81,7 @@ final class MailDatabaseReader: @unchecked Sendable {
         lock.unlock()
     }
 
-    func signature(includeInbox: Bool, allowCachedVersion: Bool) -> MailDatabase.Signature? {
+    func signature(includeInbox: Bool, includeBridge: Bool = false, allowCachedVersion: Bool) -> MailDatabase.Signature? {
         lock.lock()
         defer { lock.unlock() }
         var info = stat()
@@ -85,7 +103,12 @@ final class MailDatabaseReader: @unchecked Sendable {
                 if attempt == 0 { continue }
                 return nil
             }
-            let outcome = readInTransaction(db: db, includeInbox: includeInbox, allowCachedVersion: allowCachedVersion)
+            let outcome = readInTransaction(
+                db: db,
+                includeInbox: includeInbox,
+                includeBridge: includeBridge,
+                allowCachedVersion: allowCachedVersion
+            )
             _ = sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
             switch outcome {
             case let .ok(signature):
@@ -107,22 +130,30 @@ final class MailDatabaseReader: @unchecked Sendable {
         case failed
     }
 
-    private func readInTransaction(db: OpaquePointer, includeInbox: Bool, allowCachedVersion: Bool) -> ReadOutcome {
+    private func readInTransaction(
+        db: OpaquePointer,
+        includeInbox: Bool,
+        includeBridge: Bool,
+        allowCachedVersion: Bool
+    ) -> ReadOutcome {
         guard let dataVersion = readInt64Pragma(db: db, cached: &dataVersionStmt, sql: "PRAGMA data_version") else {
             return .retry
         }
         if allowCachedVersion,
            let lastSignature,
            lastDataVersion == dataVersion,
-           lastIncludedInbox == includeInbox {
+           lastIncludedInbox == includeInbox,
+           lastIncludedBridge == includeBridge {
             return .ok(lastSignature)
         }
         guard let schemaVersion = readInt64Pragma(db: db, cached: &schemaVersionStmt, sql: "PRAGMA schema_version") else {
             return .retry
         }
-        if openSchemaVersion != schemaVersion || peersStmt == nil || (includeInbox && incomingStmt == nil) {
+        if openSchemaVersion != schemaVersion || peersStmt == nil
+            || (includeInbox && incomingStmt == nil)
+            || (includeBridge && !bridgePrepared) {
             finalizeQueries()
-            guard prepareQueries(db: db, includeInbox: includeInbox) else { return .failed }
+            guard prepareQueries(db: db, includeInbox: includeInbox, includeBridge: includeBridge) else { return .failed }
             openSchemaVersion = schemaVersion
         }
         guard let peersStmt else { return .failed }
@@ -141,16 +172,56 @@ final class MailDatabaseReader: @unchecked Sendable {
             case .error: return .retry
             }
         }
+        var bridge = MailDatabase.BridgeSignature.empty
+        if includeBridge {
+            let outbound: [String]
+            if let outboundStmt {
+                switch stepOrderedFirstColumn(outboundStmt) {
+                case let .values(values): outbound = values
+                case .schema: return .retry
+                case .error: return .retry
+                }
+            } else {
+                outbound = []
+            }
+            let notices: [String]
+            if let noticesStmt {
+                switch stepOrderedFirstColumn(noticesStmt) {
+                case let .values(values): notices = values
+                case .schema: return .retry
+                case .error: return .retry
+                }
+            } else {
+                notices = []
+            }
+            let cancellations: [String]
+            if let cancellationsStmt {
+                switch stepOrderedFirstColumn(cancellationsStmt) {
+                case let .values(values): cancellations = values
+                case .schema: return .retry
+                case .error: return .retry
+                }
+            } else {
+                cancellations = []
+            }
+            bridge = MailDatabase.BridgeSignature(
+                outbound: outbound,
+                notices: notices,
+                cancellations: cancellations
+            )
+        }
         // Renewing a live peer can move the deadline without changing a displayed row.
         let nextExpiry = peers.compactMap { $0.last.flatMap { TimeInterval($0) } }.min()
         let signature = MailDatabase.Signature(
             roster: peers.map { Array($0.dropLast()) },
             incoming: incomingTags,
+            bridge: bridge,
             nextExpiry: nextExpiry,
             dataVersion: dataVersion
         )
         lastDataVersion = dataVersion
         lastIncludedInbox = includeInbox
+        lastIncludedBridge = includeBridge
         lastSignature = signature
         return .ok(signature)
     }
@@ -168,7 +239,7 @@ final class MailDatabaseReader: @unchecked Sendable {
         return true
     }
 
-    private func prepareQueries(db: OpaquePointer, includeInbox: Bool) -> Bool {
+    private func prepareQueries(db: OpaquePointer, includeInbox: Bool, includeBridge: Bool) -> Bool {
         var pragma: OpaquePointer?
         guard sqlite3_prepare_v2(db, "PRAGMA table_info(peers)", -1, &pragma, nil) == SQLITE_OK,
               let pragma else { return false }
@@ -198,7 +269,65 @@ final class MailDatabaseReader: @unchecked Sendable {
                 return false
             }
         }
+        if includeBridge {
+            let tables = existingTables(db: db)
+            if tables.contains("mail") {
+                let mailCols = tableColumns(db: db, table: "mail")
+                let keyExpr = mailCols.contains("tag")
+                    ? "CAST(n AS TEXT) || ':' || COALESCE(tag,'')"
+                    : "CAST(n AS TEXT)"
+                let outboundSQL: String?
+                if mailCols.contains("state") && mailCols.contains("recipient") {
+                    outboundSQL = """
+                        SELECT \(keyExpr) FROM mail
+                        WHERE state='outbound' OR (recipient LIKE 'cloud:%' AND state IN ('active','parked'))
+                        ORDER BY n
+                        """
+                } else if mailCols.contains("recipient") {
+                    outboundSQL = "SELECT \(keyExpr) FROM mail WHERE recipient LIKE 'cloud:%' ORDER BY n"
+                } else {
+                    outboundSQL = nil
+                }
+                if let outboundSQL,
+                   sqlite3_prepare_v2(db, outboundSQL, -1, &outboundStmt, nil) != SQLITE_OK {
+                    finalizeQueries()
+                    return false
+                }
+            }
+            if tables.contains("notices") {
+                let noticesSQL = "SELECT id FROM notices WHERE synced=0 ORDER BY id"
+                guard sqlite3_prepare_v2(db, noticesSQL, -1, &noticesStmt, nil) == SQLITE_OK else {
+                    finalizeQueries()
+                    return false
+                }
+            }
+            if tables.contains("cancellations") {
+                let cancellationsSQL = "SELECT request_id FROM cancellations ORDER BY request_id"
+                guard sqlite3_prepare_v2(db, cancellationsSQL, -1, &cancellationsStmt, nil) == SQLITE_OK else {
+                    finalizeQueries()
+                    return false
+                }
+            }
+            bridgePrepared = true
+        }
         return true
+    }
+
+    private func existingTables(db: OpaquePointer) -> Set<String> {
+        var stmt: OpaquePointer?
+        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mail','notices','cancellations')"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        guard case let .values(names) = stepFirstColumn(stmt) else { return [] }
+        return names
+    }
+
+    private func tableColumns(db: OpaquePointer, table: String) -> Set<String> {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table))", -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        guard case let .rows(rows) = stepRows(stmt) else { return [] }
+        return Set(rows.compactMap { $0.dropFirst().first })
     }
 
     private func readInt64Pragma(db: OpaquePointer, cached: inout OpaquePointer?, sql: String) -> Int64? {
@@ -264,11 +393,40 @@ final class MailDatabaseReader: @unchecked Sendable {
         }
     }
 
+    private enum OrderedColumnResult {
+        case values([String])
+        case schema
+        case error
+    }
+
+    private func stepOrderedFirstColumn(_ statement: OpaquePointer) -> OrderedColumnResult {
+        defer { sqlite3_reset(statement) }
+        var result: [String] = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return .values(result)
+            case SQLITE_ROW:
+                let bytes = UnsafeBufferPointer(start: sqlite3_column_text(statement, 0),
+                                                count: Int(sqlite3_column_bytes(statement, 0)))
+                result.append(String(decoding: bytes, as: UTF8.self))
+            case SQLITE_SCHEMA: return .schema
+            default: return .error
+            }
+        }
+    }
+
     private func finalizeQueries() {
         sqlite3_finalize(peersStmt)
         peersStmt = nil
         sqlite3_finalize(incomingStmt)
         incomingStmt = nil
+        sqlite3_finalize(outboundStmt)
+        outboundStmt = nil
+        sqlite3_finalize(noticesStmt)
+        noticesStmt = nil
+        sqlite3_finalize(cancellationsStmt)
+        cancellationsStmt = nil
+        bridgePrepared = false
         openSchemaVersion = nil
     }
 
@@ -291,7 +449,7 @@ final class AgentMailObservation {
     private let database: MailDatabase
     private let reader: MailDatabaseReader
     private let includeInbox: Bool
-    private let includeDatabaseChanges: Bool
+    private let includeBridgeChanges: Bool
     private let coalesce: Duration
     private let changed: (Bool, Bool) -> Void
     private var watches: [String: DispatchSourceFileSystemObject] = [:]
@@ -302,12 +460,12 @@ final class AgentMailObservation {
     private var firstInspection = true
     private var running = false
 
-    init(database: MailDatabase, includeInbox: Bool = true, includeDatabaseChanges: Bool = false,
+    init(database: MailDatabase, includeInbox: Bool = true, includeBridgeChanges: Bool = false,
          coalesce: Duration = .milliseconds(60), changed: @escaping (Bool, Bool) -> Void) {
         self.database = database
         self.reader = MailDatabaseReader(url: database.url)
         self.includeInbox = includeInbox
-        self.includeDatabaseChanges = includeDatabaseChanges
+        self.includeBridgeChanges = includeBridgeChanges
         self.coalesce = coalesce
         self.changed = changed
     }
@@ -345,8 +503,9 @@ final class AgentMailObservation {
                 let now = Date().timeIntervalSince1970
                 let expiryDue = previous?.nextExpiry.map { now >= $0 } ?? false
                 let allowCached = !firstInspection && previous != nil && !expiryDue
-                let snapshot = await Task.detached(priority: .utility) { [reader = self.reader, includeInbox = self.includeInbox] in
-                    reader.signature(includeInbox: includeInbox, allowCachedVersion: allowCached)
+                let snapshot = await Task.detached(priority: .utility) {
+                    [reader = self.reader, includeInbox = self.includeInbox, includeBridge = self.includeBridgeChanges] in
+                    reader.signature(includeInbox: includeInbox, includeBridge: includeBridge, allowCachedVersion: allowCached)
                 }.value
                 guard !Task.isCancelled else {
                     let reader = self.reader
@@ -356,12 +515,15 @@ final class AgentMailObservation {
                 if let snapshot {
                     let roster = snapshot.roster != previous?.roster
                     let inbox = includeInbox && (previous == nil || !snapshot.incoming.isSubset(of: previous?.incoming ?? []))
-                    let dbChanged = includeDatabaseChanges && (previous == nil || snapshot.dataVersion != previous?.dataVersion)
+                    // Only wake the relay bridge when outbound rows, unsynced notices, or cancellations
+                    // actually appear or change — ignore peers.until lease heartbeats and unrelated writes.
+                    let bridgeChanged = includeBridgeChanges && !snapshot.bridge.isEmpty
+                        && (previous == nil || snapshot.bridge != previous?.bridge)
                     if snapshot.nextExpiry != previous?.nextExpiry || (expiryTimer == nil && snapshot.nextExpiry != nil) {
                         scheduleExpiry(snapshot.nextExpiry)
                     }
                     previous = snapshot
-                    if roster || inbox || dbChanged { changed(roster, inbox || dbChanged) }
+                    if roster || inbox || bridgeChanged { changed(roster, inbox || bridgeChanged) }
                 } else if firstInspection || (previous != nil && !Self.pathExists(database.url.path)) {
                     cancelExpiry()
                     previous = nil

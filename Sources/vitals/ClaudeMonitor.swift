@@ -182,14 +182,20 @@ final class ClaudeMonitor {
         refreshPullRequests()
     }
 
-    /// Drops transcript and browser-session caches after all UI surfaces remain closed for a minute.
-    /// Keeps `lastScan`'s small rendered summary so reopening shows rows without a blank flash.
+    /// Stops filesystem observation immediately while all UI surfaces are closed, then
+    /// drops transcript and browser-session caches after a minute. Keeps `lastScan`'s
+    /// small rendered summary so reopening shows rows without a blank flash.
     func scheduleCacheRelease() {
         cacheReleaseTask?.cancel()
         guard !isVisible() else {
             cacheReleaseTask = nil
             return
         }
+        registryEvent?.cancel()
+        registryEvent = nil
+        observer.stop()
+        registryDirty = true
+        detailsDirty = true
         cacheReleaseTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(10)) } catch { return }
             guard let self, !self.isVisible() else { return }
@@ -233,12 +239,18 @@ final class ClaudeMonitor {
             scanInFlight = false
             lastScan = result
             presentSessions = Set(processes.map(\.pid)).intersection(result.discovery.sessions.sessions.map(\.pid))
-            observer.observe(result.paths, since: since) { [weak self] discovery in
-                self?.invalidate(discovery: discovery)
+            if isVisible() {
+                observer.observe(result.paths, since: since) { [weak self] discovery in
+                    self?.invalidate(discovery: discovery)
+                }
+                refreshPullRequests()
+            } else {
+                observer.stop()
+                registryDirty = true
+                detailsDirty = true
             }
-            if isVisible() { refreshPullRequests() }
             onChange?()
-            if detailsDirty { invalidate(discovery: registryDirty) }
+            if detailsDirty && isVisible() { invalidate(discovery: registryDirty) }
         }
     }
 

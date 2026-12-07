@@ -46,11 +46,11 @@ public enum Sampler {
     package static let purgeableDiskFetches = OSAllocatedUnfairLock(initialState: 0)
     private static let lastPidCapacity = OSAllocatedUnfairLock(initialState: 512)
 
-    public static func capture(refreshPurgeableDisk: Bool = true) -> Result<Frame, MetricsError> {
+    public static func capture(refreshPurgeableDisk: Bool = true, includeProcessFootprint: Bool = true) -> Result<Frame, MetricsError> {
         cpu().flatMap { cpuFrame in
             memory().flatMap { memoryFrame in
                 disk("/System/Volumes/Data", refreshPurgeable: refreshPurgeableDisk).flatMap { diskFrame in
-                    processes().map { procs in
+                    processes(includeFootprint: includeProcessFootprint).map { procs in
                         Frame(
                             monotonicNanos: clock_gettime_nsec_np(CLOCK_UPTIME_RAW),
                             cpu: cpuFrame,
@@ -206,7 +206,7 @@ public enum Sampler {
         ))
     }
 
-    static func processes() -> Result<[ProcessFrame], MetricsError> {
+    static func processes(includeFootprint: Bool = true) -> Result<[ProcessFrame], MetricsError> {
         let stride = MemoryLayout<pid_t>.stride
         let guess = max(lastPidCapacity.withLock { $0 } + 64, 512)
         var pids = [pid_t](repeating: 0, count: guess)
@@ -263,7 +263,7 @@ public enum Sampler {
                 name: name,
                 cpuNanos: machToNanos(info.ptinfo.pti_total_user &+ info.ptinfo.pti_total_system),
                 residentBytes: info.ptinfo.pti_resident_size,
-                footprintBytes: footprint(pid)
+                footprintBytes: includeFootprint ? footprint(pid) : nil
             ))
         }
         if fetchedCount > 0 {

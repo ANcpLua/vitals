@@ -44,6 +44,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var snapshot: Snapshot?
     private var sampleError: MetricsError?
     private var sampling = false
+    private var pendingOpenRefresh = false
+    private var refreshSleepTask: Task<Void, Never>?
     private var alarmState = AlarmState()
     private let thresholds = Thresholds(diskAvailableBytes: 10_000_000_000, diskRecoverAvailableBytes: 12_000_000_000)
 
@@ -137,9 +139,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refresh()
         Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(2), tolerance: .milliseconds(300)) } catch { return }
                 guard let self else { return }
-                self.refresh()
+                let interval: Duration = self.menuIsOpen ? .seconds(2) : .seconds(5)
+                let tolerance: Duration = self.menuIsOpen ? .milliseconds(300) : .seconds(1)
+                let sleepTask = Task<Void, Never> {
+                    try? await Task.sleep(for: interval, tolerance: tolerance)
+                }
+                self.refreshSleepTask = sleepTask
+                await sleepTask.value
+                self.refreshSleepTask = nil
+                guard !Task.isCancelled else { return }
+                if !sleepTask.isCancelled {
+                    self.refresh()
+                }
             }
         }
     }
@@ -188,6 +200,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         menuIsOpen = true
+        refreshSleepTask?.cancel()
         agentMail.setMenuOpen(true)
         claude.refreshSessions()
         processes.refreshNetwork()
@@ -200,6 +213,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
+        refreshSleepTask?.cancel()
         heatingOil.closed()
         agentMail.setMenuOpen(false)
         processes.endNetworkSampling()
@@ -213,13 +227,24 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func refresh(refreshPurgeableDisk: Bool = false) {
-        guard !sampling else { return }
+        guard !sampling else {
+            if refreshPurgeableDisk { pendingOpenRefresh = true }
+            return
+        }
         sampling = true
+        let includeFootprint = menuIsOpen || refreshPurgeableDisk
         if menuIsOpen { processes.refreshNetwork() }
         let previous = previous
         Task { [weak self] in
             let (result, power) = await Task.detached(priority: .utility) {
-                (SystemObservation.capture(previous: previous, refreshPurgeableDisk: refreshPurgeableDisk), PowerSampler.context())
+                (
+                    SystemObservation.capture(
+                        previous: previous,
+                        refreshPurgeableDisk: refreshPurgeableDisk,
+                        includeProcessFootprint: includeFootprint
+                    ),
+                    PowerSampler.context()
+                )
             }.value
             guard let self else { return }
             self.sampling = false
@@ -251,6 +276,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.snapshot = nil
                 self.claude.processes = []
                 if self.menuIsOpen, needsRender { self.render() }
+            }
+            if self.pendingOpenRefresh {
+                self.pendingOpenRefresh = false
+                if self.menuIsOpen { self.refresh(refreshPurgeableDisk: true) }
             }
         }
     }
@@ -436,6 +465,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func quit() {
         hostedAgents.stop()
+        clipboard.stop()
         clipboard.poll()
         Task {
             await clipboard.flush()

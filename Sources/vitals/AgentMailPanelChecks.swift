@@ -120,6 +120,7 @@ enum AgentMailPanelChecks {
         guard model.mode == .mail, model.draft.isEmpty else { throw CommandError.failure("Peer reply entered instruction mode.") }
         panel.close()
         try checkObservation(in: directory)
+        try checkBridgeObservation(in: directory)
         try AgentQuestionChecks.run(directory: directory)
     }
 
@@ -272,6 +273,94 @@ enum AgentMailPanelChecks {
         try execute(db, "UPDATE peers SET name='closed'")
         try wait { Date() >= closingExpiry.addingTimeInterval(0.3) }
         guard calls() == stopped else { throw CommandError.failure("Mail observer outlived both surfaces.") }
+    }
+
+    private static func checkBridgeObservation(in directory: URL) throws {
+        let db = directory.appendingPathComponent("bridge-state/mail.sqlite")
+        try FileManager.default.createDirectory(at: db.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func execute(_ sql: String) throws {
+            var connection: OpaquePointer?
+            defer { sqlite3_close(connection) }
+            guard sqlite3_open(db.path, &connection) == SQLITE_OK else { throw CommandError.failure("Bridge fixture open failed.") }
+            sqlite3_busy_timeout(connection, 3000)
+            guard sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK else {
+                throw CommandError.failure("Bridge fixture SQL failed: " + String(cString: sqlite3_errmsg(connection)))
+            }
+        }
+        try execute("""
+            CREATE TABLE peers(id TEXT PRIMARY KEY, name TEXT, label TEXT, cwd TEXT, active INTEGER, until REAL);
+            CREATE TABLE mail(n INTEGER PRIMARY KEY, recipient TEXT, state TEXT, msg_id TEXT, tag TEXT);
+            CREATE TABLE notices(id TEXT PRIMARY KEY, synced INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE cancellations(request_id TEXT PRIMARY KEY);
+            INSERT INTO peers VALUES('claude:a','a','a','/work',1,4000000000);
+            """)
+
+        var rosterCalls = 0
+        var bridgeCalls = 0
+        let observer = AgentMailObservation(
+            database: MailDatabase(url: db),
+            includeInbox: false,
+            includeBridgeChanges: true,
+            coalesce: .milliseconds(60)
+        ) { roster, bridge in
+            if roster { rosterCalls += 1 }
+            if bridge { bridgeCalls += 1 }
+        }
+        observer.start()
+        defer { observer.stop() }
+        try wait { rosterCalls == 1 }
+        guard bridgeCalls == 0 else {
+            throw CommandError.failure("Empty bridge state triggered a bridge drain on initial inspection.")
+        }
+
+        func settle() throws {
+            let until = Date().addingTimeInterval(0.35)
+            try wait { Date() >= until }
+        }
+
+        // Repeated waiter lease heartbeats must NOT trigger roster or bridge drains.
+        for step in 1...4 {
+            try execute("UPDATE peers SET until = 4000000000 + \(step * 2)")
+            let pause = Date().addingTimeInterval(0.09)
+            try wait { Date() >= pause }
+        }
+        try settle()
+        guard rosterCalls == 1, bridgeCalls == 0 else {
+            throw CommandError.failure("Peer lease heartbeats triggered bridge or roster drains (roster=\(rosterCalls), bridge=\(bridgeCalls)).")
+        }
+
+        // Unsynced notice wakes bridge; acking it back to empty must not trigger another drain.
+        try execute("INSERT INTO notices(id, synced) VALUES('n1', 0)")
+        try wait { bridgeCalls == 1 }
+        try execute("UPDATE notices SET synced = 1 WHERE id = 'n1'")
+        try settle()
+        guard bridgeCalls == 1 else {
+            throw CommandError.failure("Acking the last notice triggered a redundant bridge drain.")
+        }
+
+        // Outbound mail wakes bridge; promoting active -> outbound + msg_id and forwarding back
+        // to empty must not trigger redundant drains.
+        try execute("INSERT INTO mail(n, recipient, state, msg_id, tag) VALUES(1, 'cloud:opus', 'active', '', 'tag-1')")
+        try wait { bridgeCalls == 2 }
+        try execute("UPDATE mail SET state = 'outbound', msg_id = 'm1' WHERE n = 1")
+        try settle()
+        guard bridgeCalls == 2 else {
+            throw CommandError.failure("Promoting a cloud mail row from active to outbound triggered a redundant bridge drain.")
+        }
+        try execute("UPDATE mail SET state = 'forwarded' WHERE n = 1")
+        try settle()
+        guard bridgeCalls == 2 else {
+            throw CommandError.failure("Marking outbound mail forwarded triggered a redundant bridge drain.")
+        }
+
+        // Cancellation wakes bridge; subsequent lease heartbeats while non-empty must still be ignored.
+        try execute("INSERT INTO cancellations(request_id) VALUES('req1')")
+        try wait { bridgeCalls == 3 }
+        try execute("UPDATE peers SET until = 4000000100")
+        try settle()
+        guard rosterCalls == 1, bridgeCalls == 3 else {
+            throw CommandError.failure("Lease heartbeat while bridge was non-empty caused duplicate bridge drain.")
+        }
     }
 
     private static func wait(until done: () -> Bool) throws {

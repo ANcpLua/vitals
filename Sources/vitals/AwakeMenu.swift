@@ -31,7 +31,7 @@ final class AwakeMenu: NSObject {
     func apply(_ context: PowerContext) {
         self.context = context
         let decision = Awake.decide(mode: mode, context: context, batteryFloor: Self.storedBatteryFloor)
-        assertions.apply(decision)
+        assertions.apply(decision, lidClosesSleep: context.lidClosesSleep)
         if let menuItem { update(menuItem, decision: decision) }
     }
 

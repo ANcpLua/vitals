@@ -31,6 +31,15 @@ guard second.disk.availableBytes <= second.disk.totalBytes else {
 guard refetched < second.processes.count / 10 else {
     fail("capture B re-read \(refetched) names — memoization not effective")
 }
+guard case let .success(lightweight) = Sampler.capture(refreshPurgeableDisk: false, includeProcessFootprint: false) else {
+    fail("lightweight capture errored")
+}
+guard lightweight.processes.count > 100,
+      lightweight.processes.allSatisfy({ $0.footprintBytes == nil }),
+      second.processes.contains(where: { $0.footprintBytes != nil }) else {
+    fail("includeProcessFootprint flag did not toggle proc_pid_rusage footprint reads")
+}
+print("ok    lightweight capture omits process footprint while keeping process CPU samples")
 print(
     "ok    disk: \(second.disk.availableBytes) bytes available for important usage, "
         + "\(second.disk.freeBytes) bytes free now"
@@ -256,6 +265,16 @@ guard presenting.holdSystem, presenting.holdDisplay, presenting.reason == "holdi
 guard Awake.decide(mode: .always, context: charge(60, .ac)).holdDisplay else {
     fail("on AC always holds the screen")
 }
+guard AwakeAssertions.needsLidSleepCall(wanted: true, current: false, lidClosesSleep: true),
+      AwakeAssertions.needsLidSleepCall(wanted: true, current: false, lidClosesSleep: false),
+      !AwakeAssertions.needsLidSleepCall(wanted: true, current: true, lidClosesSleep: false),
+      AwakeAssertions.needsLidSleepCall(wanted: true, current: true, lidClosesSleep: true),
+      AwakeAssertions.needsLidSleepCall(wanted: true, current: true, lidClosesSleep: nil),
+      AwakeAssertions.needsLidSleepCall(wanted: false, current: true, lidClosesSleep: false),
+      !AwakeAssertions.needsLidSleepCall(wanted: false, current: false, lidClosesSleep: true) else {
+    fail("AwakeAssertions.needsLidSleepCall did not skip redundant steady-state kernel calls or self-heal")
+}
+print("ok    awake lid-sleep override skips redundant steady-state calls and self-heals")
 let live = PowerSampler.context()
 guard live.batteryPercent.map({ (0...100).contains($0) }) ?? true else { fail("battery percent out of range: \(live)") }
 print("ok    awake battery floor: live \(live.batteryPercent.map { "\($0)%" } ?? "no battery"), macOS warning \(live.lowBatteryWarning ? "on" : "off")")

@@ -391,19 +391,33 @@ enum MenuInteractionChecks {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let home = ClaudeHome(root: directory)
+        let home = ClaudeHome(root: directory.appendingPathComponent("claude"))
+        let desktop = directory.appendingPathComponent("desktop", isDirectory: true)
+        let workspace = directory.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: home.root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let instructionFile = workspace.appendingPathComponent("CLAUDE.md")
+        try Data("# initial\n".utf8).write(to: instructionFile)
         let file = home.sessionsDirectory.appendingPathComponent("7.json")
-        let session = ClaudeSession(pid: 7, sessionId: "demo", name: "local", status: .idle, cwd: directory.path,
+        let session = ClaudeSession(pid: 7, sessionId: "demo", name: "local", status: .idle, cwd: workspace.path,
                                     startedAt: .distantPast, updatedAt: .distantPast, version: nil)
-        let scope = SessionEventPaths(home: home, desktop: directory.appendingPathComponent("desktop"),
+        let scope = SessionEventPaths(home: home, desktop: desktop,
                                       sessions: [session], fixes: [:])
-        let project = directory.appendingPathComponent("projects/\(ClaudeTranscripts.slug(session.cwd))")
+        let project = home.root.appendingPathComponent("projects/\(ClaudeTranscripts.slug(session.cwd))")
         let main = project.appendingPathComponent("demo.jsonl")
-        guard scope.requiresDiscovery(for: file.path) == true,
+        let physicalWorkspace = workspace.resolvingSymlinksInPath().path
+        let coversWorkspace = scope.roots.contains { root in
+            root == workspace.path || root == physicalWorkspace
+                || workspace.path.hasPrefix(root + "/") || physicalWorkspace.hasPrefix(root + "/")
+        }
+        guard !coversWorkspace,
+              scope.requiresDiscovery(for: file.path) == true,
               scope.requiresDiscovery(for: main.path) == false,
+              scope.requiresDiscovery(for: instructionFile.path) == false,
               scope.requiresDiscovery(for: project.appendingPathComponent("demo/subagents/worker.jsonl").path) == false,
               scope.requiresDiscovery(for: project.appendingPathComponent("old.jsonl").path) == nil else {
-            throw CommandError.failure("Session observation included unrelated history or missed a live input.")
+            throw CommandError.failure("Session observation included unrelated history, watched workspace root recursively, or missed a live input.")
         }
 
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
@@ -439,6 +453,19 @@ enum MenuInteractionChecks {
         let beforeTranscript = transcriptChanges
         try Data("fixture".utf8).write(to: main)
         try awaitChange(after: beforeTranscript, transcriptsOnly: true)
+
+        let beforeInstruction = transcriptChanges
+        try Data("# atomic edit\n".utf8).write(to: instructionFile, options: .atomic)
+        try awaitChange(after: beforeInstruction, transcriptsOnly: true)
+
+        observer.stop()
+        let afterStop = transcriptChanges
+        try Data("# after stop\n".utf8).write(to: instructionFile, options: .atomic)
+        let settle = Date().addingTimeInterval(0.3)
+        while Date() < settle { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        guard transcriptChanges == afterStop else {
+            throw CommandError.failure("SessionRegistryObserver fired an instruction-file event after stop().")
+        }
     }
 
     private static func checkFirstRunBurn() throws {

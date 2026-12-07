@@ -299,7 +299,7 @@ public struct AgentMailClient: Sendable {
 
     private static func blocking<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .utility).async {
                 continuation.resume(with: Result(catching: operation))
             }
         }

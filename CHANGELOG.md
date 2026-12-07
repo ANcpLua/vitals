@@ -1,5 +1,12 @@
 # Vitals changes
 
+## 2026-12-07
+
+- Eliminate idle energy drain and Python subprocess churn in the menu bar app:
+  - **Hosted agents bridge observation:** `AgentMailObservation` now projects a narrow bridge signature (`mail` outbound/`cloud:*` rows, unsynced `notices`, and `cancellations`) instead of reacting to raw SQLite `PRAGMA data_version` changes from `agent-mail` waiter lease heartbeats. Previously, five idle `_await` waiters triggered ~3.4 Python subprocess spawns per second (`_notices-pop` and `_outbound-list`). `AgentMailClient.blocking` now runs at `.utility` QoS instead of `.userInitiated`, and `AgentMailLinkStore` caches decoded state by file revision (`dev`, `ino`, `size`, `mtime`).
+  - **Stay awake IPC:** `AwakeAssertions.overrideLidSleep` skips redundant `kPMSetClamshellSleepState` kernel calls when the override is already armed and `AppleClamshellCausesSleep` is already `No`, while still self-healing if another app clears it. `PowerSampler` reuses the `IOPMrootDomain` service handle.
+  - **Idle menu-bar, session-watcher and clipboard overhead:** `ClaudeMonitor` stops `SessionRegistryObserver` immediately when both the menu and message panel are closed, and `SessionRegistryObserver` watches project instruction files (`CLAUDE.md`, `AGENTS.md`) via per-file vnode descriptors instead of adding workspace directories such as `~/RiderProjects` to the recursive FSEventStream. Closed-menu refreshes run every 5 s (1 s tolerance) and omit per-process `proc_pid_rusage` footprint calls until the menu opens (switching immediately back to 2 s full-footprint sampling on open). `ClipboardMonitor` polls immediately on app switches (`didActivateApplicationNotification`) and relaxes its background timer from 500 ms to 2 s (500 ms tolerance).
+
 ## 2026-12-06
 
 - **Agents** shows a context-window percentage (decimal 1M base, nearest whole percent) next to context tokens for both Claude Code and local Antigravity (`agy`) Gemini sessions: menu rows render `×N · 356k (36%) ctx` or `230k (23%) ctx` (`1.0M (100%) ctx` at 1,000,000), `vitals burn` and `vitals gemini` include the same share, idle Claude rows show `last context ... (%)` in `burn.long` / tooltips / accessibility, and Gemini rows expose `shortBurn` in accessibility. Shared formatting moved to `TokenFormat` in `VitalsCore`.
