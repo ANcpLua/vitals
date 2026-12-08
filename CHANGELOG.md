@@ -2,6 +2,8 @@
 
 ## 2026-12-08
 
+- **Hosted agents link** pushes the Mac's two instruction files to the relay, `~/.claude/CLAUDE.md` and `~/.gemini/GEMINI.md`, as they are installed and nothing else from the Mac: in the snapshot at connect and as a `rules` frame when one of them changes (two `stat` calls on each relay heartbeat, every 15 s, and a read only after a change). The relay serves them to hosted chats through its tool `mac_rules`, a Claude chat the first and a Gemini chat the second, also while the Mac is offline, so a hosted chat has Alexander's working agreement without waking a Mac agent (decided 2026-12-08). A file that is missing, empty, not UTF-8 or over the relay's 16,000 bytes is not pushed; the **Hosted agents** submenu names it in red, the log (`hosted-agents`) too, and the relay keeps the last copy. The relay needs the build that knows the `rules` frame (agents-relay, 2026-12-08); an older one ignores the snapshot's rules and closes the link once on a `rules` frame. Covered in `hosted-agents-selftest`.
+
 - **Agents** row copies, **Copy all**, and hover tooltips now format each session with explicit field headers (`Address & harness` or `Name & harness`, `Original address`, `Earlier name(s)`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`), separated by a blank line in **Copy all**, so pasted agent summaries stay unambiguous across Claude Code, `agy`, `gemini.app`, and hosted relay rows. Pure formatting lives in `AgentSessionCopy` in `VitalsCore`, covered in `selftest` and `menu-overflow-selftest`.
 
 ## 2026-12-07

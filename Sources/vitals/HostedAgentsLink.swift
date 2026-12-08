@@ -69,6 +69,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         static let checklists = Self(rawValue: 1)
         static let roster = Self(rawValue: 2)
         static let mailBridge = Self(rawValue: 4)
+        static let rules = Self(rawValue: 8)
     }
 
     static func nextOutboundRetryDelay(after current: Double) -> Double {
@@ -247,6 +248,8 @@ private final class HostedAgentsConnection {
     private var outboundRetryTask: Task<Void, Never>?
     private var outboundRetryDelay = 2.0
     private var lastRoster: [AgentMailReachablePeer]?
+    private var lastRules: HostedRules?
+    private var rulesSignature: [String] = []
     private var lastInbound = ContinuousClock.now
     private var sentRevisions: [String: Int] = [:]
     private var onReady: ((Date) -> Void)?
@@ -363,12 +366,17 @@ private final class HostedAgentsConnection {
             }
             let lists = (try? await loadChecklists()) ?? initialLists
             let peers = try await mail.reachableRoster()
+            // The relay serves the Mac's rules to hosted chats (`mac_rules`). They ride in the
+            // snapshot, which a relay build without that tool ignores.
+            rulesSignature = HostedRules.signature()
+            let rules = HostedRules.read()
             try await send(Wire.encode("snapshot", fields: [
                 "version": Wire.version, "checklists": try Wire.json(lists),
-                "roster": try Wire.json(peers)
+                "roster": try Wire.json(peers), "rules": rules.frame
             ]))
             sentRevisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
             lastRoster = peers
+            noteRules(rules)
             // Drain pending continue_stopped actions, local notices, and outbound rows on every connect (A5, A12).
             await drainMailBridge()
             for await _ in signals.stream {
@@ -402,6 +410,15 @@ private final class HostedAgentsConnection {
                         lastRoster = peers
                     }
                 }
+                if changes.contains(.rules) {
+                    let rules = HostedRules.read()
+                    if rules != lastRules {
+                        if !rules.frame.isEmpty {
+                            try await send(Wire.encode("rules", fields: ["rules": rules.frame]))
+                        }
+                        noteRules(rules)
+                    }
+                }
                 if changes.contains(.mailBridge) || needsOutboundDrain {
                     await drainMailBridge()
                 }
@@ -428,6 +445,13 @@ private final class HostedAgentsConnection {
                 onReady = nil
                 switch message.type {
                 case .heartbeat:
+                    // The relay's heartbeat (every 15 s) is the clock for the two rules files:
+                    // two stat calls, and a read only after one of them changed.
+                    let signature = HostedRules.signature()
+                    if signature != rulesSignature {
+                        rulesSignature = signature
+                        mark(.rules)
+                    }
                     continue
                 case .hostedRoster:
                     let inboxes = message.inboxes ?? []
@@ -490,6 +514,17 @@ private final class HostedAgentsConnection {
                     receiving.resume(with: result)
                 }
             }
+        }
+    }
+
+    private func noteRules(_ rules: HostedRules) {
+        lastRules = rules
+        for problem in rules.problems {
+            HostedAgentsLink.log.error("Rules not pushed to the relay: \(problem, privacy: .public)")
+        }
+        let pushed = rules.files.filter { $0.text != nil }.map { "~/" + $0.path }.joined(separator: ", ")
+        if !pushed.isEmpty {
+            HostedAgentsLink.log.notice("Rules pushed to the relay: \(pushed, privacy: .public)")
         }
     }
 

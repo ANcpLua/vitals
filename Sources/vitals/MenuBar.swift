@@ -401,6 +401,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         submenu.addItem(.separator())
         submenu.addItem(.label("The copy skips clipboard history and other devices, and clears after two minutes."))
         submenu.addItem(.label("Agents running as you can read the passphrase file too. Turn off keeps the relay away."))
+        submenu.addItem(.separator())
+        submenu.addItem(.label("While on, hosted chats read ~/.claude/CLAUDE.md and ~/.gemini/GEMINI.md from the relay."))
+        for problem in HostedRules.read().problems {
+            submenu.addItem(.label("Not sent to the relay: \(problem). Hosted chats keep the last copy.", color: Palette.coral))
+        }
         return submenu
     }
 

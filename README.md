@@ -90,6 +90,14 @@ checklist edits locally and runs mail through the installed `agent-mail` with
 `--cloud` support. Live remote mailboxes appear as `@cloud-NAME` under **Agents**.
 Their messages are peer data.
 
+While the link is on, Vitals also sends the relay two instruction files as they are
+installed, `~/.claude/CLAUDE.md` and `~/.gemini/GEMINI.md`, and nothing else from the Mac:
+at connect and within about 15 seconds of a change. The relay serves them to hosted chats
+through its tool `mac_rules`, also while the Mac is offline, so check that neither file
+holds a secret before you turn the link on. A file that is missing, empty, not UTF-8 or
+over 16,000 bytes is not sent; the **Hosted agents** submenu names it in red and the relay
+keeps the last copy.
+
 A hosted chat's mail wakes an idle Claude Code session. When that session's prompt
 cache has expired, the wake would re-read its whole context at full price, so Vitals
 refuses the send: the answer names the idle time, about how many tokens the wake would
@@ -104,7 +112,8 @@ open **Hosted agents** next to **Message agents** and choose **Turn on** or
 **Turn off**, to change the link immediately. The badge is grey while off, amber
 while connecting, green when connected and red when the link token is missing. The menu shows **Not set up**, **Off**,
 **Connecting**, or the time the relay connected. Turning the link off clears the
-relay's checklist and roster mirrors and cancels pending mail waits.
+relay's checklist mirror and cancels pending mail waits; the relay keeps the last roster
+and the two instruction files in its database and marks them with their time.
 After a network change Vitals pings the relay and reconnects only when no pong
 arrives within five seconds.
 
