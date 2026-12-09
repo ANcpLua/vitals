@@ -32,6 +32,38 @@ final class ChecklistPanel: NSPanel {
         return item
     }
 
+    /// What decides the click on "YOU n": the item is there exactly while something waits, and its
+    /// button's own action opens the person's items. The click itself is proven on the installed app.
+    private static func waitingItemSelftest() throws {
+        final class Opened { var count = 0 }
+        let opened = Opened()
+        // A status bar of its own keeps the check out of the menu bar on screen.
+        let waiting = WaitingStatusItem(statusBar: NSStatusBar()) { opened.count += 1 }
+        guard waiting.button == nil else {
+            throw CommandError.failure("The menu bar had a waiting button with nothing waiting.")
+        }
+        waiting.update(waiting: 2)
+        guard let button = waiting.button else {
+            throw CommandError.failure("Two waiting items made no button in the menu bar.")
+        }
+        guard button.image?.isTemplate == true, button.title.isEmpty, button.toolTip == nil,
+              button.accessibilityLabel() == "2 items waiting for you" else {
+            throw CommandError.failure("The waiting button is not a template capsule with its count as the accessibility label and no tooltip.")
+        }
+        guard button.target === waiting, let action = button.action, button.sendAction(action, to: button.target),
+              opened.count == 1 else {
+            throw CommandError.failure("The waiting button's own action did not open the person's items.")
+        }
+        waiting.update(waiting: 1)
+        guard waiting.button === button, button.accessibilityLabel() == "1 item waiting for you" else {
+            throw CommandError.failure("A changed count replaced the waiting button or kept the old label.")
+        }
+        waiting.update(waiting: 0)
+        guard waiting.button == nil else {
+            throw CommandError.failure("The waiting button stayed in the menu bar with nothing waiting.")
+        }
+    }
+
     static func selectionSelftest() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -196,14 +228,10 @@ final class ChecklistPanel: NSPanel {
                    "The block did not collect exactly the person's open items from both lists.")
         try expect(menuTitle(waiting: 2) == "Progress checklists… · 2 for you"
                    && menuTitle(waiting: 0) == "Progress checklists…", "The menu title counts wrongly.")
-        try expect(NSStatusBarButton.waitingTitle(2) == "YOU 2" && NSStatusBarButton.waitingTitle(0) == nil,
-                   "The menu bar counts wrongly.")
-        let (bare, counted) = (NumberFormatChecks.statusTitle(waiting: 0), NumberFormatChecks.statusTitle(waiting: 2))
-        try expect(counted == bare + "  YOU 2" && bare.hasSuffix("G") && !bare.contains("YOU"),
-                   "The menu bar title is \"\(counted)\" with two items waiting and \"\(bare)\" with none.")
-        let clicks = NumberFormatChecks.statusClicks()
-        try expect(clicks.count && !clicks.reading && !clicks.bare && clicks.start == 156,
-                   "A click on the menu bar count is read wrongly: on the count \(clicks.count), on the reading left of it \(clicks.reading), with nothing waiting \(clicks.bare), start \(clicks.start).")
+        let readings = NumberFormatChecks.statusTitle()
+        try expect(readings.hasSuffix("G") && !readings.contains("YOU"),
+                   "The menu bar readings are \"\(readings)\"; the count has an item of its own.")
+        try waitingItemSelftest()
         try alertSelftest()
 
         model.selection = ChecklistPanelModel.forYou

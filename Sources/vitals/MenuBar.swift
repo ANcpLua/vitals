@@ -32,7 +32,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var checklistWatch: DispatchSourceFileSystemObject?
     private var checklistReloadTask: Task<Void, Never>?
     private var checklistReloadDirty = false
-    private var waitingClickMonitor: Any?
+    private lazy var waitingItem = WaitingStatusItem { [weak self] in self?.checklistPanel.openForYou() }
     private var waitingWatch = WaitingWatch(
         known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
     private let clipboard: ClipboardMonitor = {
@@ -75,18 +75,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         awake.apply(PowerSampler.context())
         clipboard.start()
         if ChecklistPanel.wasLeftOpen(in: .standard) { checklistPanel.restoreIfLeftOpen() }
-        // A click on the count opens the person's items. Every other click still reaches the
-        // status item, which opens the menu as before.
-        waitingClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            let onCount = MainActor.assumeIsolated { () -> Bool in
-                guard let self, self.checklistsWaiting > 0, !self.menuIsOpen,
-                      let button = self.statusItem.button, event.window === button.window,
-                      button.hitsWaiting(button.convert(event.locationInWindow, from: nil)) else { return false }
-                self.checklistPanel.openForYou()
-                return true
-            }
-            return onCount ? nil : event
-        }
         AppNotifications.shared.onOpen = { [weak self] target in
             switch target {
             case .waiting: self?.checklistPanel.openForYou()
@@ -187,9 +175,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     let waiting = lists.reduce(0) { $0 + $1.waitingForHuman.count }
                     if waiting != self.checklistsWaiting {
                         self.checklistsWaiting = waiting
-                        if let snapshot = self.snapshot {
-                            self.statusItem.button?.updateTitle(snapshot, waiting: waiting)
-                        }
+                        self.waitingItem.update(waiting: waiting)
                         if self.menuIsOpen { self.render() }
                     }
                     if let notice = WaitingWatch.notice(for: new) {
@@ -259,7 +245,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 let display = self.processes.record(sample.snapshot)
                 self.snapshot = display
                 self.claude.processes = display.processes
-                self.statusItem.button?.updateTitle(display, waiting: self.checklistsWaiting)
+                self.statusItem.button?.updateTitle(display)
                 if self.menuIsOpen {
                     if let dashboardView = self.dashboardView {
                         dashboardView.update(display)

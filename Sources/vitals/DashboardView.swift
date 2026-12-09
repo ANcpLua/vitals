@@ -7,32 +7,9 @@ extension Snapshot {
 }
 
 extension NSStatusBarButton {
-    /// The menu bar says how many checklist items wait for the person, and nothing when none do.
-    static func waitingTitle(_ waiting: Int) -> String? {
-        waiting > 0 ? "YOU \(waiting)" : nil
-    }
-
-    /// Where the count starts, measured from the left edge of the title: its own width back from the
-    /// end of the text, plus half of the gap in front of it so a click just beside it still counts.
-    static func waitingStart(titleWidth: CGFloat, countWidth: CGFloat, gapWidth: CGFloat) -> CGFloat {
-        titleWidth - countWidth - gapWidth / 2
-    }
-
-    /// True when a click at this point of the button lands on the count and not on the readings left of it.
-    func hitsWaiting(_ point: NSPoint) -> Bool {
-        let title = attributedTitle
-        guard let count = title.string.range(of: "YOU ", options: .backwards), let cell else { return false }
-        let range = NSRange(count.lowerBound..<title.string.endIndex, in: title.string)
-        let font = title.attribute(.font, at: 0, effectiveRange: nil) as? NSFont ?? NSFont.menuBarFont(ofSize: 0)
-        let gap = NSAttributedString(string: "  ", attributes: [.font: font]).size().width
-        let start = Self.waitingStart(titleWidth: title.size().width,
-                                      countWidth: title.attributedSubstring(from: range).size().width, gapWidth: gap)
-        return bounds.contains(point) && point.x >= cell.titleRect(forBounds: bounds).minX + start
-    }
-
     private static let statusTitleFont = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .medium)
 
-    func updateTitle(_ snapshot: Snapshot, waiting: Int = 0) {
+    func updateTitle(_ snapshot: Snapshot) {
         let cpuFraction = snapshot.cpuFraction
         let diskAvailableGB = Double(snapshot.disk.available) / 1_000_000_000.0
         let ramState = switch snapshot.memory.pressure {
@@ -48,11 +25,9 @@ extension NSStatusBarButton {
             : 1 - Double(snapshot.disk.available) / Double(snapshot.disk.total)
         let cpuText = String(format: " %.0f%%", cpuFraction * 100)
         let diskText = "SSD \(diskAvailable)"
-        let you = Self.waitingTitle(waiting)
         let cpuColor = Palette.usage(cpuFraction)
         let diskColor = Palette.usage(diskUsedFraction)
-        let plain = you.map { "\(cpuText)  \(ramState)  \(diskText)  \($0)" }
-            ?? "\(cpuText)  \(ramState)  \(diskText)"
+        let plain = "\(cpuText)  \(ramState)  \(diskText)"
         let diskOffset = cpuText.utf16.count + 2 + ramState.utf16.count + 2
         let current = attributedTitle
         if current.string == plain,
@@ -82,14 +57,7 @@ extension NSStatusBarButton {
             string: diskText,
             attributes: [.foregroundColor: diskColor, .font: font]
         ))
-        if let you {
-            title.append(NSAttributedString(
-                string: "  " + you,
-                attributes: [.foregroundColor: Palette.amber, .font: font]
-            ))
-        }
         attributedTitle = title
-        toolTip = waiting > 0 ? "Click YOU \(waiting) to open what waits for you. The rest opens the Vitals menu." : nil
     }
 }
 

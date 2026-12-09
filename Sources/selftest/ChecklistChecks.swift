@@ -60,6 +60,14 @@ func runChecklistChecks() {
         expect(three?.title == "3 new items wait for you" && three?.message == "Human: choose, and 2 more",
                "the banner for several items is wrong")
         expect(WaitingWatch.notice(for: []) == nil, "an empty change made a banner")
+
+        expect(WaitingBadge(waiting: 0) == nil && WaitingBadge(waiting: -1) == nil,
+               "the menu bar got a waiting button with nothing waiting")
+        let two = WaitingBadge(waiting: 2)
+        expect(two?.title == "YOU 2" && two?.accessibilityLabel == "2 items waiting for you",
+               "the waiting button for two items reads \(two?.title ?? "nothing") and \(two?.accessibilityLabel ?? "nothing")")
+        expect(WaitingBadge(waiting: 1)?.accessibilityLabel == "1 item waiting for you",
+               "the waiting button counts one item in the plural")
     } catch {
         fail("checklist watch: \(error.localizedDescription)")
     }

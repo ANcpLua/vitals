@@ -320,6 +320,25 @@ public struct WaitingWatch: Sendable {
     }
 }
 
+/// What the menu bar says about the checklist items that wait for the person: a button of its
+/// own, there exactly while something waits.
+public struct WaitingBadge: Equatable, Sendable {
+    public let count: Int
+
+    public init?(waiting: Int) {
+        guard waiting > 0 else { return nil }
+        count = waiting
+    }
+
+    /// Short, for the menu bar.
+    public var title: String { "YOU \(count)" }
+
+    /// What VoiceOver and other tools read instead of the short title.
+    public var accessibilityLabel: String {
+        count == 1 ? "1 item waiting for you" : "\(count) items waiting for you"
+    }
+}
+
 /// Pure filename and Markdown formatting for checklist items archived on removal.
 public enum ChecklistArchive {
     public static func filename(for item: ChecklistItem, date: Date = Date(), suffix: Int = 0) -> String {
