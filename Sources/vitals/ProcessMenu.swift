@@ -53,6 +53,9 @@ final class ProcessMenu: NSObject {
         networkRates = [:]
     }
 
+    /// Process rows that are drawn and updated with each sample. None while the System window is closed.
+    var rowCount: Int { groupRows.count + memberRows.count }
+
     func discardViews() {
         groupRows.removeAll()
         memberRows.removeAll()
@@ -108,7 +111,7 @@ final class ProcessMenu: NSObject {
         let item = NSMenuItem(title: "Network per process", action: #selector(toggleNetwork), keyEquivalent: "")
         item.target = self
         item.state = networkEnabled ? .on : .off
-        item.toolTip = "Runs nettop every 2 s while the menu is open. Costs CPU, off by default."
+        item.toolTip = "Runs nettop every 2 s while this window is open. Costs CPU, off by default."
         item.setTitle("Network per process")
         return item
     }
@@ -197,12 +200,17 @@ final class ProcessMenu: NSObject {
         return item
     }
 
+    // Looked up once: the font lookup was the largest part of updating a row (profiled 2026-12-10).
+    private static let digitFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    private static let nameFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private static let exitedFont = NSFontManager.shared.convert(nameFont, toHaveTrait: .italicFontMask)
+
     private func setRowText(_ item: NSMenuItem, cpu: Double?, mem: UInt64?, name: String) {
         let exited = name.hasSuffix("exited")
         let cpuText = cpu.map { String(format: "%.0f%%", $0) } ?? "--"
         let memText = mem.map(compactBytes) ?? "--"
         let title = "\(pad(cpuText, 5))  \(pad(memText, 6))  \(name)"
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        let font = Self.digitFont
         let attributed = NSMutableAttributedString(
             string: pad(cpuText, 5),
             attributes: [
@@ -214,11 +222,10 @@ final class ProcessMenu: NSObject {
             string: "  \(pad(memText, 6))  ",
             attributes: [.font: font, .foregroundColor: mem == nil ? Palette.secondary : Palette.mint]
         ))
-        let nameFont = NSFont.systemFont(ofSize: 12, weight: .medium)
         attributed.append(NSAttributedString(
             string: name,
             attributes: [
-                .font: exited ? NSFontManager.shared.convert(nameFont, toHaveTrait: .italicFontMask) : nameFont,
+                .font: exited ? Self.exitedFont : Self.nameFont,
                 .foregroundColor: exited ? Palette.coral.withAlphaComponent(0.7) : Palette.primary
             ]
         ))

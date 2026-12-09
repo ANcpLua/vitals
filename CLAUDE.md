@@ -18,8 +18,18 @@ registry entries, clipboard contents, transcripts and checklist data on the Mac.
 and persistence. Claude session/transcript and MCP behavior have their own modules.
 The app target wires these into the AppKit menu, panels and CLI. Start at
 [MenuBar.swift](Sources/vitals/MenuBar.swift) for menu composition or
-[main.swift](Sources/vitals/main.swift) for command routing. Prefer a submenu or
-panel for a new feature so the top-level menu stays quick to scan.
+[main.swift](Sources/vitals/main.swift) for command routing.
+
+The menu is a launcher: a grid of buttons, the Claude block and Quit, with no text rows and
+no submenus. A feature is a slice: one launcher entry (`LauncherSlice` with icon, caption,
+state and open action), one window, and its own files. `MenuBarController` only composes the
+`slices` list, so adding, removing or replacing a feature is that feature's files and one
+line there. [PlacementPanel.swift](Sources/vitals/PlacementPanel.swift) is the model: a
+button that opens a window, and nothing that runs while the window is closed. What a button
+reports is decided in `VitalsCore` (`LauncherStatus`) and tested with sample data; a feature
+whose content is a list of rows shows it in a `MenuListPanel` behind a `WindowSlot`, which
+holds the window only while it is open. `vitals launcher-preview DIRECTORY` draws the
+launcher and both window kinds from invented states.
 
 Keep changes to registry fields or provider checks aligned with the
 [schema](schema/keys.schema.json), [example](examples/keys.example.json) and setup guide.

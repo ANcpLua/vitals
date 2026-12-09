@@ -27,12 +27,47 @@ final class AwakeMenu: NSObject {
     private let assertions = AwakeAssertions()
     private var context = PowerSampler.context()
     private weak var menuItem: NSMenuItem?
+    private weak var detailItem: NSMenuItem?
+    /// Tells the menu that the launcher button's state changed.
+    var onStatusChange: (@MainActor () -> Void)?
+    private var lastStatus: LauncherStatus?
+    private var windowRoot: NSMenuItem?
+    private let window = WindowSlot()
+
+    private var holding: Bool { assertions.holdsSystem || assertions.holdsDisplay || assertions.overridesLidSleep }
+
+    var status: LauncherStatus {
+        .awake(mode: mode, decision: Awake.decide(mode: mode, context: context, batteryFloor: Self.storedBatteryFloor),
+               holding: holding, error: assertions.lastError)
+    }
+
+    var slice: LauncherSlice {
+        LauncherSlice(id: "awake") { [weak self] in
+            guard let self else { return nil }
+            return LauncherEntry(id: "awake", name: "Stay awake", caption: "Stay awake", face: .symbol("moon.zzz.fill"),
+                                 status: self.status) { [weak self] in
+                self?.window.toggle {
+                    MenuListPanel(title: "Stay awake", autosaveName: "VitalsAwakePanel", width: 560, height: 330,
+                                  source: { [weak self] in self?.windowRoot?.submenu },
+                                  visibilityChanged: { [weak self] visible in
+                                      guard let self else { return }
+                                      self.windowRoot = visible ? self.item() : nil
+                                  })
+                }
+            }
+        }
+    }
 
     func apply(_ context: PowerContext) {
         self.context = context
         let decision = Awake.decide(mode: mode, context: context, batteryFloor: Self.storedBatteryFloor)
         assertions.apply(decision, lidClosesSleep: context.lidClosesSleep)
         if let menuItem { update(menuItem, decision: decision) }
+        let status = status
+        if status != lastStatus {
+            lastStatus = status
+            onStatusChange?()
+        }
     }
 
     func release() {
@@ -43,6 +78,11 @@ final class AwakeMenu: NSObject {
         let item = NSMenuItem()
         let submenu = NSMenu()
         submenu.appearance = NSAppearance(named: .darkAqua)
+        // What the row's tooltip said, as the first line of the window.
+        let detail = NSMenuItem.label("")
+        submenu.addItem(detail)
+        detailItem = detail
+        submenu.addItem(.separator())
         for availableMode in AwakeMode.allCases {
             let choice = NSMenuItem(title: availableMode.title, action: #selector(choose(_:)), keyEquivalent: "")
             choice.target = self
@@ -63,7 +103,6 @@ final class AwakeMenu: NSObject {
     }
 
     private func update(_ item: NSMenuItem, decision: AwakeDecision) {
-        let holding = assertions.holdsSystem || assertions.holdsDisplay || assertions.overridesLidSleep
         let title = "Stay awake · \(mode == .off ? "off" : decision.reason)"
             + (assertions.lastError.map { " · \($0)" } ?? "")
         let color: NSColor = assertions.lastError != nil
@@ -71,7 +110,9 @@ final class AwakeMenu: NSObject {
             : decision.warning ? Palette.amber : holding ? Palette.mint : Palette.primary
         item.setTitle(title, color: color)
         item.state = holding ? .on : .off
-        item.toolTip = "\(Awake.describe(context)) · system \(assertions.holdsSystem ? "held" : "free") · display \(assertions.holdsDisplay ? "held" : "free") · lid-close sleep \(assertions.overridesLidSleep ? "off" : "on")"
+        let detail = "\(Awake.describe(context)) · system \(assertions.holdsSystem ? "held" : "free") · display \(assertions.holdsDisplay ? "held" : "free") · lid-close sleep \(assertions.overridesLidSleep ? "off" : "on")"
+        item.toolTip = detail
+        detailItem?.setTitle("\(title) · \(detail)", color: color, size: 12)
     }
 
     @objc private func choose(_ sender: NSMenuItem) {

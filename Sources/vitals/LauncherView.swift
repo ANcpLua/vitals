@@ -1,0 +1,289 @@
+import AppKit
+import VitalsCore
+
+/// One button of the launcher: what it is called, how it looks, what it reports and what it opens.
+struct LauncherEntry {
+    enum Face: Equatable {
+        /// A round icon button like Placement, the model for every other.
+        case symbol(String)
+        /// The state in a word, as the relay and the memory pressure have always shown it.
+        case pill(String)
+    }
+
+    let id: String
+    /// The feature's name: the accessibility label and the title of its window.
+    let name: String
+    /// Under the button, short enough for a quarter of the menu's width.
+    let caption: String
+    let face: Face
+    let status: LauncherStatus
+    /// Nil for a feature that only reports, such as whether a service runs.
+    let open: (@MainActor () -> Void)?
+}
+
+/// A feature as the menu sees it: one line in the list that `MenuBarController` composes.
+/// The entry is read whenever the menu draws, and is nil while the feature is switched off.
+struct LauncherSlice {
+    let id: String
+    let entry: @MainActor () -> LauncherEntry?
+}
+
+extension LauncherStatus.Tone {
+    /// Always drawn together with the status's badge or the pill's word.
+    @MainActor var color: NSColor {
+        switch self {
+        case .neutral: Palette.blue
+        case .good: Palette.mint
+        case .attention: Palette.amber
+        case .bad: Palette.coral
+        case .off: Palette.secondary
+        }
+    }
+}
+
+/// The top of the menu: a grid of buttons, each with a caption and its feature's state.
+/// A click opens the feature's own window and closes the menu.
+@MainActor
+final class LauncherView: NSView {
+    static let columns = 4
+    static let cellHeight: CGFloat = 58
+    private static let inset: CGFloat = 12
+    private static let topPadding: CGFloat = 8
+    private static let bottomPadding: CGFloat = 4
+
+    private(set) var buttons: [LauncherButton] = []
+    private var focused: Int?
+    private let dismiss: @MainActor () -> Void
+
+    static func height(for count: Int) -> CGFloat {
+        let rows = (count + columns - 1) / columns
+        return topPadding + CGFloat(rows) * cellHeight + bottomPadding
+    }
+
+    /// - Parameter dismiss: Closes the menu before a window opens.
+    init(entries: [LauncherEntry], width: CGFloat, dismiss: @escaping @MainActor () -> Void) {
+        self.dismiss = dismiss
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.height(for: entries.count)))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Vitals")
+        rebuild(entries)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Updates the buttons in place while the same features are shown. False asks for a new view,
+    /// because a menu item cannot change its height while the menu is open.
+    @discardableResult
+    func update(_ entries: [LauncherEntry]) -> Bool {
+        guard entries.map(\.id) == buttons.map(\.entry.id) else { return false }
+        for (button, entry) in zip(buttons, entries) { button.entry = entry }
+        return true
+    }
+
+    private func rebuild(_ entries: [LauncherEntry]) {
+        buttons.forEach { $0.removeFromSuperview() }
+        buttons = entries.map { entry in
+            let button = LauncherButton(entry: entry) { [weak self] in
+                self?.dismiss()
+            }
+            addSubview(button)
+            return button
+        }
+        setAccessibilityChildren(buttons)
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let cellWidth = (bounds.width - Self.inset * 2) / CGFloat(Self.columns)
+        for (index, button) in buttons.enumerated() {
+            let row = index / Self.columns, column = index % Self.columns
+            button.frame = NSRect(x: Self.inset + CGFloat(column) * cellWidth,
+                                  y: bounds.height - Self.topPadding - CGFloat(row + 1) * Self.cellHeight,
+                                  width: cellWidth, height: Self.cellHeight)
+        }
+    }
+
+    // MARK: Keyboard
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // The open menu hands its keys to this view, so the arrows reach every button.
+        window?.makeFirstResponder(self)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard !buttons.isEmpty else { return super.keyDown(with: event) }
+        let step: Int? = switch event.keyCode {
+        case 123: -1
+        case 124: 1
+        case 126: -Self.columns
+        case 125: Self.columns
+        default: nil
+        }
+        if let step {
+            let target = (focused ?? (step > 0 ? -1 : buttons.count)) + step
+            // Past the last row the menu takes the key again, for the rows below the launcher.
+            guard buttons.indices.contains(target) else {
+                setFocus(nil)
+                return super.keyDown(with: event)
+            }
+            setFocus(target)
+        } else if let focused, event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76 {
+            buttons[focused].press()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    private func setFocus(_ index: Int?) {
+        if let focused, buttons.indices.contains(focused) { buttons[focused].isFocused = false }
+        focused = index
+        if let index { buttons[index].isFocused = true }
+    }
+}
+
+/// A launcher button: its face in the colour of its state, a badge that says the same without
+/// colour, and a caption. One accessibility element with the feature's name and its state in words.
+@MainActor
+final class LauncherButton: NSView {
+    var entry: LauncherEntry {
+        didSet { apply() }
+    }
+
+    /// Runs before the feature opens: the menu closes.
+    private let action: @MainActor () -> Void
+    private var tracking: NSTrackingArea?
+    private var hovered = false { didSet { needsDisplay = true } }
+    private var pressed = false { didSet { needsDisplay = true } }
+    var isFocused = false { didSet { needsDisplay = true } }
+
+    private static let faceSize: CGFloat = 30
+    private static let captionFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+    private static let pillFont = NSFont.systemFont(ofSize: 9.5, weight: .bold)
+    private static let badgeFont = NSFont.systemFont(ofSize: 9, weight: .bold)
+
+    init(entry: LauncherEntry, action: @escaping @MainActor () -> Void) {
+        self.entry = entry
+        self.action = action
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        apply()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func apply() {
+        setAccessibilityRole(entry.open == nil ? .staticText : .button)
+        setAccessibilityIdentifier("launcher.\(entry.id)")
+        setAccessibilityLabel(entry.name)
+        setAccessibilityValue(entry.status.text)
+        needsDisplay = true
+    }
+
+    /// The same as a click: closes the menu and opens the feature. A button that only reports does nothing.
+    @discardableResult
+    func press() -> Bool {
+        guard let open = entry.open else { return false }
+        action()
+        open()
+        return true
+    }
+
+    override func accessibilityPerformPress() -> Bool { press() }
+
+    override func mouseDown(with event: NSEvent) { pressed = entry.open != nil }
+
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        if inside { press() }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        pressed = false
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let tint = entry.status.tone.color
+        if entry.open != nil, hovered || pressed || isFocused {
+            Palette.track.withAlphaComponent(pressed ? 0.22 : 0.10).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 8, yRadius: 8).fill()
+        }
+        if isFocused {
+            NSColor.keyboardFocusIndicatorColor.setStroke()
+            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.5, dy: 1.5), xRadius: 8, yRadius: 8)
+            ring.lineWidth = 2
+            ring.stroke()
+        }
+
+        // The face sits in the upper part, the caption below it.
+        let faceZone = NSRect(x: bounds.midX - Self.faceSize / 2, y: bounds.height - 6 - Self.faceSize,
+                              width: Self.faceSize, height: Self.faceSize)
+        var badgeAnchor = NSPoint(x: faceZone.maxX - 9, y: faceZone.maxY - 11)
+        switch entry.face {
+        case let .symbol(name):
+            tint.withAlphaComponent(0.16).setFill()
+            NSBezierPath(ovalIn: faceZone).fill()
+            let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [tint]))
+            if let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(configuration) {
+                let size = symbol.size
+                symbol.draw(in: NSRect(x: faceZone.midX - size.width / 2, y: faceZone.midY - size.height / 2,
+                                       width: size.width, height: size.height))
+            }
+        case let .pill(word):
+            let attributes: [NSAttributedString.Key: Any] = [.font: Self.pillFont, .foregroundColor: tint]
+            let text = word as NSString
+            let textSize = text.size(withAttributes: attributes)
+            let width = min(bounds.width - 6, ceil(textSize.width) + 16)
+            let pill = NSRect(x: bounds.midX - width / 2, y: faceZone.midY - 8.5, width: width, height: 17)
+            tint.withAlphaComponent(0.13).setFill()
+            NSBezierPath(roundedRect: pill, xRadius: 8.5, yRadius: 8.5).fill()
+            text.draw(at: NSPoint(x: pill.midX - textSize.width / 2, y: pill.midY - textSize.height / 2),
+                      withAttributes: attributes)
+            badgeAnchor = NSPoint(x: pill.maxX - 7, y: pill.maxY - 5)
+        }
+
+        // A pill says its state in its word; a count still gets a badge.
+        let badge: String? = if case .pill = entry.face { entry.status.count.map { _ in entry.status.badge ?? "" } }
+            else { entry.status.badge }
+        if let badge, !badge.isEmpty {
+            let attributes: [NSAttributedString.Key: Any] = [.font: Self.badgeFont, .foregroundColor: NSColor.black]
+            let textSize = (badge as NSString).size(withAttributes: attributes)
+            let width = max(14, ceil(textSize.width) + 8)
+            let rect = NSRect(x: badgeAnchor.x, y: badgeAnchor.y, width: width, height: 14)
+            // A dark rim separates the badge from the face behind it.
+            NSColor.black.withAlphaComponent(0.55).setFill()
+            NSBezierPath(roundedRect: rect.insetBy(dx: -1.5, dy: -1.5), xRadius: 8.5, yRadius: 8.5).fill()
+            tint.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
+            (badge as NSString).draw(at: NSPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2),
+                                     withAttributes: attributes)
+        }
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
+        (entry.caption as NSString).draw(
+            in: NSRect(x: 1, y: 3, width: bounds.width - 2, height: 14),
+            withAttributes: [.font: Self.captionFont, .foregroundColor: Palette.increaseContrast ? Palette.primary : Palette.primary.withAlphaComponent(0.86),
+                             .paragraphStyle: paragraph])
+    }
+}

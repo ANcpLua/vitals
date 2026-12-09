@@ -29,25 +29,170 @@ enum MenuInteractionChecks {
                 throw CommandError.failure("Placement lost its readable foreground or verdict background for \(grade).")
             }
         }
-        var presses = 0
-        var relayPresses = 0
-        let dashboard = VitalsDashboardView(snapshot: snapshot, onRelay: { relayPresses += 1 }) { presses += 1 }
-        dashboard.layoutSubtreeIfNeeded()
-        guard let button = dashboard.subviews.first(where: { $0.accessibilityLabel() == "Placement" }),
-              button.frame.midX > dashboard.bounds.midX, button.frame.midY > dashboard.bounds.midY,
-              button.accessibilityPerformPress(), presses == 1 else {
-            throw CommandError.failure("The Placement button in the upper-right corner did not activate.")
+        try checkLauncher()
+        try checkListWindow()
+    }
+
+    /// The launcher's buttons: each is one accessibility element with its feature's name and its
+    /// state in words, a press closes the menu and then opens the feature, and a button that only
+    /// reports does nothing. Real clicks are proven on the installed app.
+    private static func checkLauncher() throws {
+        @MainActor final class Log { var events: [String] = [] }
+        let log = Log()
+        func entry(_ id: String, _ face: LauncherEntry.Face, _ status: LauncherStatus, opens: Bool = true) -> LauncherEntry {
+            var open: (@MainActor () -> Void)?
+            if opens { open = { log.events.append("open \(id)") } }
+            return LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: face, status: status, open: open)
         }
-        dashboard.updateRelay(.connected(Date()), title: "Hosted agents · Connected")
-        guard let relay = dashboard.subviews.first(where: { $0.accessibilityLabel() == "Hosted agents" }),
-              relay.frame.maxX < button.frame.minX, relay.frame.midY > dashboard.bounds.midY,
-              relay.accessibilityValue() as? String == "RELAY ON",
-              relay.accessibilityPerformPress(), relayPresses == 1, presses == 1 else {
-            throw CommandError.failure("The relay switch in the dashboard header did not show its state or toggle.")
+        let entries = [
+            entry("relay", .pill(LauncherStatus.RelayLink.connected.word), .relay(.connected, label: "Connected since 21:52")),
+            entry("system", .pill("YELLOW"), .system(pressure: .yellow, networkPerProcess: false)),
+            entry("placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
+            entry("checklists", .symbol("checklist"), .checklists(waiting: 2)),
+            entry("keys", .symbol("key.fill"), LauncherStatus(.attention, "3 missing · 6 need attention", count: 9)),
+            entry("service", .symbol("flame.fill"), .service(running: false), opens: false)
+        ]
+        let launcher = LauncherView(entries: entries, width: 352) { log.events.append("dismiss") }
+        launcher.layoutSubtreeIfNeeded()
+        guard launcher.buttons.count == 6, launcher.frame.height == LauncherView.height(for: 6),
+              launcher.buttons[0].frame.minY == launcher.buttons[3].frame.minY,
+              launcher.buttons[4].frame.maxY <= launcher.buttons[0].frame.minY,
+              launcher.buttons[4].frame.minX == launcher.buttons[0].frame.minX else {
+            throw CommandError.failure("The launcher did not lay six buttons out in rows of four.")
+        }
+        for (button, entry) in zip(launcher.buttons, entries) {
+            guard button.isAccessibilityElement(), button.accessibilityLabel() == entry.name,
+                  button.accessibilityValue() as? String == entry.status.text,
+                  button.accessibilityRole() == (entry.open == nil ? .staticText : .button) else {
+                throw CommandError.failure("The launcher button \(entry.id) is not one accessibility element with its name, state and role.")
+            }
+        }
+        guard launcher.buttons[3].accessibilityValue() as? String == "2 for you",
+              launcher.buttons[3].accessibilityPerformPress(), log.events == ["dismiss", "open checklists"] else {
+            throw CommandError.failure("A press on a launcher button did not close the menu and then open its feature: \(log.events).")
+        }
+        guard !launcher.buttons[5].accessibilityPerformPress(), log.events.count == 2 else {
+            throw CommandError.failure("The button that only reports a service acted on a press.")
+        }
+        // The arrows walk the grid and Return presses the button they stopped on.
+        func key(_ code: UInt16) throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                               context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                                               keyCode: code) else {
+                throw CommandError.failure("The launcher check could not make a key event.")
+            }
+            launcher.keyDown(with: event)
+        }
+        try key(124)
+        try key(124)
+        try key(125)
+        guard launcher.buttons[5].isFocused, !launcher.buttons[1].isFocused else {
+            throw CommandError.failure("Right, right, down did not move the keyboard focus to the sixth launcher button.")
+        }
+        try key(123)
+        try key(36)
+        guard launcher.buttons[4].isFocused, log.events.suffix(2) == ["dismiss", "open keys"] else {
+            throw CommandError.failure("Left and Return did not press the fifth launcher button: \(log.events).")
+        }
+        var changed = entries
+        changed[3] = entry("checklists", .symbol("checklist"), .checklists(waiting: 0))
+        guard launcher.update(changed), launcher.buttons[3].accessibilityValue() as? String == "nothing waits for you",
+              !launcher.update(Array(changed.dropLast())) else {
+            throw CommandError.failure("The launcher did not update a button in place, or kept its buttons when a feature left.")
         }
     }
 
-    private static func processSnapshot() -> Snapshot {
+    /// A feature's window draws its menu as rows: text, an action, a checked choice, and under a row
+    /// what its tooltip said. A click on a row runs the item's own action with the item as sender.
+    private static func checkListWindow() throws {
+        final class Target: NSObject {
+            var chosen: [String] = []
+            @objc func choose(_ sender: NSMenuItem) { chosen.append(sender.title) }
+        }
+        let target = Target()
+        let menu = NSMenu()
+        menu.addItem(.label("Two servers"))
+        let action = NSMenuItem(title: "Check again", action: #selector(Target.choose(_:)), keyEquivalent: "")
+        action.target = target
+        action.toolTip = "Runs the check now."
+        menu.addItem(action)
+        menu.addItem(.separator())
+        let choice = NSMenuItem(title: "Always", action: #selector(Target.choose(_:)), keyEquivalent: "")
+        choice.target = target
+        choice.state = .on
+        menu.addItem(choice)
+        var visible: [Bool] = []
+        let panel = MenuListPanel(title: "Check", autosaveName: "VitalsCheckPanel-\(UUID().uuidString)", source: { menu },
+                                  visibilityChanged: { visible.append($0) })
+        panel.reload()
+        let rows = panel.rows.compactMap { $0 as? MenuListRow }
+        guard panel.rows.count == 4, rows.count == 3, !rows[0].isActionable, rows[0].accessibilityRole() == .staticText,
+              rows[1].isActionable, rows[1].accessibilityRole() == .button, rows[1].accessibilityLabel() == "Check again",
+              (rows[1].accessibilityValue() as? String)?.contains("Runs the check now.") == true,
+              (rows[2].accessibilityValue() as? String)?.contains("selected") == true else {
+            throw CommandError.failure("The list window did not draw a label, an action with its detail, a separator and a checked choice.")
+        }
+        guard rows[1].accessibilityPerformPress(), !rows[0].accessibilityPerformPress(), target.chosen == ["Check again"] else {
+            throw CommandError.failure("A press on a list row did not run its item's action: \(target.chosen).")
+        }
+        choice.state = .off
+        panel.reload()
+        guard (panel.rows.last as? MenuListRow)?.accessibilityValue() == nil, visible.isEmpty else {
+            throw CommandError.failure("The list window kept a checked choice after its item changed, or told the feature it was shown.")
+        }
+        // Opening tells the feature to start, closing tells it to stop and drops the rows: a closed
+        // window does no work. The window stays invisible and takes no focus during the check.
+        panel.alphaValue = 0
+        panel.open(activating: false)
+        guard panel.isVisible, visible == [true], panel.rows.count == 4 else {
+            throw CommandError.failure("Opening the list window did not start its feature once: \(visible).")
+        }
+        panel.performClose(nil)
+        guard !panel.isVisible, visible == [true, false], panel.rows.isEmpty else {
+            throw CommandError.failure("Closing the list window did not stop its feature and drop its rows: \(visible), \(panel.rows.count) rows.")
+        }
+        let system = SystemWindow()
+        _ = system.record(processSnapshot())
+        guard !system.isVisible, system.processes.rowCount == 0 else {
+            throw CommandError.failure("The closed System window kept process rows.")
+        }
+    }
+
+    /// A feature window with the kinds of rows the features use, from invented entries.
+    static func sampleListPanel() -> MenuListPanel {
+        let menu = NSMenu()
+        let state = NSMenuItem.label("Example keys · 3 registered · 2 present · 1 missing", color: Palette.amber)
+        menu.addItem(state)
+        menu.addItem(.separator())
+        for (line, color, detail) in [
+            ("example-api · keychain example-service · present · auth passed · presence checked 4m ago", Palette.mint,
+             "Used by the example worker.\nClick opens https://example.com/keys\napi: valid · checked 2026-01-01T00:00:00Z"),
+            ("example-token · file ~/.config/example/token · missing", Palette.coral,
+             "Created on the provider's page and stored by the setup script. This note is long on purpose, to show how a detail that runs over several lines is cut after the third line while the rest stays in the tooltip and the accessibility value."),
+            ("example-webhook · reference vault · present · auth needs checking", Palette.amber, "webhook: unknown · never checked")
+        ] {
+            let row = NSMenuItem(title: line, action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+            row.setTitle(line, color: color, size: 12.5)
+            row.toolTip = detail
+            menu.addItem(row)
+        }
+        menu.addItem(.separator())
+        let chosen = NSMenuItem(title: "Always", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        chosen.state = .on
+        chosen.setTitle("Always")
+        menu.addItem(chosen)
+        let other = NSMenuItem(title: "While the lid is open", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        other.setTitle("While the lid is open")
+        menu.addItem(other)
+        let more = NSMenuItem(title: "example-server · 12 tools", action: nil, keyEquivalent: "")
+        more.setTitle("example-server · 12 tools")
+        more.submenu = NSMenu()
+        menu.addItem(more)
+        menu.addItem(.label("Presence and authentication are separate. Each key lists its results and times."))
+        return MenuListPanel(title: "Example", autosaveName: "VitalsPreviewPanel-\(UUID().uuidString)", width: 560, source: { menu })
+    }
+
+    static func processSnapshot() -> Snapshot {
         let memory = MemoryView(total: 16, wired: 1, compressed: 2, app: 3, cachedFiles: 4, free: 6,
                                 available: 10, used: 6, swapRate: 0, swapUsed: 0, swapTotal: 0, pressure: .green)
         var processes: [ProcessView] = []

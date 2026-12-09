@@ -69,6 +69,61 @@ enum PreviewCommands {
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }
 
+    /// The launcher in two sets of synthetic states, so that every tone, face and badge can be looked at.
+    static func launcher(_ arguments: [String]) throws {
+        let directory = try directory(for: "launcher-preview", arguments: arguments)
+        func entry(_ id: String, _ name: String, _ caption: String, _ face: LauncherEntry.Face, _ status: LauncherStatus,
+                   opens: Bool = true) -> LauncherEntry {
+            var open: (@MainActor () -> Void)?
+            if opens { open = {} }
+            return LauncherEntry(id: id, name: name, caption: caption, face: face, status: status, open: open)
+        }
+        func entries(calm: Bool) -> [LauncherEntry] {
+            let relay: LauncherStatus.RelayLink = calm ? .connected : .notSetUp
+            return [
+                entry("relay", "Hosted agents", "Hosted", .pill(relay.word), .relay(relay, label: calm ? "Connected since 21:52" : "Not set up")),
+                entry("system", "System", "System", .pill(calm ? "GREEN" : "RED"),
+                      .system(pressure: calm ? .green : .red, networkPerProcess: !calm)),
+                entry("placement", "Placement", "Placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
+                entry("checklists", "Progress checklists", "Checklists", .symbol("checklist"), .checklists(waiting: calm ? 0 : 2)),
+                entry("clipboard", "Clipboard", "Clipboard", .symbol("doc.on.clipboard.fill"),
+                      LauncherStatus(calm ? .neutral : .bad, calm ? "200 entries" : "200 entries · macOS denies pasteboard access")),
+                entry("keys", "API keys", "API keys", .symbol("key.fill"),
+                      calm ? LauncherStatus(.good, "24 registered · 24 present")
+                          : LauncherStatus(.attention, "24 registered · 16 present · 3 missing · 6 need attention", count: 9)),
+                entry("dotfiles", "Dotfiles", "Dotfiles", .symbol("arrow.triangle.2.circlepath"),
+                      .dotfiles(checks: 3, failed: calm ? 0 : 1, checking: false)),
+                entry("awake", "Stay awake", "Stay awake", .symbol("moon.zzz.fill"),
+                      calm ? LauncherStatus(.good, "holding · lid open · AC") : LauncherStatus(.off, "off")),
+                entry("mcp", "MCP servers", "MCP", .symbol("server.rack"), .servers(calm ? 5 : 0, tools: 62, probing: false)),
+                entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
+                      LauncherStatus(.neutral, "your mailbox, @human")),
+                entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
+                entry("heating-oil", "Heizöl-Monitor", "Heizöl", .symbol("flame.fill"), .service(running: calm), opens: false)
+            ]
+        }
+        for (name, calm) in [("launcher-calm", true), ("launcher-attention", false)] {
+            let launcher = LauncherView(entries: entries(calm: calm), width: MenuBarController.menuWidth) {}
+            let container = NSView(frame: launcher.frame)
+            container.appearance = NSAppearance(named: .darkAqua)
+            container.wantsLayer = true
+            container.layer?.backgroundColor = NSColor(srgbRed: 0.13, green: 0.13, blue: 0.14, alpha: 1).cgColor
+            container.addSubview(launcher)
+            container.layoutSubtreeIfNeeded()
+            guard let rep = container.bitmapImageRepForCachingDisplay(in: container.bounds) else { throw CocoaError(.fileWriteUnknown) }
+            container.cacheDisplay(in: container.bounds, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+            try png.write(to: directory.appendingPathComponent("\(name).png"))
+        }
+        func write(_ rep: NSBitmapImageRep?, _ name: String) throws {
+            guard let png = rep?.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+            try png.write(to: directory.appendingPathComponent("\(name).png"))
+        }
+        try write(SystemWindow().previewImage(MenuInteractionChecks.processSnapshot()), "system-window")
+        try write(MenuInteractionChecks.sampleListPanel().previewImage(), "list-window")
+        Printer.out("wrote launcher-calm, launcher-attention, system-window and list-window to \(directory.path)")
+    }
+
     private static func directory(for command: String, arguments: [String]) throws -> URL {
         guard let path = arguments.first else { throw CommandError.usage("\(command) <directory>") }
         AccessoryApplication.shared()

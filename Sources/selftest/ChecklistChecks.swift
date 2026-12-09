@@ -1,5 +1,6 @@
 import Foundation
 import VitalsCore
+import VitalsKernel
 
 // The watch decides when the person hears about an item. A missed case stays silent and a
 // wrong one rings for something the person did themself, so each step names what it guards.
@@ -72,6 +73,40 @@ func runChecklistChecks() {
         fail("checklist watch: \(error.localizedDescription)")
     }
     print("ok    checklist watch: announces what an agent puts in front of the person, once, also after a restart")
+}
+
+// The menu app and the hosted-agents link read every list whenever one changes. Unchanged files
+// must not be decoded again, and a changed, added or removed file must never be served stale.
+
+func runChecklistStoreCacheChecks() {
+    let agent = ChecklistActor(name: "Test agent", human: false)
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-checklist-cache-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func decodes() -> Int { ChecklistStore.decodes.withLock { $0 } }
+    do {
+        let store = ChecklistStore(directory: directory)
+        let first = try store.create(title: "First", workspace: "", actor: agent)
+        let second = try store.create(title: "Second", workspace: "", actor: agent)
+        _ = try store.lists()
+        let warm = decodes()
+        let again = try store.lists()
+        if decodes() != warm || again.count != 2 { fail("checklist store: a second read decoded \(decodes() - warm) unchanged files") }
+        let changed = try store.add("Human: decide", to: first.id, actor: agent)
+        // Another store value for the same folder stands for the menu and the link reading after a CLI write.
+        let reread = try ChecklistStore(directory: directory).lists()
+        guard decodes() == warm + 1, reread.first(where: { $0.id == first.id })?.revision == changed.revision,
+              reread.first(where: { $0.id == first.id })?.waitingForHuman.count == 1,
+              reread.first(where: { $0.id == second.id })?.revision == second.revision else {
+            fail("checklist store: after one list changed, \(decodes() - warm) files were decoded or a stale list came back")
+        }
+        try FileManager.default.removeItem(at: directory.appendingPathComponent(second.id + ".json"))
+        let remaining = try store.lists()
+        if remaining.map(\.id) != [first.id] { fail("checklist store: a removed list was still served") }
+        if (try? store.load(second.id)) != nil { fail("checklist store: a removed list could still be loaded") }
+    } catch {
+        fail("checklist store: \(error.localizedDescription)")
+    }
+    print("ok    checklist store: unchanged lists are not decoded again, a changed or removed one is never served stale")
 }
 
 // The text alone decides whose an item is when an agent adds it without a flag, also from a

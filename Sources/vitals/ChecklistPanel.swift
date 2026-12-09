@@ -20,6 +20,14 @@ final class ChecklistPanel: NSPanel {
         defaults.bool(forKey: openKey)
     }
 
+    /// The launcher button: its badge counts what waits for the person.
+    static func slice(waiting: @escaping @MainActor () -> Int, open: @escaping @MainActor () -> Void) -> LauncherSlice {
+        LauncherSlice(id: "checklists") {
+            LauncherEntry(id: "checklists", name: "Progress checklists", caption: "Checklists", face: .symbol("checklist"),
+                          status: .checklists(waiting: waiting()), open: open)
+        }
+    }
+
     static func menuTitle(waiting: Int) -> String {
         waiting == 0 ? "Progress checklists…" : "Progress checklists… · \(waiting) for you"
     }

@@ -585,6 +585,8 @@ do {
 
 runNumberChecks()
 runChecklistChecks()
+runLauncherChecks()
+runChecklistStoreCacheChecks()
 runChecklistTextChecks()
 runGeminiSessionChecks()
 runAgentSessionCopyChecks()

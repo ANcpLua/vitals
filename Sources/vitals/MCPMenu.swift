@@ -1,5 +1,6 @@
 import AppKit
 import VitalsClaude
+import VitalsCore
 import VitalsMCP
 
 /// Lists servers for the home directory and live session projects. Tool lists
@@ -15,6 +16,47 @@ final class MCPMenu: NSObject {
     private var probing: Set<String> = []
     private var headerView: MCPHeaderView?
     private var rows: [(name: String, view: MCPRowView)] = []
+    /// The folders of the running sessions, whose project servers the window lists.
+    var sessionDirectories: @MainActor () -> [String] = { [] }
+    private let windowMenu = NSMenu()
+    private let window = WindowSlot()
+
+    var status: LauncherStatus {
+        .servers(snapshot.servers.count, tools: cache.toolCount, probing: !probing.isEmpty)
+    }
+
+    var slice: LauncherSlice {
+        LauncherSlice(id: "mcp") { [weak self] in
+            guard let self else { return nil }
+            return LauncherEntry(id: "mcp", name: "MCP servers", caption: "MCP", face: .symbol("server.rack"),
+                                 status: self.status) { [weak self] in self?.toggleWindow() }
+        }
+    }
+
+    private func toggleWindow() {
+        window.toggle {
+            MenuListPanel(title: "MCP servers", autosaveName: "VitalsMCPPanel", width: 440, height: 420,
+                          source: { [weak self] in self?.windowMenu },
+                          visibilityChanged: { [weak self] visible in
+                              guard let self else { return }
+                              if visible {
+                                  self.fillWindow()
+                              } else {
+                                  self.windowMenu.removeAllItems()
+                                  self.discardViews()
+                              }
+                          })
+        }
+    }
+
+    private func fillWindow() {
+        reload(sessionDirectories: sessionDirectories())
+        windowMenu.removeAllItems()
+        addItems(to: windowMenu, width: 440, visibleLimit: .max)
+        if snapshot.servers.isEmpty {
+            windowMenu.addItem(.label("No MCP servers are configured for Claude Code or the running sessions."))
+        }
+    }
 
     init(snapshot: MCPSnapshot = .empty, cache: MCPToolCache = .load(),
          copyText: @escaping @MainActor (String) -> Void = Clipboard.copy) {
@@ -33,7 +75,7 @@ final class MCPMenu: NSObject {
         rows.removeAll()
     }
 
-    func addItems(to menu: NSMenu, width: CGFloat) {
+    func addItems(to menu: NSMenu, width: CGFloat, visibleLimit: Int = 8) {
         discardViews()
         guard !snapshot.servers.isEmpty else { return }
         let header = MCPHeaderView(width: width) { [weak self] in
@@ -42,7 +84,7 @@ final class MCPMenu: NSObject {
         }
         headerView = header
         menu.addItem(.wrapping(header, width: width))
-        menu.addItems(snapshot.servers, visibleLimit: 8, noun: "server") { server in
+        menu.addItems(snapshot.servers, visibleLimit: visibleLimit, noun: "server") { server in
             let row = MCPRowView(width: width)
             rows.append((name: server.name, view: row))
             let item = NSMenuItem.wrapping(row, width: width)

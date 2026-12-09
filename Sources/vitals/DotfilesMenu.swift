@@ -1,4 +1,5 @@
 import AppKit
+import VitalsCore
 import VitalsKernel
 
 @MainActor
@@ -7,6 +8,32 @@ final class DotfilesMenu: NSObject, NSMenuDelegate {
     private var checking = false
     private var results = [DotfilesCheck]()
     private var checkedAt = Date.distantPast
+    /// Tells the menu that the launcher button's state changed.
+    var onStatusChange: (@MainActor () -> Void)?
+    private var windowRoot: NSMenuItem?
+    private let window = WindowSlot()
+
+    var status: LauncherStatus {
+        .dotfiles(checks: results.count, failed: results.filter { !$0.passed }.count, checking: checking)
+    }
+
+    var slice: LauncherSlice {
+        LauncherSlice(id: "dotfiles") { [weak self] in
+            guard let self else { return nil }
+            return LauncherEntry(id: "dotfiles", name: "Dotfiles", caption: "Dotfiles", face: .symbol("arrow.triangle.2.circlepath"),
+                                 status: self.status) { [weak self] in
+                self?.window.toggle {
+                    MenuListPanel(title: "Dotfiles", autosaveName: "VitalsDotfilesPanel", width: 560, height: 320,
+                                  source: { [weak self] in self?.windowRoot?.submenu },
+                                  visibilityChanged: { [weak self] visible in
+                                      guard let self else { return }
+                                      self.windowRoot = visible ? self.makeItem() : nil
+                                      if visible { self.refreshIfNeeded() }
+                                  })
+                }
+            }
+        }
+    }
 
     func makeItem() -> NSMenuItem {
         let item = NSMenuItem()
@@ -43,6 +70,7 @@ final class DotfilesMenu: NSObject, NSMenuDelegate {
     }
 
     private func render() {
+        onStatusChange?()
         guard let item, let menu = item.submenu else { return }
         if results.isEmpty {
             item.setTitle(checking ? "Dotfiles · Checking" : "Dotfiles · Not checked")

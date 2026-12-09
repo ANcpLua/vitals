@@ -22,6 +22,11 @@ final class CredentialMenu: NSObject {
     private var claudeKeyAuthentication: KeyAuthentication?
     private var announcedFailures: Set<String>
     private weak var keysItem: NSMenuItem?
+    /// Tells the menu that the launcher button's state changed.
+    var onStatusChange: (@MainActor () -> Void)?
+    /// The window keeps the root item, whose submenu is replaced on every change.
+    private var windowRoot: NSMenuItem?
+    private let window = WindowSlot()
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser, registryURL: URL? = nil,
          defaults: UserDefaults? = .standard) {
@@ -142,6 +147,30 @@ final class CredentialMenu: NSObject {
         if runLocalCheck { refresh(force: true, localAuthentication: true) }
     }
 
+    /// What the launcher button reports: keys that are missing or want a look are counted.
+    var status: LauncherStatus {
+        .keys(keyStatuses, registerError: keyRegisterError, hasRegister: keyRegister != nil, checking: activeCheck != nil)
+    }
+
+    var slice: LauncherSlice {
+        LauncherSlice(id: "keys") { [weak self] in
+            guard let self else { return nil }
+            return LauncherEntry(id: "keys", name: "API keys", caption: "API keys", face: .symbol("key.fill"),
+                                 status: self.status) { [weak self] in self?.toggleWindow() }
+        }
+    }
+
+    private func toggleWindow() {
+        window.toggle {
+            MenuListPanel(title: "API keys", autosaveName: "VitalsKeysPanel", width: 640, height: 540,
+                          source: { [weak self] in self?.windowRoot?.submenu },
+                          visibilityChanged: { [weak self] visible in
+                              guard let self else { return }
+                              self.windowRoot = visible ? self.item() : nil
+                          })
+        }
+    }
+
     func item() -> NSMenuItem {
         let item = NSMenuItem(title: "API keys", action: nil, keyEquivalent: "")
         keysItem = item
@@ -203,6 +232,7 @@ final class CredentialMenu: NSObject {
     }
 
     private func updateKeysItem() {
+        onStatusChange?()
         guard let keysItem else { return }
         let summary = keyRegisterError ?? (keyRegister == nil ? "no keys.json yet" : Keys.summary(keyStatuses) + (activeCheck != nil ? " · checking" : ""))
         let title = "API keys · \(summary)"
@@ -263,7 +293,7 @@ final class CredentialMenu: NSObject {
         let test = NSMenuItem(title: "Test local credentials", action: #selector(testLocalKeys), keyEquivalent: "")
         test.target = self
         submenu.addItem(test)
-        submenu.addItem(.label("Presence and authentication are separate. Hover a key for each result and time."))
+        submenu.addItem(.label("Presence and authentication are separate. Each key lists its results and times."))
         submenu.addItem(.label("Remote values stay in GitHub. Local tests read credentials only on request."))
         submenu.addItem(.label("Agents: `vitals keys` prints this list, `vitals keys init` writes the example."))
         return submenu

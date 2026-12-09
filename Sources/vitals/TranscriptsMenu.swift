@@ -7,6 +7,43 @@ import VitalsCore
 @MainActor
 final class TranscriptsMenu: NSObject {
     private weak var rootItem: NSMenuItem?
+    /// The agents whose transcripts the window lists, read when it opens and while it is open.
+    var model: @MainActor () -> ClaudeSectionModel? = { nil }
+    private var windowRoot: NSMenuItem?
+    private var windowIsOpen = false
+    private let emptyMenu: NSMenu = {
+        let menu = NSMenu()
+        menu.addItem(.label("No running agent has a transcript file yet."))
+        return menu
+    }()
+    private let window = WindowSlot()
+
+    var slice: LauncherSlice {
+        LauncherSlice(id: "transcripts") { [weak self] in
+            guard let self else { return nil }
+            let files = self.model().map { Self.entries(from: $0).reduce(0) { $0 + $1.group.totalFileCount } } ?? 0
+            return LauncherEntry(id: "transcripts", name: "Transcripts", caption: "Transcripts", face: .symbol("doc.text.fill"),
+                                 status: .transcripts(files: files)) { [weak self] in self?.toggleWindow() }
+        }
+    }
+
+    private func toggleWindow() {
+        window.toggle {
+            MenuListPanel(title: "Transcripts", autosaveName: "VitalsTranscriptsPanel", width: 560, height: 380,
+                          source: { [weak self] in self?.windowRoot?.submenu ?? self?.emptyMenu },
+                          visibilityChanged: { [weak self] visible in
+                              guard let self else { return }
+                              self.windowIsOpen = visible
+                              self.windowRoot = visible ? self.model().flatMap { self.makeItem(model: $0) } : nil
+                          })
+        }
+    }
+
+    /// The agents changed while the window is open.
+    func refreshWindow() {
+        guard windowIsOpen, let model = model() else { return }
+        if windowRoot == nil { windowRoot = makeItem(model: model) } else if !update(model: model) { windowRoot = nil }
+    }
 
     func makeItem(model: ClaudeSectionModel) -> NSMenuItem? {
         let entries = Self.entries(from: model)

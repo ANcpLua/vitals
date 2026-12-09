@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import VitalsCore
 
 /// Each list is one private JSON file. Locking its stable parent inode serializes
@@ -31,6 +32,11 @@ public struct ChecklistStore: Sendable {
     private func lists<Value>(_ value: (WorkChecklist) -> Value) throws -> [Value] {
         try withLock(O_SHLOCK) { folder in
             let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            let present = Set(files.filter { $0.pathExtension == "json" }.map { cacheKey($0.deletingPathExtension().lastPathComponent) })
+            let prefix = directory.path + "/"
+            Self.decoded.withLock { cache in
+                for key in cache.keys where key.hasPrefix(prefix) && !present.contains(key) { cache.removeValue(forKey: key) }
+            }
             let lists = try files.filter { $0.pathExtension == "json" }.map { file in
                 let list = try read(file.deletingPathExtension().lastPathComponent, from: folder)
                 return (finished: list.finishedAt != nil, updatedAt: list.updatedAt, id: list.id, value: value(list))
@@ -138,6 +144,26 @@ public struct ChecklistStore: Sendable {
         return try body(fd)
     }
 
+    /// A decoded list and the file it came from. A write replaces the file by an atomic rename,
+    /// so the same inode, change time and size mean the same content.
+    private struct Decoded: Sendable {
+        let inode: UInt64
+        let seconds: Int
+        let nanoseconds: Int
+        let size: Int64
+        let list: WorkChecklist
+    }
+
+    /// The menu app reads every list on each change in the folder, and so does the hosted-agents
+    /// link, twice. With 116 lists and 2 MB of JSON that decoding was most of what the idle app did
+    /// (profiled 2026-12-10). Only a file that changed is decoded again.
+    private static let decoded = OSAllocatedUnfairLock(initialState: [String: Decoded]())
+
+    /// Test hook: how many files were decoded so far.
+    package static let decodes = OSAllocatedUnfairLock(initialState: 0)
+
+    private func cacheKey(_ id: String) -> String { directory.path + "/" + id.lowercased() }
+
     private func read(_ id: String, from folder: Int32) throws -> WorkChecklist {
         guard let uuid = UUID(uuidString: id) else { throw ChecklistError.invalidID }
         let canonical = uuid.uuidString.lowercased()
@@ -151,6 +177,13 @@ public struct ChecklistStore: Sendable {
         guard fstat(fd, &info) == 0 else { throw Self.systemError() }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o777 == 0o600,
               info.st_uid == geteuid() else { throw ChecklistError.invalidFile }
+        let key = cacheKey(canonical)
+        if let hit = Self.decoded.withLock({ $0[key] }), hit.inode == UInt64(info.st_ino),
+           hit.seconds == info.st_mtimespec.tv_sec, hit.nanoseconds == info.st_mtimespec.tv_nsec,
+           hit.size == Int64(info.st_size) {
+            return hit.list
+        }
+        Self.decodes.withLock { $0 += 1 }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
         let list = try decoder.decode(WorkChecklist.self, from: file.readToEnd() ?? Data())
@@ -159,6 +192,9 @@ public struct ChecklistStore: Sendable {
               list.audit.enumerated().allSatisfy({ index, event in
                   event.revision == list.revision - list.audit.count + index + 1
               }) else { throw ChecklistError.invalidFile }
+        let entry = Decoded(inode: UInt64(info.st_ino), seconds: info.st_mtimespec.tv_sec,
+                            nanoseconds: info.st_mtimespec.tv_nsec, size: Int64(info.st_size), list: list)
+        Self.decoded.withLock { $0[key] = entry }
         return list
     }
 

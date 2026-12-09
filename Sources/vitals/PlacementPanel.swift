@@ -69,6 +69,17 @@ final class PlacementPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// The launcher button. Placement has no state while its window is closed: nothing is sent then,
+    /// and the window itself is made on the first press.
+    static func slice(toggle: @escaping @MainActor () -> Void) -> LauncherSlice {
+        LauncherSlice(id: "placement") {
+            LauncherEntry(id: "placement", name: "Placement", caption: "Placement",
+                          face: .symbol("antenna.radiowaves.left.and.right"),
+                          status: LauncherStatus(.neutral, "measures upload and ping while you move a hotspot or modem"),
+                          open: toggle)
+        }
+    }
+
     func toggle() {
         if isVisible {
             close()

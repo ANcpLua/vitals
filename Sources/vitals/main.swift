@@ -73,6 +73,7 @@ do {
     case "sessions-preview": try PreviewCommands.sessions(arguments)
     case "placement-preview": try PreviewCommands.placement(arguments)
     case "clipboard-preview": try PreviewCommands.clipboard(arguments)
+    case "launcher-preview": try PreviewCommands.launcher(arguments)
     case "numbers-selftest":
         try NumberFormatChecks.run()
         Printer.out("PASS  units: memory in binary, disk and network in decimal, CPU per core, unit changes at rounding edges")

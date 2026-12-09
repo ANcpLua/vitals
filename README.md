@@ -14,16 +14,47 @@ when it starts: the bundle does not declare itself an agent app, so that Claude'
 can list it and an agent operates the same menu and windows as you
 ([CLAUDE.md](CLAUDE.md), "Verify and ship").
 
+## The menu
+
+A click on the readings in the menu bar opens the menu. It holds three things: a grid of
+buttons, the Claude block with your usage and your agents, and **Quit Vitals**. It fits on the
+built-in display without scrolling; when more agents run than fit, the block shows the first
+ones and **Show n more sessions**.
+
+Each button opens its feature in a window of its own and shows the feature's state without
+opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! wants a look,
+× broken, – off), and the full state in words for VoiceOver. Colour is never the only sign.
+
+| Button | Opens | Shows while closed |
+| --- | --- | --- |
+| **RELAY ON** pill | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up |
+| Pressure pill (**GREEN**, **YELLOW**, **RED**) | System: CPU, memory and disk, the top processes with 60 s of history, the network switch | memory pressure |
+| Placement | the hotspot placement window | nothing; it measures only while open |
+| Checklists | Progress checklists | how many items wait for you |
+| Clipboard | the clipboard history | what stops the history, if anything |
+| API keys | the key register as a list | keys that are missing or want a look |
+| Dotfiles | the dotfiles checks | in sync, or how many checks failed |
+| Stay awake | the modes | holding, off, or why it cannot hold |
+| MCP | Claude Code's MCP servers | servers and tools |
+| Messages | your mailbox, `@human` | nothing yet |
+| Transcripts | each running agent's `.jsonl` files | how many files |
+| Heizöl | nothing; it only reports | whether the service runs |
+
+In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
+is printed under its row. Escape, ⌘W or the close button closes a window, and a closed
+window does no work. In the open menu the arrow keys move between the buttons and Return
+presses one.
+
 ## Follow the work
 
-Open **Progress checklists** to see active and finished work. Check or uncheck an
+Press **Checklists** to open **Progress checklists** and see active and finished work. Check or uncheck an
 item, or add a line to steer the agent working on that list. **Activity** shows who
 changed each item and when. The agent updates the same list from the shell.
 Finish a list once everything is checked. You can reopen it later.
 
 **Waiting for you** at the top of the window collects the open items that need you from
-every checklist: a decision, a sign-in, a check only you can make. The menu line shows
-their number. A tick there is saved in the item's own list, and the item stays visible
+every checklist: a decision, a sign-in, a check only you can make. The badge on the
+**Checklists** button shows their number. A tick there is saved in the item's own list, and the item stays visible
 until you select something else, so a slip can be taken back. Inside a list these items
 are grouped under **For you**, the rest under **For agents**. Right-click an item to
 assign it to yourself or to hand it back. Agents mark such an item by starting its text
@@ -86,7 +117,7 @@ line that resumes it (its folder, session ID and name) on the clipboard and send
 session whose terminal is gone. `vitals end-session PID` does the same and prints that line. **Needs you** marks a blocked turn. **Asks you** marks a pending question
 or a turn that ended with one. Hover over a session, click a row, or click **Copy all** for a labeled plain-text summary (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). The usage bars show Anthropic's reported limits.
 In the terminal, `vitals gemini` lists detected `agy` and `gemini.app` sessions, `vitals burn` summarizes recent calls from local transcripts, `vitals transcripts [--json]` lists each running agent's current and earlier `.jsonl` files (kept together across `/compact`, `/clear`, `/rename` and `--resume` in `~/Library/Application Support/Vitals/agent-transcripts.json`) plus subagent transcripts, and
-`vitals claude` also requests current usage. Under **Agents**, the **Transcripts** submenu reveals or copies any agent or subagent `.jsonl` path (including `transcript_full.jsonl` for `agy`).
+`vitals claude` also requests current usage. The **Transcripts** button opens a window that reveals or copies any agent or subagent `.jsonl` path (including `transcript_full.jsonl` for `agy`).
 
 ## Hosted agents
 
@@ -101,7 +132,7 @@ installed, `~/.claude/CLAUDE.md` and `~/.gemini/GEMINI.md`, and nothing else fro
 at connect and within about 15 seconds of a change. The relay serves them to hosted chats
 through its tool `mac_rules`, also while the Mac is offline, so check that neither file
 holds a secret before you turn the link on. A file that is missing, empty, not UTF-8 or
-over 16,000 bytes is not sent; the **Hosted agents** submenu names it in red and the relay
+over 16,000 bytes is not sent; the **Hosted agents** window names it in red and the relay
 keeps the last copy.
 
 A hosted chat's mail wakes an idle Claude Code session. When that session's prompt
@@ -113,17 +144,16 @@ same reading the **Agents** rows show.
 
 Add a file entry named **Agents Relay Link Token** in the [local key registry](docs/agent-setup.md)
 and point it at an owner-only token file. **Hosted agents** is off by default.
-Click the **RELAY** badge next to the Placement button at the top of the menu, or
-open **Hosted agents** next to **Message agents** and choose **Turn on** or
-**Turn off**, to change the link immediately. The badge is grey while off, amber
-while connecting, green when connected and red when the link token is missing. The menu shows **Not set up**, **Off**,
+Press the **RELAY** pill, the first button of the menu, and choose **Turn on** or
+**Turn off** in the window to change the link immediately. The pill is grey while off, amber
+while connecting, green when connected and red when the link token is missing. The window shows **Not set up**, **Off**,
 **Connecting**, or the time the relay connected. Turning the link off clears the
 relay's checklist mirror and cancels pending mail waits; the relay keeps the last roster
 and the two instruction files in its database and marks them with their time.
 After a network change Vitals pings the relay and reconnects only when no pong
 arrives within five seconds.
 
-**Copy relay passphrase** in the same submenu copies the file entry named
+**Copy relay passphrase** in the same window copies the file entry named
 **Agents Relay owner passphrase** for the relay's login page. The copy is marked
 concealed, stays on this Mac, and is cleared after two minutes if the clipboard
 still holds it. The button is a convenience, not a lock: processes running as your
@@ -182,7 +212,7 @@ it in System Settings › Privacy & Security › Paste from Other Apps, where Vi
 once macOS has asked about it.
 
 To try the panel without your own history, point Vitals at a test history and restart it.
-The menu row and the panel say **test history** while it is set.
+The **Clipboard** button's state and the panel say **test history** while it is set.
 
 ```sh
 defaults write dev.ancplua.vitals ClipboardStoreDirectory -string /absolute/folder
@@ -194,7 +224,7 @@ your history.
 
 ## Placement
 
-Click the blue antenna circle at the upper right of the menu, or choose **Placement**,
+Press **Placement** in the menu
 while moving a hotspot or modem. The panel starts a capped upload
 to Cloudflare and checks for lost pings. Color and tone tell you how the current spot
 compares with the best upload rate so far. Pick a limit from 5 to 50 Mbit/s and
@@ -205,21 +235,19 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 
 ## System and configuration
 
-Opening **Heizöl-Monitor** reads the local status at
-`http://127.0.0.1:8000/api/v1/heating-oil/overview?details=false`. It shows the last successful
-search, today's phone alerts, reservations first observed today and the rejection count for the
-past 24 hours. Opening the rejection log loads the titles from the same local service, grouped
-by reason. Titles are discarded when the Vitals menu closes.
+The **Heizöl** button shows one thing about the local heating-oil service: whether it runs.
+When the menu opens, Vitals tries one TCP connection to `127.0.0.1:8000` and sends no request,
+so opening the menu leaves the service idle. The button has no window.
 To show it on this Mac run `defaults write dev.ancplua.vitals HeatingOilMonitorEnabled -bool true`.
 To remove it run `defaults delete dev.ancplua.vitals HeatingOilMonitorEnabled` and reopen the menu.
 
-| Menu | What you can see or do |
+| Window | What you can see or do |
 | --- | --- |
-| System and processes | Read CPU, memory pressure and disk headroom. Inspect 60 seconds of CPU history for a process, or turn on per-process network rates. |
+| System | Read CPU, memory pressure and disk headroom. Inspect 60 seconds of CPU history for a process and click it to stop, resume, interrupt or kill it. **Network per process** adds per-process rates; it runs `nettop` every 2 s while the window is open. |
 | Stay awake | Hold the Mac awake always, with the lid closed or with an external display attached. Lid and display modes allow closed-lid operation with an external display. Always also allows it without one. On battery the built-in screen may sleep while the Mac stays awake, and at 10% charge or at the macOS low battery warning Vitals holds nothing, so a closed Mac sleeps. `defaults write dev.ancplua.vitals awakeBatteryFloor -int 20` moves the floor and `0` turns it off. |
-| MCP servers | Inspect Claude Code's servers and cached tool names. Open a server to change its state for a project. |
-| API keys | See credential presence and the latest authentication evidence. See [credential checks](docs/agent-setup.md#verify-results). |
-| Dotfiles | The main menu shows **In sync** or **Needs attention**. Open the submenu to see deployed files, Brewfile dependencies and the checkout's upstream status. The menu reuses results for five minutes. **Check Again** refreshes them immediately. |
+| MCP servers | Inspect Claude Code's servers and cached tool names. Click a server to change its state for a project. |
+| API keys | See credential presence and the latest authentication evidence, one key per row with its results under it. See [credential checks](docs/agent-setup.md#verify-results). |
+| Dotfiles | The button shows **In sync** or how many checks failed. The window lists deployed files, Brewfile dependencies and the checkout's upstream status. Results are reused for five minutes. **Check Again** refreshes them immediately. |
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
 `vitals checklist list` or `vitals dotfiles` for the corresponding terminal

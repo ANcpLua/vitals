@@ -56,12 +56,35 @@ struct ClaudeSectionModel: Equatable {
     static let bottomPadding: CGFloat = 6
     static let maxSessionRows = 6
 
+    /// How many agents the block shows before "Show n more". The menu lowers it until the
+    /// block fits the screen without scrolling.
+    var sessionRowLimit = ClaudeSectionModel.maxSessionRows
+
     var visibleSessions: [AgentSessionRow] {
-        Array(rows.prefix(Self.maxSessionRows))
+        Array(rows.prefix(sessionRowLimit))
     }
 
     var hiddenSessionCount: Int {
-        max(0, rows.count - Self.maxSessionRows)
+        max(0, rows.count - sessionRowLimit)
+    }
+
+    /// The largest number of agents, up to `maxSessionRows`, whose rows fit into `available` points
+    /// together with the block's fixed parts. At least one agent is shown.
+    @MainActor
+    func rowLimit(fitting available: CGFloat, width: CGFloat) -> Int {
+        let usageCount = telemetry.usage.rows.count
+        let fixed = Self.headerHeight + (usageCount == 0 ? Self.messageHeight : CGFloat(usageCount) * Self.usageRowHeight)
+            + Self.sessionsHeaderHeight + Self.bottomPadding
+        var used = fixed
+        var limit = 0
+        for row in rows.prefix(Self.maxSessionRows) {
+            let height = Self.rowHeight(detailLines(row, width: width))
+            let more = rows.count > limit + 1 ? Self.moreHeight : 0
+            if limit > 0, used + height + more > available { break }
+            used += height
+            limit += 1
+        }
+        return max(1, limit)
     }
 
     var statusByPeerName: [String: AgentRowStatus] {
@@ -525,6 +548,9 @@ final class ClaudeSectionView: NSView {
     private let sessionsLabel = NSTextField(labelWithString: "Agents")
     private let sessionsDetail = NSTextField(labelWithString: "")
     private let copyAllLabel = FlashLabel(text: "Copy all")
+    private let refreshLabel = FlashLabel(text: "Refresh")
+    /// Asks for fresh usage numbers and sessions. The caption says when they were last read.
+    var onRefresh: (@MainActor () -> Void)?
     private let moreButton = NSButton(title: "", target: nil, action: nil)
     private var usageRows: [MetricBarView] = []
     private var sessionRows: [ClaudeSessionRowView] = []
@@ -580,7 +606,10 @@ final class ClaudeSectionView: NSView {
         addSubview(messageLabel)
         addSubview(sessionsLabel)
         addSubview(sessionsDetail)
+        refreshLabel.setAccessibilityLabel("Refresh Claude")
+        refreshLabel.onClick = { [weak self] in self?.onRefresh?() }
         addSubview(copyAllLabel)
+        addSubview(refreshLabel)
         addSubview(moreButton)
         rebuildRows()
         apply()
@@ -588,6 +617,13 @@ final class ClaudeSectionView: NSView {
 
     required init?(coder: NSCoder) {
         return nil
+    }
+
+    /// "Refresh · 1m ago": the small button in the block's header, in place of a menu row.
+    func setRefreshHint(_ hint: String) {
+        refreshLabel.setText("Refresh · \(hint)")
+        refreshLabel.setAccessibilityValue(hint)
+        needsLayout = true
     }
 
     func add(to menu: NSMenu, expanded: Bool) {
@@ -619,7 +655,7 @@ final class ClaudeSectionView: NSView {
 
         // Each additional session is its own menu item so AppKit can scroll a long list.
         let firstIndex = menu.index(of: sectionItem) + 1
-        for (offset, session) in model.rows.dropFirst(ClaudeSectionModel.maxSessionRows).enumerated() {
+        for (offset, session) in model.rows.dropFirst(model.sessionRowLimit).enumerated() {
             let lines = model.detailLines(session, width: contentWidth)
             let height = ClaudeSectionModel.rowHeight(lines)
             if offset < remainingItems.count, let row = remainingItems[offset].view as? ClaudeSessionRowView,
@@ -737,6 +773,8 @@ final class ClaudeSectionView: NSView {
         sectionLabel.frame = NSRect(x: inset, y: y + 5, width: contentWidth - 108, height: 20)
         let statusWidth = statusBadge.intrinsicContentSize.width + 14
         statusBadge.frame = NSRect(x: width - inset - statusWidth, y: y + 6, width: statusWidth, height: 16)
+        let refreshWidth = min(refreshLabel.fittingWidth, max(0, statusBadge.frame.minX - inset - 70))
+        refreshLabel.frame = NSRect(x: statusBadge.frame.minX - 8 - refreshWidth, y: y + 5, width: refreshWidth, height: 18)
 
         if usageRows.isEmpty {
             y -= ClaudeSectionModel.messageHeight
@@ -1085,6 +1123,13 @@ final class FlashLabel: NSView {
         super.layout()
         label.frame = bounds
     }
+
+    /// The caption changes with the state it reports; the accessibility label stays the action's name.
+    func setText(_ text: String) {
+        label.stringValue = text
+    }
+
+    var fittingWidth: CGFloat { ceil(label.intrinsicContentSize.width) + 14 }
 
     @objc private func clicked() {
         onClick?()

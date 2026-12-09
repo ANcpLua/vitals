@@ -1,0 +1,81 @@
+import Foundation
+import VitalsCore
+
+// A launcher button replaces a text row, so its state must say what the row said: the tone picks
+// the colour, the badge a count or a mark, the text the words. A wrong tone hides a problem behind
+// a calm button, and a missing badge leaves colour as the only sign.
+
+func runLauncherChecks() {
+    func expect(_ condition: Bool, _ message: String) {
+        if !condition { fail("launcher: \(message)") }
+    }
+    for tone in LauncherStatus.Tone.allCases where tone != .neutral {
+        expect(tone.mark != nil, "the tone \(tone.rawValue) has no mark, so its colour would be the only sign")
+    }
+    expect(LauncherStatus(.neutral, "idle").badge == nil, "a neutral state got a badge")
+    expect(LauncherStatus(.attention, "many", count: 120).badge == "99+" && LauncherStatus(.good, "none", count: 0).badge == "✓",
+           "a count over 99 is not capped, or a count of zero replaced the mark")
+
+    let waiting = LauncherStatus.checklists(waiting: 2)
+    expect(waiting.tone == .attention && waiting.badge == "2" && waiting.text == "2 for you", "two waiting items read \(waiting)")
+    expect(LauncherStatus.checklists(waiting: 0).tone == .neutral && LauncherStatus.checklists(waiting: 0).badge == nil,
+           "nothing waiting still marks the checklists button")
+
+    let present = KeyStatus(entry: KeyEntry(name: "one", storage: .reference("vault")), presence: .present,
+                            authentication: [KeyAuthentication(label: "api", state: "valid", detail: "", checkedAt: "2026-01-01T00:00:00Z")])
+    let missing = KeyStatus(entry: KeyEntry(name: "two", storage: .reference("vault")), presence: .missing)
+    let stale = KeyStatus(entry: KeyEntry(name: "three", storage: .reference("vault")), presence: .present,
+                          authentication: [KeyAuthentication(label: "api", state: "unknown", detail: "", checkedAt: "2026-01-01T00:00:00Z")])
+    let keys = LauncherStatus.keys([present, missing, stale])
+    expect(keys.tone == .attention && keys.badge == "2" && keys.text == Keys.summary([present, missing, stale]),
+           "one missing key and one that needs attention read \(keys)")
+    expect(LauncherStatus.keys([present]).tone == .good && LauncherStatus.keys([present]).badge == "✓", "a healthy register is not good")
+    expect(LauncherStatus.keys([present], checking: true).text.hasSuffix(" · checking"), "a running check is not named")
+    expect(LauncherStatus.keys([], registerError: "keys.json is not valid JSON").tone == .bad, "an unreadable register is not bad")
+    expect(LauncherStatus.keys([], hasRegister: false).tone == .off, "a missing register is not off")
+
+    expect(LauncherStatus.dotfiles(checks: 3, failed: 0, checking: false) == LauncherStatus(.good, "In sync"), "dotfiles in sync")
+    expect(LauncherStatus.dotfiles(checks: 3, failed: 2, checking: false).badge == "2", "two failed dotfiles checks are not counted")
+    expect(LauncherStatus.dotfiles(checks: 0, failed: 0, checking: true).text == "Checking", "a first dotfiles check is not named")
+
+    let holding = AwakeDecision(holdSystem: true, holdDisplay: false, overrideLidSleep: true, reason: "holding · lid open", warning: false)
+    let cannot = AwakeDecision(holdSystem: false, holdDisplay: false, overrideLidSleep: false, reason: "battery at 8%", warning: true)
+    expect(LauncherStatus.awake(mode: .always, decision: holding, holding: true, error: nil) == LauncherStatus(.good, "holding · lid open"),
+           "a held Mac is not on")
+    expect(LauncherStatus.awake(mode: .off, decision: holding, holding: false, error: nil).tone == .off, "Stay awake off is not off")
+    expect(LauncherStatus.awake(mode: .always, decision: cannot, holding: false, error: nil).tone == .attention,
+           "a mode that cannot hold reads as off instead of a warning")
+    expect(LauncherStatus.awake(mode: .always, decision: holding, holding: true, error: "IOKit refused").tone == .bad,
+           "an assertion error is not bad")
+
+    expect(LauncherStatus.system(pressure: .green, networkPerProcess: false).tone == .good
+           && LauncherStatus.system(pressure: .yellow, networkPerProcess: true).tone == .attention
+           && LauncherStatus.system(pressure: .red, networkPerProcess: true).tone == .bad, "memory pressure does not set the System tone")
+    expect(LauncherStatus.system(pressure: .yellow, networkPerProcess: true).text.contains("network per process on")
+           && LauncherStatus.system(pressure: .yellow, networkPerProcess: false).text.contains("network per process off"),
+           "the System button hides the network switch's state")
+
+    for link in LauncherStatus.RelayLink.allCases {
+        expect(link.word.hasPrefix("RELAY "), "the relay pill for \(link) lost its word")
+    }
+    expect(LauncherStatus.relay(.connected, label: "Connected since 21:52") == LauncherStatus(.good, "Connected since 21:52")
+           && LauncherStatus.relay(.off, label: "Off").tone == .off && LauncherStatus.relay(.connecting, label: "Connecting").tone == .attention
+           && LauncherStatus.relay(.notSetUp, label: "Not set up").tone == .bad, "the relay link does not set the tone")
+
+    let clipboard = ClipboardSummary(entries: 200, images: 30, limit: ClipboardLimit(stored: 200))
+    let allowed = LauncherStatus.clipboard(clipboard, hotkey: "⌃⇧V", access: .allowed, error: nil)
+    expect(allowed.tone == .neutral && !allowed.text.hasPrefix("Clipboard") && allowed.text.contains("⌃⇧V"),
+           "an allowed clipboard reads \(allowed)")
+    expect(LauncherStatus.clipboard(clipboard, hotkey: "⌃⇧V", access: .denied, error: nil).tone == .bad
+           && LauncherStatus.clipboard(clipboard, hotkey: "⌃⇧V", access: .allowed, error: "disk full").tone == .bad,
+           "a clipboard that loses copies is not bad")
+
+    expect(LauncherStatus.servers(0, tools: 0, probing: false).tone == .off
+           && LauncherStatus.servers(1, tools: 1, probing: true).text == "1 server · 1 tool · checking", "the MCP button counts wrongly")
+    expect(LauncherStatus.transcripts(files: 0).tone == .off && LauncherStatus.transcripts(files: 23).text == "23 files",
+           "the Transcripts button counts wrongly")
+    expect(LauncherStatus.service(running: true) == LauncherStatus(.good, "running")
+           && LauncherStatus.service(running: false) == LauncherStatus(.bad, "not running")
+           && LauncherStatus.service(running: nil).tone == .neutral, "the service button does not say running or not")
+    print("ok    launcher: each button's tone, badge and words for checklists, keys, dotfiles, Stay awake, System, relay, clipboard, MCP, transcripts and a service")
+}
