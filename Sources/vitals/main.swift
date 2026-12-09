@@ -72,6 +72,7 @@ do {
     case "placement": try PlacementCommand.run(arguments)
     case "sessions-preview": try PreviewCommands.sessions(arguments)
     case "placement-preview": try PreviewCommands.placement(arguments)
+    case "clipboard-preview": try PreviewCommands.clipboard(arguments)
     case "numbers-selftest":
         try NumberFormatChecks.run()
         Printer.out("PASS  units: memory in binary, disk and network in decimal, CPU per core, unit changes at rounding edges")
@@ -81,8 +82,8 @@ do {
         Printer.out("PASS  existing registry stays visible while credential checks run")
     case "clipboard-panel-selftest":
         _ = NSApplication.shared
-        try ClipboardPanel.removalSelftest()
-        Printer.out("PASS  filtered clipboard removal, retry, selection and image pruning")
+        try ClipboardPanelChecks.run()
+        Printer.out("PASS  clipboard panel: removal, retry and image pruning; lock, close, limit, export and clear")
     case "checklist-menu-selftest":
         _ = NSApplication.shared
         try ChecklistPanel.selectionSelftest()

@@ -1,46 +1,84 @@
 import AppKit
 import ImageIO
+import os
 import VitalsCore
 import VitalsKernel
 
+/// What one queued change did. `exportError` belongs to an Export, a Clear
+/// history or a lower limit; `error` to the stored history itself.
+struct ClipboardOutcome: Sendable {
+    var summary: ClipboardSummary?
+    var error: String?
+    var export: ClipboardExportResult?
+    var exportError: String?
+}
+
 /// macOS exposes a pasteboard change count. Sample it on the main thread
 /// and hand each observed payload to the writer in the order it was copied.
+/// The history itself stays in the store: this keeps the counts for the menu
+/// row and reads a page when the panel asks.
 @MainActor
 final class ClipboardMonitor {
-    private(set) var history: ClipboardHistory
+    private(set) var summary = ClipboardSummary.empty
     private(set) var lastError: String?
     private(set) var removalError: String?
     let imageFolder: URL
     var onChange: (@MainActor () -> Void)?
 
+    /// `defaults write dev.ancplua.vitals ClipboardStoreDirectory -string DIR`
+    /// points the menu app at a history in another folder, so the panel can
+    /// be tried and shown with synthetic entries. The menu row and the panel
+    /// say "test history" while it is set.
+    static let storeDirectoryKey = "ClipboardStoreDirectory"
+
+    static func configuredStore(_ defaults: UserDefaults = .standard) -> (url: URL, isTest: Bool) {
+        guard let path = defaults.string(forKey: storeDirectoryKey), path.hasPrefix("/") else {
+            return (ClipboardStore.url(), false)
+        }
+        return (URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("clipboard.sqlite"), true)
+    }
+
+    /// True while the history is the one from `ClipboardStoreDirectory`.
+    let isTestHistory: Bool
+    private static let log = Logger(subsystem: "dev.ancplua.vitals", category: "clipboard")
+    private let url: URL
     private let pasteboard: NSPasteboard
+    private let readAccess: @MainActor () -> ClipboardAccess
     private let writer: ClipboardWriter
     private var changeCount: Int
     private var pending: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private var workspaceObserver: NSObjectProtocol?
     private var latestAction = 0
+    private var loggedAccess: ClipboardAccess?
 
-    init(url: URL = ClipboardStore.url(), pasteboard: NSPasteboard = .general) {
+    /// `access` replaces the live `NSPasteboard.accessBehavior` in checks.
+    init(url: URL = ClipboardStore.url(), isTestHistory: Bool = false, pasteboard: NSPasteboard = .general,
+         access: (@MainActor () -> ClipboardAccess)? = nil) {
+        self.url = url
+        self.isTestHistory = isTestHistory
         self.pasteboard = pasteboard
+        readAccess = access ?? { ClipboardAccess(behavior: pasteboard.accessBehavior.rawValue) }
         imageFolder = ClipboardStore.imagesURL(for: url)
         changeCount = pasteboard.changeCount
-        let stored: ClipboardHistory?
-        do {
-            stored = try ClipboardStore.read(from: url)
-        } catch {
-            stored = nil
-            lastError = "clipboard.json: \(error.localizedDescription)"
+        writer = ClipboardWriter(url: url, imageFolder: imageFolder)
+        submit(.prepare)
+    }
+
+    /// Whether macOS lets Vitals read the pasteboard. Read when someone looks
+    /// (menu row, panel), and logged when it changes, so `log show` has it.
+    var access: ClipboardAccess {
+        let access = readAccess()
+        if access != loggedAccess {
+            loggedAccess = access
+            Self.log.notice("pasteboard access: \(String(describing: access), privacy: .public)")
         }
-        history = stored ?? .empty
-        writer = ClipboardWriter(history: history, url: url, imageFolder: imageFolder)
-        if stored != nil {
-            pending = Task { [writer] in await writer.pruneOrphans() }
-        }
+        return access
     }
 
     func start() {
         guard pollTask == nil else { return }
+        _ = access
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
@@ -75,8 +113,7 @@ final class ClipboardMonitor {
         guard ClipboardHistory.records(types: types.map(\.rawValue)) else { return false }
 
         let change: ClipboardChange
-        if let text = pasteboard.string(forType: .string),
-           text.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted) != nil {
+        if let text = pasteboard.string(forType: .string), ClipboardHistory.records(text: text) {
             change = .text(text)
         } else if types.contains(.png), let data = pasteboard.data(forType: .png) {
             change = .picture(data, isPNG: true)
@@ -89,6 +126,22 @@ final class ClipboardMonitor {
         guard pasteboard.changeCount == observed else { return false }
         submit(change)
         return true
+    }
+
+    /// The newest `count` entries matching the query, read off the main
+    /// thread. Throws `CancellationError` when a newer query replaced it.
+    func page(query: String, count: Int) async throws -> ClipboardPage {
+        let url = url
+        let read = Task.detached(priority: .userInitiated) {
+            try ClipboardStore.page(at: url, query: query, count: count, isCancelled: { Task.isCancelled })
+        }
+        let page = try await withTaskCancellationHandler {
+            try await read.value
+        } onCancel: {
+            read.cancel()
+        }
+        try Task.checkCancellation()
+        return page
     }
 
     /// Publish both representations before returning so the target can paste
@@ -115,7 +168,7 @@ final class ClipboardMonitor {
             change = .text(entry.text)
         }
         guard !Task.isCancelled else { return false }
-        // The target may have copied again since the last half-second sample.
+        // The target may have copied again since the last sample.
         poll()
         let ownedChangeCount = pasteboard.clearContents()
         guard pasteboard.writeObjects([item]) else { return copyFailed("Could not write to the clipboard") }
@@ -126,12 +179,27 @@ final class ClipboardMonitor {
 
     func remove(_ entry: ClipboardEntry) -> Task<Void, Never> {
         poll()
-        return submit(.remove(entry))
+        let removal = submit(.remove(entry))
+        return Task { _ = await removal.value }
     }
 
+    /// Deletes the history without leaving a copy.
     func clear() {
         poll()
         submit(.clear)
+    }
+
+    /// Writes the history as Markdown. With `clearing`, the exported entries
+    /// are deleted afterwards; a failed export deletes nothing.
+    func export(clearing: Bool) async -> ClipboardOutcome {
+        poll()
+        return await submit(.export(clearing: clearing)).value
+    }
+
+    /// A lower limit exports the entries it drops first.
+    func setLimit(_ limit: ClipboardLimit) async -> ClipboardOutcome {
+        poll()
+        return await submit(.limit(limit)).value
     }
 
     func flush() async {
@@ -145,7 +213,7 @@ final class ClipboardMonitor {
 
     func refresh() async {
         // An immediate hotkey must see the copy that preceded it. A second
-        // bar process can also have cleared the index since this one opened.
+        // bar process can also have changed the history since this one looked.
         if !poll() { submit(.refresh) }
         await flush()
     }
@@ -158,76 +226,86 @@ final class ClipboardMonitor {
     }
 
     @discardableResult
-    private func submit(_ change: ClipboardChange) -> Task<Void, Never> {
+    private func submit(_ change: ClipboardChange) -> Task<ClipboardOutcome, Never> {
         let captured = Date()
         let previous = pending
         latestAction += 1
         let action = latestAction
-        let task = Task {
+        let task = Task { () -> ClipboardOutcome in
             await previous?.value
-            let (next, error) = await writer.apply(change, at: captured)
+            let outcome = await writer.apply(change, at: captured)
             // An explicit Remove has its own outcome. Polling can already have
             // queued another capture by the time the transaction returns.
             let previousRemovalError = removalError
             switch change {
             case .remove:
-                removalError = error.map { "Could not remove entry. \($0)" }
-            case .clear where error == nil:
+                removalError = outcome.error.map { "Could not remove entry. \($0)" }
+            case .clear where outcome.error == nil, .export(clearing: true) where outcome.error == nil:
                 removalError = nil
             default:
                 break
             }
-            let newError = action == latestAction ? error : lastError
-            guard history != next || lastError != newError || previousRemovalError != removalError else { return }
-            history = next
+            let newError = action == latestAction ? outcome.error : lastError
+            let newSummary = outcome.summary ?? summary
+            // Counts stay equal when a capture at the limit evicts the oldest entry.
+            guard change.changesEntries || newSummary != summary || lastError != newError
+                || previousRemovalError != removalError else { return outcome }
+            summary = newSummary
             lastError = newError
             onChange?()
+            return outcome
         }
-        pending = task
+        pending = Task { _ = await task.value }
         return task
     }
 }
 
 private enum ClipboardChange: Sendable {
+    case prepare
     case text(String)
     case picture(Data, isPNG: Bool)
     case remove(ClipboardEntry)
     case clear
     case refresh
+    case export(clearing: Bool)
+    case limit(ClipboardLimit)
+
+    var changesEntries: Bool {
+        switch self {
+        case .prepare, .refresh, .export(clearing: false): return false
+        default: return true
+        }
+    }
 }
 
-/// The actor orders captures from this process. The store merges them with
-/// the latest index under its lock, including captures from another process.
+/// The actor orders changes from this process. The store applies them to the
+/// latest history under its lock, including captures from another process.
 private actor ClipboardWriter {
-    private var history: ClipboardHistory
+    /// Captures that wait for a failed write are bounded like a history.
+    private static let waitingLimit = ClipboardLimit.fiveHundred
     private let url: URL
     private let imageFolder: URL
     private var additions = ClipboardHistory.empty
     private var images: [String: Data] = [:]
     private var cleared = false
 
-    init(history: ClipboardHistory, url: URL, imageFolder: URL) {
-        self.history = history
+    init(url: URL, imageFolder: URL) {
         self.url = url
         self.imageFolder = imageFolder
-    }
-
-    func pruneOrphans() {
-        try? ClipboardStore.pruneOrphans(for: url)
     }
 
     func imageData(for digest: String) -> Data? {
         images[digest] ?? ClipboardStore.imageData(digest: digest, in: imageFolder)
     }
 
-    func apply(_ change: ClipboardChange, at date: Date) -> (ClipboardHistory, String?) {
+    func apply(_ change: ClipboardChange, at date: Date) -> ClipboardOutcome {
         var removal: ClipboardEntry?
         switch change {
         case .text(let text):
-            additions = additions.adding(text, at: date)
+            additions = additions.adding(text, at: date, limit: Self.waitingLimit)
         case .picture(let data, let isPNG):
             if let (image, png) = preparePicture(data, isPNG: isPNG) {
-                additions = additions.adding(image, at: date)
+                additions = additions.adding(image, at: date, limit: Self.waitingLimit)
                 images[image.digest] = png
             }
         case .clear:
@@ -235,37 +313,45 @@ private actor ClipboardWriter {
             cleared = true
         case .remove(let entry):
             removal = entry
-        case .refresh:
+        case .prepare, .refresh, .export, .limit:
             break
         }
         // Failed writes can be retried without retaining evicted payloads.
         let digests = additions.imageDigests
         images = images.filter { digests.contains($0.key) }
+        var summary: ClipboardSummary
         do {
-            history = try ClipboardStore.update(at: url, removingImage: removal?.image?.digest) { current in
-                var next = applyingAdditions(to: current)
-                if let removal {
-                    next = next.removing(removal)
+            if case .prepare = change { try ClipboardStore.prepare(at: url) }
+            var edits: [ClipboardEdit] = cleared ? [.clear] : []
+            for entry in additions.entries.reversed() {
+                if let image = entry.image {
+                    edits.append(.addImage(image, at: entry.capturedAt, png: images[image.digest]))
+                } else {
+                    edits.append(.addText(entry.text, at: entry.capturedAt))
                 }
-                for digest in next.imageDigests {
-                    guard let data = images[digest] else { continue }
-                    try ClipboardStore.writeImage(data, in: imageFolder)
-                }
-                return next
             }
+            if let removal { edits.append(.remove(removal)) }
+            summary = edits.isEmpty ? try ClipboardStore.summary(at: url) : try ClipboardStore.apply(edits, at: url)
             additions = .empty
             images.removeAll()
             cleared = false
-            return (history, nil)
         } catch {
-            return (applyingAdditions(to: history), "Clipboard history: \(error.localizedDescription)")
+            return ClipboardOutcome(error: "Clipboard history: \(error.localizedDescription)")
         }
-    }
-
-    private func applyingAdditions(to stored: ClipboardHistory) -> ClipboardHistory {
-        additions.entries.reversed().reduce(cleared ? .empty : stored) { result, entry in
-            if let image = entry.image { return result.adding(image, at: entry.capturedAt) }
-            return result.adding(entry.text, at: entry.capturedAt)
+        do {
+            var export: ClipboardExportResult?
+            switch change {
+            case .export(let clearing):
+                let result = try ClipboardStore.export(at: url, clearing: clearing, now: date)
+                (summary, export) = (result.summary, result.export)
+            case .limit(let limit):
+                (summary, export) = try ClipboardStore.setLimit(limit, at: url, now: date)
+            default:
+                break
+            }
+            return ClipboardOutcome(summary: summary, export: export)
+        } catch {
+            return ClipboardOutcome(summary: summary, exportError: error.localizedDescription)
         }
     }
 

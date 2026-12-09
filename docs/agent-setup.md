@@ -2,7 +2,7 @@
 
 ## Install on a new Mac
 
-Vitals requires macOS 13 or later and Swift 6. If `xcode-select -p` or `xcrun swift --version` fails, install the Command Line Tools with `xcode-select --install`. The credential helpers use the standard library in `/usr/bin/python3`. Use the existing checkout or clone Vitals on a new Mac.
+Vitals requires macOS 27 or later and Swift 6. If `xcode-select -p` or `xcrun swift --version` fails, install the Command Line Tools with `xcode-select --install`. The credential helpers use the standard library in `/usr/bin/python3`. Use the existing checkout or clone Vitals on a new Mac.
 
 ```bash
 mkdir -p ~/RiderProjects

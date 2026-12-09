@@ -62,6 +62,13 @@ enum PreviewCommands {
         Printer.out("wrote off, good, fair and poor to \(directory.path)")
     }
 
+    /// The clipboard panel in its states, drawn with a synthetic history in a temporary store.
+    static func clipboard(_ arguments: [String]) throws {
+        let directory = try directory(for: "clipboard-preview", arguments: arguments)
+        let names = try MainActor.assumeIsolated { try ClipboardPanelChecks.writePreviews(to: directory) }
+        Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
+    }
+
     private static func directory(for command: String, arguments: [String]) throws -> URL {
         guard let path = arguments.first else { throw CommandError.usage("\(command) <directory>") }
         _ = NSApplication.shared

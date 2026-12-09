@@ -5,7 +5,11 @@ on:
   pull_request:
 jobs:
   macos:
-    runs-on: macos-15
+    # macOS 27 on arm64. Vitals needs macOS 27.0, so an older runner cannot run its checks.
+    runs-on: xcode-27
+    env:
+      # The SDK the Mac builds with (macOS 27.2). The image's default Xcode carries the 27.0 SDK.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
       - run: ./pack.sh check

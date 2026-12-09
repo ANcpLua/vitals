@@ -4,46 +4,101 @@ import VitalsKernel
 
 /// Floating, non-activating search panel over the clipboard history. Typing
 /// lands in the search field without bringing Vitals to the front, so the
-/// app you paste into keeps focus. Return or a click copies the entry and
-/// closes the panel; Escape or clicking elsewhere closes it.
+/// app you paste into keeps focus. Return or a click copies the entry.
+///
+/// Unlocked, the panel closes after a copy and when it loses focus. Locked, it
+/// stays open in both cases and hands the keyboard back after a copy. The
+/// close button, Escape, ⌘W and the hotkey close it in either state, and the
+/// lock is remembered across closes and restarts.
+///
+/// While closed the panel holds no entries and reads nothing: it loads a page
+/// of the history when it opens and more as the list is scrolled.
+///
+/// Members without `private` are driven by `ClipboardPanelChecks`.
 @MainActor
-final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    private let monitor: ClipboardMonitor
+final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+    static let lockedKey = "clipboardPanelLocked"
+    static let pageSize = 200
+    /// Opens the list where macOS lets the user set pasteboard access per app.
+    static let accessSettingsURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Pasteboard")
+
+    let monitor: ClipboardMonitor
+    private let defaults: UserDefaults
     private let thumbnails: ClipboardThumbnails
-    private let searchField = NSSearchField()
-    private let table = ClipboardTableView()
+    let searchField = NSSearchField()
+    let lockButton = NSButton()
+    private let lockBackground = NSBox()
+    let table = ClipboardTableView()
+    private let rowMenu = NSMenu()
     private let scroll = NSScrollView()
-    private let countLabel = NSTextField(labelWithString: "")
-    private let hintLabel = NSTextField(labelWithString: "↩ copy · ⌘⌫ remove")
     private let emptyLabel = NSTextField(labelWithString: "")
-    private let removeButton = NSButton(title: "Remove", target: nil, action: nil)
-    private let clearButton = NSButton(title: "Clear history", target: nil, action: nil)
+    private let accessIcon = NSImageView()
+    let accessLabel = NSTextField(wrappingLabelWithString: "")
+    private let accessButton = NSButton(title: "Open Settings", target: nil, action: nil)
+    private lazy var accessRow = NSStackView(views: [accessIcon, accessLabel, accessButton])
+    let statusLabel = NSTextField(wrappingLabelWithString: "")
+    private let hintLabel = NSTextField(labelWithString: "↩ copy · ⌘⌫ remove · ⌘L lock")
+    let revealButton = NSButton(title: "Show in Finder", target: nil, action: nil)
+    let limitPopup = NSPopUpButton()
+    let moreButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    let removeButton = NSButton(title: "Remove", target: nil, action: nil)
+    let exportButton = NSButton(title: "Export", target: nil, action: nil)
+    let clearButton = NSButton(title: "Clear history", target: nil, action: nil)
+    let confirmLabel = NSTextField(wrappingLabelWithString: "")
+    let confirmCancelButton = NSButton(title: "Cancel", target: nil, action: nil)
+    let confirmDeleteButton = NSButton(title: "Delete Without Export", target: nil, action: nil)
+    private lazy var statusRow = NSStackView(views: [statusLabel, hintLabel, revealButton])
+    private let controlSpacer = NSView()
+    private lazy var controlRow = NSStackView(views: [limitPopup, moreButton, controlSpacer, removeButton, exportButton, clearButton])
+    private lazy var confirmRow = NSStackView(views: [confirmLabel, confirmCancelButton, confirmDeleteButton])
+
     private var items: [ClipboardItem] = []
-    private var rows: [Int] = []
+    private(set) var matched = 0
     private var query = ""
-    private var recentSearches: [String: [Int]] = [:]
+    private var placed = false
     private var opening: Task<Void, Never>?
+    private(set) var loading: Task<Void, Never>?
     private var copying: Task<Void, Never>?
-    private var removing: ClipboardEntry?
+    private(set) var working: Task<Void, Never>?
+    private(set) var removing: ClipboardEntry?
+    /// The last export, shown with its path until the next action or close.
+    private(set) var exported: ClipboardExportResult?
+    private var note: String?
+    private var actionError: String?
+    private var readError: String?
     private static let column = NSUserInterfaceItemIdentifier("entry")
 
-    init(monitor: ClipboardMonitor) {
+    private(set) var isLocked: Bool {
+        didSet {
+            defaults.set(isLocked, forKey: Self.lockedKey)
+            updateLock()
+        }
+    }
+
+    init(monitor: ClipboardMonitor, remembering defaults: UserDefaults = .standard) {
         self.monitor = monitor
+        self.defaults = defaults
+        isLocked = defaults.bool(forKey: Self.lockedKey)
         thumbnails = ClipboardThumbnails(folder: monitor.imageFolder)
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 380),
-            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 420),
+            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-        titleVisibility = .hidden
+        title = monitor.isTestHistory ? "Clipboard · test history" : "Clipboard"
         titlebarAppearsTransparent = true
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
         isMovableByWindowBackground = true
         level = .floating
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
+        // A click on a row of a locked panel copies without taking the
+        // keyboard from the app the copy is for.
+        becomesKeyOnlyIfNeeded = true
+        animationBehavior = .none
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        minSize = NSSize(width: 360, height: 220)
 
         let effect = NSVisualEffectView()
         effect.material = .menu
@@ -51,10 +106,12 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         effect.blendingMode = .behindWindow
         contentView = effect
         build(in: effect)
+        updateLock()
         monitor.onChange = { [weak self] in
-            guard let self else { return }
-            self.thumbnails.forget(except: self.monitor.history.imageDigests)
-            if self.isVisible { self.refreshHistory(keepingSelection: true) }
+            guard let self, self.isVisible else { return }
+            // An error shows at once; the rows follow when the page is read.
+            self.updateStatus()
+            self.reload(keepingSelection: true)
         }
     }
 
@@ -62,43 +119,74 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
     override var canBecomeMain: Bool { false }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.keyCode == 51, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
-            if !event.isARepeat { removeSelection() }
-            return true
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
+            if event.keyCode == 51 {
+                if !event.isARepeat { removeSelection() }
+                return true
+            }
+            if event.charactersIgnoringModifiers == "w" {
+                close()
+                return true
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
 
+    /// The hotkey and the menu row: opens, or closes in every state.
     func toggle() {
         if isVisible || opening != nil {
-            orderOut(nil)
+            close()
             return
         }
         opening = Task {
             await monitor.refresh()
+            let page = try? await monitor.page(query: "", count: Self.pageSize)
             guard !Task.isCancelled else { return }
             opening = nil
             searchField.stringValue = ""
-            refreshHistory(keepingSelection: false)
-            place()
+            if let page {
+                show(page, query: "", keepingSelection: false, revealingSelection: true)
+            } else {
+                // The open panel reads again and says what failed.
+                reload(keepingSelection: false)
+            }
+            // A locked panel is a fixture: it comes back where it was left.
+            if !isLocked || !placed {
+                place()
+                placed = true
+            }
             makeKeyAndOrderFront(nil)
             makeFirstResponder(searchField)
         }
     }
 
+    /// Losing focus is the automatic close that the lock suppresses.
     override func resignKey() {
         super.resignKey()
-        orderOut(nil)
+        if !isLocked, isVisible { close() }
     }
 
-    override func orderOut(_ sender: Any?) {
+    override func cancelOperation(_ sender: Any?) {
+        close()
+    }
+
+    /// Every close ends here: the button, Escape, ⌘W, the hotkey and the
+    /// automatic ones. A closed panel keeps nothing loaded.
+    override func close() {
         opening?.cancel()
         opening = nil
-        cancelCopy()
-        super.orderOut(sender)
+        loading?.cancel()
+        loading = nil
+        copying?.cancel()
+        copying = nil
+        super.close()
         items.removeAll()
-        recentSearches.removeAll()
-        rows.removeAll()
+        matched = 0
+        exported = nil
+        note = nil
+        actionError = nil
+        readError = nil
+        setConfirming(false)
         thumbnails.forgetAll()
         table.reloadData()
     }
@@ -110,6 +198,28 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         searchField.font = NSFont.systemFont(ofSize: 14)
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
+        searchField.setAccessibilityLabel("Search clipboard history")
+
+        lockButton.setButtonType(.pushOnPushOff)
+        lockButton.isBordered = false
+        lockButton.imagePosition = .imageOnly
+        (lockButton.cell as? NSButtonCell)?.showsStateBy = []
+        (lockButton.cell as? NSButtonCell)?.highlightsBy = .contentsCellMask
+        lockButton.target = self
+        lockButton.action = #selector(toggleLock)
+        lockButton.keyEquivalent = "l"
+        lockButton.keyEquivalentModifierMask = .command
+        lockButton.toolTip = "Lock the panel open: it stays after a copy and when you click elsewhere (⌘L)"
+        lockButton.setAccessibilityRole(.checkBox)
+        lockButton.setAccessibilitySubrole(.toggle)
+        lockButton.setAccessibilityLabel("Lock panel open")
+        lockButton.setAccessibilityHelp("Locked, the panel stays open after a copy and when you click elsewhere. Command-L.")
+        lockBackground.boxType = .custom
+        lockBackground.borderWidth = 0
+        lockBackground.cornerRadius = 7
+        lockBackground.titlePosition = .noTitle
+        lockBackground.contentViewMargins = .zero
+        lockBackground.contentView = lockButton
 
         let column = NSTableColumn(identifier: Self.column)
         column.resizingMask = .autoresizingMask
@@ -123,8 +233,12 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         table.delegate = self
         table.target = self
         table.action = #selector(rowClicked)
-        table.contextMenuForRow = { [weak self] row in self?.removalMenu(for: row) }
-        table.toolTip = "Click to copy. Right-click to select and remove."
+        // The table opens this for a right-click and a Control-click and
+        // names the row in `clickedRow`.
+        rowMenu.autoenablesItems = false
+        rowMenu.delegate = self
+        table.menu = rowMenu
+        table.setAccessibilityLabel("Clipboard history")
         table.onReturn = { [weak self] in
             guard let self else { return }
             self.choose(self.table.selectedRow)
@@ -135,50 +249,130 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(listScrolled),
+                                               name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
-        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        countLabel.textColor = .secondaryLabelColor
-        countLabel.lineBreakMode = .byTruncatingTail
+        accessIcon.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")
+        accessIcon.contentTintColor = .systemYellow
+        accessLabel.font = NSFont.systemFont(ofSize: 11.5)
+        accessLabel.textColor = .labelColor
+        accessLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        accessButton.target = self
+        accessButton.action = #selector(openAccessSettings)
+        accessButton.setAccessibilityLabel("Open Paste from Other Apps in System Settings")
+        accessRow.orientation = .horizontal
+        accessRow.alignment = .centerY
+        accessRow.spacing = 8
+        accessRow.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 4)
+
+        statusLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.maximumNumberOfLines = 3
+        statusLabel.lineBreakMode = .byWordWrapping
+        statusLabel.isSelectable = true
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         hintLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.alignment = .right
+        hintLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        hintLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        revealButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         emptyLabel.font = NSFont.systemFont(ofSize: 13)
         emptyLabel.textColor = .secondaryLabelColor
-        clearButton.target = self
-        clearButton.action = #selector(clearHistory)
+        revealButton.target = self
+        revealButton.action = #selector(revealExport)
+        revealButton.setAccessibilityLabel("Show the export in Finder")
+        statusRow.orientation = .horizontal
+        statusRow.alignment = .firstBaseline
+        statusRow.spacing = 8
+        statusRow.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 4)
+
+        for limit in ClipboardLimit.allCases {
+            limitPopup.addItem(withTitle: "Keep \(limit.title.lowercased())")
+            limitPopup.lastItem?.tag = limit.rawValue
+        }
+        limitPopup.target = self
+        limitPopup.action = #selector(limitChanged)
+        limitPopup.setAccessibilityLabel("History limit")
+        moreButton.addItem(withTitle: "")
+        moreButton.lastItem?.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "More")
+        moreButton.addItem(withTitle: "Clear History Without Export…")
+        moreButton.lastItem?.target = self
+        moreButton.lastItem?.action = #selector(askToClearWithoutExport)
+        moreButton.setAccessibilityLabel("More clipboard actions")
+        (moreButton.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
         removeButton.target = self
         removeButton.action = #selector(removeSelection)
-        removeButton.toolTip = "Remove the selected entry (⌘⌫)"
-        for button in [removeButton, clearButton] {
+        removeButton.setAccessibilityLabel("Remove the selected entry")
+        exportButton.target = self
+        exportButton.action = #selector(exportHistory)
+        exportButton.keyEquivalent = "e"
+        exportButton.keyEquivalentModifierMask = .command
+        exportButton.setAccessibilityLabel("Export history as Markdown")
+        clearButton.target = self
+        clearButton.action = #selector(clearHistory)
+        clearButton.setAccessibilityLabel("Export, then clear history")
+        confirmCancelButton.target = self
+        confirmCancelButton.action = #selector(cancelClearWithoutExport)
+        confirmDeleteButton.target = self
+        confirmDeleteButton.action = #selector(clearWithoutExport)
+        confirmDeleteButton.hasDestructiveAction = true
+        confirmLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        confirmLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for button in [accessButton, revealButton, removeButton, exportButton, clearButton, confirmCancelButton, confirmDeleteButton] {
             button.bezelStyle = .rounded
             button.controlSize = .small
         }
+        controlSpacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        moreButton.imagePosition = .imageOnly
+        limitPopup.controlSize = .small
+        limitPopup.font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        moreButton.controlSize = .small
+        for row in [controlRow, confirmRow] {
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 6
+            row.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        }
 
-        for view in [searchField, scroll, emptyLabel, countLabel, hintLabel, removeButton, clearButton] {
+        // The standard close button sits in the transparent title bar. Search
+        // starts beside it.
+        let closeEdge = standardWindowButton(.closeButton).map { $0.frame.maxX + 10 } ?? 30
+        let footer = NSStackView(views: [accessRow, statusRow, controlRow, confirmRow])
+        footer.orientation = .vertical
+        footer.alignment = .leading
+        footer.spacing = 6
+        for view in [searchField, lockBackground, scroll, emptyLabel, footer] {
             view.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+            searchField.topAnchor.constraint(equalTo: container.topAnchor, constant: 34),
             searchField.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
             searchField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
             searchField.heightAnchor.constraint(equalToConstant: 28),
+            lockBackground.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 17),
+            lockBackground.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
+            lockBackground.widthAnchor.constraint(equalToConstant: 30),
+            lockBackground.heightAnchor.constraint(equalToConstant: 24),
+            lockBackground.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: closeEdge),
             scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
             scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
-            scroll.bottomAnchor.constraint(equalTo: clearButton.topAnchor, constant: -6),
+            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -6),
+            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
             emptyLabel.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
-            clearButton.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
-            clearButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
-            countLabel.centerYAnchor.constraint(equalTo: clearButton.centerYAnchor),
-            countLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            hintLabel.centerYAnchor.constraint(equalTo: clearButton.centerYAnchor),
-            removeButton.centerYAnchor.constraint(equalTo: clearButton.centerYAnchor),
-            removeButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -6),
-            hintLabel.trailingAnchor.constraint(equalTo: removeButton.leadingAnchor, constant: -10),
-            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: hintLabel.leadingAnchor, constant: -8)
+            footer.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
+            footer.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
+            footer.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8)
         ])
+        for row in [accessRow, statusRow, controlRow, confirmRow] {
+            row.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
+        }
+        setConfirming(false)
     }
 
     /// Centered, slightly above the middle, on the screen under the mouse.
@@ -193,98 +387,170 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         ))
     }
 
+    // MARK: Lock
+
+    /// Colour, symbol and filled shape change together, and the accessibility
+    /// value says the state in words.
+    private func updateLock() {
+        let look = Self.lockAppearance(locked: isLocked)
+        lockButton.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: nil)
+        lockButton.state = isLocked ? .on : .off
+        lockButton.contentTintColor = isLocked ? .white : .secondaryLabelColor
+        lockBackground.fillColor = isLocked ? .systemRed : .clear
+        lockButton.setAccessibilityValue(NSNumber(value: isLocked))
+        lockButton.setAccessibilityValueDescription(look.value)
+    }
+
+    static func lockAppearance(locked: Bool) -> (symbol: String, value: String) {
+        locked
+            ? ("lock.fill", "locked: stays open until you close it")
+            : ("lock.open", "unlocked: closes after a copy or a click elsewhere")
+    }
+
+    @objc private func toggleLock() {
+        isLocked.toggle()
+    }
+
+    /// A locked panel that stays open hands the keyboard back, so ⌘V lands in
+    /// the app the copy is for. Leaving the screen is the supported way for a
+    /// non-activating panel to give up key status.
+    private func releaseKeyFocus() {
+        guard isKeyWindow, isLocked else { return }
+        orderOut(nil)
+        orderFrontRegardless()
+    }
+
     // MARK: Data
 
-    private var selectedItem: ClipboardItem? {
-        rows.indices.contains(table.selectedRow) ? items[rows[table.selectedRow]] : nil
+    var selectedEntry: ClipboardEntry? {
+        items.indices.contains(table.selectedRow) ? items[table.selectedRow].entry : nil
     }
 
-    private func refreshHistory(keepingSelection: Bool) {
-        let oldRow = table.selectedRow
-        let previous = keepingSelection ? rows.map { items[$0].entry } : []
-        items = monitor.history.entries.map(ClipboardItem.init)
-        recentSearches.removeAll()
-        query = searchField.stringValue.trimmingCharacters(in: .whitespaces)
-        rows = matches(for: query)
-        table.reloadData()
-        let visible = rows.map { items[$0].entry }
-        if let row = ClipboardHistory.selection(afterReload: visible, previously: previous, selectedRow: oldRow) {
-            select(row)
-        }
-        updateStatus()
-    }
+    var loadedEntries: [ClipboardEntry] { items.map(\.entry) }
 
-    private func matches(for query: String) -> [Int] {
-        guard !query.isEmpty else { return Array(items.indices) }
-        if let cached = recentSearches[query] { return cached }
-        let result = items.indices.filter { index in
-            let item = items[index]
-            return item.entry.matches(query, title: item.title)
-        }
-        // Backspace and undo usually revisit a query from the past few keystrokes.
-        if recentSearches.count == 16 { recentSearches.removeAll() }
-        recentSearches[query] = result
-        return result
-    }
-
-    private func updateSearch() {
-        let nextQuery = searchField.stringValue.trimmingCharacters(in: .whitespaces)
-        guard nextQuery != query else { return }
-        cancelCopy()
-        query = nextQuery
-        let next = matches(for: query)
-        let selected = rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
-        if next != rows {
-            // Both lists follow history order. Existing rows can stay in place.
-            let oldIDs = Set(rows)
-            let newIDs = Set(next)
-            let removed = IndexSet(rows.indices.filter { !newIDs.contains(rows[$0]) })
-            let inserted = IndexSet(next.indices.filter { !oldIDs.contains(next[$0]) })
-            table.beginUpdates()
-            rows = next
-            table.removeRows(at: removed, withAnimation: [])
-            table.insertRows(at: inserted, withAnimation: [])
-            table.endUpdates()
-            if let selected {
-                select(rows.firstIndex(where: { $0 >= selected }) ?? rows.count - 1)
-            } else {
-                select(0)
+    /// Reads the page for the search field again. With `keepingSelection`
+    /// the list keeps as many rows as are loaded and the same entry selected.
+    func reload(keepingSelection: Bool, count: Int? = nil) {
+        loading?.cancel()
+        let query = searchField.stringValue
+        let wanted = count ?? (keepingSelection ? max(Self.pageSize, items.count) : Self.pageSize)
+        loading = Task {
+            do {
+                let page = try await monitor.page(query: query, count: wanted)
+                loading = nil
+                readError = nil
+                show(page, query: query, keepingSelection: keepingSelection, revealingSelection: count == nil)
+            } catch is CancellationError {
+                return
+            } catch {
+                loading = nil
+                readError = "Clipboard history: \(error.localizedDescription)"
+                updateStatus()
             }
         }
+    }
+
+    private func show(_ page: ClipboardPage, query: String, keepingSelection: Bool, revealingSelection: Bool) {
+        let oldRow = table.selectedRow
+        let previous = keepingSelection ? items.map(\.entry) : []
+        items = page.entries.map(ClipboardItem.init)
+        matched = page.matched
+        self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        thumbnails.forget(except: Set(page.entries.compactMap { $0.image?.digest }))
+        table.reloadData()
+        if let row = ClipboardHistory.selection(afterReload: page.entries, previously: previous, selectedRow: oldRow) {
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            if revealingSelection { table.scrollRowToVisible(row) }
+        }
         updateStatus()
+    }
+
+    /// Scrolling near the end of the loaded rows reads the next page.
+    @objc private func listScrolled() {
+        guard isVisible, loading == nil, items.count < matched else { return }
+        let lastVisible = table.rows(in: table.visibleRect).upperBound
+        if lastVisible >= items.count - 20 {
+            reload(keepingSelection: true, count: items.count + Self.pageSize)
+        }
+    }
+
+    func updateSearch() {
+        guard searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) != query else { return }
+        cancelCopy()
+        reload(keepingSelection: false)
     }
 
     private func updateStatus() {
-        let total = items.count
-        let error = monitor.removalError ?? monitor.lastError
-        countLabel.stringValue = error ?? (query.isEmpty
-            ? "\(total) \(total == 1 ? "entry" : "entries")"
-            : "\(rows.count) of \(total)")
-        countLabel.toolTip = error
-        hintLabel.isHidden = error != nil
-        removeButton.isEnabled = selectedItem != nil && removing == nil
-        clearButton.isEnabled = total > 0
-        emptyLabel.isHidden = !rows.isEmpty
+        let summary = monitor.summary
+        let total = summary.entries
+        let error = monitor.removalError ?? actionError ?? monitor.lastError ?? readError
+        if let error {
+            statusLabel.stringValue = error
+        } else if working != nil {
+            statusLabel.stringValue = "Working…"
+        } else if let exported {
+            statusLabel.stringValue = (note ?? "Exported \(Self.count(exported.entries)).") + " "
+                + (exported.folder.path as NSString).abbreviatingWithTildeInPath
+        } else if let note {
+            statusLabel.stringValue = note
+        } else {
+            statusLabel.stringValue = query.isEmpty ? summary.countText : "\(matched) of \(total)"
+        }
+        statusLabel.textColor = error == nil ? .secondaryLabelColor : .labelColor
+        hintLabel.isHidden = error != nil || exported != nil || note != nil || working != nil
+        revealButton.isHidden = exported == nil || error != nil || working != nil
+        let busy = working != nil
+        removeButton.isEnabled = selectedEntry != nil && removing == nil && !busy
+        exportButton.isEnabled = total > 0 && !busy
+        clearButton.isEnabled = total > 0 && !busy
+        limitPopup.isEnabled = !busy
+        limitPopup.selectItem(withTag: summary.limit.rawValue)
+        limitPopup.setAccessibilityValue(summary.limit.title)
+        moreButton.isEnabled = total > 0 && !busy
+        emptyLabel.isHidden = !items.isEmpty
         emptyLabel.stringValue = total == 0 ? "Clipboard history is empty" : "No matching entries"
+        let access = monitor.access
+        accessRow.isHidden = access.isAllowed
+        accessLabel.stringValue = access.notice ?? ""
+        accessIcon.contentTintColor = access.stopsHistory ? .systemRed : .systemYellow
+    }
+
+    private static func count(_ entries: Int) -> String {
+        "\(entries) \(entries == 1 ? "entry" : "entries")"
     }
 
     private func select(_ row: Int) {
-        guard row >= 0, row < rows.count else { return }
+        guard row >= 0, row < items.count else { return }
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         table.scrollRowToVisible(row)
+        if row >= items.count - 2 { listScrolled() }
     }
 
-    private func choose(_ row: Int) {
-        guard row >= 0, row < rows.count else { return }
-        let entry = items[rows[row]].entry
+    /// What a click on a row or Return does.
+    func choose(_ row: Int) {
+        guard row >= 0, row < items.count else { return }
+        let entry = items[row].entry
         guard removing?.hasSameContent(as: entry) != true else { return }
         copying?.cancel()
-        if entry.image != nil { countLabel.stringValue = "Copying image…" }
+        clearNotes()
+        if entry.image != nil { note = "Copying image…" }
+        updateStatus()
         copying = Task {
             let copied = await monitor.copy(entry)
             guard !Task.isCancelled else { return }
             copying = nil
-            if copied { orderOut(nil) } else { updateStatus() }
+            note = nil
+            guard copied else {
+                updateStatus()
+                return
+            }
+            guard isLocked else {
+                close()
+                return
+            }
+            note = "Copied. Paste with ⌘V."
+            updateStatus()
+            releaseKeyFocus()
         }
     }
 
@@ -292,25 +558,35 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         guard let copying else { return }
         copying.cancel()
         self.copying = nil
+        note = nil
         updateStatus()
+    }
+
+    private func clearNotes() {
+        exported = nil
+        note = nil
+        actionError = nil
     }
 
     @objc private func rowClicked() {
         choose(table.clickedRow)
     }
 
-    private func removalMenu(for row: Int) -> NSMenu? {
-        guard rows.indices.contains(row) else { return nil }
+    // MARK: Remove
+
+    /// Built when the table opens its menu, for the row under the pointer.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === rowMenu else { return }
+        menu.removeAllItems()
+        let row = table.clickedRow
+        guard items.indices.contains(row) else { return }
         cancelCopy()
         select(row)
-        let menu = NSMenu()
-        menu.autoenablesItems = false
         let item = menu.addItem(withTitle: "Remove", action: #selector(removeContextItem(_:)), keyEquivalent: "")
         item.target = self
         item.isEnabled = removing == nil
         // The monitor can reorder results while the menu is tracking.
-        item.representedObject = items[rows[row]]
-        return menu
+        item.representedObject = items[row]
     }
 
     @objc private func removeContextItem(_ sender: NSMenuItem) {
@@ -319,12 +595,13 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
     }
 
     @objc private func removeSelection() {
-        if let entry = selectedItem?.entry { remove(entry) }
+        if let entry = selectedEntry { remove(entry) }
     }
 
     private func remove(_ entry: ClipboardEntry) {
-        guard removing == nil else { return }
+        guard removing == nil, working == nil else { return }
         cancelCopy()
+        clearNotes()
         removing = entry
         updateStatus()
         let removal = monitor.remove(entry)
@@ -335,9 +612,98 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         }
     }
 
+    // MARK: Export, clear, limit
+
+    @objc private func exportHistory() {
+        run { [self] in
+            let outcome = await monitor.export(clearing: false)
+            if let export = outcome.export {
+                exported = export
+            } else {
+                actionError = "Could not export. \(outcome.exportError ?? outcome.error ?? "")"
+            }
+        }
+    }
+
+    /// The default path: a Markdown copy is written first, and only what it
+    /// holds is deleted.
     @objc private func clearHistory() {
+        run { [self] in
+            let outcome = await monitor.export(clearing: true)
+            if let export = outcome.export {
+                exported = export
+                note = "Exported \(Self.count(export.entries)), then cleared the history."
+            } else {
+                actionError = "Could not export, so nothing was cleared. \(outcome.exportError ?? outcome.error ?? "")"
+            }
+        }
+    }
+
+    @objc private func askToClearWithoutExport() {
+        let total = monitor.summary.entries
+        guard total > 0, working == nil else { return }
         cancelCopy()
+        clearNotes()
+        updateStatus()
+        confirmLabel.stringValue = "Delete \(total == 1 ? "the entry" : "all \(total) entries") without a copy? This cannot be undone."
+        setConfirming(true)
+    }
+
+    @objc private func cancelClearWithoutExport() {
+        setConfirming(false)
+    }
+
+    /// The deliberate way to leave no copy, behind the More menu and a second click.
+    @objc private func clearWithoutExport() {
+        setConfirming(false)
+        cancelCopy()
+        clearNotes()
         monitor.clear()
+        note = "Cleared the history without a copy."
+        updateStatus()
+    }
+
+    private func setConfirming(_ confirming: Bool) {
+        confirmRow.isHidden = !confirming
+        controlRow.isHidden = confirming
+    }
+
+    @objc private func limitChanged() {
+        let limit = ClipboardLimit(stored: limitPopup.selectedTag())
+        guard limit != monitor.summary.limit else { return }
+        run { [self] in
+            let outcome = await monitor.setLimit(limit)
+            if let failure = outcome.exportError ?? outcome.error {
+                actionError = "Could not export the older entries, so the limit stays at "
+                    + "\(monitor.summary.limit.title.lowercased()). \(failure)"
+            } else if let export = outcome.export {
+                exported = export
+                note = "Exported the \(Self.count(export.entries)) past the new limit before dropping them."
+            }
+        }
+    }
+
+    /// One store action at a time; the controls wait for it.
+    private func run(_ action: @escaping @MainActor () async -> Void) {
+        guard working == nil else { return }
+        cancelCopy()
+        clearNotes()
+        setConfirming(false)
+        working = Task {
+            await action()
+            working = nil
+            updateStatus()
+        }
+        updateStatus()
+    }
+
+    @objc private func revealExport() {
+        guard let exported else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([exported.folder])
+    }
+
+    @objc private func openAccessSettings() {
+        if let url = Self.accessSettingsURL { NSWorkspace.shared.open(url) }
     }
 
     // MARK: NSSearchFieldDelegate
@@ -350,14 +716,14 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         switch selector {
         case #selector(NSResponder.moveDown(_:)):
             cancelCopy()
-            select(min(table.selectedRow + 1, rows.count - 1))
+            select(min(table.selectedRow + 1, items.count - 1))
         case #selector(NSResponder.moveUp(_:)):
             cancelCopy()
             select(max(table.selectedRow - 1, 0))
         case #selector(NSResponder.insertNewline(_:)):
             choose(table.selectedRow >= 0 ? table.selectedRow : 0)
         case #selector(NSResponder.cancelOperation(_:)):
-            orderOut(nil)
+            close()
         default:
             return false
         }
@@ -367,201 +733,29 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
     // MARK: NSTableViewDataSource / Delegate
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        rows.count
+        items.count
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard rows.indices.contains(row), items[rows[row]].entry.image != nil else { return ClipboardRowView.textHeight }
+        guard items.indices.contains(row), items[row].entry.image != nil else { return ClipboardRowView.textHeight }
         return ClipboardRowView.imageHeight
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let view = tableView.makeView(withIdentifier: Self.column, owner: nil) as? ClipboardRowView
             ?? ClipboardRowView(identifier: Self.column)
-        view.update(items[rows[row]], thumbnails: thumbnails)
+        view.update(items[row], thumbnails: thumbnails)
         return view
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        removeButton.isEnabled = selectedItem != nil && removing == nil
+        removeButton.isEnabled = selectedEntry != nil && removing == nil && working == nil
     }
 }
 
-extension ClipboardPanel {
-    /// Drive the installed panel with an isolated index and a private pasteboard.
-    static func removalSelftest() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("clipboard.json")
-        let folder = ClipboardStore.imagesURL(for: url)
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        guard board.setString("private fixture", forType: .string) else {
-            throw CommandError.failure("Could not seed the private pasteboard.")
-        }
-        var changeCount = board.changeCount
-        let date = Date(timeIntervalSince1970: 1)
-        func picture(_ red: CGFloat) throws -> ClipboardEntry {
-            let image = NSImage(size: NSSize(width: 2, height: 2), flipped: false) { bounds in
-                NSColor(srgbRed: red, green: 0, blue: 0, alpha: 1).setFill()
-                bounds.fill()
-                return true
-            }
-            guard let tiff = image.tiffRepresentation,
-                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
-                throw CommandError.failure("Could not create the clipboard fixture PNG.")
-            }
-            let digest = try ClipboardStore.writeImage(png, in: folder)
-            return ClipboardEntry(text: "", capturedAt: date,
-                                  image: ClipboardImage(digest: digest, width: 2, height: 2, bytes: png.count))
-        }
-        let kept = try picture(0)
-        let removed = try picture(1)
-        let texts = ["match first", "match second", "match last"].map { ClipboardEntry(text: $0, capturedAt: date) }
-        let history = ClipboardHistory(entries: [texts[0], kept, texts[1], removed, texts[2]])
-        try ClipboardStore.save(history, to: url)
-        let monitor = ClipboardMonitor(url: url, pasteboard: board)
-        let panel = ClipboardPanel(monitor: monitor)
-        panel.alphaValue = 0
-        panel.refreshHistory(keepingSelection: false)
-        panel.orderFront(nil)
-        defer { panel.orderOut(nil) }
-        panel.contentView?.layoutSubtreeIfNeeded()
-
-        func mouse(_ type: NSEvent.EventType, row: Int) throws -> NSEvent {
-            let rect = panel.table.rect(ofRow: row)
-            let point = panel.table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
-            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                                                 timestamp: ProcessInfo.processInfo.systemUptime,
-                                                 windowNumber: panel.windowNumber, context: nil,
-                                                 eventNumber: 1, clickCount: 1, pressure: 1) else {
-                throw CommandError.failure("Could not create the table mouse event.")
-            }
-            return event
-        }
-
-        func flushMonitor() throws {
-            let deadline = Date(timeIntervalSinceNow: 5)
-            var flushed = false
-            Task {
-                await monitor.flush()
-                flushed = true
-            }
-            while !flushed, Date() < deadline {
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-            }
-            guard flushed else { throw CommandError.failure("Clipboard writer did not finish.") }
-        }
-
-        func finishRemoval() throws {
-            guard panel.removing != nil else { throw CommandError.failure("The table did not submit a removal.") }
-            let deadline = Date(timeIntervalSinceNow: 5)
-            while panel.removing != nil, Date() < deadline {
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-            }
-            guard panel.removing == nil, board.changeCount == changeCount else {
-                throw CommandError.failure("Removing a row stalled or wrote to the pasteboard.")
-            }
-        }
-
-        panel.searchField.stringValue = "match"
-        panel.updateSearch()
-        _ = panel.control(panel.searchField, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:)))
-        guard let delete = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
-                                            windowNumber: panel.windowNumber, context: nil, characters: "\u{7f}",
-                                            charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51) else {
-            throw CommandError.failure("Could not create the Delete event.")
-        }
-        guard panel.performKeyEquivalent(with: delete) else {
-            throw CommandError.failure("Command-Delete did not handle the selected result.")
-        }
-        try finishRemoval()
-        let remaining = history.removing(texts[1])
-        guard try ClipboardStore.read(from: url) == remaining, panel.selectedItem?.entry == texts[2] else {
-            throw CommandError.failure("Filtered Delete lost the surviving text selection or changed another row.")
-        }
-
-        panel.searchField.stringValue = "Image"
-        panel.updateSearch()
-        panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        let click = try mouse(.rightMouseDown, row: 1)
-        guard let menu = panel.table.menu(for: click), menu.item(at: 0)?.title == "Remove",
-              panel.selectedItem?.entry == removed else {
-            throw CommandError.failure("Right-click did not select the filtered image and offer Remove.")
-        }
-        let index = try Data(contentsOf: url)
-        let corrupt = Data("unreadable index".utf8)
-        try corrupt.write(to: url)
-        // Repair the synthetic index on the removal notification, before the
-        // already queued capture starts its own transaction.
-        let observer = monitor.onChange
-        var sawFailedRemoval = false
-        monitor.onChange = { [weak monitor] in
-            observer?()
-            guard !sawFailedRemoval, let message = monitor?.removalError,
-                  panel.countLabel.stringValue == message, (try? Data(contentsOf: url)) == corrupt else { return }
-            do {
-                try index.write(to: url)
-                sawFailedRemoval = true
-            } catch { return }
-        }
-        defer { monitor.onChange = observer }
-        panel.removeButton.performClick(nil)
-        let secondClick = try mouse(.rightMouseDown, row: 0)
-        guard let busyMenu = panel.table.menu(for: secondClick) else {
-            throw CommandError.failure("The second row did not have a context menu.")
-        }
-        busyMenu.update()
-        guard busyMenu.item(at: 0)?.isEnabled == false else {
-            throw CommandError.failure("Remove was enabled while another removal was pending.")
-        }
-        let capture = "queued fixture"
-        board.clearContents()
-        guard board.setString(capture, forType: .string), monitor.poll() else {
-            throw CommandError.failure("Could not queue the capture behind Remove.")
-        }
-        changeCount = board.changeCount
-        try finishRemoval()
-        try flushMonitor()
-        monitor.onChange = observer
-        guard sawFailedRemoval, monitor.lastError == nil, let message = monitor.removalError,
-              panel.countLabel.stringValue == message,
-              let withCapture = try ClipboardStore.read(from: url),
-              withCapture.entries.first?.text == capture, Array(withCapture.entries.dropFirst()) == remaining.entries,
-              let digest = removed.image?.digest, ClipboardStore.imageData(digest: digest, in: folder) != nil else {
-            throw CommandError.failure("A queued capture hid the failed removal or changed its target.")
-        }
-        // A selection change during tracking must not retarget the menu.
-        panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        menu.performActionForItem(at: 0)
-        try finishRemoval()
-        guard monitor.lastError == nil, monitor.removalError == nil,
-              try ClipboardStore.read(from: url) == withCapture.removing(removed),
-              panel.selectedItem?.entry == kept, ClipboardStore.imageData(digest: digest, in: folder) == nil,
-              let survivor = kept.image?.digest, ClipboardStore.imageData(digest: survivor, in: folder) != nil else {
-            throw CommandError.failure("Contextual Remove did not persist and prune the right-clicked image.")
-        }
-
-        panel.searchField.stringValue = "match"
-        panel.updateSearch()
-        panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        let down = try mouse(.leftMouseDown, row: 1)
-        NSApp.postEvent(try mouse(.leftMouseUp, row: 1), atStart: true)
-        panel.table.mouseDown(with: down)
-        let deadline = Date(timeIntervalSinceNow: 5)
-        while panel.isVisible, Date() < deadline {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-        }
-        try flushMonitor()
-        guard !panel.isVisible, board.string(forType: .string) == texts[2].text else {
-            throw CommandError.failure("One left click did not copy the clicked row and close the panel.")
-        }
-    }
-}
-
-/// Computed on first use and shared by the search predicate and recycled cells.
+/// Computed on first use and shared by recycled cells.
 @MainActor
-private final class ClipboardItem {
+final class ClipboardItem {
     let entry: ClipboardEntry
     lazy var title = entry.title
     lazy var lines = entry.lineCount
@@ -575,26 +769,15 @@ private final class ClipboardItem {
     }
 }
 
-private final class ClipboardTableView: NSTableView {
+/// Mouse input stays with NSTableView and its gesture recognizers: a click is
+/// the table's action, a right-click or Control-click its `menu`. Only keys
+/// the table has no action for are handled here.
+final class ClipboardTableView: NSTableView {
     var onReturn: (() -> Void)?
     var onDelete: (() -> Void)?
 
-    var contextMenuForRow: ((Int) -> NSMenu?)?
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let point = convert(event.locationInWindow, from: nil)
-        return contextMenuForRow?(row(at: point))
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.control) {
-            if let menu = menu(for: event) {
-                NSMenu.popUpContextMenu(menu, with: event, for: self)
-            }
-            return
-        }
-        super.mouseDown(with: event)
-    }
+    /// A click on a row must not pull the keyboard to a locked panel.
+    override var needsPanelToBecomeKey: Bool { false }
 
     override func keyDown(with event: NSEvent) {
         guard event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty else {
@@ -605,7 +788,7 @@ private final class ClipboardTableView: NSTableView {
         case 36, 76: onReturn?() // Return or keypad Enter
         case 51, 117: // Backspace or forward Delete
             if !event.isARepeat { onDelete?() }
-        case 53: window?.orderOut(nil)
+        case 53: window?.close()
         default: super.keyDown(with: event)
         }
     }

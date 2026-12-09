@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "vitals",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS("27.0")],
     targets: [
         .target(name: "VitalsCore"),
         .target(name: "VitalsKernel", dependencies: ["VitalsCore"], resources: [.copy("credential_health.py")]),

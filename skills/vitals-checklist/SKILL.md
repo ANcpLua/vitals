@@ -35,7 +35,11 @@ watch when leaving the task.
 Add a `Human:` line only for what "What stays Alexander's" in `~/.claude/CLAUDE.md`
 reserves: money, messages or public posts outside `github.com/ANcpLua` in Alexander's own
 voice, `~/Desktop`, a device prompt or pasted secret (Touch ID, passkey, 2FA code, macOS
-privacy prompt, client secret), or a product goal or taste fork. Any choice the agent can
+privacy prompt, client secret), or a product goal or taste fork. One more case comes from
+the repository whose app Alexander operates: where its `CLAUDE.md` asks for it, a changed
+interaction ends with one `Human:` line that lists the clicks for Alexander to try, tagged
+`Rule: CLAUDE.md:<line>` with the line of that rule, and their tick is the acceptance (Vitals:
+"Verify and ship", since 2026-12-09). Any choice the agent can
 make on its own (such as picking a release day, an implementation detail or a routine
 cleanup) is made under your Vollmacht and recorded as an agent line with the reading
 noted. Vitals collects `Human:` lines from every list under **Waiting for you**, so add

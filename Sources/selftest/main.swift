@@ -13,6 +13,17 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+switch CommandLine.arguments.dropFirst().first {
+case "clipboard-bench":
+    runClipboardBench(Array(CommandLine.arguments.dropFirst(2)))
+    exit(0)
+case "clipboard-fixture":
+    writeClipboardFixture(Array(CommandLine.arguments.dropFirst(2)))
+    exit(0)
+default:
+    break
+}
+
 guard case let .success(first) = Sampler.capture() else { fail("capture A errored") }
 let fetchesAfterA = Sampler.nameFetches.withLock { $0 }
 guard case let .success(second) = Sampler.capture() else { fail("capture B errored") }
@@ -350,157 +361,7 @@ waitpid(child, &exitStatus, 0)
 argv.forEach { free($0) }
 print("ok    signals: Stop parks a child in SSTOP, Resume releases it")
 
-// Clipboard history: newest first, a repeat moves to the top instead of
-// multiplying, capped at 200, blanks and secret pasteboard writes are never
-// recorded, and the store round-trips as an owner-only file.
-var clip = ClipboardHistory.empty
-for i in 0..<250 { clip = clip.adding("entry \(i)", at: Date(timeIntervalSince1970: Double(i))) }
-guard clip.entries.count == ClipboardHistory.limit, clip.entries.first?.text == "entry 249", clip.entries.last?.text == "entry 50" else {
-    fail("clipboard cap: \(clip.entries.count) entries, first \(clip.entries.first?.text ?? "-")")
-}
-clip = clip.adding("entry 100", at: Date(timeIntervalSince1970: 1_000))
-guard clip.entries.first?.text == "entry 100", clip.entries.filter({ $0.text == "entry 100" }).count == 1,
-      clip.entries.count == ClipboardHistory.limit else {
-    fail("a repeated copy must move to the top, not multiply")
-}
-guard clip.adding("  \n\t", at: Date()) == clip else { fail("blank text must not be recorded") }
-guard clip.filtered("ENTRY 24").count == 10, clip.filtered("ENTRY 24").first?.text == "entry 249",
-      clip.filtered("   ").count == clip.entries.count else {
-    fail("clipboard search must be case-insensitive and keep order")
-}
-guard !ClipboardHistory.records(types: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]),
-      !ClipboardHistory.records(types: ["org.nspasteboard.TransientType"]),
-      ClipboardHistory.records(types: ["public.utf8-plain-text", "public.rtf"]) else {
-    fail("concealed and transient pasteboard writes must be skipped")
-}
-guard ClipboardEntry(text: "\n  first  line \n second", capturedAt: Date()).title == "first line" else {
-    fail("entry title must be the first non-blank line, whitespace collapsed")
-}
-let clipURL = URL(fileURLWithPath: NSTemporaryDirectory())
-    .appendingPathComponent("vitals-selftest-\(getpid())/clipboard.json")
-do {
-    try ClipboardStore.save(clip, to: clipURL)
-    let mode = (try FileManager.default.attributesOfItem(atPath: clipURL.path)[.posixPermissions] as? Int) ?? 0
-    guard mode == 0o600 else { fail("clipboard.json must be owner-only, got \(String(mode, radix: 8))") }
-    guard ClipboardStore.load(from: clipURL) == clip else { fail("clipboard store did not round-trip") }
-    try FileManager.default.removeItem(at: clipURL.deletingLastPathComponent())
-} catch {
-    fail("clipboard store: \(error)")
-}
-guard ClipboardStore.load(from: clipURL) == .empty else { fail("a missing clipboard file must load as empty") }
-print("ok    clipboard history: capped, deduped, secrets skipped, owner-only store round-trips")
-
-// Copied images: referenced by digest, deduped like text, capped far lower
-// than text because every one of them is a file, and a history written
-// before images existed still decodes.
-func picture(_ seed: Int, bytes: Int = 4_096) -> ClipboardImage {
-    ClipboardImage(digest: String(format: "%064x", seed), width: 1_280, height: 720, bytes: bytes)
-}
-do {
-    let date = Date(timeIntervalSince1970: 0)
-    var mixed = ClipboardHistory.empty
-    for i in 0..<170 { mixed = mixed.adding("text \(i)", at: date) }
-    let texts = mixed.entries
-    for i in 0...30 { mixed = mixed.adding(picture(i), at: date) }
-    guard mixed.entries.count == 200, Array(mixed.entries.suffix(170)) == texts,
-          mixed.entries.prefix(30).compactMap(\.image) == (1...30).reversed().map({ picture($0) }) else {
-        fail("the 31st image must evict the oldest image and keep all 170 text entries")
-    }
-}
-var shots = ClipboardHistory.empty
-for i in 0..<(ClipboardHistory.imageLimit + 5) {
-    shots = shots.adding(picture(i), at: Date(timeIntervalSince1970: Double(i)))
-}
-shots = shots.adding("a text entry", at: Date(timeIntervalSince1970: 9_000))
-guard shots.imageDigests.count == ClipboardHistory.imageLimit,
-      shots.entries.count == ClipboardHistory.imageLimit + 1,
-      shots.entries.first?.text == "a text entry",
-      shots.entries.contains(where: { $0.image?.digest == picture(ClipboardHistory.imageLimit + 4).digest }),
-      !shots.entries.contains(where: { $0.image?.digest == picture(0).digest }) else {
-    fail("image cap: \(shots.imageDigests.count) images, \(shots.entries.count) entries")
-}
-shots = shots.adding(picture(5), at: Date(timeIntervalSince1970: 9_100))
-guard shots.entries.first?.image?.digest == picture(5).digest,
-      shots.entries.filter({ $0.image?.digest == picture(5).digest }).count == 1,
-      shots.imageDigests.count == ClipboardHistory.imageLimit else {
-    fail("a re-copied image must move to the top, not multiply")
-}
-guard shots.adding(picture(99, bytes: ClipboardHistory.imageByteLimit + 1), at: Date()) == shots,
-      shots.adding(picture(98, bytes: 0), at: Date()) == shots,
-      !ClipboardHistory.records(imageBytes: ClipboardHistory.imageByteLimit + 1),
-      ClipboardHistory.records(imageBytes: ClipboardHistory.imageByteLimit) else {
-    fail("an empty or oversized image must not be recorded")
-}
-let shot = ClipboardEntry(text: "", capturedAt: Date(), image: picture(1, bytes: 2_621_440))
-guard shot.title == "Image 1280 × 720", shot.image?.sizeText == "2.5 MB",
-      picture(1, bytes: 4_096).sizeText == "4 KB",
-      shots.filtered("1280").first?.image != nil, shots.filtered("nothing here").isEmpty else {
-    fail("image rows must be named and searchable by their size, got \(shot.title) \(shot.image?.sizeText ?? "-")")
-}
-let legacy = Data(#"{"entries":[{"capturedAt":"2026-09-01T10:00:00Z","text":"before images"}]}"#.utf8)
-let legacyURL = clipURL.deletingLastPathComponent().appendingPathComponent("legacy.json")
-do {
-    try FileManager.default.createDirectory(at: legacyURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try legacy.write(to: legacyURL)
-    let loaded = ClipboardStore.load(from: legacyURL)
-    guard loaded.entries.count == 1, loaded.entries.first?.text == "before images",
-          loaded.entries.first?.image == nil else {
-        fail("a clipboard.json written before images must still load")
-    }
-    let folder = ClipboardStore.imagesURL(for: legacyURL)
-    let kept = try ClipboardStore.writeImage(Data("kept picture".utf8), in: folder)
-    let dropped = try ClipboardStore.writeImage(Data("dropped picture".utf8), in: folder)
-    guard kept == ClipboardStore.digest(Data("kept picture".utf8)), kept != dropped,
-          ClipboardStore.imageData(digest: kept, in: folder) == Data("kept picture".utf8) else {
-        fail("an image file must be named by its digest and read back byte for byte")
-    }
-    let fileMode = (try FileManager.default.attributesOfItem(atPath: ClipboardStore.imageURL(digest: kept, in: folder).path)[.posixPermissions] as? Int) ?? 0
-    let folderMode = (try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int) ?? 0
-    guard fileMode == 0o600, folderMode == 0o700 else {
-        fail("copied images must be owner-only, got \(String(fileMode, radix: 8)) in \(String(folderMode, radix: 8))")
-    }
-    let date = Date(timeIntervalSince1970: 10)
-    let history = loaded
-        .adding(ClipboardImage(digest: kept, width: 1, height: 1, bytes: 12), at: date)
-        .adding("match\nolder", at: date)
-        .adding(ClipboardImage(digest: dropped, width: 1, height: 1, bytes: 15), at: date)
-        .adding("match\nselected", at: date)
-    try ClipboardStore.save(history, to: legacyURL)
-    let visible = history.filtered("match")
-    let latest = try ClipboardStore.update(at: legacyURL) { $0.adding("match\nconcurrent", at: date) }
-    let removed = try ClipboardStore.update(at: legacyURL) { $0.removing(visible[0]) }
-    guard removed.entries == latest.entries.filter({ $0.text != visible[0].text }),
-          ClipboardHistory.selection(afterReload: removed.filtered("match"), previously: visible, selectedRow: 0) == 1,
-          ClipboardHistory.selection(afterReload: [visible[0]], previously: visible, selectedRow: 1) == 0,
-          ClipboardHistory.selection(afterReload: [], previously: visible, selectedRow: 0) == nil else {
-        fail("filtered deletion must preserve the concurrent copy and select the nearest surviving match")
-    }
-
-    let selectedImage = history.entries[1]
-    let index = try Data(contentsOf: legacyURL)
-    let corrupt = Data("damaged synthetic index".utf8)
-    try corrupt.write(to: legacyURL)
-    do {
-        _ = try ClipboardStore.update(at: legacyURL, removingImage: dropped) { $0.removing(selectedImage) }
-        fail("deletion must fail on a damaged index")
-    } catch {}
-    guard try Data(contentsOf: legacyURL) == corrupt,
-          ClipboardStore.imageData(digest: dropped, in: folder) != nil else {
-        fail("a failed removal must preserve the index and its images")
-    }
-    try index.write(to: legacyURL)
-    let pruned = try ClipboardStore.update(at: legacyURL, removingImage: dropped) { $0.removing(selectedImage) }
-    guard pruned.entries == removed.entries.filter({ $0.image?.digest != dropped }),
-          pruned.removing(selectedImage) == pruned, try ClipboardStore.read(from: legacyURL) == pruned,
-          ClipboardStore.imageData(digest: kept, in: folder) != nil,
-          ClipboardStore.imageData(digest: dropped, in: folder) == nil else {
-        fail("a committed removal must survive reload and prune only unreferenced images")
-    }
-    try FileManager.default.removeItem(at: legacyURL.deletingLastPathComponent())
-} catch {
-    fail("clipboard images: \(error)")
-}
-print("ok    clipboard images: deduped by digest, capped at \(ClipboardHistory.imageLimit), owner-only files, orphans pruned")
+runClipboardChecks()
 
 // Key register: flat JSON round-trips, presence is checked without ever
 // reading a value, and only entries that passed get a verifiedAt stamp.

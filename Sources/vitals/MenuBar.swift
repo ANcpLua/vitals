@@ -35,7 +35,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var waitingClickMonitor: Any?
     private var waitingWatch = WaitingWatch(
         known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
-    private let clipboard = ClipboardMonitor()
+    private let clipboard: ClipboardMonitor = {
+        let store = ClipboardMonitor.configuredStore()
+        return ClipboardMonitor(url: store.url, isTestHistory: store.isTest)
+    }()
     private lazy var clipboardPanel = ClipboardPanel(monitor: clipboard)
     private lazy var placementPanel = PlacementPanel()
     private var clipboardHotKey: HotKey?
@@ -368,13 +371,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func clipboardItem() -> NSMenuItem {
-        let count = clipboard.history.entries.count
-        let images = clipboard.history.imageDigests.count
-        let hotkey = clipboardHotKey == nil ? "hotkey unavailable" : "⌃⇧V"
-        let title = "Clipboard · \(count) \(count == 1 ? "entry" : "entries")"
-            + (images > 0 ? " · \(images) \(images == 1 ? "image" : "images")" : "")
-            + " · \(hotkey)" + (clipboard.lastError.map { " · \($0)" } ?? "")
-        let item = actionItem(title, #selector(openClipboard), color: clipboard.lastError == nil ? Palette.primary : Palette.coral)
+        let access = clipboard.access
+        let title = clipboard.summary.menuTitle(hotkey: clipboardHotKey == nil ? nil : "⌃⇧V", access: access,
+                                                error: clipboard.lastError, testHistory: clipboard.isTestHistory)
+        let color = clipboard.lastError != nil || access.stopsHistory ? Palette.coral
+            : (access.isAllowed ? Palette.primary : Palette.amber)
+        let item = actionItem(title, #selector(openClipboard), color: color)
         item.toolTip = "Clipboard history, newest first. Secret and transient pasteboard writes are skipped."
         return item
     }

@@ -62,17 +62,169 @@ public struct ClipboardEntry: Codable, Equatable, Sendable {
     }
 
     public var lineCount: Int { text.split(whereSeparator: \.isNewline).count }
+}
 
-    /// Callers displaying a row can reuse its normalized title while searching.
-    public func matches(_ needle: String, title: @autoclosure () -> String) -> Bool {
-        text.localizedCaseInsensitiveContains(needle) || title().localizedCaseInsensitiveContains(needle)
+/// How many entries the history keeps. Images keep their own caps
+/// (`ClipboardHistory.imageLimit`, `imageByteLimit`) under every choice.
+public enum ClipboardLimit: Int, CaseIterable, Equatable, Sendable {
+    case twoHundred = 200
+    case fiveHundred = 500
+    /// Stored as 0 so that a missing or unknown value never reads as "keep everything".
+    case unlimited = 0
+
+    public static let standard = ClipboardLimit.twoHundred
+
+    /// A value this build does not know falls back to the default.
+    public init(stored: Int?) {
+        self = stored.flatMap(ClipboardLimit.init(rawValue:)) ?? .standard
+    }
+
+    public var maxEntries: Int? { self == .unlimited ? nil : rawValue }
+
+    public var title: String {
+        maxEntries.map { "\($0) entries" } ?? "No limit"
     }
 }
 
-/// Pure clipboard history: newest first, capped, no I/O. The monitor feeds
-/// it, the store persists it, the panel reads it.
+/// What the menu row and the panel footer need without loading the history.
+public struct ClipboardSummary: Equatable, Sendable {
+    public var entries: Int
+    public var images: Int
+    public var limit: ClipboardLimit
+
+    public static let empty = ClipboardSummary(entries: 0, images: 0, limit: .standard)
+
+    public init(entries: Int, images: Int, limit: ClipboardLimit) {
+        self.entries = entries
+        self.images = images
+        self.limit = limit
+    }
+
+    public var countText: String { "\(entries) \(entries == 1 ? "entry" : "entries")" }
+
+    /// The Clipboard row of the menu: counts, the hotkey, then what is wrong.
+    /// A store error comes before the access note, because it is the one that loses copies now.
+    public func menuTitle(hotkey: String?, access: ClipboardAccess, error: String?, testHistory: Bool = false) -> String {
+        var title = "Clipboard · \(countText)"
+        if images > 0 { title += " · \(images) \(images == 1 ? "image" : "images")" }
+        title += " · \(hotkey ?? "hotkey unavailable")"
+        if testHistory { title += " · test history" }
+        if let problem = error ?? access.menuNote { title += " · \(problem)" }
+        return title
+    }
+}
+
+/// The newest matches the panel asked for, with the totals for its footer.
+public struct ClipboardPage: Equatable, Sendable {
+    public var entries: [ClipboardEntry]
+    /// All matches in the history, of which `entries` is the newest part.
+    public var matched: Int
+    public var summary: ClipboardSummary
+
+    public static let empty = ClipboardPage(entries: [], matched: 0, summary: .empty)
+
+    public init(entries: [ClipboardEntry], matched: Int, summary: ClipboardSummary) {
+        self.entries = entries
+        self.matched = matched
+        self.summary = summary
+    }
+}
+
+/// Case-insensitive substring search over UTF-8 bytes, so a history of any
+/// size is scanned without building a string per entry. Each character of the
+/// query may appear as typed, lowercased or uppercased, precomposed or
+/// decomposed, and a run of whitespace in the query matches any run of
+/// whitespace in the text.
+public struct ClipboardSearch: Sendable {
+    private enum Unit: Sendable {
+        case whitespace
+        case character([[UInt8]])
+    }
+
+    private let units: [Unit]
+    private let firstBytes: [Bool]
+
+    /// Nil for a blank query, which matches everything.
+    public init?(_ query: String) {
+        var units: [Unit] = []
+        for character in query.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if character.isWhitespace {
+                if case .whitespace? = units.last { continue }
+                units.append(.whitespace)
+                continue
+            }
+            let typed = String(character)
+            var forms: [[UInt8]] = []
+            for cased in [typed, typed.lowercased(), typed.uppercased()] {
+                for form in [cased, cased.precomposedStringWithCanonicalMapping, cased.decomposedStringWithCanonicalMapping] {
+                    let bytes = Array(form.utf8)
+                    if !bytes.isEmpty, !forms.contains(bytes) { forms.append(bytes) }
+                }
+            }
+            units.append(.character(forms))
+        }
+        guard case .character(let first)? = units.first else { return nil }
+        var firstBytes = [Bool](repeating: false, count: 256)
+        for form in first { firstBytes[Int(form[0])] = true }
+        self.units = units
+        self.firstBytes = firstBytes
+    }
+
+    public func matches(_ text: String) -> Bool {
+        var copy = text
+        return copy.withUTF8 { matches($0) }
+    }
+
+    public func matches(_ entry: ClipboardEntry) -> Bool {
+        matches(entry.image == nil ? entry.text : entry.title)
+    }
+
+    public func matches(_ utf8: UnsafeBufferPointer<UInt8>) -> Bool {
+        var start = 0
+        while start < utf8.count {
+            if firstBytes[Int(utf8[start])], matches(utf8, at: start, unit: 0) { return true }
+            start += 1
+        }
+        return false
+    }
+
+    private func matches(_ utf8: UnsafeBufferPointer<UInt8>, at position: Int, unit: Int) -> Bool {
+        guard unit < units.count else { return true }
+        switch units[unit] {
+        case .whitespace:
+            var next = position
+            while next < utf8.count, Self.whitespaceLength(utf8, at: next) > 0 {
+                next += Self.whitespaceLength(utf8, at: next)
+            }
+            return next > position && matches(utf8, at: next, unit: unit + 1)
+        case .character(let forms):
+            for form in forms where position + form.count <= utf8.count {
+                var same = true
+                for offset in form.indices where utf8[position + offset] != form[offset] {
+                    same = false
+                    break
+                }
+                if same, matches(utf8, at: position + form.count, unit: unit + 1) { return true }
+            }
+            return false
+        }
+    }
+
+    /// Space, tab, line breaks and the no-break space.
+    private static func whitespaceLength(_ utf8: UnsafeBufferPointer<UInt8>, at position: Int) -> Int {
+        switch utf8[position] {
+        case 0x20, 0x09, 0x0A, 0x0B, 0x0C, 0x0D: return 1
+        case 0xC2 where position + 1 < utf8.count && utf8[position + 1] == 0xA0: return 2
+        default: return 0
+        }
+    }
+}
+
+/// Pure clipboard history: newest first, capped, no I/O. It states the rules
+/// the store follows (the selftest holds the store to it), carries captures
+/// that wait for a failed write, and decodes a clipboard.json from before the
+/// database.
 public struct ClipboardHistory: Codable, Equatable, Sendable {
-    public static let limit = 200
     /// Images are files, so they get their own, much smaller cap and a size
     /// ceiling: the history must never grow into a disk problem.
     public static let imageLimit = 30
@@ -102,21 +254,42 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         imageBytes > 0 && imageBytes <= imageByteLimit
     }
 
-    public func adding(_ text: String, at date: Date) -> ClipboardHistory {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return self }
-        var next = entries.filter { $0.image != nil || $0.text != text }
-        next.insert(ClipboardEntry(text: text, capturedAt: date), at: 0)
-        return ClipboardHistory(entries: Array(next.prefix(Self.limit)))
+    /// Blank text is never an entry.
+    public static func records(text: String) -> Bool {
+        text.contains { !$0.isWhitespace }
     }
 
-    public func adding(_ image: ClipboardImage, at date: Date) -> ClipboardHistory {
-        guard Self.records(imageBytes: image.bytes), image.width > 0, image.height > 0 else { return self }
+    public static func records(image: ClipboardImage) -> Bool {
+        records(imageBytes: image.bytes) && image.width > 0 && image.height > 0
+    }
+
+    public func adding(_ text: String, at date: Date, limit: ClipboardLimit = .standard) -> ClipboardHistory {
+        guard Self.records(text: text) else { return self }
+        var next = entries.filter { $0.image != nil || $0.text != text }
+        next.insert(ClipboardEntry(text: text, capturedAt: date), at: 0)
+        return ClipboardHistory(entries: next).trimmed(to: limit)
+    }
+
+    public func adding(_ image: ClipboardImage, at date: Date, limit: ClipboardLimit = .standard) -> ClipboardHistory {
+        guard Self.records(image: image) else { return self }
         var next = entries.filter { $0.image?.digest != image.digest }
         next.insert(ClipboardEntry(text: "", capturedAt: date, image: image), at: 0)
         // Evict excess images first. At both limits, dropping the oldest
         // image already frees the slot, even when the oldest entry is text.
-        let capped = ClipboardHistory(entries: next).trimmingImages()
-        return ClipboardHistory(entries: Array(capped.entries.prefix(Self.limit)))
+        return ClipboardHistory(entries: next).trimmingImages().trimmed(to: limit)
+    }
+
+    /// The newest entries the limit keeps.
+    public func trimmed(to limit: ClipboardLimit) -> ClipboardHistory {
+        guard let max = limit.maxEntries, entries.count > max else { return self }
+        return ClipboardHistory(entries: Array(entries.prefix(max)))
+    }
+
+    /// The entries a limit would drop, newest first: what an export has to
+    /// hold before the limit is lowered.
+    public func overflow(beyond limit: ClipboardLimit) -> [ClipboardEntry] {
+        guard let max = limit.maxEntries, entries.count > max else { return [] }
+        return Array(entries.dropFirst(max))
     }
 
     public func removing(_ entry: ClipboardEntry) -> ClipboardHistory {
@@ -144,9 +317,12 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
     }
 
     public func filtered(_ query: String) -> [ClipboardEntry] {
-        let needle = query.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return entries }
-        return entries.filter { $0.matches(needle, title: $0.title) }
+        guard let search = ClipboardSearch(query) else { return entries }
+        return entries.filter(search.matches)
+    }
+
+    public var summary: ClipboardSummary {
+        ClipboardSummary(entries: entries.count, images: imageDigests.count, limit: .standard)
     }
 
     /// Files the store may keep; everything else in the image folder is an

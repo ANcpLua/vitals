@@ -28,16 +28,26 @@ history so those checkouts keep working.
 
 ## Verify and ship
 
-The [public CI workflow](.github/workflows/ci.yml) runs `./pack.sh check` on macOS for
-each pushed revision. Use that command for a local release check. For a runtime or
-installer change, `./install.sh` runs the same full gate before installing the signed
-bundle. Exercise the changed surface through the installed app. For docs-only changes,
-verify the paths, commands and examples against source.
+Vitals needs macOS 27.0 (since 2026-12-09), so the code uses its API without availability
+checks. The [public CI workflow](.github/workflows/ci.yml) runs `./pack.sh check` on
+GitHub's `xcode-27` runner (macOS 27 on arm64) for each pushed revision. Use that command
+for a local release check. For a runtime or installer change, `./install.sh` runs the same
+full gate before installing the signed bundle. Exercise the changed surface through the
+installed app. For docs-only changes, verify the paths, commands and examples against source.
+
+A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try and carries `Rule: CLAUDE.md:<line>` with the line of this paragraph; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.
+
+For the clipboard panel, prove and show interactions on a test history, because the real one can
+hold secrets: `defaults write dev.ancplua.vitals ClipboardStoreDirectory -string /absolute/folder`
+and a restart point the installed app at a history in that folder, and the menu row and the panel
+say **test history** until `defaults delete dev.ancplua.vitals ClipboardStoreDirectory` and
+another restart. `swift run selftest clipboard-fixture /absolute/folder 300` fills such a folder.
 
 Selftests are executables so Command Line Tools suffice. Use `./pack.sh DIRECTORY`
 when you need to keep a signed app for inspection.
-Run session or placement previews into a temporary directory. Session previews
-include local data in `live.png`.
+Run session, placement or clipboard previews (`vitals clipboard-preview DIRECTORY`) into a
+temporary directory. Session previews include local data in `live.png`; the clipboard
+preview draws synthetic entries.
 
 Use `vitals burn` for repeated transcript checks. Each `vitals claude` invocation
 spends a usage-endpoint request that the menu and Claude Code also need.
