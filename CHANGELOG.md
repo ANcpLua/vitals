@@ -26,6 +26,15 @@
 
   Before, each copy also wrote the whole store again (42.74 MB at 50,000 entries) and the app kept every entry in memory. Search still reads every entry, so it grows with the history, at about 1 ms per 1,000 entries.
 
+  The installed menu app at idle, observed read-only with the method of "Menu app idle measurements" below (61 samples at ten-second intervals, `PROC_PIDTASKINFO` and `proc_pid_rusage(RUSAGE_INFO_V0)`, memory as medians), on the same Mac on 2026-12-09. Both windows watched the running installation with Alexander's 200 entries and 30 images, not a fixture: the first process had been up for 6 h 44 min, the second for 100 seconds, and what else the Mac and its agents did in each window differs. They show no regression; they do not isolate the clipboard change.
+
+  | Process and UTC start | Task CPU (s) | Mean CPU | Physical footprint (MiB) | RSS (MiB) | Package-idle wakeups | Interrupt wakeups |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Installed `5c35957`, 18:22:00 | 7.993 | 1.332% | 65.110 | 52.031 | 218 | 1,580 |
+  | Installed `b92fb62`, 19:18:24 | 2.991 | 0.499% | 49.314 | 79.359 | 60 | 1,504 |
+
+  Not proven by real clicks (2026-12-09): Claude's computer use offers only regular apps for approval, and Vitals is an `LSUIElement` app. The tool pressed ⌃⇧V, and the panel of the installed app opened with every control readable through accessibility, but it left the panel out of its screenshots and refused clicks and keys on it. The clicks wait for Alexander on the task's checklist.
+
 ## 2026-12-08
 
 - **Hosted agents link** pushes the Mac's two instruction files to the relay, `~/.claude/CLAUDE.md` and `~/.gemini/GEMINI.md`, as they are installed and nothing else from the Mac: in the snapshot at connect and as a `rules` frame when one of them changes (two `stat` calls on each relay heartbeat, every 15 s, and a read only after a change). The relay serves them to hosted chats through its tool `mac_rules`, a Claude chat the first and a Gemini chat the second, also while the Mac is offline, so a hosted chat has Alexander's working agreement without waking a Mac agent (decided 2026-12-08). A file that is missing, empty, not UTF-8 or over the relay's 16,000 bytes is not pushed; the **Hosted agents** submenu names it in red, the log (`hosted-agents`) too, and the relay keeps the last copy. The relay needs the build that knows the `rules` frame (agents-relay, 2026-12-08); an older one ignores the snapshot's rules and closes the link once on a `rules` frame. Covered in `hosted-agents-selftest`.

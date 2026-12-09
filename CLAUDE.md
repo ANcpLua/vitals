@@ -37,6 +37,13 @@ installed app. For docs-only changes, verify the paths, commands and examples ag
 
 A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try and carries `Rule: CLAUDE.md:<line>` with the line of this paragraph; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.
 
+As of 2026-12-09 Claude's computer use cannot do that proof on Vitals. It offers only regular
+apps for approval, Vitals is an `LSUIElement` app, and so the tool leaves Vitals' windows out of
+its screenshots and refuses clicks and keys that would land on them. It can press the global
+hotkey while another app has the keyboard, and an agent can read a panel's state through the
+accessibility API (`AXUIElement`). Until Vitals can be approved there, the `Human:` line is the
+proof of an interaction, and the agent names the parts it could not drive.
+
 For the clipboard panel, prove and show interactions on a test history, because the real one can
 hold secrets: `defaults write dev.ancplua.vitals ClipboardStoreDirectory -string /absolute/folder`
 and a restart point the installed app at a history in that folder, and the menu row and the panel
