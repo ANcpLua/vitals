@@ -7,9 +7,10 @@ import VitalsKernel
 /// app you paste into keeps focus. Return or a click copies the entry.
 ///
 /// Unlocked, the panel closes after a copy and when it loses focus. Locked, it
-/// stays open in both cases and hands the keyboard back after a copy. The
-/// close button, Escape, ⌘W and the hotkey close it in either state, and the
-/// lock is remembered across closes and restarts.
+/// stays open in both cases and hands the keyboard back after a copy.
+/// Unlocking takes the keyboard back, so that the next click elsewhere closes
+/// it. The close button, Escape, ⌘W and the hotkey close it in either state,
+/// and the lock is remembered across closes and restarts.
 ///
 /// While closed the panel holds no entries and reads nothing: it loads a page
 /// of the history when it opens and more as the list is scrolled.
@@ -94,9 +95,6 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         level = .floating
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        // A click on a row of a locked panel copies without taking the
-        // keyboard from the app the copy is for.
-        becomesKeyOnlyIfNeeded = true
         animationBehavior = .none
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
 
@@ -399,6 +397,9 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
         lockBackground.fillColor = isLocked ? .systemRed : .clear
         lockButton.setAccessibilityValue(NSNumber(value: isLocked))
         lockButton.setAccessibilityValueDescription(look.value)
+        // Locked, a click on a row copies without taking the keyboard from
+        // the app the copy is for. Unlocked, every click in the panel takes it.
+        becomesKeyOnlyIfNeeded = isLocked
     }
 
     static func lockAppearance(locked: Bool) -> (symbol: String, value: String) {
@@ -409,6 +410,17 @@ final class ClipboardPanel: NSPanel, NSSearchFieldDelegate, NSTableViewDataSourc
 
     @objc private func toggleLock() {
         isLocked.toggle()
+        if !isLocked { restoreAutomaticClose() }
+    }
+
+    /// Losing the keyboard is what closes an unlocked panel. A locked panel
+    /// may have given it away already, after a copy or a click elsewhere, so
+    /// unlocking takes it back: the next click elsewhere then closes the
+    /// panel. Without this it stayed open for good (reported 2026-12-09).
+    private func restoreAutomaticClose() {
+        guard isVisible, !isKeyWindow else { return }
+        makeKey()
+        if !isKeyWindow { close() }
     }
 
     /// A locked panel that stays open hands the keyboard back, so ⌘V lands in

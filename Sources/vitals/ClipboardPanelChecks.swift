@@ -393,6 +393,25 @@ enum ClipboardPanelChecks {
             throw CommandError.failure("⌘W must close the panel.")
         }
 
+        // Alexander's path of 2026-12-09: lock, click elsewhere (it stays),
+        // unlock, click elsewhere. Unlocked without the keyboard, nothing
+        // would ever close the panel, so it must take the keyboard or go.
+        try show(panel)
+        panel.resignKey()
+        guard panel.isVisible, panel.isLocked else {
+            throw CommandError.failure("A locked panel must stay open when the click goes elsewhere.")
+        }
+        panel.lockButton.performClick(nil)
+        guard !panel.isLocked, !panel.isVisible || panel.isKeyWindow else {
+            throw CommandError.failure("Unlocked after a click elsewhere, the panel stays open without the keyboard: no click can close it.")
+        }
+        if panel.isVisible { panel.resignKey() }
+        guard !panel.isVisible else {
+            throw CommandError.failure("An unlocked panel must close when the next click goes elsewhere.")
+        }
+        panel.lockButton.performClick(nil)
+        guard panel.isLocked else { throw CommandError.failure("The lock button must lock a closed panel too.") }
+
         // The next panel, as after a restart, starts locked.
         let restarted = ClipboardPanel(monitor: monitor, remembering: defaults)
         defer { restarted.close() }
