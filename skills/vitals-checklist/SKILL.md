@@ -1,6 +1,6 @@
 ---
 name: vitals-checklist
-description: Start or resume a shared Vitals checklist for multi-step work. Keep its progress current and act on edits Alexander makes in the menu while the work is running.
+description: Start or resume a shared Vitals checklist for multi-step work. Keep its progress current; Alexander reads it in the menu and acts on its Human lines.
 ---
 
 Use one Vitals list for the piece of work. Run `vitals checklist list`, then use
@@ -24,13 +24,15 @@ vitals checklist add "$list_id" "Run the release build"
 vitals checklist check "$list_id" "$item_id"
 ```
 
-Keep a cursor at the last revision whose edits by Alexander you have considered. Before
-starting the next item and before finishing, read
-`vitals checklist changes "$list_id" "$revision" --human`. During a long-running
-step, start `vitals checklist watch "$list_id" "$revision" --human` alongside it.
-The watch sleeps until there is steering to read and exits after delivering it.
-Rearm it from the returned revision after acting on the changes. End a pending
-watch when leaving the task.
+Agents write the list. As of 2026-12-09 Alexander reads it in the menu and edits only
+`Human:` lines, ticking one when its step is done, and an agent may check or edit a
+`Human:` line as well, for instance after Alexander says in the chat that it is done. The
+steering to read is therefore a tick on a `Human:` line your work waits for. While such a
+line is open, read `vitals checklist changes "$list_id" "$revision" --human` before the step
+that needs it, or start `vitals checklist watch "$list_id" "$revision" --human` alongside a
+long-running step: the watch sleeps until there is a change to read and exits after
+delivering it. Keep the revision you last read as your cursor. With no open `Human:` line
+there is nothing to watch for, so end a pending watch then and when leaving the task.
 
 Add a `Human:` line only for what "What stays Alexander's" in `~/.claude/CLAUDE.md`
 reserves: money, messages or public posts outside `github.com/ANcpLua` in Alexander's own
@@ -55,14 +57,11 @@ Vitals announces each new item of this kind to Alexander with a banner and a sou
 counts the open ones in the menu bar, so add one only when Alexander really has to act.
 `assign` with `human` or `agents` moves an existing item. Each item's `forHuman`
 shows whose it is, and `vitals checklist waiting` lists every open item that waits
-for Alexander. In a change made only by Alexander, `assigned to agents` hands you that item and
-`assigned to human` means Alexander took it over.
+for Alexander. A change by Alexander that assigns a `Human:` line to `agents` hands it to you.
 
-Accept Alexander's check as completed work. An uncheck brings the item back into
-scope. A new line is an instruction for the agents on this list. Reread
-`show` and coordinate that work before continuing. If `historyPruned` is
-true, reconcile with the full current list and take its revision as the new
-cursor. Advancing the cursor from an unrelated write can skip an edit by Alexander.
+Accept a tick on a `Human:` line as completed work, and an untick as that step back in
+scope. If `historyPruned` is true, reconcile with the full current list and take its
+revision as the new cursor.
 
 Work that runs on without your context, such as a subagent, a background command, a scheduled
 task or a workflow, gets an agent line when it starts: what runs, where its result lands (a
