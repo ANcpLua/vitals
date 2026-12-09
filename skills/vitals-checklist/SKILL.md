@@ -64,6 +64,14 @@ scope. A new line is an instruction for the agents on this list. Reread
 true, reconcile with the full current list and take its revision as the new
 cursor. Advancing the cursor from an unrelated write can skip an edit by Alexander.
 
+Work that runs on without your context, such as a subagent, a background command, a scheduled
+task or a workflow, gets an agent line when it starts: what runs, where its result lands (a
+branch, pull request, commit or file) and how to tell it finished. In Claude Code only the
+session that started it receives its notifications, and a compaction or a handover can lose that
+knowledge: the sessions that built `why` deleted their handoff file by design on 2026-11-27, and
+a cloud scheduled task kept its daily run after its work was done until it was disabled on
+2026-12-09. Check the line off when the result is in.
+
 Check each outcome as it is achieved. With all items complete and steering
 accounted for, run `vitals checklist finish "$list_id"`. Use
 `vitals checklist reopen "$list_id"` when that finished piece of work resumes.
