@@ -18,8 +18,6 @@
 	<string>8</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.0</string>
-	<key>LSUIElement</key>
-	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

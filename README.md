@@ -9,6 +9,11 @@ you can edit while an agent works.
 Follow the [installation procedure](docs/agent-setup.md#install-on-a-new-mac) for a direct
 installation or a Mac managed by the dotfiles. Run `vitals snapshot` for a terminal view.
 
+Vitals lives in the menu bar and has no Dock icon. The Dock shows it for about half a second
+when it starts: the bundle does not declare itself an agent app, so that Claude's computer use
+can list it and an agent operates the same menu and windows as you
+([CLAUDE.md](CLAUDE.md), "Verify and ship").
+
 ## Follow the work
 
 Open **Progress checklists** to see active and finished work. Check or uncheck an

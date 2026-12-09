@@ -79,6 +79,11 @@ pack() (
     if [[ $checks == yes ]]; then
         export PYTHONDONTWRITEBYTECODE=1
         plutil -lint Info.plist PrivacyInfo.xcprivacy launchd/dev.ancplua.vitals.plist
+        # Claude's computer use offers an app for approval only when its Info.plist has no LSUIElement.
+        if plutil -extract LSUIElement raw -o /dev/null "$app/Contents/Info.plist" 2>/dev/null; then
+            echo 'Info.plist declares LSUIElement, so computer use would no longer list Vitals.' >&2
+            return 1
+        fi
         python3 scripts/test_credential_health.py
         python3 scripts/test_example_registry.py
         python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"
@@ -90,11 +95,14 @@ pack() (
         "$products/mcp-selftest"
         "$app/Contents/MacOS/vitals" snapshot >/dev/null
         "$app/Contents/MacOS/vitals" numbers-selftest
-        "$app/Contents/MacOS/vitals" keys-menu-selftest
-        "$app/Contents/MacOS/vitals" clipboard-panel-selftest
-        "$app/Contents/MacOS/vitals" checklist-menu-selftest
-        "$app/Contents/MacOS/vitals" agent-mail-panel-selftest
-        "$app/Contents/MacOS/vitals" menu-overflow-selftest
+        # The AppKit checks run from the build products: outside a bundle a process stays out of
+        # the Dock, while the packed app shows there for half a second each time it starts.
+        "$products/vitals" activation-selftest
+        "$products/vitals" keys-menu-selftest
+        "$products/vitals" clipboard-panel-selftest
+        "$products/vitals" checklist-menu-selftest
+        "$products/vitals" agent-mail-panel-selftest
+        "$products/vitals" menu-overflow-selftest
         "$app/Contents/MacOS/vitals" hosted-agents-selftest
     fi
     if [[ -n $output ]]; then

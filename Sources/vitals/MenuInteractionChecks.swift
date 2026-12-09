@@ -7,7 +7,7 @@ import VitalsMCP
 @MainActor
 enum MenuInteractionChecks {
     static func run() throws {
-        _ = NSApplication.shared
+        AccessoryApplication.shared()
         let snapshot = processSnapshot()
         try checkPlacement(snapshot)
         try checkMembers(snapshot)

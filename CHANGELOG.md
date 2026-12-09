@@ -2,6 +2,23 @@
 
 ## 2026-12-09
 
+- **Claude's computer use can list Vitals** (Alexander, 2026-12-09: an agent that cannot operate the menu cannot test it). The bundle no longer declares `LSUIElement`. Claude.app builds the list of apps it offers for approval from a Spotlight query for application bundles and drops every bundle whose `Info.plist` sets `LSUIElement` or `LSBackgroundOnly` (read in its `computer_use` module on 2026-12-09, build of 2026-12-08). `list_apps` named neither Vitals nor **Cloud Only**, which both set the key, and `request_access` answered `dev.ancplua.vitals` with "doesn't match any installed or running application" without showing the request. A test app with Vitals' `Info.plist` minus that key was listed and approved. The full-screen tools' clicks on its menu-bar item, a menu item and a panel's button and checkbox arrived as mouse events. The background `app_*` tools captured the open panel and pressed its controls through accessibility (`AXPress`, no mouse event), and had nothing to act on while no window was open. This replaces the note under the clipboard entry below that computer use cannot drive Vitals.
+  - **Accessory policy in code.** `AccessoryApplication` gives the menu, the selftests and the previews the accessory policy that the key used to give them. It also takes the policy back when it changes: Launch Services makes a running app regular again, with a Dock icon that stays, when Finder, Spotlight, `open` or computer use's `open_application` opens it, so the menu app observes its own `NSRunningApplication.activationPolicy`.
+  - **The price is a Dock icon for about 0.6 s** when the menu app starts, when it is opened again, and for each `*-preview` command. Launch Services registers a bundle without the key as a regular app before any code runs. The table shows what was tried, on macOS 27.2 with the Dock's list read through accessibility every 5 ms.
+  - **Gate.** `pack.sh check` fails when the packed `Info.plist` declares `LSUIElement`. The new `activation-selftest` checks that the process takes the accessory policy and takes it back after a change. The AppKit selftests, six with the new one, now run from the build products instead of the packed app, because a process outside a bundle stays out of the Dock. Run from the packed app, each put an icon there for 0.6 s, and the updater runs the gate on this Mac whenever main changes.
+  - **Seen on the way.** macOS 27 put the test app's new menu-bar item among the hidden menu bar items (`«`, "Show Hidden Menu Bar Items") on this Mac, so a new item such as a separate **YOU n** may start out hidden. Computer use hides the apps that are not approved before each full-screen screenshot, and they were still hidden after it gave up full-screen control. It refused a click at a place where a macOS prompt was open.
+
+  | Start of an AppKit process | Dock icon |
+  | --- | --- |
+  | Bundle without `LSUIElement`, no policy call | for the whole run |
+  | `setActivationPolicy(.accessory)` right after `NSApplication.shared` | 0.56 s |
+  | `setActivationPolicy(.prohibited)` instead | 0.56 s |
+  | `TransformProcessType` to a UI element before `NSApplication.shared` | 0.58 s |
+  | Started through Launch Services, accessory before `run()` | 0.61 s |
+  | Opened again while running, policy taken back by the observer | 0.56 s |
+  | The same binary outside a bundle, accessory | none |
+  | Thirteen CLI commands of the packed app that create no application object | none |
+
 - **Vitals needs macOS 27.0.** `Package.swift` and `LSMinimumSystemVersion` say 27.0 instead of 13.0, so new code uses the macOS 27 API without availability checks, and CI runs `./pack.sh check` on GitHub's `xcode-27` runner (macOS 27.0.1 on arm64, image 20261123) with Xcode 27.2 selected for the macOS 27.2 SDK the Mac builds with. Until this change CI ran on macOS 15 and said nothing about behaviour on macOS 27. The rest of the app was not cleaned up for the new minimum: the build now reports three deprecations outside the clipboard (`NSBox.borderType` in `PlacementPanel`, `AVAudioEngine.connect(_:to:format:)` in `PlacementTone`, SwiftUI `onChange(of:perform:)` in `AgentMailPanel`) and one unneeded `nonisolated(unsafe)` in `ClaudeTelemetry`.
 
 - **Clipboard: lock, close button, history limit, Markdown export, a database** (Alexander's task of 2026-12-01, checked against main on 2026-12-08).

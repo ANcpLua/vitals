@@ -76,24 +76,27 @@ do {
     case "numbers-selftest":
         try NumberFormatChecks.run()
         Printer.out("PASS  units: memory in binary, disk and network in decimal, CPU per core, unit changes at rounding edges")
+    case "activation-selftest":
+        try AccessoryApplication.selftest()
+        Printer.out("PASS  activation: accessory policy at start and again after it changed")
     case "keys-menu-selftest":
-        _ = NSApplication.shared
+        AccessoryApplication.shared()
         try CredentialMenu.keysLoadingSelftest()
         Printer.out("PASS  existing registry stays visible while credential checks run")
     case "clipboard-panel-selftest":
-        _ = NSApplication.shared
+        AccessoryApplication.shared()
         try ClipboardPanelChecks.run()
         Printer.out("PASS  clipboard panel: removal, retry and image pruning; lock, close, limit, export and clear")
     case "checklist-menu-selftest":
-        _ = NSApplication.shared
+        AccessoryApplication.shared()
         try ChecklistPanel.selectionSelftest()
         Printer.out("PASS  checklist selection follows new lists, preserves drafts, collects the person's items and returns after a restart")
     case "agent-mail-panel-selftest":
-        _ = NSApplication.shared
+        AccessoryApplication.shared()
         try AgentMailPanelChecks.run()
         Printer.out("PASS  agent messages: selected recipients, broadcast, inbox and tracked replies")
     case "menu-overflow-selftest":
-        _ = NSApplication.shared
+        AccessoryApplication.shared()
         // The filesystem and AppKit checks drive the main run loop synchronously.
         if arguments != ["--local-heating-oil"] { try MenuInteractionChecks.run() }
         Task { @MainActor in
@@ -125,8 +128,8 @@ do {
         dispatchMain()
     case "bar":
         if try handOffInstalledMenu() { exit(0) }
-        let application = NSApplication.shared
-        application.setActivationPolicy(.accessory)
+        let application = AccessoryApplication.shared()
+        AccessoryApplication.keepPolicy()
         let controller = MenuBarController()
         controller.start()
         withExtendedLifetime(controller) { application.run() }

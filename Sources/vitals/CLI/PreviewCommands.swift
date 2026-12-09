@@ -71,7 +71,7 @@ enum PreviewCommands {
 
     private static func directory(for command: String, arguments: [String]) throws -> URL {
         guard let path = arguments.first else { throw CommandError.usage("\(command) <directory>") }
-        _ = NSApplication.shared
+        AccessoryApplication.shared()
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
