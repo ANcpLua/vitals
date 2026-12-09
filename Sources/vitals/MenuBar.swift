@@ -322,15 +322,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// edges are counted. The block shows as many agents as fit and offers the rest behind one click.
     private func claudeModel(launcherHeight: CGFloat) -> ClaudeSectionModel {
         var model = claude.model()
-        let screen = (statusItem.button?.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
-        model.sessionRowLimit = model.rowLimit(fitting: Self.claudeBudget(screenHeight: screen, launcherHeight: launcherHeight),
+        // The room below the menu bar. A menu may cover the Dock, so the Dock does not shorten it.
+        let screen = statusItem.button?.window?.screen ?? NSScreen.main
+        let height = screen.map { $0.visibleFrame.maxY - $0.frame.minY } ?? 800
+        model.sessionRowLimit = model.rowLimit(fitting: Self.claudeBudget(screenHeight: height, launcherHeight: launcherHeight),
                                                width: Self.menuWidth - 32)
         return model
     }
 
-    /// Two separators, the Quit row and the menu's top and bottom edge take about 70 points.
+    /// Two separators, the Quit row and the menu's top and bottom edge take about 70 points; ten
+    /// more keep the menu clear of the screen's edge, where AppKit would start to scroll it.
     static func claudeBudget(screenHeight: CGFloat, launcherHeight: CGFloat) -> CGFloat {
-        screenHeight - launcherHeight - 70
+        screenHeight - launcherHeight - 80
     }
 
     static func refreshCaption(_ hint: String) -> String {
