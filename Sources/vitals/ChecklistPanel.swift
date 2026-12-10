@@ -167,11 +167,11 @@ final class ChecklistPanel: NSPanel {
 
     /// One saved choice decides the notification; an unknown or missing value falls back to the standard sound.
     private static func alertSelftest() throws {
-        let suite = "dev.ancplua.vitals.selftest." + UUID().uuidString
-        guard let defaults = UserDefaults(suiteName: suite) else {
+        guard let scratch = ScratchDefaults() else {
             throw CommandError.failure("The self-test could not create its settings.")
         }
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { scratch.remove() }
+        let defaults = scratch.defaults
         guard WaitingAlert.sounds.contains(WaitingAlert.standard), WaitingAlert.choice(defaults) == WaitingAlert.standard else {
             throw CommandError.failure("The standard notification sound is not one of the system's sounds.")
         }
@@ -293,11 +293,11 @@ final class ChecklistPanel: NSPanel {
 
     /// A restart of the menu app must bring back an open panel with its selection, and leave a closed one closed.
     private static func restartSelftest(store: ChecklistStore, selecting id: String) throws {
-        let suite = "dev.ancplua.vitals.selftest." + UUID().uuidString
-        guard let defaults = UserDefaults(suiteName: suite) else {
+        guard let scratch = ScratchDefaults() else {
             throw CommandError.failure("The self-test could not create its settings.")
         }
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { scratch.remove() }
+        let defaults = scratch.defaults
         func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }
 
         let before = ChecklistPanel(store: store, remembering: defaults)

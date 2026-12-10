@@ -11,11 +11,11 @@ enum ClipboardPanelChecks {
     static func run() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-clipboard-panel-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = "dev.ancplua.vitals.selftest.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
+        guard let scratch = ScratchDefaults() else {
             throw CommandError.failure("Could not create throwaway preferences.")
         }
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { scratch.remove() }
+        let defaults = scratch.defaults
         try removal(in: directory.appendingPathComponent("removal"), defaults: defaults)
         try lockAndClose(in: directory.appendingPathComponent("lock"), defaults: defaults)
         try limitExportAndClear(in: directory.appendingPathComponent("export"), defaults: defaults)
@@ -76,11 +76,11 @@ enum ClipboardPanelChecks {
     static func writePreviews(to directory: URL) throws -> [String] {
         let store = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-clipboard-preview-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: store) }
-        let suite = "dev.ancplua.vitals.preview.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
+        guard let scratch = ScratchDefaults() else {
             throw CommandError.failure("Could not create throwaway preferences.")
         }
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { scratch.remove() }
+        let defaults = scratch.defaults
         let access = AccessFixture()
         let (url, board, monitor) = try fixtures(store, access: { access.value })
         defer { board.releaseGlobally() }

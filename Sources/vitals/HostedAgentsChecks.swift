@@ -282,11 +282,11 @@ enum HostedAgentsChecks {
     }
 
     private static func checkSwitch(configuration: HostedAgentsConfiguration?) throws {
-        let suite = "vitals-hosted-agents-fixture-" + UUID().uuidString
-        guard let defaults = UserDefaults(suiteName: suite), let configuration else {
+        guard let scratch = ScratchDefaults(), let configuration else {
             throw CommandError.failure("Could not make hosted agents switch fixtures.")
         }
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { scratch.remove() }
+        let defaults = scratch.defaults
         var available: HostedAgentsConfiguration? = nil
         var links: [LinkFixture] = []
         let control = HostedAgentsControl(defaults: defaults, loadConfiguration: { available }, makeLink: { _ in
