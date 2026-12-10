@@ -339,6 +339,19 @@ public struct WaitingBadge: Equatable, Sendable {
     }
 }
 
+/// What the person writes when they hand an item back: an item for the agents on the same list
+/// that names the item and says why, so that the reason reaches whoever reads the list.
+public enum ChecklistHandBack {
+    /// - Returns: The note, or nil when the person gave no reason.
+    public static func note(reason: String, item: String) -> String? {
+        let words = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return nil }
+        let subject = ChecklistArchive.stripHumanPrefix(item)
+        let excerpt = subject.count > 40 ? subject.prefix(40).trimmingCharacters(in: .whitespaces) + "…" : subject
+        return "Handed back \"\(excerpt)\": \(words)"
+    }
+}
+
 /// Pure filename and Markdown formatting for checklist items archived on removal.
 public enum ChecklistArchive {
     public static func filename(for item: ChecklistItem, date: Date = Date(), suffix: Int = 0) -> String {
@@ -385,7 +398,7 @@ public enum ChecklistArchive {
         return lines.joined(separator: "\n")
     }
 
-    private static func stripHumanPrefix(_ text: String) -> String {
+    static func stripHumanPrefix(_ text: String) -> String {
         guard ChecklistItem.addressesHuman(text), let colon = text.firstIndex(of: ":") else { return text }
         let rest = text[text.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
         return rest.isEmpty ? text : rest

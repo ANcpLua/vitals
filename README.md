@@ -61,6 +61,11 @@ are grouped under **For you**, the rest under **For agents**. Right-click an ite
 assign it to yourself or to hand it back. Agents mark such an item by starting its text
 with `Human:`.
 
+When an item did not work for you, press **Hand back** on its row in **Waiting for you** and
+say why. The item goes back to the agents, and what you wrote lands on its list as an item
+for them: `Handed back "choose the release day": it was a Sunday`. Return sends it, Escape
+or **Cancel** drops it, and an empty reason hands the item back without a note.
+
 While two such items are open, the menu bar shows a button of its own next to the readings:
 **YOU 2** in a filled capsule. One click on it opens them. The readings open the menu as
 before. When an agent puts a new item

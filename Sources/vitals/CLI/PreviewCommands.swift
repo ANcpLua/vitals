@@ -121,7 +121,8 @@ enum PreviewCommands {
         }
         try write(SystemWindow().previewImage(MenuInteractionChecks.processSnapshot()), "system-window")
         try write(MenuInteractionChecks.sampleListPanel().previewImage(), "list-window")
-        Printer.out("wrote launcher-calm, launcher-attention, system-window and list-window to \(directory.path)")
+        for (name, image) in try ChecklistPanel.previewImages() { try write(image, name) }
+        Printer.out("wrote launcher-calm, launcher-attention, system-window, list-window, waiting-for-you and waiting-for-you-hand-back to \(directory.path)")
     }
 
     private static func directory(for command: String, arguments: [String]) throws -> URL {

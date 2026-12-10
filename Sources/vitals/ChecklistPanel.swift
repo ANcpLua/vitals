@@ -271,6 +271,24 @@ final class ChecklistPanel: NSPanel {
         try expect(try store.load(list).items.last?.forHuman == false
                    && store.load(list).audit.last?.action == "assigned to agents",
                    "Handing an item back to agents was not saved.")
+
+        // "Hand back" with a reason: the reason becomes an item for the agents on the same list,
+        // and the item stops waiting for the person. Without a reason only the item moves.
+        let press = try store.add("Human: press the new button", to: list, actor: agent).items.last!
+        try observe("the item to hand back") { model.waitingCount == 1 }
+        model.handBack(item: press, in: list, reason: "  It opened nothing ")
+        var after = try store.load(list)
+        try expect(after.items.first { $0.id == press.id }?.forHuman == false
+                   && after.items.last?.text == "Handed back \"press the new button\": It opened nothing"
+                   && after.items.last?.forHuman == false && after.audit.last?.actor == .user && model.waitingCount == 0,
+                   "Handing an item back with a reason did not leave the reason on its list for the agents: \(after.items.last?.text ?? "nothing").")
+        let quiet = try store.add("Human: look at the colours", to: list, actor: agent).items.last!
+        try observe("the second item to hand back") { model.waitingCount == 1 }
+        let count = try store.load(list).items.count
+        model.handBack(item: quiet, in: list, reason: "   ")
+        after = try store.load(list)
+        try expect(after.items.count == count && after.items.last?.forHuman == false && model.waitingCount == 0,
+                   "Handing an item back without a reason added an item or left it with the person.")
     }
 
     /// A restart of the menu app must bring back an open panel with its selection, and leave a closed one closed.
@@ -334,6 +352,57 @@ final class ChecklistPanel: NSPanel {
         center()
         // In the menu app the panel keeps its place and size across restarts.
         if defaults != nil { setFrameAutosaveName("ChecklistPanel") }
+    }
+
+    /// "Waiting for you" from invented lists, drawn without showing the window: at rest, and with
+    /// the reason field of the first item open. For previews, since the real window holds
+    /// Alexander's own lists.
+    static func previewImages() throws -> [(name: String, image: NSBitmapImageRep)] {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ChecklistStore(directory: directory.appendingPathComponent("store"))
+        let agent = ChecklistActor(name: "example-agent", human: false)
+        let first = try store.create(title: "Example: release the app", workspace: "~/Projects/example", actor: agent)
+        _ = try store.add("Run the build", to: first.id, actor: agent)
+        let pressed = try store.add("Human: press the new button and say whether its window opens", to: first.id,
+                                    actor: agent).items.last!
+        let second = try store.create(title: "Example: tidy the notes", workspace: "~/Projects/notes", actor: agent)
+        _ = try store.add("Human: choose the release day", to: second.id, actor: agent)
+
+        let panel = ChecklistPanel(store: store,
+                                   archive: ChecklistArchiveWriter(directory: directory.appendingPathComponent("archive")))
+        panel.alphaValue = 0
+        panel.attachContentIfNeeded()
+        panel.model.startObserving()
+        defer {
+            panel.model.stopObserving()
+            panel.close()
+        }
+        func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        let deadline = Date(timeIntervalSinceNow: 10)
+        while panel.model.waitingCount < 2, Date() < deadline { settle(0.05) }
+        panel.model.select(ChecklistPanelModel.forYou)
+        panel.orderFront(nil)
+        panel.appearance = NSAppearance(named: .darkAqua)
+        func shot() throws -> NSBitmapImageRep {
+            guard let content = panel.contentView,
+                  let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }
+            // The window's ground does not draw off screen; a plain dark one is laid down first.
+            if let context = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                NSColor(srgbRed: 0.13, green: 0.13, blue: 0.14, alpha: 1).setFill()
+                NSRect(origin: .zero, size: rep.size).fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            content.cacheDisplay(in: content.bounds, to: rep)
+            return rep
+        }
+        settle(0.8)
+        let rest = try shot()
+        panel.model.handingBack = pressed.id
+        settle(0.8)
+        return [("waiting-for-you", rest), ("waiting-for-you-hand-back", try shot())]
     }
 
     private func attachContentIfNeeded() {
@@ -423,6 +492,7 @@ private final class ChecklistPanelModel: ObservableObject {
         didSet {
             guard selection != oldValue else { return }
             if selection != Self.forYou, !tickedHere.isEmpty { tickedHere = [] }
+            if selection != Self.forYou, handingBack != nil { handingBack = nil }
             selectionChanged?(selection)
         }
     }
@@ -460,6 +530,14 @@ private final class ChecklistPanelModel: ObservableObject {
         save { try $0.assign(item: item, toHuman: toHuman, in: list, actor: .user) }
     }
 
+    /// Hands an item that waits for the person back to the agents. What the person wrote goes
+    /// onto the same list as an item for the agents, so that they read why.
+    func handBack(item: ChecklistItem, in list: String, reason: String) {
+        if let note = ChecklistHandBack.note(reason: reason, item: item.text),
+           save({ try $0.add(note, to: list, actor: .user) }) == nil { return }
+        assign(item: item.id, toHuman: false, in: list)
+    }
+
     func remove(item: ChecklistItem, from list: WorkChecklist) {
         guard list.finishedAt == nil else { return }
         let creatorLabel = list.creator.map { WorkChecklist.displayCreator($0, peers: peers).label }
@@ -486,6 +564,8 @@ private final class ChecklistPanelModel: ObservableObject {
     @Published var creating = false
     /// Items ticked in the block during this visit. They stay in view until the person moves on.
     @Published private(set) var tickedHere: Set<String> = []
+    /// The item in "Waiting for you" whose reason for handing it back is being written.
+    @Published var handingBack: String?
     let store: ChecklistStore
     private let archive: ChecklistArchiveWriter
     private var watcher: DispatchSourceFileSystemObject?
@@ -951,6 +1031,14 @@ private struct ChecklistDetail: View {
 /// The person's open items from every list in one place. A tick is saved in the item's own list.
 private struct ForYouDetail: View {
     @ObservedObject var model: ChecklistPanelModel
+    @ViewState private var reason = ""
+    @FocusState private var focusesReason: Bool
+
+    private func handBack(_ item: ChecklistItem, in list: String) {
+        model.handBack(item: item, in: list, reason: reason)
+        model.handingBack = nil
+        reason = ""
+    }
 
     var body: some View {
         let groups = model.forYouGroups
@@ -965,6 +1053,7 @@ private struct ForYouDetail: View {
                 ForEach(groups) { group in
                     Section {
                         ForEach(group.items, id: \.id) { item in
+                          VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Toggle(item.text, isOn: Binding(
                                     get: { item.done },
@@ -973,6 +1062,17 @@ private struct ForYouDetail: View {
                                 .toggleStyle(.checkbox)
                                 .disabled(group.list.finishedAt != nil)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                if group.list.finishedAt == nil, !item.done, model.handingBack != item.id {
+                                    // The way to say "this did not work" sits on the row, not in a
+                                    // menu behind a right-click.
+                                    Button("Hand back") {
+                                        reason = ""
+                                        model.handingBack = item.id
+                                        focusesReason = true
+                                    }
+                                    .buttonStyle(.link)
+                                    .accessibilityLabel("Hand back \(item.text)")
+                                }
                                 if group.list.finishedAt == nil {
                                     Button {
                                         model.remove(item: item, from: group.list)
@@ -988,6 +1088,23 @@ private struct ForYouDetail: View {
                                     .accessibilityLabel("Remove \(item.text)")
                                 }
                             }
+                            if model.handingBack == item.id {
+                                HStack(spacing: 8) {
+                                    TextField("What did not work?", text: $reason)
+                                        .textFieldStyle(.roundedBorder)
+                                        .focused($focusesReason)
+                                        .onSubmit { handBack(item, in: group.list.id) }
+                                        .accessibilityLabel("Reason for handing back, read by the agents")
+                                    Button("Hand back") { handBack(item, in: group.list.id) }
+                                    Button("Cancel") {
+                                        model.handingBack = nil
+                                        reason = ""
+                                    }
+                                    .keyboardShortcut(.cancelAction)
+                                }
+                                .padding(.leading, 22)
+                            }
+                          }
                             .contextMenu {
                                 Button("Copy") { copyChecklistText(item.text) }
                                 Button("Hand to agents") {

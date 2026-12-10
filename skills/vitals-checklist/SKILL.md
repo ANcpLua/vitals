@@ -58,6 +58,9 @@ counts the open ones in the menu bar, so add one only when Alexander really has 
 `assign` with `human` or `agents` moves an existing item. Each item's `forHuman`
 shows whose it is, and `vitals checklist waiting` lists every open item that waits
 for Alexander. A change by Alexander that assigns a `Human:` line to `agents` hands it to you.
+Since 2026-12-10 **Hand back** in **Waiting for you** does that and adds their reason to the
+same list as an item for agents, `Handed back "<start of the line>": <reason>`: read it as what
+failed for them, reproduce it on their path, and answer on the list.
 
 Accept a tick on a `Human:` line as completed work, and an untick as that step back in
 scope. If `historyPruned` is true, reconcile with the full current list and take its

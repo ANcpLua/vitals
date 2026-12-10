@@ -109,6 +109,26 @@ func runChecklistStoreCacheChecks() {
     print("ok    checklist store: unchanged lists are not decoded again, a changed or removed one is never served stale")
 }
 
+// The person's reason for handing an item back is read by an agent that sees only the list, so the
+// note names the item it is about.
+func runChecklistHandBackChecks() {
+    func expect(_ condition: Bool, _ message: String) {
+        if !condition { fail("checklist hand back: \(message)") }
+    }
+    expect(ChecklistHandBack.note(reason: "  \n ", item: "Human: choose the release day") == nil,
+           "an empty reason still made a note")
+    let short = ChecklistHandBack.note(reason: "  It was a Sunday ", item: "Human: choose the release day")
+    expect(short == "Handed back \"choose the release day\": It was a Sunday", "the note reads: \(short ?? "nothing")")
+    let long = ChecklistHandBack.note(reason: "The window opened in a corner",
+                                      item: "Human: try the launcher, then tick this. 1) Click the readings")
+    expect(long == "Handed back \"try the launcher, then tick this. 1) Cli…\": The window opened in a corner",
+           "the note on a long item reads: \(long ?? "nothing")")
+    let plain = ChecklistHandBack.note(reason: "Not mine", item: "Sign the form")
+    expect(plain == "Handed back \"Sign the form\": Not mine", "the note on an item without the Human prefix reads: \(plain ?? "nothing")")
+    expect(short.map { !ChecklistItem.addressesHuman($0) } == true, "the note would wait for the person instead of the agents")
+    print("ok    checklist hand back: the note names the item, carries the reason, and is for the agents")
+}
+
 // The text alone decides whose an item is when an agent adds it without a flag, also from a
 // hosted chat. A miss hides a step from the person; a false match puts an agent's work in front of them.
 func runChecklistTextChecks() {
