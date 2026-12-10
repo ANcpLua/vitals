@@ -60,12 +60,40 @@ struct ClaudeSectionModel: Equatable {
     /// block fits the screen without scrolling.
     var sessionRowLimit = ClaudeSectionModel.maxSessionRows
 
-    var visibleSessions: [AgentSessionRow] {
-        Array(rows.prefix(sessionRowLimit))
+    /// A Claude Code session that waits on a cold prompt cache: its next turn would read its whole
+    /// context again at full price. The block folds these away, and "or close" ends them.
+    func isCold(_ row: AgentSessionRow) -> Bool {
+        guard let session = row.session, !session.status.isWorking, let cache = caches[session.pid]?.main else { return false }
+        return !cache.isWarm(now: now)
     }
 
-    var hiddenSessionCount: Int {
-        max(0, rows.count - sessionRowLimit)
+    /// Every agent except the cold sessions, in the list's order.
+    var openRows: [AgentSessionRow] { rows.filter { !isCold($0) } }
+    var coldRows: [AgentSessionRow] { rows.filter(isCold) }
+
+    var visibleSessions: [AgentSessionRow] {
+        Array(openRows.prefix(sessionRowLimit))
+    }
+
+    /// Behind "Show n more sessions": the agents that did not fit, then the cold sessions.
+    var foldedSessions: [AgentSessionRow] {
+        Array(openRows.dropFirst(sessionRowLimit)) + coldRows
+    }
+
+    var hiddenSessionCount: Int { foldedSessions.count }
+
+    /// The prompt for the chat that takes over what closed cold sessions left: their names,
+    /// folders, log files and the way back, as they are known now.
+    func handoff(for sessions: [ClaudeSession]) -> String? {
+        ColdSessionHandoff.prompt(sessions.compactMap { session in
+            guard let row = rows.first(where: { $0.session?.pid == session.pid }) else { return nil }
+            let name = row.primary(title: title(row))
+            return ColdSessionHandoff.Closed(
+                name: name.isEmpty ? session.sessionId : name,
+                workspace: (session.cwd as NSString).abbreviatingWithTildeInPath,
+                logFiles: transcriptGroup(for: row)?.allPaths ?? [],
+                resume: ClaudeSessionExit.resumeCommand(session))
+        })
     }
 
     /// The largest number of agents, up to `maxSessionRows`, whose rows fit into `available` points
@@ -77,9 +105,11 @@ struct ClaudeSectionModel: Equatable {
             + Self.sessionsHeaderHeight + Self.bottomPadding
         var used = fixed
         var limit = 0
-        for row in rows.prefix(Self.maxSessionRows) {
+        let open = openRows
+        let folded = rows.count - open.count
+        for row in open.prefix(Self.maxSessionRows) {
             let height = Self.rowHeight(detailLines(row, width: width))
-            let more = rows.count > limit + 1 ? Self.moreHeight : 0
+            let more = open.count > limit + 1 || folded > 0 ? Self.moreHeight : 0
             if limit > 0, used + height + more > available { break }
             used += height
             limit += 1
@@ -552,6 +582,21 @@ final class ClaudeSectionView: NSView {
     /// Asks for fresh usage numbers and sessions. The caption says when they were last read.
     var onRefresh: (@MainActor () -> Void)?
     private let moreButton = NSButton(title: "", target: nil, action: nil)
+    private let closeColdButton = NSButton(title: "", target: nil, action: nil)
+    /// "or close" was clicked once: until when a second click ends the cold sessions.
+    private var closeArmedUntil: Date?
+    private var closingCold = false
+    /// What the last close did, shown in the button's place for a minute, also in the view that
+    /// replaces this one when the list changes.
+    static var closedNote: (text: String, until: Date)?
+    /// Ends the sessions and reports the ones that are gone. Replaced by the interaction checks,
+    /// which must not signal a process.
+    var endSessions: @MainActor ([ClaudeSession], @escaping @MainActor @Sendable ([ClaudeSession]) -> Void) -> Void = { sessions, finished in
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ended = sessions.filter { ClaudeSessionExit.end($0) != .stillRunning }
+            DispatchQueue.main.async { finished(ended) }
+        }
+    }
     private var usageRows: [MetricBarView] = []
     private var sessionRows: [ClaudeSessionRowView] = []
     private weak var sectionItem: NSMenuItem?
@@ -594,6 +639,13 @@ final class ClaudeSectionView: NSView {
         moreButton.target = self
         moreButton.action = #selector(toggleRemainingSessions)
 
+        closeColdButton.isBordered = false
+        closeColdButton.alignment = .left
+        closeColdButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        closeColdButton.target = self
+        closeColdButton.action = #selector(closeColdClicked)
+        closeColdButton.setAccessibilityLabel("Close cold sessions")
+
         copyAllLabel.toolTip = "Copy every agent, including hidden ones"
         copyAllLabel.setAccessibilityLabel("Copy all agents")
         copyAllLabel.onClick = { [weak self] in
@@ -611,6 +663,7 @@ final class ClaudeSectionView: NSView {
         addSubview(copyAllLabel)
         addSubview(refreshLabel)
         addSubview(moreButton)
+        addSubview(closeColdButton)
         rebuildRows()
         apply()
     }
@@ -645,6 +698,7 @@ final class ClaudeSectionView: NSView {
         moreButton.title = sessionsExpanded ? "Show fewer sessions"
             : "Show \(count) more \(count == 1 ? "session" : "sessions")"
         moreButton.setAccessibilityExpanded(sessionsExpanded)
+        updateCloseCold()
 
         guard let sectionItem, let menu = sectionItem.menu else { return }
         let remainingCount = sessionsExpanded ? count : 0
@@ -655,7 +709,7 @@ final class ClaudeSectionView: NSView {
 
         // Each additional session is its own menu item so AppKit can scroll a long list.
         let firstIndex = menu.index(of: sectionItem) + 1
-        for (offset, session) in model.rows.dropFirst(model.sessionRowLimit).enumerated() {
+        for (offset, session) in model.foldedSessions.enumerated() {
             let lines = model.detailLines(session, width: contentWidth)
             let height = ClaudeSectionModel.rowHeight(lines)
             if offset < remainingItems.count, let row = remainingItems[offset].view as? ClaudeSessionRowView,
@@ -665,6 +719,20 @@ final class ClaudeSectionView: NSView {
             }
             let row = ClaudeSessionRowView(horizontalInset: Self.horizontalInset)
             row.copyText = { [weak self] text in self?.copyText(text) }
+            // Exit on a cold session leaves the handoff prompt on the clipboard, not only the way back.
+            row.endSession = { [weak self] session, finished in
+                guard let self else { return }
+                let model = self.model
+                guard model.rows.contains(where: { $0.session?.pid == session.pid && model.isCold($0) }) else {
+                    self.copyText(ClaudeSessionExit.resumeCommand(session))
+                    self.endSessions([session]) { ended in finished(ended.isEmpty ? .stillRunning : .exited) }
+                    return
+                }
+                self.endSessions([session]) { [weak self] ended in
+                    if let prompt = model.handoff(for: ended) { self?.copyText(prompt) }
+                    finished(ended.isEmpty ? .stillRunning : .exited)
+                }
+            }
             row.frame.size.height = height
             row.update(session, model: model, lines: lines)
             let item = NSMenuItem.wrapping(row, width: frame.width)
@@ -675,6 +743,56 @@ final class ClaudeSectionView: NSView {
                 remainingItems.append(item)
             }
             menu.insertItem(item, at: firstIndex + offset)
+        }
+    }
+
+    /// "or close n cold" beside "Show n more sessions": the first click asks, the second within
+    /// five seconds ends the cold sessions and copies the handoff prompt.
+    private func updateCloseCold() {
+        let cold = model.coldRows.count
+        let asking = (closeArmedUntil ?? .distantPast) > Date()
+        if closingCold {
+            closeColdButton.title = "closing…"
+        } else if asking {
+            closeColdButton.title = "close \(cold) cold \(cold == 1 ? "session" : "sessions")?"
+        } else if let note = Self.closedNote, note.until > Date() {
+            closeColdButton.title = note.text
+        } else {
+            closeColdButton.title = "or close \(cold) cold"
+        }
+        let showsNote = !closingCold && !asking && (Self.closedNote?.until ?? .distantPast) > Date()
+        closeColdButton.isHidden = model.hiddenSessionCount == 0 || (cold == 0 && !showsNote && !closingCold)
+        closeColdButton.isEnabled = cold > 0 && !closingCold
+        closeColdButton.contentTintColor = asking ? Palette.amber : Palette.secondary
+        closeColdButton.setAccessibilityValue(closeColdButton.title)
+        needsLayout = true
+    }
+
+    @objc private func closeColdClicked() {
+        let cold = model.coldRows.compactMap(\.session)
+        guard !cold.isEmpty, !closingCold else { return }
+        guard let until = closeArmedUntil, until > Date() else {
+            closeArmedUntil = Date().addingTimeInterval(5)
+            Self.closedNote = nil
+            updateCloseCold()
+            return
+        }
+        closeArmedUntil = nil
+        closingCold = true
+        updateCloseCold()
+        // The names and log files as they are now: the list forgets a session once it is gone.
+        let model = model
+        endSessions(cold) { [weak self] ended in
+            let note: String
+            if let prompt = model.handoff(for: ended) {
+                self?.copyText(prompt)
+                note = "closed \(ended.count) · prompt copied"
+            } else {
+                note = "still running"
+            }
+            ClaudeSectionView.closedNote = (note, Date().addingTimeInterval(60))
+            self?.closingCold = false
+            self?.updateCloseCold()
         }
     }
 
@@ -799,7 +917,10 @@ final class ClaudeSectionView: NSView {
         }
         if model.hiddenSessionCount > 0 {
             y -= ClaudeSectionModel.moreHeight
-            moreButton.frame = NSRect(x: inset, y: y, width: contentWidth, height: ClaudeSectionModel.moreHeight)
+            let moreWidth = min(ceil(moreButton.intrinsicContentSize.width) + 4, contentWidth)
+            moreButton.frame = NSRect(x: inset, y: y, width: moreWidth, height: ClaudeSectionModel.moreHeight)
+            closeColdButton.frame = NSRect(x: inset + moreWidth + 6, y: y, width: max(0, contentWidth - moreWidth - 6),
+                                           height: ClaudeSectionModel.moreHeight)
         }
     }
 }

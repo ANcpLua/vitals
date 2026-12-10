@@ -12,6 +12,7 @@ enum MenuInteractionChecks {
         try checkPlacement(snapshot)
         try checkMembers(snapshot)
         try checkSessions()
+        try checkColdSessions()
         try checkAgentRows()
         try checkGeminiAgentRows()
         try checkTranscriptsMenu()
@@ -31,6 +32,53 @@ enum MenuInteractionChecks {
         }
         try checkLauncher()
         try checkListWindow()
+    }
+
+    /// The Claude block folds away only the Claude Code sessions whose prompt cache is cold, and
+    /// "or close" ends exactly those, after a second click, and leaves the handoff prompt on the clipboard.
+    private static func checkColdSessions() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "SAMPLE", detail: ""),
+                                                usage: .unavailable("usage not read in the check"), capturedAt: now)
+        let model = SessionsPreview.samples(now: now, telemetry: telemetry)
+        guard model.coldRows.map({ $0.session?.name }) == ["Review notes"], model.visibleSessions.count == 4,
+              !model.visibleSessions.contains(where: { model.isCold($0) }), model.hiddenSessionCount == 1,
+              model.foldedSessions.last?.session?.name == "Review notes" else {
+            throw CommandError.failure("The Claude block did not fold away exactly the session with the cold cache.")
+        }
+        var tight = model
+        tight.sessionRowLimit = 2
+        guard tight.visibleSessions.count == 2, tight.foldedSessions.count == 3,
+              tight.foldedSessions.last?.session?.name == "Review notes" else {
+            throw CommandError.failure("With room for two agents the block did not fold the rest away with the cold session last.")
+        }
+        ClaudeSectionView.closedNote = nil
+        @MainActor final class Log { var copied: [String] = []; var ended: [[Int32]] = [] }
+        let log = Log()
+        let view = ClaudeSectionView(model: model, width: 352)
+        view.copyText = { log.copied.append($0) }
+        view.endSessions = { sessions, finished in
+            log.ended.append(sessions.map(\.pid))
+            finished(sessions)
+        }
+        let menu = NSMenu()
+        view.add(to: menu, expanded: false)
+        guard let close = view.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.accessibilityLabel() == "Close cold sessions" }),
+              !close.isHidden, close.title == "or close 1 cold" else {
+            throw CommandError.failure("The block did not offer to close its one cold session.")
+        }
+        close.performClick(nil)
+        guard close.title == "close 1 cold session?", log.ended.isEmpty, log.copied.isEmpty else {
+            throw CommandError.failure("One click on \"or close\" already ended sessions, or did not ask.")
+        }
+        close.performClick(nil)
+        guard log.ended == [[41_003]], log.copied.count == 1, close.title == "closed 1 · prompt copied",
+              log.copied[0].hasPrefix("1 Claude Code session was closed because its prompt cache was cold."),
+              log.copied[0].contains("Review notes · /Users/example/Projects/example"),
+              log.copied[0].contains("resume: cd '/Users/example/Projects/example' && claude --resume 'sample-41003'") else {
+            throw CommandError.failure("The second click did not end the cold session and copy its handoff prompt: \(log.ended), \(log.copied.first?.prefix(200) ?? "nothing copied").")
+        }
+        ClaudeSectionView.closedNote = nil
     }
 
     /// The launcher's buttons: each is one accessibility element with its feature's name and its
@@ -134,6 +182,17 @@ enum MenuInteractionChecks {
         }
         guard rows[1].accessibilityPerformPress(), !rows[0].accessibilityPerformPress(), target.chosen == ["Check again"] else {
             throw CommandError.failure("A press on a list row did not run its item's action: \(target.chosen).")
+        }
+        // Tab reaches the rows that act, and Return presses the one in focus.
+        guard rows[1].acceptsFirstResponder, rows[1].canBecomeKeyView, !rows[0].acceptsFirstResponder,
+              let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                           context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false,
+                                           keyCode: 36) else {
+            throw CommandError.failure("A list row that acts cannot take the keyboard focus, or a text row can.")
+        }
+        rows[1].keyDown(with: enter)
+        guard target.chosen == ["Check again", "Check again"] else {
+            throw CommandError.failure("Return on a focused list row did not run its item's action: \(target.chosen).")
         }
         choice.state = .off
         panel.reload()

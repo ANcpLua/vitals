@@ -44,6 +44,8 @@ final class MenuListPanel: NSPanel {
         minSize = NSSize(width: width, height: 160)
         maxSize = NSSize(width: width, height: 2_000)
         setFrameAutosaveName(autosaveName)
+        // Tab and Shift-Tab walk the rows that act; Space or Return presses the one in focus.
+        autorecalculatesKeyViewLoop = true
 
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -435,6 +437,26 @@ final class MenuListRow: NSView {
 
     override func accessibilityPerformPress() -> Bool { activate() }
 
+    // MARK: Keyboard
+
+    override var acceptsFirstResponder: Bool { isActionable }
+    override var canBecomeKeyView: Bool { isActionable }
+    override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 6, dy: 0) }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0), xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        noteFocusRingMaskChanged()
+        return super.becomeFirstResponder()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // Return, the keypad's Enter and Space press the row.
+        if [36, 76, 49].contains(event.keyCode) { _ = activate() } else { super.keyDown(with: event) }
+    }
+
     /// Runs the item's action, or opens its further choices beside the row.
     @discardableResult
     func activate() -> Bool {
@@ -482,6 +504,15 @@ final class MenuListViewRow: NSView {
     }
 
     @objc private func press() { _ = accessibilityPerformPress() }
+
+    override var acceptsFirstResponder: Bool { submenu != nil }
+    override var canBecomeKeyView: Bool { submenu != nil }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { bounds.fill() }
+
+    override func keyDown(with event: NSEvent) {
+        if [36, 76, 49].contains(event.keyCode) { _ = accessibilityPerformPress() } else { super.keyDown(with: event) }
+    }
 
     override func accessibilityPerformPress() -> Bool {
         guard let submenu else { return false }

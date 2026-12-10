@@ -114,7 +114,18 @@ Rows show the turn state (`open` for browser tabs) and prompt-cache time when th
 marks a Claude Code or Antigravity process whose terminal tab or window is gone while it keeps running, so nobody
 can type to it. **Exit** on a terminal Claude session's row asks on the first click; the second puts the
 line that resumes it (its folder, session ID and name) on the clipboard and sends SIGINT, also to a
-session whose terminal is gone. `vitals end-session PID` does the same and prints that line. **Needs you** marks a blocked turn. **Asks you** marks a pending question
+session whose terminal is gone. `vitals end-session PID` does the same and prints that line.
+
+The list shows every agent except the Claude Code sessions that wait on a cold prompt cache: a
+turn in one of those would read its whole context again at full price. They sit behind
+**Show n more sessions**, last in the list. **or close n cold** next to it asks on the first
+click; the second ends those sessions and puts a handoff prompt on the clipboard for the chat
+that takes their work over: how many were closed and why, each one's name, folder, log files
+and resume line, and the task to read the logs, find what is unfinished or was forgotten, and
+to remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it.
+**Exit** on a cold session copies the same prompt for that one session.
+
+**Needs you** marks a blocked turn. **Asks you** marks a pending question
 or a turn that ended with one. Hover over a session, click a row, or click **Copy all** for a labeled plain-text summary (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). The usage bars show Anthropic's reported limits.
 In the terminal, `vitals gemini` lists detected `agy` and `gemini.app` sessions, `vitals burn` summarizes recent calls from local transcripts, `vitals transcripts [--json]` lists each running agent's current and earlier `.jsonl` files (kept together across `/compact`, `/clear`, `/rename` and `--resume` in `~/Library/Application Support/Vitals/agent-transcripts.json`) plus subagent transcripts, and
 `vitals claude` also requests current usage. The **Transcripts** button opens a window that reveals or copies any agent or subagent `.jsonl` path (including `transcript_full.jsonl` for `agy`).
