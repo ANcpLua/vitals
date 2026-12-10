@@ -228,6 +228,28 @@ enum MenuInteractionChecks {
         guard !panel.isVisible, visible == [true, false], panel.rows.isEmpty else {
             throw CommandError.failure("Closing the list window did not stop its feature and drop its rows: \(visible), \(panel.rows.count) rows.")
         }
+        // A feature that builds its window again, as System does when the network column comes or
+        // goes, hands the keyboard to the same row of the new window.
+        let slot = WindowSlot()
+        var built: [MenuListPanel] = []
+        let make = {
+            let next = MenuListPanel(title: "Check", autosaveName: frameName, source: { menu })
+            next.alphaValue = 0
+            built.append(next)
+            return next
+        }
+        slot.toggle(activating: false, make)
+        guard let first = built.last, let focused = first.rows.compactMap({ $0 as? MenuListRow }).first(where: \.isActionable),
+              first.makeFirstResponder(focused) else {
+            throw CommandError.failure("The window slot did not open a window whose row takes the keyboard.")
+        }
+        slot.rebuild(activating: false, make)
+        guard built.count == 2, !first.isVisible, let second = built.last, second.isVisible,
+              (second.firstResponder as? MenuListRow)?.accessibilityLabel() == "Check again" else {
+            throw CommandError.failure("A window that was built again did not keep the keyboard on its row.")
+        }
+        slot.discard()
+        guard !second.isVisible else { throw CommandError.failure("The window slot kept its window after it was discarded.") }
         let system = SystemWindow()
         _ = system.record(processSnapshot())
         guard !system.isVisible, system.processes.rowCount == 0 else {

@@ -61,7 +61,9 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   not tried. It refuses drags in the menu bar, so only Alexander can move a menu-bar item.
 - When a batch starts, that front app becomes active again and the open Vitals menu closes. Open
   the menu and press its button within one batch; the window that opens then takes clicks, and
-  keys after a click in it. Keys were refused while the menu was open.
+  keys after a click in it. Keys were refused while the menu was open. After a click on something
+  in the menu that does not close it (the **Heizöl** state), the menu was still open in the next
+  batch, whose first click on the readings then closed it.
 - With the menu open, the buttons' roles, names and states can be read through the accessibility
   API from a shell (`AXExtrasMenuBar` of the app, identifiers `launcher.<id>`).
 - The background `app_*` tools need an open window and press through accessibility (`AXPress`):
@@ -69,9 +71,15 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
 - Full-screen screenshots hide every app that is not approved and leave it hidden, so show those
   apps again when you are done, and do not take the screen while Alexander is working at the Mac.
 - The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages** and **Checklists**
-  show Alexander's own data. Prove their buttons by the window's title through accessibility and
-  take no screenshot while one is open; a tick in the checklist window is recorded as Alexander's.
-  Screenshots of the menu show the agents' names and stay out of the repository.
+  show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
+  2026-12-10 and, minutes after letting it through once, the one that opens **Transcripts**. Where
+  it lets a click through, the window's title read through accessibility is the proof, with no
+  screenshot while the window is open; a refused click goes to Alexander on the `Human:` line.
+  **Clipboard** is proven on a test history (below). A tick in the checklist window is recorded as
+  Alexander's. Screenshots of the menu show the agents' names and stay out of the repository.
+- A feature window opens with no row in keyboard focus. Click its title bar, then Tab reaches the
+  first row and Shift-Tab the last. The clipboard panel closes when Vitals stops being active, so
+  what a proof does in it belongs in the batch that opened it.
 - A macOS prompt on screen is Alexander's to answer, and the tool refuses clicks on it.
 
 For the clipboard panel, prove and show interactions on a test history, because the real one can

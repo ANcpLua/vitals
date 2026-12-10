@@ -169,7 +169,7 @@ final class MenuListPanel: NSPanel {
     }
 
     /// The row that has the keyboard, by its place and its title.
-    private var focusedRow: (index: Int, title: String)? {
+    fileprivate var focusedRow: (index: Int, title: String)? {
         guard let view = firstResponder as? NSView, let index = stack.arrangedSubviews.firstIndex(of: view) else { return nil }
         return (index, (view as? MenuListRow)?.title ?? "")
     }
@@ -177,7 +177,7 @@ final class MenuListPanel: NSPanel {
     /// Gives the keyboard back to the row that had it before the rows were drawn again: the one
     /// with its title, else the one in its place. A row that cannot take it for now, as while a
     /// check runs, gets it back when it can.
-    private func restore(_ focus: (index: Int, title: String)?) {
+    fileprivate func restore(_ focus: (index: Int, title: String)?) {
         guard let focus else {
             // AppKit hands a window whose rows changed to its first row.
             if let view = firstResponder as? NSView, stack.arrangedSubviews.contains(view) { makeFirstResponder(nil) }
@@ -290,7 +290,8 @@ final class WindowSlot {
 
     var isOpen: Bool { panel?.isVisible == true }
 
-    func toggle(_ make: () -> MenuListPanel) {
+    /// - Parameter activating: False leaves the application in front where it is; the checks use it.
+    func toggle(activating: Bool = true, _ make: () -> MenuListPanel) {
         if let panel, panel.isVisible {
             panel.close()
             return
@@ -304,14 +305,27 @@ final class WindowSlot {
                 self.panel = nil
             }
         }
-        panel.open()
+        panel.open(activating: activating)
     }
 
-    /// Closes the window and forgets it at once, for a feature that needs a differently built one.
+    /// Closes the window and forgets it at once.
     func discard() {
         let closing = panel
         panel = nil
         closing?.close()
+    }
+
+    /// Builds the open window again, for a feature whose window changes its width with a choice,
+    /// and gives the keyboard back to the row that had it. A closed window stays closed.
+    func rebuild(activating: Bool = true, _ make: () -> MenuListPanel) {
+        guard let old = panel, old.isVisible else {
+            discard()
+            return
+        }
+        let focus = old.focusedRow
+        discard()
+        toggle(activating: activating, make)
+        if let focus { panel?.restore(focus) }
     }
 
     /// For previews: the window made but not shown.

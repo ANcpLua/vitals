@@ -27,9 +27,7 @@ final class SystemWindow {
         // The network switch changes the table's width, so the window is built again.
         processes.onRefresh = { [weak self] in
             guard let self else { return }
-            let wasVisible = self.isVisible
-            self.window.discard()
-            if wasVisible { self.toggle() }
+            self.window.rebuild(self.makePanel)
             self.onStatusChange?()
         }
     }
