@@ -80,6 +80,11 @@ public struct ChecklistStore: Sendable {
         try update(id) { try $0.set(done, item: itemID, actor: actor) }
     }
 
+    public func edit(item itemID: String, text: String, in id: String,
+                     actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.edit(item: itemID, text: text, actor: actor) }
+    }
+
     public func remove(item itemID: String, in id: String, actor: ChecklistActor) throws -> WorkChecklist {
         try update(id) { _ = try $0.remove(item: itemID, actor: actor) }
     }

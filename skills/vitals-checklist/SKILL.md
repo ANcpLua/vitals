@@ -24,6 +24,23 @@ vitals checklist add "$list_id" "Run the release build"
 vitals checklist check "$list_id" "$item_id"
 ```
 
+Since 2026-12-10 a line can be corrected instead of ticked wrongly or written a second time:
+
+```sh
+vitals checklist edit "$list_id" "$item_id" "Run the release build on the Mac"
+vitals checklist remove "$list_id" "$item_id"
+```
+
+`edit` rewords an item and keeps its ID, its tick and whose it is. Only an edit that adds or
+drops the `Human:` prefix moves the item with it, to Alexander or back to the agents, and
+Vitals announces a line that newly waits for them. `remove` takes a line off the list that
+should never have stood there, such as a duplicate or a hook's false record; work that was
+done is ticked, not removed. Both return the list and are recorded in its activity with the
+text and your actor name, which is where Alexander sees them. Neither works on a finished
+list, and on the two lists Vitals keeps for agent mail (`Agent mail: held`, `Agent mail: dead
+letters`) only Alexander changes a line, in the app. Hosted chats do not have the two
+commands: the relay's `checklist_update` adds, ticks and assigns.
+
 Agents write the list. As of 2026-12-09 Alexander reads it in the menu and edits only
 `Human:` lines, ticking one when its step is done, and an agent may check or edit a
 `Human:` line as well, for instance after Alexander says in the chat that it is done. The

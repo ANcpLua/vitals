@@ -50,7 +50,9 @@ work. In the open menu the arrow keys move between the buttons and Return presse
 
 Press **Checklists** to open **Progress checklists** and see active and finished work. Check or uncheck an
 item, or add a line to steer the agent working on that list. **Activity** shows who
-changed each item and when. The agent updates the same list from the shell.
+changed each item and when. The agent updates the same list from the shell. There it can
+also reword an item (`vitals checklist edit ID ITEM TEXT`) or take a wrong one off the list
+(`vitals checklist remove ID ITEM`), and **Activity** names both with the item's text.
 Finish a list once everything is checked. You can reopen it later.
 
 **Waiting for you** at the top of the window collects the open items that need you from

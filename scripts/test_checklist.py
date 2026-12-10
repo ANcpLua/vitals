@@ -322,6 +322,95 @@ class ChecklistTests(unittest.TestCase):
         self.assertEqual(self.read('waiting'), [])
         self.assertNotEqual(self.invoke('assign', key, build['id'], 'human').returncode, 0)
 
+    def test_edit_and_remove_items(self):
+        usage = self.invoke('--help').stdout
+        self.assertIn('edit ID ITEM TEXT', usage)
+        self.assertIn('remove ID ITEM', usage)
+        key = self.read('create', 'Reword and remove')['id']
+        self.read('add', key, 'Run the biuld')
+        self.read('add', key, 'Human: choose the day')
+        listed = self.read('add', key, 'Deployed')
+        build, day, wrong = (item['id'] for item in listed['items'])
+        before = self.read('check', key, build)
+
+        # An edited item stays the same item: its ID, its place and its tick. A spoofed
+        # environment does not make the edit the person's.
+        edited = self.read('edit', key, build, 'Run the build', '--actor', 'Named contributor',
+                           extra_env={'VITALS_CHECKLIST_HUMAN': '1'})
+        self.assertEqual(edited, self.read('show', key))
+        self.assertEqual(edited['items'][0], {'id': build, 'text': 'Run the build', 'done': True, 'forHuman': False})
+        self.assertEqual(edited['items'][1:], before['items'][1:])
+        self.assertEqual(edited['revision'], before['revision'] + 1)
+        event = edited['audit'][-1]
+        self.assertEqual((event['action'], event['itemID'], event['text'], event['actor']),
+                         ('edited', build, 'Run the build', {'name': 'Named contributor', 'human': False}))
+        self.assertEqual(self.read('changes', key, before['revision'])['events'], [event])
+        self.assertEqual(self.read('edit', key, build, ' Run the build ')['revision'], edited['revision'])
+        dashed = self.read('edit', key, build, '--', '--release build')
+        self.assertEqual(dashed['items'][0]['text'], '--release build')
+        current = self.read('edit', key, build, 'Run the build')
+
+        # Whose item it is follows the text only when the edit adds or drops the prefix.
+        reworded = self.read('edit', key, day, 'Human: choose the release day')
+        self.assertEqual((reworded['revision'], reworded['items'][1]['forHuman']), (current['revision'] + 1, True))
+        handed = self.read('edit', key, wrong, 'Human: confirm the deploy')
+        self.assertEqual(handed['revision'], reworded['revision'] + 2)
+        self.assertEqual([(e['action'], e['itemID'], e['text']) for e in handed['audit'][-2:]],
+                         [('edited', wrong, 'Human: confirm the deploy'),
+                          ('assigned to human', wrong, 'Human: confirm the deploy')])
+        self.assertEqual([entry['item'] for entry in self.read('waiting')], [day, wrong])
+        taken = self.read('edit', key, wrong, 'Deployed')
+        self.assertFalse(taken['items'][2]['forHuman'])
+        self.assertEqual(taken['audit'][-1]['action'], 'assigned to agents')
+        self.assertEqual([entry['item'] for entry in self.read('waiting')], [day])
+
+        # A refused edit or removal says why on stderr and leaves the list as it was.
+        for args, code in [(('edit', key, build, ' '), 1), (('edit', key, key, 'No such item'), 1),
+                           (('edit', key, build), 2), (('edit', key, build, 'One', 'Two'), 2),
+                           (('edit', key, build, 'Text', '--for-human'), 2),
+                           (('remove', key), 2), (('remove', key, key), 1),
+                           (('remove', key, build, 'extra'), 2), (('remove', key, build, '--human'), 2)]:
+            with self.subTest(args=args):
+                result = self.invoke(*args)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertTrue(result.stderr.strip())
+                self.assertEqual(result.stdout, '')
+        self.assertEqual(self.read('show', key), taken)
+
+        # Removal takes the item off the list and keeps its text in the activity.
+        removed = self.read('remove', key, wrong, '--actor', 'Named contributor',
+                            extra_env={'VITALS_CHECKLIST_HUMAN': '1'})
+        self.assertEqual(removed, self.read('show', key))
+        self.assertEqual(removed['items'], taken['items'][:2])
+        self.assertEqual(removed['revision'], taken['revision'] + 1)
+        event = removed['audit'][-1]
+        self.assertEqual((event['action'], event['itemID'], event['text'], event['actor']),
+                         ('removed', wrong, 'Deployed', {'name': 'Named contributor', 'human': False}))
+        self.assertEqual(self.invoke('remove', key, wrong).returncode, 1)
+        self.assertEqual(self.read('changes', key, 0, '--human')['events'], [])
+        summary, = [entry for entry in self.read('list') if entry['id'] == key]
+        self.assertEqual((summary['itemCount'], summary['completedCount'], summary['waitingForHuman']), (2, 1, 1))
+        # With the open item gone the list can be finished, and a finished list is not edited.
+        self.read('remove', key, day)
+        finished = self.read('finish', key)
+        for args in [('edit', key, build, 'Run it again'), ('remove', key, build)]:
+            with self.subTest(args=args):
+                self.assertEqual(self.invoke(*args).returncode, 1)
+        self.assertEqual(self.read('show', key), finished)
+
+        # On the lists Vitals keeps for agent mail the person's tick releases a message and
+        # their removal drops it, so the CLI neither rewords nor removes a line there.
+        for title in ('Agent mail: held', 'Agent mail: dead letters'):
+            with self.subTest(title=title):
+                mail = self.read('create', title)['id']
+                held = self.read('add', mail, 'Held: a message from a hosted chat', '--for-human')
+                line = held['items'][0]['id']
+                for args in [('edit', mail, line, 'Human: tick this'), ('remove', mail, line)]:
+                    result = self.invoke(*args)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn('agent mail', result.stderr)
+                self.assertEqual(self.read('show', mail), held)
+
     def test_readers_reject_invalid_cursors(self):
         made = self.read('create', 'Validate revision')
         for verb in ('changes', 'watch'):

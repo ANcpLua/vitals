@@ -153,8 +153,8 @@ struct AgentMailLinkStore: Sendable {
 /// into Release, Drop, Continue, and Dismiss actions (section 4.4 of the v2 contract).
 @MainActor
 final class AgentMailBridge {
-    static let heldListTitle = "Agent mail: held"
-    static let deadLettersListTitle = "Agent mail: dead letters"
+    static let heldListTitle = WorkChecklist.heldMailTitle
+    static let deadLettersListTitle = WorkChecklist.deadLettersTitle
     static let bridgeActor = ChecklistActor(name: "vitals-mail-bridge", human: false)
 
     struct LocalNotice: Decodable, Sendable, Equatable {
@@ -452,7 +452,7 @@ final class AgentMailBridge {
         emitFrame: ((String) throws -> Void)?
     ) async throws -> Bool {
         var needsOutboundDrain = false
-        for list in lists where Self.isSpecialList(list.title) {
+        for list in lists where list.isKeptForAgentMail {
             let cursor = linkStore.loadState().processedRevisions[list.id] ?? 0
             guard list.revision > cursor else { continue }
             let humanEvents = list.audit
@@ -525,10 +525,6 @@ final class AgentMailBridge {
             }
         }
         return needsOutboundDrain
-    }
-
-    private static func isSpecialList(_ title: String) -> Bool {
-        title == heldListTitle || title == deadLettersListTitle
     }
 
     private func addItem(_ text: String, toListTitled title: String) throws -> String {

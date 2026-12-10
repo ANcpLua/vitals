@@ -14,7 +14,7 @@ public struct ChecklistActor: Codable, Sendable, Equatable {
 
 public struct ChecklistItem: Codable, Sendable, Equatable {
     public let id: String
-    public let text: String
+    public fileprivate(set) var text: String
     public fileprivate(set) var done: Bool
     /// True while the item waits for the person, false while it is an agent's.
     public fileprivate(set) var forHuman: Bool
@@ -111,6 +111,7 @@ public enum ChecklistError: String, LocalizedError, Sendable {
     case incomplete = "Check the remaining items before finishing this checklist."
     case invalidRevision = "The revision must be between zero and the current checklist revision."
     case invalidFile = "The checklist file has an unsupported format or inconsistent identity."
+    case mailList = "Vitals keeps this list for agent mail. Tick or remove its items in the app."
     case privateDirectory = "The checklist directory must be owned by you with permissions 0700."
 
     public var errorDescription: String? { rawValue }
@@ -187,6 +188,17 @@ public struct WorkChecklist: Codable, Sendable {
         return (actor.name, nil, false)
     }
 
+    /// The two lists the app keeps for agent mail. Each item there stands for a held or an
+    /// undelivered message, and the person's tick or removal releases, continues or drops it.
+    public static let heldMailTitle = "Agent mail: held"
+    public static let deadLettersTitle = "Agent mail: dead letters"
+
+    /// What such an item says is what the person agrees to with a tick, so `edit` and `remove`
+    /// there are the person's alone.
+    public var isKeptForAgentMail: Bool {
+        title == Self.heldMailTitle || title == Self.deadLettersTitle
+    }
+
     /// Open items the person has to act on. A finished list has none, because finishing needs every item done.
     public var waitingForHuman: [ChecklistItem] { items.filter { $0.forHuman && !$0.done } }
 
@@ -225,9 +237,29 @@ public struct WorkChecklist: Codable, Sendable {
         record(done ? "checked" : "unchecked", text: items[index].text, itemID: itemID, actor: actor, date: date)
     }
 
+    /// Replaces an item's text. Whose item it is stays as it was, unless the edit puts the
+    /// `Human:` prefix there or takes it away: then the text decides, as it does in `add`, and
+    /// the move is recorded as an assignment of its own.
+    public mutating func edit(item itemID: String, text: String, actor: ChecklistActor,
+                              date: Date = Date()) throws {
+        try requireOpen(actor)
+        try requireOwnItems(actor)
+        let clean = try Self.cleaned(text)
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
+        let before = items[index].text
+        guard before != clean else { return }
+        items[index].text = clean
+        record("edited", text: clean, itemID: itemID, actor: actor, date: date)
+        let addressed = ChecklistItem.addressesHuman(clean)
+        if addressed != ChecklistItem.addressesHuman(before) {
+            try assign(item: itemID, toHuman: addressed, actor: actor, date: date)
+        }
+    }
+
     @discardableResult
     public mutating func remove(item itemID: String, actor: ChecklistActor, date: Date = Date()) throws -> ChecklistItem {
         try requireOpen(actor)
+        try requireOwnItems(actor)
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
         let removed = items.remove(at: index)
         record("removed", text: removed.text, itemID: itemID, actor: actor, date: date)
@@ -275,6 +307,10 @@ public struct WorkChecklist: Codable, Sendable {
     private func requireOpen(_ actor: ChecklistActor) throws {
         try Self.validate(actor)
         guard finishedAt == nil else { throw ChecklistError.finished }
+    }
+
+    private func requireOwnItems(_ actor: ChecklistActor) throws {
+        guard actor.human || !isKeptForAgentMail else { throw ChecklistError.mailList }
     }
 
     private mutating func record(_ action: String, text: String, itemID: String? = nil,

@@ -197,3 +197,112 @@ func runChecklistTextChecks() {
     }
     print("ok    checklist text: Human and Mensch forms wait for the person, Humane and a long comma form do not")
 }
+
+// An agent rewords or takes away an item from the shell. The item must stay the same item for
+// whoever holds its ID, the person must hear about a line that only now addresses them, and the
+// lines the person agrees to with a tick on the agent-mail lists must stay out of an agent's reach.
+func runChecklistEditChecks() {
+    let agent = ChecklistActor(name: "Test agent", human: false)
+    func expect(_ condition: Bool, _ message: String) {
+        if !condition { fail("checklist edit: \(message)") }
+    }
+    func refused(_ expected: ChecklistError, _ body: () throws -> Void) -> Bool {
+        do { try body() } catch let error as ChecklistError { return error == expected } catch { return false }
+        return false
+    }
+    do {
+        var list = try WorkChecklist(title: "Release", workspace: "", actor: agent)
+        try list.add("Run the biuld", actor: agent)
+        try list.add("Human: choose the day", actor: agent)
+        try list.add("Sign the form", forHuman: true, actor: agent)
+        try list.add("Deploy", actor: agent)
+        let build = list.items[0].id, day = list.items[1].id, form = list.items[2].id, deploy = list.items[3].id
+        try list.set(true, item: build, actor: agent)
+        var watch = WaitingWatch()
+        _ = watch.update([list])
+
+        var revision = list.revision
+        try list.edit(item: build, text: "  Run the build\n", actor: agent)
+        let fixed = list.items[0]
+        expect(fixed.id == build && fixed.text == "Run the build" && fixed.done && !fixed.forHuman,
+               "a corrected item lost its ID, its tick or its owner: \(fixed)")
+        expect(list.revision == revision + 1 && list.audit.last?.action == "edited"
+               && list.audit.last?.itemID == build && list.audit.last?.text == "Run the build"
+               && list.audit.last?.actor == agent, "the edit was not recorded once, with the new text and its author")
+        expect(list.items.map(\.id) == [build, day, form, deploy], "an edit moved the item in the list")
+        try list.edit(item: build, text: "Run the build ", actor: agent)
+        expect(list.revision == revision + 1, "an edit to the same text made a new revision")
+        let nobody = ChecklistActor(name: " ", human: false)
+        expect(refused(.emptyText) { try list.edit(item: build, text: " \n", actor: agent) }, "an empty text was accepted")
+        expect(refused(.missingItem) { try list.edit(item: "no such item", text: "Other", actor: agent) },
+               "an unknown item was edited")
+        expect(refused(.emptyActor) { try list.edit(item: build, text: "Other", actor: nobody) },
+               "an edit without an author was accepted")
+        expect(list.revision == revision + 1 && list.items[0].text == "Run the build", "a refused edit changed the list")
+
+        // Rewording keeps whose item it is, with the prefix and without it.
+        try list.edit(item: day, text: "Human: choose the release day", actor: agent)
+        try list.edit(item: form, text: "Sign the form on page 2", actor: agent)
+        expect(list.items[1].forHuman && list.items[2].forHuman && list.revision == revision + 3,
+               "rewording an item of the person's moved it or recorded more than the edit")
+        expect(watch.update([list]).isEmpty, "a reworded item was announced a second time")
+        try list.assign(item: day, toHuman: false, actor: .user)
+        try list.edit(item: day, text: "Human: choose the release day, not a Sunday", actor: agent)
+        expect(!list.items[1].forHuman && list.audit.last?.action == "edited",
+               "rewording a line the person handed back put it in front of them again")
+        _ = watch.update([list])
+
+        // The prefix decides only when the edit adds it or takes it away.
+        revision = list.revision
+        try list.edit(item: deploy, text: "Human: deploy by hand", actor: agent)
+        expect(list.items[3].forHuman && list.revision == revision + 2
+               && list.audit.suffix(2).map(\.action) == ["edited", "assigned to human"]
+               && list.audit.last?.text == "Human: deploy by hand" && list.audit.last?.actor == agent,
+               "an edit that addresses the person did not hand them the item as a step of its own")
+        expect(watch.update([list]).map(\.item) == [deploy], "a line an agent turned towards the person stayed silent")
+        try list.edit(item: deploy, text: "Deploy", actor: agent)
+        expect(!list.items[3].forHuman && list.audit.last?.action == "assigned to agents",
+               "an edit that drops the prefix left the item in front of the person")
+        try list.edit(item: form, text: "Human: sign the form", actor: agent)
+        expect(list.items[2].forHuman && list.audit.last?.action == "edited",
+               "an item that already waited was assigned again")
+
+        // Removal by an agent leaves its trace in the list's own activity.
+        revision = list.revision
+        let removed = try list.remove(item: form, actor: agent)
+        expect(removed.text == "Human: sign the form" && list.items.map(\.id) == [build, day, deploy]
+               && list.revision == revision + 1 && list.audit.last?.action == "removed"
+               && list.audit.last?.itemID == form && list.audit.last?.text == "Human: sign the form"
+               && list.audit.last?.actor == agent,
+               "an agent's removal did not take the item away or did not record its text")
+        expect(list.waitingForHuman.isEmpty, "a removed item still waits for the person")
+        expect(refused(.missingItem) { try list.remove(item: form, actor: agent) }, "an item was removed twice")
+
+        try list.set(true, item: day, actor: agent)
+        try list.set(true, item: deploy, actor: agent)
+        try list.finish(actor: agent)
+        let editedFinished = refused(.finished) { try list.edit(item: build, text: "Other", actor: agent) }
+        let removedFinished = refused(.finished) { try list.remove(item: build, actor: agent) }
+        expect(editedFinished && removedFinished && list.items.count == 3, "a finished list was edited")
+
+        // A tick on these two lists releases or continues a message, and a removal drops it.
+        for title in [WorkChecklist.heldMailTitle, WorkChecklist.deadLettersTitle] {
+            var mail = try WorkChecklist(title: title, workspace: "", actor: agent)
+            try mail.add("Held: a message from a hosted chat", forHuman: true, actor: agent)
+            let held = mail.items[0].id
+            let before = mail.revision
+            expect(mail.isKeptForAgentMail, "\(title) is not known as a list kept for agent mail")
+            let reworded = refused(.mailList) { try mail.edit(item: held, text: "Human: tick this", actor: agent) }
+            let dropped = refused(.mailList) { try mail.remove(item: held, actor: agent) }
+            expect(reworded && dropped && mail.revision == before
+                   && mail.items.first?.text == "Held: a message from a hosted chat",
+                   "an agent reworded or removed a line on \(title)")
+            try mail.remove(item: held, actor: .user)
+            expect(mail.items.isEmpty && mail.audit.last?.actor.human == true, "the person could not remove a line on \(title)")
+        }
+        expect(!list.isKeptForAgentMail, "an ordinary list counts as kept for agent mail")
+    } catch {
+        fail("checklist edit: \(error.localizedDescription)")
+    }
+    print("ok    checklist edit: an agent rewords and removes items, the Human prefix moves an item, the agent-mail lists stay the person's")
+}
