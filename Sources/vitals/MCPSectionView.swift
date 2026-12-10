@@ -46,7 +46,7 @@ final class MCPHeaderView: NSView {
 /// One server row: status dot, name, scope tag, tool count. Click copies
 /// the server's line; the submenu holds the tools and the per-project toggles.
 @MainActor
-final class MCPRowView: NSView {
+final class MCPRowView: NSView, MenuListRowContent {
     static let height = 22.0
 
     private let dot = NSView()
@@ -54,6 +54,10 @@ final class MCPRowView: NSView {
     private let scopeLabel = NSTextField(labelWithString: "")
     private let toolsLabel = NSTextField(labelWithString: "")
     private var onCopy: (@MainActor () -> Void)?
+
+    /// The row in words, for VoiceOver and for an agent that reads the window.
+    var rowLabel: String { nameLabel.stringValue }
+    private(set) var rowValue = ""
 
     init(width: CGFloat) {
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.height))
@@ -114,6 +118,7 @@ final class MCPRowView: NSView {
             toolsLabel.textColor = Palette.secondary
         }
         toolTip = "\(MCPText.statusSummary(server)) · \(server.transport.summary)\nClick to copy this server's line"
+        rowValue = "\(MCPText.statusSummary(server)), \(server.scope.label) scope, \(toolsLabel.stringValue)"
         needsLayout = true
     }
 

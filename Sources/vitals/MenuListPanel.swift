@@ -526,25 +526,47 @@ final class MenuListRow: NSView {
     }
 }
 
+/// What a custom row view shows, in words. Its content changes while the row stays, so the row
+/// asks each time it is read.
+@MainActor
+protocol MenuListRowContent: NSView {
+    var rowLabel: String { get }
+    var rowValue: String { get }
+}
+
 /// A menu item's custom view as a row, such as a table header, a process or a server. Where the
 /// item has further choices, they open on a click on the row.
 @MainActor
 final class MenuListViewRow: NSView {
     private let hosted: NSView
     private let submenu: NSMenu?
+    private let title: String
 
     init(hosting view: NSView, submenu: NSMenu?, title: String) {
         hosted = view
         self.submenu = submenu
+        // An item that was given no title is called "NSMenuItem".
+        self.title = title == "NSMenuItem" ? "" : title
         super.init(frame: NSRect(origin: .zero, size: view.frame.size))
         view.removeFromSuperview()
         addSubview(view)
-        guard submenu != nil else { return }
-        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(press)))
+        if submenu != nil {
+            addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(press)))
+        }
+        guard submenu != nil || view is MenuListRowContent else { return }
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(view.accessibilityLabel() ?? title)
-        setAccessibilityValue("opens choices")
+        setAccessibilityRole(submenu != nil ? .button : .staticText)
+    }
+
+    override func accessibilityLabel() -> String? {
+        let label = (hosted as? MenuListRowContent)?.rowLabel ?? hosted.accessibilityLabel() ?? title
+        return label.isEmpty ? title : label
+    }
+
+    override func accessibilityValue() -> Any? {
+        let parts = [(hosted as? MenuListRowContent)?.rowValue ?? "", submenu != nil ? "opens choices" : ""]
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     required init?(coder: NSCoder) { nil }

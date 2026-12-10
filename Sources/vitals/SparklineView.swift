@@ -72,7 +72,7 @@ final class SparklineView: NSView {
 /// attributed-title menu item so the graph can live inside the row. Draws its
 /// own highlight because AppKit does not highlight custom item views.
 @MainActor
-final class ProcessRowView: NSView {
+final class ProcessRowView: NSView, MenuListRowContent {
     static let height = 22.0
     static let sparklineWidth = 84.0
     static let networkWidth = 96.0
@@ -86,6 +86,10 @@ final class ProcessRowView: NSView {
     /// Last known window peak, so an exited row keeps showing "^16%" after
     /// its ring has been dropped from the history.
     private var lastPeak: Double?
+
+    /// The row in words, for VoiceOver and for an agent that reads the window.
+    var rowLabel: String { nameLabel.stringValue }
+    private(set) var rowValue = ""
 
     init(showsNetwork: Bool) {
         self.showsNetwork = showsNetwork
@@ -130,6 +134,13 @@ final class ProcessRowView: NSView {
         nameLabel.textColor = exited ? Palette.coral.withAlphaComponent(0.7) : Palette.primary
         sparkline.update(series)
         toolTip = "60 s window · peak \(String(format: "%.0f%%", peak ?? 0))"
+        var words = [cpu.map { String(format: "CPU %.0f%%", $0) } ?? "no CPU reading"]
+        if let mem { words.append("memory \(compactBytes(mem))") }
+        if showsNetwork, let net {
+            words.append("network down \(compactRate(net.inPerSecond)), up \(compactRate(net.outPerSecond))")
+        }
+        if let peak { words.append(String(format: "peak %.0f%% in 60 s", peak)) }
+        rowValue = words.joined(separator: ", ")
     }
 
     override func layout() {

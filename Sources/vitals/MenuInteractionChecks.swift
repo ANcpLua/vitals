@@ -250,6 +250,15 @@ enum MenuInteractionChecks {
         }
         slot.discard()
         guard !second.isVisible else { throw CommandError.failure("The window slot kept its window after it was discarded.") }
+        // A process row says which process it is and what it uses, not "NSMenuItem".
+        let processRow = ProcessRowView(showsNetwork: false)
+        processRow.update(cpu: 12, mem: 300 * 1_048_576, name: "example ×3", exited: false, peak: 40, series: [], net: nil)
+        let hostedRow = MenuListViewRow(hosting: processRow, submenu: NSMenu(), title: NSMenuItem().title)
+        guard hostedRow.accessibilityRole() == .button, hostedRow.accessibilityLabel() == "example ×3",
+              let said = hostedRow.accessibilityValue() as? String, said.contains("CPU 12%"), said.contains("memory"),
+              said.contains("peak 40% in 60 s"), said.contains("opens choices") else {
+            throw CommandError.failure("A process row did not name its process and what it uses: \(String(describing: hostedRow.accessibilityLabel())), \(String(describing: hostedRow.accessibilityValue())).")
+        }
         let system = SystemWindow()
         _ = system.record(processSnapshot())
         guard !system.isVisible, system.processes.rowCount == 0 else {

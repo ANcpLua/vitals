@@ -41,9 +41,10 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Heizöl | nothing; it only reports | whether the service runs |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
-is printed under its row. Escape, ⌘W or the close button closes a window, and a closed
-window does no work. In the open menu the arrow keys move between the buttons and Return
-presses one.
+is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
+between the rows that act, Space or Return presses the one in focus, and the focus stays on it
+after a choice. Escape, ⌘W or the close button closes a window, and a closed window does no
+work. In the open menu the arrow keys move between the buttons and Return presses one.
 
 ## Follow the work
 
