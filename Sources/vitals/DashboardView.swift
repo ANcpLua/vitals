@@ -75,10 +75,12 @@ final class MetricBarView: NSView {
         titleLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         titleLabel.textColor = Palette.primary
         titleLabel.lineBreakMode = .byTruncatingTail
-        detailLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        // At 10.5 points the memory line lost its first letters in the System window.
+        detailLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
         detailLabel.textColor = Palette.secondary
         detailLabel.alignment = .right
-        detailLabel.lineBreakMode = .byTruncatingHead
+        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.allowsDefaultTighteningForTruncation = true
 
         track.wantsLayer = true
         track.layer?.backgroundColor = Palette.track.cgColor

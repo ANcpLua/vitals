@@ -110,9 +110,12 @@ final class AwakeMenu: NSObject {
             : decision.warning ? Palette.amber : holding ? Palette.mint : Palette.primary
         item.setTitle(title, color: color)
         item.state = holding ? .on : .off
-        let detail = "\(Awake.describe(context)) · system \(assertions.holdsSystem ? "held" : "free") · display \(assertions.holdsDisplay ? "held" : "free") · lid-close sleep \(assertions.overridesLidSleep ? "off" : "on")"
+        let held = "system \(assertions.holdsSystem ? "held" : "free") · display \(assertions.holdsDisplay ? "held" : "free") · lid-close sleep \(assertions.overridesLidSleep ? "off" : "on")"
+        let detail = "\(Awake.describe(context)) · \(held)"
         item.toolTip = detail
-        detailItem?.setTitle("\(title) · \(detail)", color: color, size: 12)
+        // The reason usually names the lid, the power and the displays already.
+        detailItem?.setTitle(title.contains(Awake.describe(context)) ? "\(title) · \(held)" : "\(title) · \(detail)",
+                             color: color, size: 12)
     }
 
     @objc private func choose(_ sender: NSMenuItem) {

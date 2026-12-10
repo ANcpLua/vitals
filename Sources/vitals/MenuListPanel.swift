@@ -15,6 +15,9 @@ final class MenuListPanel: NSPanel {
     private let stack = NSStackView()
     private let scroll = NSScrollView()
     private let contentWidth: CGFloat
+    private let autosaveName: String
+    /// The row that had the keyboard and could not take it back yet.
+    private var lostFocus: (index: Int, title: String)?
     private var signature = ""
     private var watch: Task<Void, Never>?
     /// Called after the window closed, so that its owner can let go of it.
@@ -30,6 +33,7 @@ final class MenuListPanel: NSPanel {
          visibilityChanged: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.source = source
         self.visibilityChanged = visibilityChanged
+        self.autosaveName = autosaveName
         headerViews = header
         contentWidth = width
         super.init(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
@@ -43,7 +47,6 @@ final class MenuListPanel: NSPanel {
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         minSize = NSSize(width: width, height: 160)
         maxSize = NSSize(width: width, height: 2_000)
-        setFrameAutosaveName(autosaveName)
         // Tab and Shift-Tab walk the rows that act; Space or Return presses the one in focus.
         autorecalculatesKeyViewLoop = true
 
@@ -96,8 +99,11 @@ final class MenuListPanel: NSPanel {
             visibilityChanged(true)
             signature = ""
             reload()
-            if !setFrameUsingName(frameAutosaveName) { center() }
+            if !setFrameUsingName(autosaveName) { center() }
             fitHeight()
+            // The place is kept from here on. A window that was only made, as for a preview or a
+            // check, sits in the screen's corner and must not leave that as its place.
+            setFrameAutosaveName(autosaveName)
             watch = Task { [weak self] in
                 // The feature changes its menu when its state changes. A second is soon enough for a
                 // list, and the loop ends with the window.
@@ -108,14 +114,17 @@ final class MenuListPanel: NSPanel {
                 }
             }
         }
-        guard activating else {
+        if activating {
+            NSApp.activate()
+            makeKeyAndOrderFront(nil)
+            // A choice in the status menu can leave the other application active.
+            orderFrontRegardless()
+        } else {
             orderFront(nil)
-            return
         }
-        NSApp.activate()
-        makeKeyAndOrderFront(nil)
-        // A choice in the status menu can leave the other application active.
-        orderFrontRegardless()
+        // No row has the keyboard until Tab is pressed: Space or Return right after opening must
+        // not press the first row, which turns the relay or the sleep guard off in two windows.
+        if !wasVisible { makeFirstResponder(nil) }
     }
 
     override func close() {
@@ -127,6 +136,7 @@ final class MenuListPanel: NSPanel {
         // A closed window holds no rows and does no work.
         clearRows()
         signature = ""
+        lostFocus = nil
         visibilityChanged(false)
         onClosed?()
     }
@@ -150,10 +160,38 @@ final class MenuListPanel: NSPanel {
         let current = Self.signature(of: menu)
         guard current != signature else { return }
         signature = current
+        let focus = focusedRow ?? lostFocus
         clearRows()
         for view in headerViews { add(view) }
         for item in menu.items where !item.isHidden { add(row(for: item)) }
         if isVisible { fitHeight() }
+        restore(focus)
+    }
+
+    /// The row that has the keyboard, by its place and its title.
+    private var focusedRow: (index: Int, title: String)? {
+        guard let view = firstResponder as? NSView, let index = stack.arrangedSubviews.firstIndex(of: view) else { return nil }
+        return (index, (view as? MenuListRow)?.title ?? "")
+    }
+
+    /// Gives the keyboard back to the row that had it before the rows were drawn again: the one
+    /// with its title, else the one in its place. A row that cannot take it for now, as while a
+    /// check runs, gets it back when it can.
+    private func restore(_ focus: (index: Int, title: String)?) {
+        guard let focus else {
+            // AppKit hands a window whose rows changed to its first row.
+            if let view = firstResponder as? NSView, stack.arrangedSubviews.contains(view) { makeFirstResponder(nil) }
+            return
+        }
+        let rows = stack.arrangedSubviews
+        let named = focus.title.isEmpty ? nil : rows.first { ($0 as? MenuListRow)?.title == focus.title }
+        let row = named ?? (rows.indices.contains(focus.index) ? rows[focus.index] : nil)
+        if let row, row.acceptsFirstResponder, makeFirstResponder(row) {
+            lostFocus = nil
+        } else {
+            makeFirstResponder(nil)
+            lostFocus = focus
+        }
     }
 
     /// As tall as its rows, up to the screen, with the title bar staying where it is.
@@ -323,6 +361,8 @@ final class MenuListRow: NSView {
     /// A row acts when its item has an action or further choices. The rest is text.
     var isActionable: Bool { item.isEnabled && (item.action != nil || item.hasSubmenu) }
 
+    var title: String { item.title }
+
     init(item: NSMenuItem, afterAction: @escaping @MainActor () -> Void) {
         self.item = item
         self.afterAction = afterAction
@@ -439,7 +479,8 @@ final class MenuListRow: NSView {
 
     // MARK: Keyboard
 
-    override var acceptsFirstResponder: Bool { isActionable }
+    /// The keyboard reaches the row with Tab. A click presses it and leaves the focus where it is.
+    override var acceptsFirstResponder: Bool { isActionable && NSApp.currentEvent?.type != .leftMouseDown }
     override var canBecomeKeyView: Bool { isActionable }
     override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 6, dy: 0) }
 
@@ -505,7 +546,7 @@ final class MenuListViewRow: NSView {
 
     @objc private func press() { _ = accessibilityPerformPress() }
 
-    override var acceptsFirstResponder: Bool { submenu != nil }
+    override var acceptsFirstResponder: Bool { submenu != nil && NSApp.currentEvent?.type != .leftMouseDown }
     override var canBecomeKeyView: Bool { submenu != nil }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { bounds.fill() }

@@ -170,7 +170,9 @@ enum MenuInteractionChecks {
         choice.state = .on
         menu.addItem(choice)
         var visible: [Bool] = []
-        let panel = MenuListPanel(title: "Check", autosaveName: "VitalsCheckPanel-\(UUID().uuidString)", source: { menu },
+        let frameName = "VitalsCheckPanel-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(frameName)") }
+        let panel = MenuListPanel(title: "Check", autosaveName: frameName, source: { menu },
                                   visibilityChanged: { visible.append($0) })
         panel.reload()
         let rows = panel.rows.compactMap { $0 as? MenuListRow }
@@ -205,6 +207,22 @@ enum MenuInteractionChecks {
         panel.open(activating: false)
         guard panel.isVisible, visible == [true], panel.rows.count == 4 else {
             throw CommandError.failure("Opening the list window did not start its feature once: \(visible).")
+        }
+        // A window that opens for the first time sits in the middle of the screen, not in its corner.
+        let corner = (panel.screen ?? NSScreen.main)?.frame.origin ?? .zero
+        guard panel.frame.origin != corner else {
+            throw CommandError.failure("A list window that opened for the first time sat in the screen's corner: \(panel.frame).")
+        }
+        // No row has the keyboard until Tab is pressed, so that Space after opening presses nothing.
+        // A row that has it keeps it when the rows are drawn again, as after a choice.
+        let opened = panel.rows.compactMap { $0 as? MenuListRow }
+        guard panel.firstResponder === panel, opened.count == 3, panel.makeFirstResponder(opened[1]) else {
+            throw CommandError.failure("A list window that just opened had a row in keyboard focus: \(String(describing: panel.firstResponder)).")
+        }
+        choice.state = .on
+        panel.reload()
+        guard let kept = panel.firstResponder as? MenuListRow, kept !== opened[1], kept.accessibilityLabel() == "Check again" else {
+            throw CommandError.failure("The keyboard focus left its row when the rows were drawn again: \(String(describing: panel.firstResponder)).")
         }
         panel.performClose(nil)
         guard !panel.isVisible, visible == [true, false], panel.rows.isEmpty else {
