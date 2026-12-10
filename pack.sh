@@ -36,6 +36,17 @@ else:
 PY
 }
 
+# Spotlight lists every Vitals.app it indexes next to the installed one. Measured on
+# macOS 27.2 (2026-12-10): it skipped /private/tmp, $TMPDIR and folders whose names start
+# with a dot or end in .noindex, and still indexed a folder with .metadata_never_index or
+# the hidden flag.
+spotlight_skips() {
+    case $1/ in
+        /private/tmp/*|/private/var/folders/*|*/.*|*.noindex/*) return 0 ;;
+    esac
+    return 1
+}
+
 pack() (
     local checks=no output=
     case ${1:-check} in
@@ -49,18 +60,26 @@ pack() (
     fi
 
     local stage app products digest
+    local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
     if [[ -n $output ]]; then
         mkdir -p "$output"
         output=$(cd "$output" && pwd -P)
+        if ! spotlight_skips "$output"; then
+            echo "Spotlight would list $output/Vitals.app as a second Vitals. Pack into a temporary directory or one whose name ends in .noindex." >&2
+            rmdir "$output" 2>/dev/null || true
+            return 2
+        fi
         stage=$(mktemp -d "$output/.vitals-pack.XXXXXXXX")
     else
         stage=$(mktemp -d "${TMPDIR:-/tmp}/vitals-pack.XXXXXXXX")
     fi
     # Resolve the directory before passing paths to SwiftPM and the CLI integration checks.
     stage=$(cd "$stage" && pwd -P)
-    trap 'rm -rf "$stage"' EXIT
-    cd "$(dirname "${BASH_SOURCE[0]}")"
     app="$stage/Vitals.app"
+    # The checks run the packed binary, which registers its bundle with LaunchServices. Drop
+    # that entry with the stage, so the system keeps knowing only the installed Vitals.
+    trap 'rm -rf "$stage"; "$lsregister" -u "$app" 2>/dev/null || true' EXIT
+    cd "$(dirname "${BASH_SOURCE[0]}")"
     digest=$(source_digest)
     # Keep release compilation within the shared Mac's memory budget.
     swift build --jobs "${VITALS_BUILD_JOBS:-2}" --scratch-path "$stage/swift" -c release

@@ -89,7 +89,9 @@ say **test history** until `defaults delete dev.ancplua.vitals ClipboardStoreDir
 another restart. `swift run selftest clipboard-fixture /absolute/folder 300` fills such a folder.
 
 Selftests are executables so Command Line Tools suffice. Use `./pack.sh DIRECTORY`
-when you need to keep a signed app for inspection.
+when you need to keep a signed app for inspection. DIRECTORY is a temporary one or one whose
+name ends in `.noindex`: Spotlight lists any other copy as a second **Vitals.app** next to the
+installed one, so `pack.sh` refuses it (measured on macOS 27.2, 2026-12-10).
 Run session, placement or clipboard previews (`vitals clipboard-preview DIRECTORY`) into a
 temporary directory. Session previews include local data in `live.png`; the clipboard
 preview draws synthetic entries.
