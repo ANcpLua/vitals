@@ -76,9 +76,12 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         min(30.0, max(2.0, current * 2.0))
     }
 
-    /// The outbound queue with long messages' texts. An agent-mail from before 2026-12-11 refuses
-    /// `--blobs` and holds no long message for a hosted chat, so its plain list is complete; any
-    /// other failure also falls back, which leaves long messages queued for the next drain.
+    /// The outbound queue with long messages' texts. agent-mail at dotfiles 008855e or earlier
+    /// refuses `--blobs`, and so does any failure, and the plain list follows. A plain list never
+    /// holds a long message's short body: since 2026-12-11 agent-mail keeps such a row in state
+    /// `outbound_blob`, which its plain list and 008855e's leave out, so the row waits for a later
+    /// drain instead of going out without its text. A row that still names a blob it does not
+    /// carry is refused by the relay (`missing_blob`) and comes back to its sender.
     static func outboundRows(_ mail: AgentMailClient) async throws -> Data {
         do {
             return try await mail.outboundList(blobs: true)

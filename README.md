@@ -198,7 +198,9 @@ before; its snapshot tells the relay so (`blob_max`), and a relay that does not 
 refuses the long send itself. To a hosted chat, Vitals asks `agent-mail` for its queue with
 the full texts (`_outbound-list --blobs`) and sends a long message with its text as `blob`,
 but only to a relay whose `hosted_roster` frame named a `blob_max` at least that large; until
-then the message waits in `agent-mail`. Vitals passes that size on to `agent-mail` with the
+then the message waits in `agent-mail`. A plain `_outbound-list`, the fallback when `--blobs`
+fails and what an older `agent-mail` answers, never holds a long message: `agent-mail` keeps it
+in state `outbound_blob`, so it waits rather than leaving as its first line alone. Vitals passes that size on to `agent-mail` with the
 hosted inboxes, and `agent-mail` accepts a long message to a hosted chat only up to it. The
 relay serves the text to the chat with its tool `mail_blob`. An older relay or `agent-mail`
 on either side keeps the 16,000-byte refusal it had.
