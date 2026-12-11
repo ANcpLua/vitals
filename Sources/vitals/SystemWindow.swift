@@ -130,15 +130,14 @@ private final class SystemHeaderView: NSView {
     func update(_ snapshot: Snapshot) {
         let cpu = snapshot.cpuFraction
         let memory = fraction(snapshot.memory.used, of: snapshot.memory.total)
-        let diskUsed = snapshot.disk.total >= snapshot.disk.available ? snapshot.disk.total - snapshot.disk.available : 0
-        let disk = fraction(diskUsed, of: snapshot.disk.total)
+        let disk = snapshot.disk.usedFraction
         rows[0].update(title: "CPU", detail: String(format: "%.0f%% · %.0f%% aggregate", cpu * 100, snapshot.cpuPercent ?? 0),
                        fraction: cpu, color: Palette.usage(cpu))
         rows[1].update(title: "Memory",
                        detail: "pressure \(snapshot.memory.pressure.rawValue) · \(compactBytes(snapshot.memory.used)) used · \(compactBytes(snapshot.memory.available)) available",
                        fraction: memory, color: Palette.pressure(snapshot.memory.pressure))
         rows[2].update(title: "Disk",
-                       detail: "\(compactDiskBytes(snapshot.disk.available)) available · \(compactDiskBytes(snapshot.disk.free)) free now",
+                       detail: diskDetail(snapshot.disk),
                        fraction: disk, color: Palette.usage(disk))
     }
 

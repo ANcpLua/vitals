@@ -239,6 +239,7 @@ final class ChecklistPanel: NSPanel {
         let readings = NumberFormatChecks.statusTitle()
         try expect(readings.hasSuffix("G") && !readings.contains("YOU"),
                    "The menu bar readings are \"\(readings)\"; the count has an item of its own.")
+        try NumberFormatChecks.checkStatusBarDisk()
         try waitingItemSelftest()
         try alertSelftest()
 

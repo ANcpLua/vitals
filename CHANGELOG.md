@@ -1,5 +1,12 @@
 # Vitals changes
 
+## 2026-12-11
+
+- **Disk readout uses real free space, with purgeable shown separately** (Alexander, 2026-12-11: with 34 GB of orphaned iCloud clones on disk and 14 GiB of real free space in `df`, the menu bar showed `SSD 54G`, spiked to `77G` on a CacheDelete accounting glitch, and dropped back to `54G` after `rm -rf` freed 32 GB).
+  - **Menu bar, bar fill and low-disk alarm.** `SSD` in the menu bar, its colour, the Disk bar in the System window, and the low-disk alarm (`Thresholds.diskFreeBytes` / `diskRecoverFreeBytes`) now follow immediately free space from `statfs` (`f_bavail * f_bsize`, matching `df -H /` and `volumeAvailableCapacityKey`). CacheDelete purgeable spikes no longer swing the menu bar or mask low real-free disk states.
+  - **Purgeable capacity.** `DiskFrame` keeps `volumeAvailableCapacityForImportantUsage` as an optional reading (`importantUsageBytes`), and `Derive.diskView` computes `purgeable` (`max(0, importantUsage - free)`, clamped to volume capacity) alongside `free`, `available` (`free + purgeable`) and `total`. The System window Disk row and low-disk alerts show `47.0 GB free · +7.0 GB purgeable` (omitting purgeable below 0.05 GB), `vitals snapshot` prints `free`, `purgeable` and `total`, and `vitals json` adds `disk.purgeable`.
+  - **Checks.** `selftest` covers `Derive.diskView` (normal, `nil` important-usage, `importantUsage < free` clamp to 0, capacity bounds, JSON round-trip) and low-disk alarm hysteresis on real free space. `numbers-selftest` covers menu-bar SSD rounding edges, `diskDetail`, CLI disk output and low-disk notification text. `checklist-menu-selftest` verifies that `NSStatusBarButton.updateTitle` renders real free space and coral warning colour even when purgeable capacity is large. No click, key or control changed.
+
 ## 2026-12-10
 
 - **One Vitals in Spotlight** (Alexander, 2026-12-10, with a screenshot: a search for "vitals.app" showed three hits, later two). The second hit, captioned "applications", was not a build: it was a copy of the app installed on 2026-11-30, inside an archive of other work in `~/Documents`. That archive is now named `heizoel-monitor-archiv-2026-12-01.noindex`, so Spotlight skips it; its files and its checksums are unchanged (11,863 OK). Which copy the third hit was is no longer visible. Of this repository's scripts, only `./pack.sh DIRECTORY` into an ordinary folder left a copy where Spotlight indexes it; LaunchServices still listed one such copy in `build/` of the checkout.

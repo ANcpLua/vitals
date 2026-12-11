@@ -91,15 +91,30 @@ public struct ProcessFrame: Sendable {
     }
 }
 
-public struct DiskFrame: Sendable {
+public struct DiskFrame: Sendable, Equatable {
+    /// Real free space from `statfs` (`f_bavail * f_bsize`), matching `df`.
     public let freeBytes: UInt64
-    public let availableBytes: UInt64
+    /// Optional `volumeAvailableCapacityForImportantUsage` (real free + CacheDelete purgeable).
+    public let importantUsageBytes: UInt64?
     public let totalBytes: UInt64
 
-    public init(freeBytes: UInt64, availableBytes: UInt64, totalBytes: UInt64) {
+    public init(freeBytes: UInt64, importantUsageBytes: UInt64?, totalBytes: UInt64) {
         self.freeBytes = freeBytes
-        self.availableBytes = availableBytes
+        self.importantUsageBytes = importantUsageBytes
         self.totalBytes = totalBytes
+    }
+
+    /// Reclaimable CacheDelete space (`max(0, importantUsage - free)`), clamped to volume capacity.
+    public var purgeableBytes: UInt64 {
+        let free = min(freeBytes, totalBytes)
+        guard let important = importantUsageBytes else { return 0 }
+        let clampedImportant = min(important, totalBytes)
+        return clampedImportant > free ? clampedImportant - free : 0
+    }
+
+    /// Real free plus purgeable capacity, clamped to `[free, total]`.
+    public var availableBytes: UInt64 {
+        min(freeBytes, totalBytes) + purgeableBytes
     }
 }
 

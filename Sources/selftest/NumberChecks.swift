@@ -14,7 +14,7 @@ private func frame(
             pageSize: 16_384, total: 16 * 1_073_741_824, freePages: 1_000, activePages: 0, inactivePages: 0,
             wiredPages: 0, compressedPages: 0, externalPages: 0, purgeablePages: 0, internalPages: 0,
             swapins: 0, swapouts: 0, swapUsed: 0, swapTotal: 0, pressureLevel: 1),
-        disk: DiskFrame(freeBytes: 1, availableBytes: 1, totalBytes: 2),
+        disk: DiskFrame(freeBytes: 1, importantUsageBytes: 1, totalBytes: 2),
         processes: processNanos.sorted { $0.key < $1.key }.map {
             ProcessFrame(pid: $0.key, ppid: 1, name: "p\($0.key)", cpuNanos: $0.value, residentBytes: 1, footprintBytes: 1)
         })
@@ -145,4 +145,95 @@ func runNumberChecks() {
         fail("custom or non-positive context windows did not format cleanly")
     }
     print("ok    tokens: context percent uses decimal 1M base with nearest-integer rounding")
+
+    // Disk: real free space is primary; purgeable is max(0, importantUsage - free), clamped to volume capacity.
+    let diskCases: [(
+        frame: DiskFrame,
+        free: UInt64,
+        purgeable: UInt64,
+        available: UInt64,
+        usedFraction: Double,
+        mistake: String
+    )] = [
+        (
+            DiskFrame(freeBytes: 47_000_000_000, importantUsageBytes: 54_000_000_000, totalBytes: 245_000_000_000),
+            47_000_000_000, 7_000_000_000, 54_000_000_000,
+            Double(245_000_000_000 - 47_000_000_000) / 245_000_000_000.0,
+            "usedFraction must follow real free space, not important-usage capacity"
+        ),
+        (
+            DiskFrame(freeBytes: 15_000_000_000, importantUsageBytes: 54_000_000_000, totalBytes: 245_000_000_000),
+            15_000_000_000, 39_000_000_000, 54_000_000_000,
+            Double(245_000_000_000 - 15_000_000_000) / 245_000_000_000.0,
+            "large purgeable cache must not mask high disk usage"
+        ),
+        (
+            DiskFrame(freeBytes: 47_000_000_000, importantUsageBytes: nil, totalBytes: 245_000_000_000),
+            47_000_000_000, 0, 47_000_000_000,
+            Double(245_000_000_000 - 47_000_000_000) / 245_000_000_000.0,
+            "nil important-usage must yield 0 purgeable and available == free"
+        ),
+        (
+            DiskFrame(freeBytes: 47_000_000_000, importantUsageBytes: 40_000_000_000, totalBytes: 245_000_000_000),
+            47_000_000_000, 0, 47_000_000_000,
+            Double(245_000_000_000 - 47_000_000_000) / 245_000_000_000.0,
+            "importantUsage < realFree must clamp purgeable to 0 without underflow"
+        ),
+        (
+            DiskFrame(freeBytes: 47_000_000_000, importantUsageBytes: 47_000_000_000, totalBytes: 245_000_000_000),
+            47_000_000_000, 0, 47_000_000_000,
+            Double(245_000_000_000 - 47_000_000_000) / 245_000_000_000.0,
+            "equal important-usage and real free yields 0 purgeable"
+        ),
+        (
+            DiskFrame(freeBytes: 47_000_000_000, importantUsageBytes: 300_000_000_000, totalBytes: 245_000_000_000),
+            47_000_000_000, 198_000_000_000, 245_000_000_000,
+            Double(245_000_000_000 - 47_000_000_000) / 245_000_000_000.0,
+            "importantUsage > total must clamp available and purgeable to total capacity"
+        ),
+        (
+            DiskFrame(freeBytes: 300_000_000_000, importantUsageBytes: 350_000_000_000, totalBytes: 245_000_000_000),
+            245_000_000_000, 0, 245_000_000_000,
+            0,
+            "free > total must clamp cleanly to total"
+        ),
+        (
+            DiskFrame(freeBytes: 0, importantUsageBytes: 100, totalBytes: 0),
+            0, 0, 0,
+            0,
+            "zero total volume must yield 0 usage without dividing by zero"
+        )
+    ]
+    for row in diskCases {
+        let derived = Derive.diskView(row.frame)
+        guard derived.free == row.free,
+              derived.purgeable == row.purgeable,
+              derived.available == row.available,
+              derived.total == row.frame.totalBytes,
+              abs(derived.usedFraction - row.usedFraction) < 0.000_001 else {
+            fail("disk derivation for \(row.frame): got \(derived) usedFraction=\(derived.usedFraction) (\(row.mistake))")
+        }
+    }
+    let clampedFromAvailable = DiskView(free: 47_000_000_000, available: 40_000_000_000, total: 245_000_000_000)
+    guard clampedFromAvailable.free == 47_000_000_000,
+          clampedFromAvailable.purgeable == 0,
+          clampedFromAvailable.available == 47_000_000_000 else {
+        fail("DiskView(free:available:total:) did not clamp available < free to 0 purgeable")
+    }
+    do {
+        let view = DiskView(free: 47_000_000_000, purgeable: 7_000_000_000, total: 245_000_000_000)
+        let data = try JSONEncoder().encode(view)
+        let text = String(decoding: data, as: UTF8.self)
+        let decoded = try JSONDecoder().decode(DiskView.self, from: data)
+        guard decoded == view,
+              text.contains("\"free\""),
+              text.contains("\"purgeable\""),
+              text.contains("\"available\""),
+              text.contains("\"total\"") else {
+            fail("DiskView JSON encoding did not preserve free, purgeable, available and total: \(text)")
+        }
+    } catch {
+        fail("DiskView JSON round-trip: \(error)")
+    }
+    print("ok    disk: real free space, purgeable clamping (nil and < free), usedFraction and JSON round-trip")
 }

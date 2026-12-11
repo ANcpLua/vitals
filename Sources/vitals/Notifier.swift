@@ -4,14 +4,16 @@ import VitalsCore
 
 enum Notifier {
     static func deliver(_ kind: AlarmKind, snapshot: Snapshot) {
-        let message: String
+        deliver(message: message(for: kind, snapshot: snapshot), title: "Vitals")
+    }
+
+    static func message(for kind: AlarmKind, snapshot: Snapshot) -> String {
         switch kind {
         case .diskLow:
-            message = "Disk available \(Format.gb(snapshot.disk.available))"
+            "Disk low, \(diskDetail(snapshot.disk))"
         case .memoryRed:
-            message = "Memory pressure red, \(Format.gib(snapshot.memory.available)) available"
+            "Memory pressure red, \(Format.gib(snapshot.memory.available)) available"
         }
-        deliver(message: message, title: "Vitals")
     }
 
     static func deliver(_ alert: ClaudeAlert) {

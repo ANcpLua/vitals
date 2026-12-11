@@ -25,6 +25,44 @@ enum NumberFormatChecks {
             (994_662_584_320, "994.7 GB", "926.4 would be binary"),
             (250_000_000_000, "250.0 GB", "232.8 would be binary")
         ])
+        try table("compactMenuBarDiskBytes (disk, status bar)", compactMenuBarDiskBytes, [
+            (47_000_000_000, "47G", "44G would be binary"),
+            (45_291_028_480, "45G", "42G would be binary"),
+            (14_900_000_000, "15G", "rounds to nearest whole GB past 10G"),
+            (10_000_000_000, "10G", "whole GB at 10G"),
+            (9_950_000_000, "10G", "10.0G would keep a decimal at the rounding edge"),
+            (9_940_000_000, "9.9G", "one decimal below 9.95G"),
+            (9_500_000_000, "9.5G", "one decimal below 10G"),
+            (0, "0.0G", "empty disk")
+        ])
+        try table("diskDetail (disk, System window)", diskDetail, [
+            (DiskView(free: 47_000_000_000, purgeable: 7_000_000_000, total: 245_000_000_000),
+             "47.0 GB free · +7.0 GB purgeable", "shows real free first and purgeable second"),
+            (DiskView(free: 14_900_000_000, available: 54_000_000_000, total: 245_000_000_000),
+             "14.9 GB free · +39.1 GB purgeable", "purgeable is available minus real free"),
+            (DiskView(free: 47_000_000_000, purgeable: 0, total: 245_000_000_000),
+             "47.0 GB free", "omits purgeable when zero"),
+            (DiskView(free: 47_000_000_000, purgeable: 10_000_000, total: 245_000_000_000),
+             "47.0 GB free", "omits purgeable below 0.05 GB so +0.0 GB never prints"),
+            (DiskView(free: 47_000_000_000, purgeable: 100_000_000, total: 245_000_000_000),
+             "47.0 GB free · +0.1 GB purgeable", "keeps purgeable from 0.1 GB up")
+        ])
+        let cliDiskLine = Printer.diskLine(DiskView(free: 47_000_000_000, purgeable: 7_000_000_000, total: 245_000_000_000))
+        guard cliDiskLine == "disk     free  47.00 GB   purgeable   7.00 GB   total 245.00 GB" else {
+            throw CommandError.failure("Printer.diskLine: got \"\(cliDiskLine)\"")
+        }
+        let lowWithPurgeable = Notifier.message(
+            for: .diskLow,
+            snapshot: snapshot(cpu: 0, cores: 1, disk: DiskView(free: 8_500_000_000, purgeable: 30_000_000_000, total: 245_000_000_000))
+        )
+        let lowWithoutPurgeable = Notifier.message(
+            for: .diskLow,
+            snapshot: snapshot(cpu: 0, cores: 1, disk: DiskView(free: 8_500_000_000, purgeable: 0, total: 245_000_000_000))
+        )
+        guard lowWithPurgeable == "Disk low, 8.5 GB free · +30.0 GB purgeable",
+              lowWithoutPurgeable == "Disk low, 8.5 GB free" else {
+            throw CommandError.failure("Notifier diskLow copy: got \"\(lowWithPurgeable)\" / \"\(lowWithoutPurgeable)\"")
+        }
         try table("compactBytes (memory, menu)", compactBytes, [
             (512 * mib, "512M", "537M would be decimal"),
             (1_500 * mib, "1.46G", "1.57G would be decimal"),
@@ -99,11 +137,36 @@ enum NumberFormatChecks {
         return button.attributedTitle.string
     }
 
-    private static func snapshot(cpu: Double?, cores: Int32) -> Snapshot {
+    /// Proves the menu bar SSD label and warning colour follow real free space, not purgeable capacity.
+    @MainActor
+    static func checkStatusBarDisk() throws {
+        let button = NSStatusBarButton()
+        let lowRealFree = snapshot(
+            cpu: 25,
+            cores: 1,
+            disk: DiskView(free: 15_000_000_000, available: 54_000_000_000, total: 245_000_000_000)
+        )
+        button.updateTitle(lowRealFree)
+        let title = button.attributedTitle
+        guard title.string.hasSuffix("SSD 15G") else {
+            throw CommandError.failure("Menu bar SSD showed \"\(title.string)\", expected real free \"SSD 15G\" instead of purgeable-inflated \"SSD 54G\".")
+        }
+        let diskRange = (title.string as NSString).range(of: "SSD 15G")
+        let diskColor = title.attribute(.foregroundColor, at: diskRange.location, effectiveRange: nil) as? NSColor
+        guard diskColor == Palette.coral else {
+            throw CommandError.failure("Menu bar SSD colour ignored high real-free usage (93.9% used must be coral, not masked by purgeable space).")
+        }
+    }
+
+    private static func snapshot(
+        cpu: Double?,
+        cores: Int32,
+        disk: DiskView = DiskView(free: 1, available: 1, total: 2)
+    ) -> Snapshot {
         let memory = MemoryView(
             total: 16 * gib, wired: 0, compressed: 0, app: 0, cachedFiles: 0, free: gib, available: gib, used: gib,
             swapRate: 0, swapUsed: 0, swapTotal: 0, pressure: .green)
         return Snapshot(cpuPercent: cpu, attributedCpuPercent: 0, cores: cores, memory: memory,
-                        disk: DiskView(free: 1, available: 1, total: 2), processes: [])
+                        disk: disk, processes: [])
     }
 }

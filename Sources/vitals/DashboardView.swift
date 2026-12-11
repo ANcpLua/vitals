@@ -11,20 +11,15 @@ extension NSStatusBarButton {
 
     func updateTitle(_ snapshot: Snapshot) {
         let cpuFraction = snapshot.cpuFraction
-        let diskAvailableGB = Double(snapshot.disk.available) / 1_000_000_000.0
         let ramState = switch snapshot.memory.pressure {
         case .green: "RAM OK"
         case .yellow: "RAM WARN"
         case .red: "RAM CRIT"
         }
-        let diskAvailable = diskAvailableGB >= 10
-            ? String(format: "%.0fG", diskAvailableGB)
-            : String(format: "%.1fG", diskAvailableGB)
-        let diskUsedFraction = snapshot.disk.total == 0
-            ? 0
-            : 1 - Double(snapshot.disk.available) / Double(snapshot.disk.total)
+        let diskFree = compactMenuBarDiskBytes(snapshot.disk.free)
+        let diskUsedFraction = snapshot.disk.usedFraction
         let cpuText = String(format: " %.0f%%", cpuFraction * 100)
-        let diskText = "SSD \(diskAvailable)"
+        let diskText = "SSD \(diskFree)"
         let cpuColor = Palette.usage(cpuFraction)
         let diskColor = Palette.usage(diskUsedFraction)
         let plain = "\(cpuText)  \(ramState)  \(diskText)"
@@ -139,4 +134,19 @@ func clamped(_ value: Double) -> Double {
 /// Disk space, in decimal units as Finder counts it.
 func compactDiskBytes(_ bytes: UInt64) -> String {
     String(format: "%.1f GB", Double(bytes) / 1_000_000_000.0)
+}
+
+/// Compact decimal gigabytes for the menu bar ("47G", "9.5G"), avoiding "10.0G" at 9.95 GB.
+func compactMenuBarDiskBytes(_ bytes: UInt64) -> String {
+    let gb = Double(bytes) / 1_000_000_000.0
+    return gb >= 9.95
+        ? String(format: "%.0fG", gb)
+        : String(format: "%.1fG", gb)
+}
+
+/// Disk detail for the System window and low-disk alerts: real free first, plus purgeable when >= 0.05 GB.
+func diskDetail(_ disk: DiskView) -> String {
+    let free = "\(compactDiskBytes(disk.free)) free"
+    guard disk.purgeable >= 50_000_000 else { return free }
+    return "\(free) · +\(compactDiskBytes(disk.purgeable)) purgeable"
 }

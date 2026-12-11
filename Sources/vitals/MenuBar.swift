@@ -75,7 +75,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var pendingOpenRefresh = false
     private var refreshSleepTask: Task<Void, Never>?
     private var alarmState = AlarmState()
-    private let thresholds = Thresholds(diskAvailableBytes: 10_000_000_000, diskRecoverAvailableBytes: 12_000_000_000)
+    private let thresholds = Thresholds(diskFreeBytes: 10_000_000_000, diskRecoverFreeBytes: 12_000_000_000)
 
     private weak var launcherView: LauncherView?
     private weak var claudeView: ClaudeSectionView?

@@ -29,12 +29,16 @@ public enum Derive {
             attributedCpuPercent: attributed,
             cores: current.cpu.cores,
             memory: memoryView(previous: previous.memory, current: current.memory),
-            disk: DiskView(
-                free: current.disk.freeBytes,
-                available: current.disk.availableBytes,
-                total: current.disk.totalBytes
-            ),
+            disk: diskView(current.disk),
             processes: views
+        )
+    }
+
+    public static func diskView(_ disk: DiskFrame) -> DiskView {
+        DiskView(
+            free: disk.freeBytes,
+            purgeable: disk.purgeableBytes,
+            total: disk.totalBytes
         )
     }
 

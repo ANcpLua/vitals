@@ -36,8 +36,10 @@ guard second.processes.count > 100 else { fail("implausibly few processes sample
 guard second.disk.freeBytes <= second.disk.totalBytes else {
     fail("immediate disk capacity exceeds total capacity")
 }
-guard second.disk.availableBytes <= second.disk.totalBytes else {
-    fail("important-usage disk capacity exceeds total capacity")
+guard second.disk.freeBytes <= second.disk.availableBytes,
+      second.disk.availableBytes <= second.disk.totalBytes,
+      second.disk.purgeableBytes == second.disk.availableBytes - second.disk.freeBytes else {
+    fail("important-usage disk capacity out of bounds")
 }
 guard refetched < second.processes.count / 10 else {
     fail("capture B re-read \(refetched) names — memoization not effective")
@@ -52,8 +54,9 @@ guard lightweight.processes.count > 100,
 }
 print("ok    lightweight capture omits process footprint while keeping process CPU samples")
 print(
-    "ok    disk: \(second.disk.availableBytes) bytes available for important usage, "
-        + "\(second.disk.freeBytes) bytes free now"
+    "ok    disk: \(second.disk.freeBytes) bytes free now, "
+        + "\(second.disk.purgeableBytes) bytes purgeable "
+        + "(\(second.disk.availableBytes) bytes available for important usage)"
 )
 
 let diskFetchesBefore = Sampler.purgeableDiskFetches.withLock { $0 }
@@ -61,7 +64,8 @@ guard case let .success(cachedDisk) = Sampler.disk("/System/Volumes/Data", refre
     fail("cached disk read errored")
 }
 guard cachedDisk.freeBytes <= cachedDisk.availableBytes,
-      cachedDisk.availableBytes <= cachedDisk.totalBytes else {
+      cachedDisk.availableBytes <= cachedDisk.totalBytes,
+      cachedDisk.purgeableBytes == cachedDisk.availableBytes - cachedDisk.freeBytes else {
     fail("cached disk capacity out of bounds")
 }
 guard Sampler.purgeableDiskFetches.withLock({ $0 }) == diskFetchesBefore else {
@@ -292,43 +296,70 @@ print("ok    awake battery floor: live \(live.batteryPercent.map { "\($0)%" } ??
 print("ok    awake policy: lid \(live.lidClosed ? "closed" : "open"), \(live.source.rawValue), \(live.externalDisplays) external, lid-sleep \(live.lidClosesSleep)")
 
 let gib: UInt64 = 1_073_741_824
-let alarmSnapshot = Snapshot(
-    cpuPercent: 0,
-    attributedCpuPercent: 0,
-    cores: 1,
-    memory: MemoryView(
-        total: gib,
-        wired: 0,
-        compressed: 0,
-        app: 0,
-        cachedFiles: 0,
-        free: gib,
-        available: gib,
-        used: 0,
-        swapRate: 0,
-        swapUsed: 0,
-        swapTotal: 0,
-        pressure: .green
-    ),
-    disk: DiskView(
-        free: 5_000_000_000,
-        available: 20_000_000_000,
-        total: 100_000_000_000
-    ),
-    processes: []
+func diskAlarmSnapshot(free: UInt64, purgeable: UInt64, total: UInt64 = 100_000_000_000) -> Snapshot {
+    Snapshot(
+        cpuPercent: 0,
+        attributedCpuPercent: 0,
+        cores: 1,
+        memory: MemoryView(
+            total: gib,
+            wired: 0,
+            compressed: 0,
+            app: 0,
+            cachedFiles: 0,
+            free: gib,
+            available: gib,
+            used: 0,
+            swapRate: 0,
+            swapUsed: 0,
+            swapTotal: 0,
+            pressure: .green
+        ),
+        disk: DiskView(
+            free: free,
+            purgeable: purgeable,
+            total: total
+        ),
+        processes: []
+    )
+}
+let diskThresholds = Thresholds(
+    diskFreeBytes: 10_000_000_000,
+    diskRecoverFreeBytes: 12_000_000_000
 )
-let diskDecision = Derive.evaluateAlarms(
-    snapshot: alarmSnapshot,
-    thresholds: Thresholds(
-        diskAvailableBytes: 10_000_000_000,
-        diskRecoverAvailableBytes: 12_000_000_000
-    ),
+let lowDiskDecision = Derive.evaluateAlarms(
+    snapshot: diskAlarmSnapshot(free: 5_000_000_000, purgeable: 35_000_000_000),
+    thresholds: diskThresholds,
     previous: AlarmState()
 )
-guard !diskDecision.state.diskFiring else {
-    fail("disk alarm used immediately free space instead of important-usage capacity")
+guard lowDiskDecision.state.diskFiring, lowDiskDecision.triggered == [.diskLow] else {
+    fail("disk alarm hid low real free space behind purgeable capacity")
 }
-print("ok    disk alarm follows important-usage capacity")
+let hysteresisDiskDecision = Derive.evaluateAlarms(
+    snapshot: diskAlarmSnapshot(free: 11_000_000_000, purgeable: 35_000_000_000),
+    thresholds: diskThresholds,
+    previous: lowDiskDecision.state
+)
+guard hysteresisDiskDecision.state.diskFiring, hysteresisDiskDecision.triggered.isEmpty else {
+    fail("disk alarm cleared before real free space reached the recovery threshold")
+}
+let recoveredDiskDecision = Derive.evaluateAlarms(
+    snapshot: diskAlarmSnapshot(free: 12_000_000_000, purgeable: 0),
+    thresholds: diskThresholds,
+    previous: hysteresisDiskDecision.state
+)
+guard !recoveredDiskDecision.state.diskFiring, recoveredDiskDecision.triggered.isEmpty else {
+    fail("disk alarm did not clear at recovery threshold")
+}
+let calmDiskDecision = Derive.evaluateAlarms(
+    snapshot: diskAlarmSnapshot(free: 11_000_000_000, purgeable: 0),
+    thresholds: diskThresholds,
+    previous: AlarmState()
+)
+guard !calmDiskDecision.state.diskFiring, calmDiskDecision.triggered.isEmpty else {
+    fail("disk alarm tripped above the alert threshold")
+}
+print("ok    disk alarm follows real free space with recovery hysteresis")
 
 // Signals: Stop parks a child in SSTOP and Resume brings it back. Uses a
 // real `sleep` so the round trip goes through the kernel, not a mock.

@@ -26,7 +26,7 @@ enum SystemCommands {
               let recover = UInt64(exactly: ((diskGB + 2) * 1e9).rounded(.towardZero)) else {
             throw CommandError.usage("watch [s] [diskGB]")
         }
-        let thresholds = Thresholds(diskAvailableBytes: alert, diskRecoverAvailableBytes: recover)
+        let thresholds = Thresholds(diskFreeBytes: alert, diskRecoverFreeBytes: recover)
         var alarms = AlarmState()
         while true {
             let started = ProcessInfo.processInfo.systemUptime

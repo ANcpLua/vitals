@@ -37,7 +37,7 @@ public enum Sampler {
     private struct PurgeableDiskCache {
         let monotonicNanos: UInt64
         let freeBytes: UInt64
-        let purgeableBytes: UInt64
+        let purgeableBytes: UInt64?
     }
 
     private static let purgeableDiskTTL: UInt64 = 30_000_000_000
@@ -79,11 +79,13 @@ public enum Sampler {
            now - cached.monotonicNanos < purgeableDiskTTL {
             let delta = freeBytes >= cached.freeBytes ? freeBytes - cached.freeBytes : cached.freeBytes - freeBytes
             if delta < purgeableFreeShift {
-                let (sum, overflow) = freeBytes.addingReportingOverflow(cached.purgeableBytes)
-                let availableBytes = overflow ? totalBytes : min(totalBytes, sum)
+                let importantUsageBytes: UInt64? = cached.purgeableBytes.map { purgeable in
+                    let (sum, overflow) = freeBytes.addingReportingOverflow(purgeable)
+                    return overflow ? totalBytes : min(totalBytes, sum)
+                }
                 return .success(DiskFrame(
                     freeBytes: freeBytes,
-                    availableBytes: availableBytes,
+                    importantUsageBytes: importantUsageBytes,
                     totalBytes: totalBytes
                 ))
             }
@@ -91,19 +93,22 @@ public enum Sampler {
         purgeableDiskFetches.withLock { $0 += 1 }
         let resourceValues = try? URL(fileURLWithPath: path, isDirectory: true)
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        let availableBytes = resourceValues?
+        let importantUsageBytes = resourceValues?
             .volumeAvailableCapacityForImportantUsage
             .flatMap { $0 >= 0 ? UInt64($0) : nil }
-            ?? freeBytes
-        let purgeableBytes = availableBytes >= freeBytes ? availableBytes - freeBytes : 0
-        purgeableDiskCache.withLock {
-            $0[path] = PurgeableDiskCache(monotonicNanos: now, freeBytes: freeBytes, purgeableBytes: purgeableBytes)
-        }
-        return .success(DiskFrame(
+        let frame = DiskFrame(
             freeBytes: freeBytes,
-            availableBytes: availableBytes,
+            importantUsageBytes: importantUsageBytes,
             totalBytes: totalBytes
-        ))
+        )
+        purgeableDiskCache.withLock {
+            $0[path] = PurgeableDiskCache(
+                monotonicNanos: now,
+                freeBytes: freeBytes,
+                purgeableBytes: importantUsageBytes == nil ? nil : frame.purgeableBytes
+            )
+        }
+        return .success(frame)
     }
 
     static func cpu() -> Result<CpuFrame, MetricsError> {

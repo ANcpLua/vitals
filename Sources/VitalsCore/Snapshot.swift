@@ -73,14 +73,37 @@ public struct MemoryView: Sendable, Equatable, Codable {
 }
 
 public struct DiskView: Sendable, Equatable, Codable {
+    /// Real free space from `statfs` (`f_bavail * f_bsize`), matching `df`.
     public let free: UInt64
+    /// Reclaimable CacheDelete space (`max(0, importantUsage - free)`), clamped to volume capacity.
+    public let purgeable: UInt64
+    /// Total space available for important usage (`free + purgeable`).
     public let available: UInt64
     public let total: UInt64
 
-    public init(free: UInt64, available: UInt64, total: UInt64) {
-        self.free = free
-        self.available = available
+    public init(free: UInt64, purgeable: UInt64 = 0, total: UInt64) {
+        let clampedFree = min(free, total)
+        let clampedPurgeable = min(purgeable, total - clampedFree)
+        self.free = clampedFree
+        self.purgeable = clampedPurgeable
+        self.available = clampedFree + clampedPurgeable
         self.total = total
+    }
+
+    public init(free: UInt64, available: UInt64, total: UInt64) {
+        let clampedFree = min(free, total)
+        let clampedAvailable = min(max(available, clampedFree), total)
+        self.free = clampedFree
+        self.purgeable = clampedAvailable - clampedFree
+        self.available = clampedAvailable
+        self.total = total
+    }
+
+    /// Fraction of volume used based on real free space (`statfs`), ignoring purgeable cache.
+    public var usedFraction: Double {
+        guard total > 0 else { return 0 }
+        let used = total >= free ? total - free : 0
+        return Double(used) / Double(total)
     }
 }
 
