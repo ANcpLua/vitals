@@ -190,6 +190,19 @@ A hosted chat can call `mail_wait` to wait for inbox records for up to 25 second
 at a time. After sending with `request_reply`, repeat the wait until the matching
 reply arrives.
 
+Long messages cross the link in both directions since 2026-12-11, up to 262,144 UTF-8
+bytes. A mail body stays at 16,000 bytes; `agent-mail` keeps a longer text once under its
+SHA-256 and mails its first line and `agent-mail blob <sha256>`. From a hosted chat, Vitals
+takes a `mail_send` or `mail_reply` text up to that size and hands it to `agent-mail` as
+before; its snapshot tells the relay so (`blob_max`), and a relay that does not see it
+refuses the long send itself. To a hosted chat, Vitals asks `agent-mail` for its queue with
+the full texts (`_outbound-list --blobs`) and sends a long message with its text as `blob`,
+but only to a relay whose `hosted_roster` frame named a `blob_max` at least that large; until
+then the message waits in `agent-mail`. Vitals passes that size on to `agent-mail` with the
+hosted inboxes, and `agent-mail` accepts a long message to a hosted chat only up to it. The
+relay serves the text to the chat with its tool `mail_blob`. An older relay or `agent-mail`
+on either side keeps the 16,000-byte refusal it had.
+
 ## Clipboard
 
 Press ⌃⇧V to search what you copied. Use ↑ and ↓ to select an entry, then press Return or

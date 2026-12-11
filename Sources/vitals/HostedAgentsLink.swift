@@ -76,6 +76,19 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         min(30.0, max(2.0, current * 2.0))
     }
 
+    /// The outbound queue with long messages' texts. An agent-mail from before 2026-12-11 refuses
+    /// `--blobs` and holds no long message for a hosted chat, so its plain list is complete; any
+    /// other failure also falls back, which leaves long messages queued for the next drain.
+    static func outboundRows(_ mail: AgentMailClient) async throws -> Data {
+        do {
+            return try await mail.outboundList(blobs: true)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return try await mail.outboundList()
+        }
+    }
+
     private let configuration: HostedAgentsConfiguration
     private let store: ChecklistStore
     private let mail: AgentMailClient
@@ -247,6 +260,9 @@ private final class HostedAgentsConnection {
     private var outboundRetryAfter: [String: ContinuousClock.Instant] = [:]
     private var outboundRetryTask: Task<Void, Never>?
     private var outboundRetryDelay = 2.0
+    /// The largest blob the relay of this connection takes, from its latest hosted_roster frame;
+    /// nil before that frame and for a relay that names none.
+    private var relayBlobMax: Int?
     private var lastRoster: [AgentMailReachablePeer]?
     private var lastRules: HostedRules?
     private var rulesSignature: [String] = []
@@ -370,10 +386,9 @@ private final class HostedAgentsConnection {
             // snapshot, which a relay build without that tool ignores.
             rulesSignature = HostedRules.signature()
             let rules = HostedRules.read()
-            try await send(Wire.encode("snapshot", fields: [
-                "version": Wire.version, "checklists": try Wire.json(lists),
-                "roster": try Wire.json(peers), "rules": rules.frame
-            ]))
+            try await send(Wire.snapshotFrame(
+                checklists: try Wire.json(lists), roster: try Wire.json(peers), rules: rules.frame
+            ))
             sentRevisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
             lastRoster = peers
             noteRules(rules)
@@ -455,9 +470,11 @@ private final class HostedAgentsConnection {
                     continue
                 case .hostedRoster:
                     let inboxes = message.inboxes ?? []
-                    if let payload = try? JSONEncoder().encode(inboxes) {
+                    relayBlobMax = message.blobMax
+                    if let payload = try? Wire.syncPayload(inboxes, relayBlobMax: relayBlobMax) {
                         _ = try? await mail.syncHosted(payload)
                     }
+                    // Also sends the long messages the drain at connect held back.
                     mark(.mailBridge)
                 case .outboundAck:
                     guard let key = message.key, let status = message.status else { continue }
@@ -591,7 +608,7 @@ private final class HostedAgentsConnection {
             scheduleOutboundRetry()
         }
         do {
-            let data = try await mail.outboundList()
+            let data = try await HostedAgentsLink.outboundRows(mail)
             guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
             let now = ContinuousClock.now
             outboundRetryAfter = outboundRetryAfter.filter { $0.value > now }
@@ -607,6 +624,8 @@ private final class HostedAgentsConnection {
                    let record = row["record"] as? [String: Any] {
                     frame = try Wire.senderRecordFrame(key: key, toChat: toChat, record: record)
                 } else {
+                    // A long message waits, unacked and not in flight, until this relay takes it.
+                    guard Wire.mayDeliver(row, relayBlobMax: relayBlobMax) else { continue }
                     frame = try Wire.outboundDeliverFrame(from: row)
                 }
                 try enqueue(frame)

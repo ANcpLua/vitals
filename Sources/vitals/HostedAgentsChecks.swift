@@ -162,6 +162,177 @@ enum HostedAgentsChecks {
         try await checkColdWake(directory: directory, store: store, mail: mail)
         try await checkWait(directory: directory, store: store, id: id)
         try await checkV2ProtocolAndBridge(directory: directory)
+        try await checkLongMail(directory: directory, store: store)
+    }
+
+    /// Long messages (2026-12-11): up to 262,144 bytes cross the relay; a mail body and a
+    /// checklist item stay at 16,000. Synthetic helpers stand in for agent-mail.
+    private static func checkLongMail(directory: URL, store: ChecklistStore) async throws {
+        typealias Wire = HostedAgentsProtocol
+        func object(_ frame: String) throws -> [String: Any] {
+            guard let json = try JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any] else {
+                throw CommandError.failure("A frame is not a JSON object: \(frame.prefix(200))")
+            }
+            return json
+        }
+
+        // The snapshot tells the relay the longest hosted text this Vitals takes.
+        let snapshot = try object(Wire.snapshotFrame(checklists: [Any](), roster: [Any](), rules: [Any]()))
+        guard snapshot["type"] as? String == "snapshot", snapshot["version"] as? Int == 2,
+              snapshot["blob_max"] as? Int == 262_144, Wire.blobMax == 262_144 else {
+            throw CommandError.failure("The snapshot does not name blob_max 262144: \(snapshot)")
+        }
+
+        // hosted_roster with and without the relay's blob_max (a relay before 2026-12-11 sends none).
+        let inbox = #"{"name":"opus-web","address":"cloud-opus-web","via":"claude.ai","last_call_at":"2026-12-04T17:15:00Z"}"#
+        let newRoster = try JSONDecoder().decode(Wire.Frame.self, from: Data(
+            #"{"type":"hosted_roster","inboxes":[\#(inbox)],"blob_max":1000000}"#.utf8))
+        let oldRoster = try JSONDecoder().decode(Wire.Frame.self, from: Data(
+            #"{"type":"hosted_roster","inboxes":[\#(inbox)]}"#.utf8))
+        guard newRoster.blobMax == 1_000_000, newRoster.inboxes?.count == 1,
+              oldRoster.blobMax == nil, oldRoster.inboxes?.count == 1 else {
+            throw CommandError.failure("hosted_roster blob_max did not decode as optional.")
+        }
+
+        // _sync-hosted entries carry the size both ends take, or no key at all.
+        func entries(_ relay: Int?) throws -> [[String: Any]] {
+            guard let list = try JSONSerialization.jsonObject(
+                with: Wire.syncPayload(newRoster.inboxes ?? [], relayBlobMax: relay)) as? [[String: Any]],
+                  list.count == 1 else { throw CommandError.failure("The sync payload is not one entry.") }
+            return list
+        }
+        let capped = try entries(1_000_000)[0], smaller = try entries(100_000)[0], none = try entries(nil)[0]
+        guard capped["blob_max"] as? Int == 262_144, smaller["blob_max"] as? Int == 100_000,
+              none["blob_max"] == nil, none.count == 4,
+              capped["name"] as? String == "opus-web", capped["address"] as? String == "cloud-opus-web",
+              capped["via"] as? String == "claude.ai", capped["last_call_at"] as? String == "2026-12-04T17:15:00Z" else {
+            throw CommandError.failure("The sync payload's blob_max is wrong: \(capped) \(smaller) \(none)")
+        }
+
+        // A long row goes out only to a relay that named a blob_max covering its text.
+        let shortBody = "Spec\nLong message: 20 UTF-8 bytes, over the 16,000-byte mail limit. Read all of it with: agent-mail blob "
+            + String(repeating: "a", count: 64)
+        let longText = String(repeating: "ä", count: 10)  // 20 UTF-8 bytes, 10 characters
+        let plain: [String: Any] = [
+            "key": "550e8400-e29b-41d4-a716-446655440030", "kind": "message", "sender": "alice",
+            "to_chat": "opus-web", "text": "hi", "thread": "550e8400-e29b-41d4-a716-446655440031", "hop": 0
+        ]
+        var long = plain
+        long["text"] = shortBody
+        long["blob"] = ["sha256": String(repeating: "a", count: 64), "text": longText]
+        var nullBlob = plain
+        nullBlob["blob"] = NSNull()
+        guard Wire.mayDeliver(plain, relayBlobMax: nil), Wire.mayDeliver(nullBlob, relayBlobMax: nil),
+              !Wire.mayDeliver(long, relayBlobMax: nil), !Wire.mayDeliver(long, relayBlobMax: 19),
+              Wire.mayDeliver(long, relayBlobMax: 20), Wire.mayDeliver(long, relayBlobMax: 262_144) else {
+            throw CommandError.failure("A long outbound row was sent to a relay that does not take it, or held back wrongly.")
+        }
+
+        // outbound_deliver copies the blob; text stays the short body.
+        let withBlob = try object(Wire.outboundDeliverFrame(from: long))
+        let blob = withBlob["blob"] as? [String: Any]
+        guard withBlob["type"] as? String == "outbound_deliver", withBlob["text"] as? String == shortBody,
+              blob?["sha256"] as? String == String(repeating: "a", count: 64), blob?["text"] as? String == longText,
+              blob?.count == 2 else {
+            throw CommandError.failure("outbound_deliver did not carry the blob beside the short body: \(withBlob)")
+        }
+        let withoutBlob = try object(Wire.outboundDeliverFrame(from: plain))
+        let withNull = try object(Wire.outboundDeliverFrame(from: nullBlob))
+        guard withoutBlob["blob"] == nil, withoutBlob["text"] as? String == "hi", withNull["blob"] == nil else {
+            throw CommandError.failure("outbound_deliver named a blob for a row without one.")
+        }
+        // The worst case for escaping (control characters, six bytes each) still fits one frame.
+        var widest = plain
+        widest["blob"] = ["sha256": String(repeating: "b", count: 64),
+                          "text": String(repeating: "\u{1}", count: Wire.blobMax)]
+        let widestFrame = try Wire.outboundDeliverFrame(from: widest)
+        guard widestFrame.utf8.count < 2 * 1024 * 1024, widestFrame.utf8.count < Wire.maxFrameBytes else {
+            throw CommandError.failure("A blob of \(Wire.blobMax) bytes made a frame of \(widestFrame.utf8.count) bytes.")
+        }
+
+        // _outbound-list --blobs, and the plain list from an agent-mail that refuses the flag.
+        let listLog = directory.appendingPathComponent("outbound-list.log")
+        func listHelper(_ name: String, acceptsBlobs: Bool) throws -> AgentMailClient {
+            let helper = directory.appendingPathComponent(name)
+            try Data("""
+            #!/bin/sh
+            set -eu
+            printf '%s %s\\n' "\(name)" "$*" >> "\(listLog.path)"
+            test "$1" = "_outbound-list"
+            if [ "$#" -eq 2 ]; then
+                test "$2" = "--blobs"
+                \(acceptsBlobs ? "" : "echo 'usage: agent-mail: unrecognized arguments: --blobs' >&2; exit 2")
+                printf '[{"key":"k1","blob":{"sha256":"s","text":"t"}}]'
+                exit 0
+            fi
+            test "$#" -eq 1
+            printf '[{"key":"k1"}]'
+            """.utf8).write(to: helper)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+            return AgentMailClient(executable: helper)
+        }
+        let newList = try await HostedAgentsLink.outboundRows(listHelper("agent-mail-new", acceptsBlobs: true))
+        let oldList = try await HostedAgentsLink.outboundRows(listHelper("agent-mail-old", acceptsBlobs: false))
+        let listCalls = (try? String(contentsOf: listLog, encoding: .utf8)) ?? ""
+        guard String(decoding: newList, as: UTF8.self).contains("\"blob\""),
+              String(decoding: oldList, as: UTF8.self) == #"[{"key":"k1"}]"#,
+              listCalls == "agent-mail-new _outbound-list --blobs\nagent-mail-old _outbound-list --blobs\nagent-mail-old _outbound-list\n" else {
+            throw CommandError.failure("The outbound list did not ask for blobs or fall back: \(listCalls)")
+        }
+
+        // mail_send and mail_reply take up to 262,144 bytes and hand all of it to agent-mail on stdin.
+        let sizeHelper = directory.appendingPathComponent("agent-mail-size")
+        try Data("""
+        #!/bin/sh
+        set -eu
+        test "$1" = "--cloud" && test "$2" = "long"
+        printf '{"state":"delivered","op":"%s","bytes":%s}' "$3" "$(wc -c | tr -d ' ')"
+        """.utf8).write(to: sizeHelper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sizeHelper.path)
+        let sizeMail = AgentMailClient(executable: sizeHelper)
+        func call(_ name: String, text: String) throws -> Wire.Operation {
+            var args: [String: Any] = ["chat": "long", "text": text, "queued": true]
+            if name == "mail_send" { args["to"] = "@fixture" } else { args["reply_id"] = String(repeating: "c", count: 32) }
+            return try JSONDecoder().decode(Wire.Operation.self, from:
+                JSONSerialization.data(withJSONObject: ["name": name, "arguments": args]))
+        }
+        for name in ["mail_send", "mail_reply"] {
+            let atLimit = try await call(name, text: String(repeating: "a", count: Wire.blobMax))
+                .run(store: store, mail: sizeMail, deadline: .now + 10).frame(id: UUID())
+            let op = name == "mail_send" ? "send" : "reply"
+            guard atLimit.contains("\"bytes\":262144"), atLimit.contains("\"op\":\"\(op)\"") else {
+                throw CommandError.failure("\(name) of 262,144 bytes did not reach agent-mail whole: \(atLimit.prefix(300))")
+            }
+            for text in [String(repeating: "a", count: Wire.blobMax + 1),
+                         String(repeating: "ä", count: Wire.blobMax / 2) + "a",
+                         "a\u{0}b", " \n "] {
+                do {
+                    _ = try await call(name, text: text).run(store: store, mail: sizeMail, deadline: .now + 10)
+                    throw CommandError.failure("\(name) accepted a text of \(text.utf8.count) bytes or with NUL.")
+                } catch Wire.RelayError.invalidArguments {}
+            }
+        }
+        guard Wire.classifyError(Wire.RelayError.invalidArguments)
+                == .init(code: "invalid_argument", retryable: false, message: Wire.RelayError.invalidArguments.rawValue) else {
+            throw CommandError.failure("An oversized hosted text is not a non-retryable invalid_argument.")
+        }
+
+        // A checklist item stays at 16,000 bytes.
+        let list = try store.create(title: "Long mail fixture", workspace: "/fixture", actor: .user)
+        func addItem(_ text: String) throws -> Wire.Operation {
+            try JSONDecoder().decode(Wire.Operation.self, from: JSONSerialization.data(withJSONObject: [
+                "name": "checklist_update",
+                "arguments": ["chat": "long", "list": list.id, "action": "add", "item": text]
+            ]))
+        }
+        _ = try await addItem(String(repeating: "i", count: 16_000)).run(store: store, mail: sizeMail, deadline: .now + 5)
+        do {
+            _ = try await addItem(String(repeating: "i", count: 16_001)).run(store: store, mail: sizeMail, deadline: .now + 5)
+            throw CommandError.failure("A checklist item over 16,000 bytes was added.")
+        } catch Wire.RelayError.invalidArguments {}
+        guard try store.load(list.id).items.count == 1 else {
+            throw CommandError.failure("The checklist fixture does not hold exactly the item at the limit.")
+        }
     }
 
     /// A send that would wake a cold session is refused with who is live; warm, live and

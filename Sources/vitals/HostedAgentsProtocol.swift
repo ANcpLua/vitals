@@ -5,6 +5,11 @@ import VitalsKernel
 enum HostedAgentsProtocol {
     static let version = 2
     static let maxFrameBytes = 32 * 1024 * 1024
+    /// The largest long message, in UTF-8 bytes, that crosses the relay in either direction
+    /// (2026-12-11). A mail body stays at 16,000; agent-mail keeps a longer text as a blob under
+    /// its SHA-256. At this size a text is at most about 1.6 MB as escaped JSON, far below a frame.
+    static let blobMax = 262_144
+    static let mailBodyLimit = 16_000
     static let knownPlatforms: Set<String> = ["claude.ai", "antigravity", "gemini-web"]
     static let releasedText = "released by Alexander"
     static let hopLimitMessage = "hop limit: Alexander was told"
@@ -84,12 +89,16 @@ enum HostedAgentsProtocol {
         let reason: String?
         let items: [RelayNotice]?
         let requestID: String?
+        /// On `hosted_roster`: the largest blob text the relay takes in `outbound_deliver`. A relay
+        /// from before 2026-12-11 sends none and takes no blob.
+        let blobMax: Int?
 
         enum CodingKeys: String, CodingKey {
             case type, id, operation, inboxes, key, status, reason, items
             case deadlineMS = "deadline_ms"
             case errorCode = "error_code"
             case requestID = "request_id"
+            case blobMax = "blob_max"
         }
     }
 
@@ -164,7 +173,10 @@ enum HostedAgentsProtocol {
                 let list = try await Task.detached(priority: .utility) { try update(store: store, deadline: deadline) }.value
                 return .checklist(list)
             case .mailSend:
-                guard let to = arguments.to, valid(to, limit: 256), let text = arguments.text, valid(text) else {
+                // A text over 16,000 bytes becomes a blob in agent-mail; the snapshot's blob_max
+                // tells the relay this bound (2026-12-11).
+                guard let to = arguments.to, valid(to, limit: 256), let text = arguments.text,
+                      valid(text, limit: HostedAgentsProtocol.blobMax) else {
                     throw RelayError.invalidArguments
                 }
                 if let hop = arguments.hop, hop < 0 { throw RelayError.invalidArguments }
@@ -220,7 +232,7 @@ enum HostedAgentsProtocol {
             case .mailReply:
                 guard let id = arguments.replyID,
                       id.range(of: Self.replyIDPattern, options: .regularExpression) != nil,
-                      let text = arguments.text, valid(text) else {
+                      let text = arguments.text, valid(text, limit: HostedAgentsProtocol.blobMax) else {
                     throw RelayError.invalidArguments
                 }
                 if let hop = arguments.hop, hop < 0 { throw RelayError.invalidArguments }
@@ -279,7 +291,7 @@ enum HostedAgentsProtocol {
             }
         }
 
-        private func valid(_ value: String, limit: Int = 16_000) -> Bool {
+        private func valid(_ value: String, limit: Int = HostedAgentsProtocol.mailBodyLimit) -> Bool {
             !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && value.utf8.count <= limit && !value.utf8.contains(0)
         }
@@ -392,6 +404,47 @@ enum HostedAgentsProtocol {
         ])
     }
 
+    /// The first frame of a link. `blob_max` tells the relay the longest text this Vitals takes in
+    /// a relayed mail_send or mail_reply; a relay sees none from a Vitals before 2026-12-11 and
+    /// then refuses a longer hosted send itself.
+    static func snapshotFrame(checklists: Any, roster: Any, rules: Any) throws -> String {
+        try encode("snapshot", fields: [
+            "version": version, "checklists": checklists, "roster": roster, "rules": rules,
+            "blob_max": blobMax
+        ])
+    }
+
+    /// The hosted inboxes for `agent-mail _sync-hosted`. While the relay has named its blob_max,
+    /// each entry carries the size both ends take, and agent-mail accepts a long message to that
+    /// inbox up to it; without it no entry carries the key and agent-mail refuses long mail there.
+    static func syncPayload(_ inboxes: [HostedInbox], relayBlobMax: Int?) throws -> Data {
+        guard let entries = try JSONSerialization.jsonObject(with: JSONEncoder().encode(inboxes))
+                as? [[String: Any]] else { throw RelayError.invalidFrame }
+        guard let relayBlobMax else { return try JSONSerialization.data(withJSONObject: entries) }
+        let size = max(0, min(relayBlobMax, blobMax))
+        return try JSONSerialization.data(withJSONObject: entries.map { entry in
+            var entry = entry
+            entry["blob_max"] = size
+            return entry
+        })
+    }
+
+    /// The blob of an outbound row from `_outbound-list --blobs`, if the row has one.
+    static func outboundBlob(of item: [String: Any]) -> [String: Any]? {
+        item["blob"] as? [String: Any]
+    }
+
+    /// Whether this link may send the row now. A row with a blob waits in agent-mail until the
+    /// connected relay has named a blob_max that covers the text; at connect Vitals drains before
+    /// the relay's first hosted_roster arrives, and a relay before 2026-12-11 names none and would
+    /// keep only the short body.
+    static func mayDeliver(_ item: [String: Any], relayBlobMax: Int?) -> Bool {
+        guard let blob = outboundBlob(of: item) else { return true }
+        guard let relayBlobMax else { return false }
+        let bytes = (blob["text"] as? String)?.utf8.count ?? 0
+        return bytes <= relayBlobMax
+    }
+
     static func outboundDeliverFrame(from item: [String: Any]) throws -> String {
         var fields: [String: Any] = [
             "key": item["key"] ?? "",
@@ -406,6 +459,10 @@ enum HostedAgentsProtocol {
         fields["request_id"] = item["request_id"] ?? NSNull()
         fields["in_reply_to"] = item["in_reply_to"] ?? NSNull()
         fields["released"] = item["released"] ?? NSNull()
+        // `text` stays the short body; the relay checks the blob's hash and size and keeps it.
+        if let blob = outboundBlob(of: item) {
+            fields["blob"] = ["sha256": blob["sha256"] ?? "", "text": blob["text"] ?? ""]
+        }
         return try encode("outbound_deliver", fields: fields)
     }
 

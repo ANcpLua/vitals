@@ -148,8 +148,10 @@ public struct AgentMailClient: Sendable {
         try await bridge(["_sync-hosted"], body: String(decoding: jsonArray, as: UTF8.self))
     }
 
-    public func outboundList() async throws -> Data {
-        try await bridge(["_outbound-list"])
+    /// With `blobs`, agent-mail also lists long messages, each with `blob: {sha256, text}`
+    /// (2026-12-11); without it they stay queued. An agent-mail from before that exits 2 on the flag.
+    public func outboundList(blobs: Bool = false) async throws -> Data {
+        try await bridge(blobs ? ["_outbound-list", "--blobs"] : ["_outbound-list"])
     }
 
     public func outboundAck(key: String, status: String, reason: String? = nil) async throws -> Data {
