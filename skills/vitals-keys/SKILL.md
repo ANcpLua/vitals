@@ -3,9 +3,10 @@ name: vitals-keys
 description: Find and use a local credential for a requested provider API job, including Anthropic agent workers, or register its location in Vitals when a key is created, moved, renamed, replaced, missing or exposed.
 ---
 
-For a requested local Anthropic API job, resolve the agent key yourself with
-`vitals keys path anthropic-agents-token` unless the task already designates a
-different credential or workspace. Read the returned file in the API client or
+For a requested local Anthropic API job, resolve the agent key yourself unless the task
+already designates a different credential or workspace: `vitals keys` shows which Anthropic
+key is current for agent jobs, and `vitals keys path <name>` gives its file. On 2026-12-12
+that was `anthropic-ref-optimize`; `anthropic-agents-token` expired on 2026-12-10. Read the returned file in the API client or
 bind its contents to `ANTHROPIC_API_KEY` for that worker process only. Resolve
 it again when starting a new client after a rotation. For another provider,
 use `vitals keys` to match the task to the registered consumer and scope.
