@@ -361,6 +361,10 @@ enum AgentMailPanelChecks {
         guard rosterCalls == 1, bridgeCalls == 3 else {
             throw CommandError.failure("Lease heartbeat while bridge was non-empty caused duplicate bridge drain.")
         }
+
+        // A long message's row (state outbound_blob, 2026-12-11) wakes the bridge like any other.
+        try execute("INSERT INTO mail(n, recipient, state, msg_id, tag) VALUES(2, 'cloud:opus', 'outbound_blob', 'm2', 'tag-2')")
+        try wait { bridgeCalls == 4 }
     }
 
     private static func wait(until done: () -> Bool) throws {

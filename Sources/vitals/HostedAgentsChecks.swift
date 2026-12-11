@@ -163,6 +163,7 @@ enum HostedAgentsChecks {
         try await checkWait(directory: directory, store: store, id: id)
         try await checkV2ProtocolAndBridge(directory: directory)
         try await checkLongMail(directory: directory, store: store)
+        try await checkHeartbeatDrain(directory: directory)
     }
 
     /// Long messages (2026-12-11): up to 262,144 bytes cross the relay; a mail body and a

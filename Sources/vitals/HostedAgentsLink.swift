@@ -95,11 +95,13 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     private let configuration: HostedAgentsConfiguration
     private let store: ChecklistStore
     private let mail: AgentMailClient
-    private lazy var bridge = AgentMailBridge(store: store, mail: mail)
+    private let database: MailDatabase
+    private let linkStore: AgentMailLinkStore
+    private lazy var bridge = AgentMailBridge(store: store, mail: mail, linkStore: linkStore)
     private let monitor = NWPathMonitor()
     private var checklistWatch: DispatchSourceFileSystemObject?
     private lazy var rosterWatch = AgentMailObservation(
-        database: .local, includeInbox: false, includeBridgeChanges: true, coalesce: .milliseconds(250)
+        database: database, includeInbox: false, includeBridgeChanges: true, coalesce: .milliseconds(250)
     ) { [weak self] roster, bridgeChanged in
         guard let self else { return }
         var flags: Dirty = []
@@ -120,10 +122,13 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     private var previousPath: NWPath?
 
     init(configuration: HostedAgentsConfiguration, store: ChecklistStore = ChecklistStore(),
-         mail: AgentMailClient = AgentMailClient()) {
+         mail: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
+         linkStore: AgentMailLinkStore = AgentMailLinkStore()) {
         self.configuration = configuration
         self.store = store
         self.mail = mail
+        self.database = database
+        self.linkStore = linkStore
     }
 
     func start(onStatus: @escaping (Date?) -> Void) {
@@ -228,7 +233,8 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
                 var request = URLRequest(url: configuration.url)
                 request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
                 let connected = HostedAgentsConnection(request: request, store: store, mail: mail,
-                                                       bridge: bridge, onReady: { onStatus($0) })
+                                                       bridge: bridge, database: database,
+                                                       onReady: { onStatus($0) })
                 connection = connected
                 let activeSince = ContinuousClock.now
                 await connected.run()
@@ -256,6 +262,11 @@ private final class HostedAgentsConnection {
     private let store: ChecklistStore
     private let mail: AgentMailClient
     private let bridge: AgentMailBridge
+    /// Read on each heartbeat: the outbound rows of the mailbox database, without agent-mail.
+    private let outboundReader: MailDatabaseReader
+    /// The outbound rows the latest heartbeat read; a different non-empty set wakes one drain.
+    private var heartbeatOutbound: [String] = []
+    private var readingOutbound = false
     private let signals = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private var dirty: HostedAgentsLink.Dirty = []
     private var results: [String] = []
@@ -279,7 +290,7 @@ private final class HostedAgentsConnection {
     private var receiving: CheckedContinuation<URLSessionWebSocketTask.Message, any Error>?
 
     init(request: URLRequest, store: ChecklistStore, mail: AgentMailClient,
-         bridge: AgentMailBridge, onReady: @escaping (Date) -> Void) {
+         bridge: AgentMailBridge, database: MailDatabase, onReady: @escaping (Date) -> Void) {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
@@ -289,6 +300,7 @@ private final class HostedAgentsConnection {
         self.store = store
         self.mail = mail
         self.bridge = bridge
+        outboundReader = MailDatabaseReader(url: database.url)
         self.onReady = onReady
     }
 
@@ -470,6 +482,7 @@ private final class HostedAgentsConnection {
                         rulesSignature = signature
                         mark(.rules)
                     }
+                    checkOutboundOnHeartbeat()
                     continue
                 case .hostedRoster:
                     let inboxes = message.inboxes ?? []
@@ -575,6 +588,29 @@ private final class HostedAgentsConnection {
         try Task.checkCancellation()
         try enqueue(reply)
         mark(.mailBridge)
+    }
+
+    /// The heartbeat is also the clock for mail queued to hosted chats, so a row leaves within
+    /// one heartbeat even when no file event or hosted call wakes the drain (a long message's row
+    /// waited four minutes for a hosted call on 2026-12-11). It reads the mailbox database, which
+    /// costs no agent-mail process, and wakes the drain only for a set of rows the previous
+    /// heartbeat did not see, so a row held back by Wire.mayDeliver does not start agent-mail
+    /// every 15 s.
+    private func checkOutboundOnHeartbeat() {
+        guard !readingOutbound, !closed else { return }
+        readingOutbound = true
+        Task { [weak self, reader = outboundReader] in
+            let outbound = await Task.detached(priority: .utility) {
+                reader.signature(includeInbox: false, includeBridge: true, allowCachedVersion: true)?.bridge.outbound
+            }.value
+            guard let self else { return }
+            readingOutbound = false
+            guard let outbound, !closed else { return }
+            if !outbound.isEmpty, outbound != heartbeatOutbound {
+                mark(.mailBridge)
+            }
+            heartbeatOutbound = outbound
+        }
     }
 
     private func scheduleOutboundRetry(for key: String? = nil) {

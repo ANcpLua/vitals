@@ -278,9 +278,13 @@ final class MailDatabaseReader: @unchecked Sendable {
                     : "CAST(n AS TEXT)"
                 let outboundSQL: String?
                 if mailCols.contains("state") && mailCols.contains("recipient") {
+                    // The states agent-mail's `_outbound-list` drains. `outbound_blob` (a long
+                    // message's row, since 2026-12-11) was missing here, so such a row woke no
+                    // drain and waited for an unrelated hosted call (measured 2026-12-11).
                     outboundSQL = """
                         SELECT \(keyExpr) FROM mail
-                        WHERE state='outbound' OR (recipient LIKE 'cloud:%' AND state IN ('active','parked'))
+                        WHERE state IN ('outbound','outbound_blob')
+                           OR (recipient LIKE 'cloud:%' AND state IN ('active','parked'))
                         ORDER BY n
                         """
                 } else if mailCols.contains("recipient") {
