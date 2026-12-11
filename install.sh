@@ -12,6 +12,7 @@ cli="$HOME/.local/bin/vitals"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 domain="gui/$(id -u)"
 service="$domain/$label"
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 agent_plist() {
     python3 - "$1" "$label" "$binary" "$plist" <<'PY'
@@ -92,16 +93,163 @@ unload_agent() {
 }
 
 wait_for_agent() {
-    # A rejected spawn can briefly have a PID. Allow launchd its automatic retry.
-    local previous= pid
+    # A rejected spawn can briefly have a PID, and `kickstart -k` can still
+    # report the outgoing PID while it exits. Wait for a new PID when replacing
+    # a running instance, steady across two polls.
+    local old_pid=${1:-} previous= pid
     for ((i=0; i<200; i++)); do
         pid=$(agent_field pid) || pid=
-        [[ -n $pid && $pid == "$previous" ]] && return 0
+        [[ -n $pid && $pid != "$old_pid" && $pid == "$previous" ]] && return 0
         previous=$pid
         sleep 0.1
     done
     echo "Timed out starting $label" >&2
     return 1
+}
+
+stop_stray_instances() {
+    local keep_pid=${1:-}
+    python3 - "$keep_pid" "$$" <<'PY'
+import os
+import signal
+import subprocess
+import sys
+import time
+
+keep_pid = int(sys.argv[1]) if sys.argv[1].isdigit() else -1
+self_pid = int(sys.argv[2])
+
+def stray_pids():
+    p = subprocess.run(['/bin/ps', '-axo', 'pid=,command='], capture_output=True, text=True)
+    found = []
+    for line in p.stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            continue
+        pid = int(parts[0])
+        cmd = parts[1].strip()
+        if pid in (keep_pid, self_pid):
+            continue
+        # Match only menu-bar app instances (Vitals.app .../vitals or .../vitals bar), never CLI subcommands.
+        if '/Vitals.app/Contents/MacOS/vitals' in cmd:
+            after = cmd.split('/Vitals.app/Contents/MacOS/vitals', 1)[1].strip()
+            if after in ('', 'bar'):
+                found.append(pid)
+    return found
+
+pids = stray_pids()
+if not pids:
+    sys.exit(0)
+for pid in pids:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+deadline = time.monotonic() + 5.0
+while time.monotonic() < deadline and stray_pids():
+    time.sleep(0.1)
+for pid in stray_pids():
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+PY
+}
+
+cleanup_stale_bundles_and_launchservices() {
+    local candidate
+    for candidate in "/Applications/Vitals.app" "$apps/Vitals.app.old" "$apps/Vitals.app.bak"; do
+        if [[ -e "$candidate" || -L "$candidate" ]]; then
+            "$lsregister" -u "$candidate" 2>/dev/null || true
+            if rm -rf "$candidate" 2>/dev/null; then
+                echo "Removed stale bundle: $candidate"
+            else
+                echo "Warning: stale bundle remains at $candidate (remove manually with elevated permissions)." >&2
+            fi
+        fi
+    done
+
+    # Clean orphaned installer staging folders from earlier interrupted runs.
+    local leftover
+    for leftover in "$apps"/.vitals-install.*; do
+        [[ -e "$leftover" ]] || continue
+        [[ "$leftover" == "$stage" || "$leftover" == "$lock" ]] && continue
+        "$lsregister" -u "$leftover/Vitals.app" 2>/dev/null || true
+        rm -rf "$leftover" 2>/dev/null || true
+    done
+
+    # Unregister any stale LaunchServices entries for dev.ancplua.vitals other than $app
+    # without touching archive files on disk, then register $app.
+    python3 - "$lsregister" "$label" "$app" <<'PY'
+import os
+import subprocess
+import sys
+
+lsregister, bundle_id, keep_app = sys.argv[1:]
+keep_real = os.path.realpath(keep_app)
+dump = subprocess.run([lsregister, '-dump'], capture_output=True, text=True, errors='replace').stdout
+stale = []
+for block in dump.split('--------------------------------------------------------------------------------'):
+    if f'identifier:' not in block or bundle_id not in block:
+        continue
+    ident_match = False
+    path = None
+    for line in block.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('identifier:'):
+            val = stripped.split(':', 1)[1].strip()
+            if val == bundle_id:
+                ident_match = True
+        elif stripped.startswith('path:'):
+            raw = stripped.split(':', 1)[1].strip()
+            # Trim trailing "(0x...)" handle suffix from lsregister -dump.
+            if raw.endswith(')') and ' (0x' in raw:
+                raw = raw.rsplit(' (0x', 1)[0]
+            path = raw
+    if ident_match and path and os.path.realpath(path) != keep_real:
+        stale.append(path)
+for path in dict.fromkeys(stale):
+    subprocess.run([lsregister, '-u', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+PY
+    "$lsregister" -f "$app" 2>/dev/null || true
+}
+
+print_install_verification() {
+    local running_pid running_cmd mtime bundle_count ls_count
+    running_pid=$(agent_field pid) || running_pid=
+    running_cmd=
+    if [[ -n $running_pid ]]; then
+        running_cmd=$(/bin/ps -o command= -p "$running_pid" 2>/dev/null | sed 's/^ *//') || running_cmd=
+    fi
+    mtime=$(/usr/bin/stat -f '%Sm' -t '%Y-%m-%d %H:%M:%S' "$binary" 2>/dev/null) || mtime=unknown
+    bundle_count=$(python3 - "$apps" <<'PY'
+import os, sys
+apps = sys.argv[1]
+paths = ['/Applications/Vitals.app', os.path.join(apps, 'Vitals.app')]
+print(sum(1 for p in paths if os.path.exists(p)))
+PY
+)
+    ls_count=$(python3 - "$lsregister" "$label" <<'PY'
+import subprocess, sys
+lsregister, bundle_id = sys.argv[1:]
+dump = subprocess.run([lsregister, '-dump'], capture_output=True, text=True, errors='replace').stdout
+count = 0
+for block in dump.split('--------------------------------------------------------------------------------'):
+    for line in block.splitlines():
+        s = line.strip()
+        if s.startswith('identifier:') and s.split(':', 1)[1].strip() == bundle_id:
+            count += 1
+            break
+print(count)
+PY
+)
+    echo "Installed $app (digest ${wanted_digest:0:12}, binary $mtime)."
+    if [[ -n $running_pid ]]; then
+        echo "Running   PID $running_pid: $running_cmd (LaunchAgent $label)."
+    else
+        echo "LaunchAgent $label is registered (not currently running)."
+    fi
+    echo "Verified  $bundle_count Vitals.app bundle(s) in Applications; $ls_count LaunchServices entry(ies) for $label."
 }
 
 installed_bundle_id() {
@@ -259,7 +407,10 @@ elif [[ $app_changed == yes ]] || ! agent_running_or_quit; then
     # A launchd restart leaves the shared clamshell override armed during the handoff.
     launchctl kickstart -k "$service"
 fi
-if [[ $service_changed == yes ]]; then wait_for_agent; fi
+if [[ $service_changed == yes ]]; then wait_for_agent "$previous_pid"; fi
+new_pid=$(agent_field pid) || new_pid=
+stop_stray_instances "$new_pid"
+cleanup_stale_bundles_and_launchservices
 if [[ $(readlink "$cli") != "$binary" ]]; then
     python3 - "$binary" "$cli" <<'PY'
 import os
@@ -273,4 +424,4 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(cli)) as tmp:
     os.replace(link, cli)
 PY
 fi
-echo "Installed $app. LaunchAgent $label is registered."
+print_install_verification
