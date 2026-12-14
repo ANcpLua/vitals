@@ -55,16 +55,14 @@ enum ClaudeCommands {
         let snapshot = GeminiSessionStore.load(now: now)
         let peers = RegisteredRoster.snapshot()
         let rows = AgentSessionRow.merge([], gemini: snapshot.sessions, peers: peers, hiddenSessions: [])
-            .filter { $0.gemini != nil || ($0.peer.map { $0.harness == "agy" || GeminiSessionParser.isNeonCloudPeer($0) } == true) }
+            .filter { $0.gemini != nil || ($0.peer.map(GeminiSessionParser.isNeonCloudPeer) == true) }
         if rows.isEmpty {
             Printer.out("gemini    none detected")
             return
         }
         let relayCount = rows.filter { $0.gemini == nil && ($0.peer.map(GeminiSessionParser.isNeonCloudPeer) == true) }.count
-        let agyOnlyCount = rows.filter { $0.gemini == nil && $0.peer?.harness == "agy" }.count
         var parts: [String] = []
-        let agyTotal = snapshot.antigravityCount + agyOnlyCount
-        if agyTotal > 0 { parts.append("\(agyTotal) agy") }
+        if snapshot.antigravityCount > 0 { parts.append("\(snapshot.antigravityCount) agy") }
         if snapshot.geminiAppCount > 0 { parts.append("\(snapshot.geminiAppCount) gemini.app") }
         if relayCount > 0 { parts.append("\(relayCount) relay") }
         Printer.out("gemini    \(parts.joined(separator: " · "))")

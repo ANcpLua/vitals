@@ -51,7 +51,7 @@ struct AgentSessionRow: Equatable {
         }
         let hidden = relayIDs(sessions, arguments: arguments, directory: directory)
         return merge(sessions, gemini: gemini, peers: RegisteredRoster.snapshot(), hiddenSessions: hidden, now: now)
-            .filter { $0.session != nil || $0.gemini != nil || $0.peer?.harness == "cloud" || $0.peer?.harness == "agy" }
+            .filter { $0.session != nil || $0.gemini != nil || $0.peer?.harness == "cloud" }
     }
 
     static func merge(_ sessions: [ClaudeSession], gemini: [GeminiSession] = [],
@@ -114,6 +114,11 @@ struct AgentSessionRow: Equatable {
         var sessionsByHarness: [String: Set<String>] = ["claude": claudeIDs, "agy": agyIDs]
         var cloudRows: [Self] = []
         for peer in roster where peer.live {
+            // Every running local agy process (interactive or -p) holds flock on presence/<uuid>.lock
+            // before agent-mail registers it (measured 2026-12-14 on agy 1.5.30), so GeminiSessionStore
+            // already surfaces every live local agy chat. An unmatched agy peer is a stale lease from a
+            // killed or deleted session (or a filtered subagent); hosted Neon chats use harness "cloud".
+            if peer.harness == "agy" { continue }
             if !peer.session.isEmpty,
                !sessionsByHarness[peer.harness, default: []].insert(peer.session.lowercased()).inserted { continue }
             guard names.insert(peer.name).inserted else { continue }

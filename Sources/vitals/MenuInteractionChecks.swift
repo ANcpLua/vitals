@@ -532,6 +532,12 @@ enum MenuInteractionChecks {
             name: "neon-example-0123456789", label: "neon-example-0123456789", harness: "agy",
             session: agySession.sessionId.uppercased(), live: false, cwd: agySession.cwd ?? ""
         )
+        // Stale live agent-mail lease with no locked local agy process (killed or deleted before Stop)
+        // must not appear as a ghost row in Active Sessions or `vitals gemini`.
+        let staleAgyPeer = AgentMailPeer(
+            name: "neon-stale-deadbeef00", label: "neon-stale-deadbeef00", harness: "agy",
+            session: "99999999-9999-4999-8999-999999999999", live: true, cwd: "/example"
+        )
         let neonCloud = AgentMailPeer(
             name: "cloud-neon-web-1a2b", label: "neon-web-1a2b", harness: "cloud",
             session: "neon-web-1a2b", live: true, cwd: ""
@@ -557,10 +563,11 @@ enum MenuInteractionChecks {
             sessions: .empty,
             now: now,
             gemini: [agySession, webSession],
-            peers: [agyPeer, neonCloud, claudeCloud],
+            peers: [agyPeer, staleAgyPeer, neonCloud, claudeCloud],
             transcripts: ["agy:\(agySession.sessionId)": agyTranscript]
         )
         guard model.rows.count == 4,
+              !model.rows.contains(where: { $0.peer?.name == "neon-stale-deadbeef00" }),
               let agyRow = model.rows.first(where: { $0.gemini?.environment == .antigravity }),
               agyRow.primary(title: model.title(agyRow)) == "@neon-example-0123456789",
               agyRow.context == "agy · neon xhigh · ~/example",
