@@ -2,6 +2,12 @@
 
 ## 2026-12-14
 
+- **Initial checklist creator stays visible in Waiting for you, checklist headers, banners and CLI.** When a checklist title was long (such as a hosted commission title), the single-line section header in **Waiting for you** pushed `· <creator>` off to the right, and opening the checklist window directly through **YOU n** or a banner never refreshed the agent-mail roster.
+  - **Window.** **Waiting for you** now puts a dedicated `Created by <agent>` line (with live green dot, terminal/person icon and `created as <original>` when renamed) beneath the checklist title link so no title length can clip it. **ChecklistDetail** uses the same explicit `Created by <agent>` label. When a different actor added a specific item than created the list, that item shows `Added by <actor>` underneath.
+  - **Live roster.** `ChecklistPanel` reports its open/closed state to `AgentMailModel.setChecklistOpen(_:)`, so opening **Progress checklists** or **Waiting for you** directly refreshes live agent names and stops observing when the window closes.
+  - **Banners and CLI.** `ChecklistWaiting` (`vitals checklist waiting`) now includes `createdBy`, and single-item **Waiting for you** notification banners include the creator name.
+  - **Checks.** `selftest` covers `ChecklistWaiting.createdBy`, `WorkChecklist.itemAdder(for:)` and `WaitingWatch.notice`; `checklist-menu-selftest` verifies visibility callbacks on open, restore and close; `agent-mail-panel-selftest` verifies roster observation while only the checklist window is open and stops on close; `scripts/test_checklist.py` checks `createdBy` in `vitals checklist waiting`; `vitals launcher-preview` draws a long-title checklist with a renamed live peer and a second-agent item. No click, key or control changed.
+
 - **The cache line drops the TTL label, draws its bar, and agy chats get the same line.** A session row read `cache ● 1h ▓▓▓▓▓ 59m left`, which Alexander took for a cache that lasts 1h 59m on 2026-12-14.
   - **Line.** It now reads `cache ● ▓▓▓▓▓ 59m left · hit 91% · misses 0`; a subagent's line in the tooltip loses its `5m` the same way. The tooltip still names the TTL and where it came from.
   - **Bar.** In the menu the five text cells are a drawn gauge: a capsule on a dim track that empties with the time left, in the line's colour, outlined under Increase Contrast. Five cells moved once in twelve minutes of an hour. Copied text, the tooltip, the CLI and what VoiceOver reads keep the cells.

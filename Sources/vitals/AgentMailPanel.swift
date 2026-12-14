@@ -19,6 +19,7 @@ final class AgentMailModel: ObservableObject {
     private let claudeHome: ClaudeHome
     private var menuOpen = false
     private var panelOpen = false
+    private var checklistOpen = false
     private var listAgain = false
     private var readAgain = false
     private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
@@ -82,7 +83,7 @@ final class AgentMailModel: ObservableObject {
     func setMenuOpen(_ open: Bool) {
         guard open != menuOpen else { return }
         menuOpen = open
-        updateObservation(opening: open, otherOpen: panelOpen)
+        updateObservation(opening: open, otherOpen: panelOpen || checklistOpen)
     }
 
     func setRowStatuses(_ statuses: [String: AgentRowStatus]) {
@@ -100,7 +101,13 @@ final class AgentMailModel: ObservableObject {
     func setPanelOpen(_ open: Bool) {
         guard open != panelOpen else { return }
         panelOpen = open
-        updateObservation(opening: open, otherOpen: menuOpen)
+        updateObservation(opening: open, otherOpen: menuOpen || checklistOpen)
+    }
+
+    func setChecklistOpen(_ open: Bool) {
+        guard open != checklistOpen else { return }
+        checklistOpen = open
+        updateObservation(opening: open, otherOpen: menuOpen || panelOpen)
     }
 
     private func updateObservation(opening: Bool, otherOpen: Bool) {

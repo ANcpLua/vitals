@@ -276,6 +276,8 @@ class ChecklistTests(unittest.TestCase):
                          [(key, item['id'], item['text']) for item in mine])
         self.assertEqual({(entry['title'], entry['workspace']) for entry in waiting},
                          {(current['title'], current['workspace'])})
+        self.assertEqual([entry['createdBy'] for entry in waiting],
+                         [{'name': 'Test agent', 'human': False}] * len(waiting))
 
         # A done item no longer waits, and it waits again once the tick is taken back.
         self.read('check', key, mine[0]['id'])

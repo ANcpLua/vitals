@@ -38,6 +38,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         checklistPanelLoaded = true
         let panel = ChecklistPanel(remembering: .standard)
         panel.updatePeers(agentMail.peers)
+        panel.onVisibilityChange = { [weak self] open in
+            self?.agentMail.setChecklistOpen(open)
+        }
         return panel
     }()
 

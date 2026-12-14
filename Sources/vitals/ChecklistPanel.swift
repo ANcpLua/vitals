@@ -301,9 +301,14 @@ final class ChecklistPanel: NSPanel {
         let defaults = scratch.defaults
         func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }
 
+        final class VisibilityLog { var events: [Bool] = [] }
+        let visibility = VisibilityLog()
         let before = ChecklistPanel(store: store, remembering: defaults)
+        before.onVisibilityChange = { visibility.events.append($0) }
         before.restoreIfLeftOpen()
-        guard !before.isVisible else { throw CommandError.failure("A panel that was never opened appeared on start.") }
+        guard !before.isVisible, visibility.events.isEmpty else {
+            throw CommandError.failure("A panel that was never opened appeared on start.")
+        }
         before.open()
         settle()
         before.model.selection = id
@@ -312,6 +317,7 @@ final class ChecklistPanel: NSPanel {
         before.orderOut(nil)
 
         let after = ChecklistPanel(store: store, remembering: defaults)
+        after.onVisibilityChange = { visibility.events.append($0) }
         after.restoreIfLeftOpen()
         settle()
         guard after.isVisible, after.model.selection == id,
@@ -326,6 +332,9 @@ final class ChecklistPanel: NSPanel {
             throw CommandError.failure("Reopening the checklist panel did not reattach its SwiftUI view.")
         }
         after.close()
+        guard visibility.events == [true, true, false, true, false] else {
+            throw CommandError.failure("Checklist visibility callbacks fired unexpectedly: \(visibility.events).")
+        }
 
         let closed = ChecklistPanel(store: store, remembering: defaults)
         closed.restoreIfLeftOpen()
@@ -362,16 +371,24 @@ final class ChecklistPanel: NSPanel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = ChecklistStore(directory: directory.appendingPathComponent("store"))
-        let agent = ChecklistActor(name: "example-agent", human: false)
-        let first = try store.create(title: "Example: release the app", workspace: "~/Projects/example", actor: agent)
-        _ = try store.add("Run the build", to: first.id, actor: agent)
+        let lead = ChecklistActor(name: "claude-example-1234", human: false)
+        let helper = ChecklistActor(name: "helper-agent", human: false)
+        let first = try store.create(
+            title: "Commission from @cloud-example-4q7m: eight measured changes to the working agreement, skills and tgc",
+            workspace: "~/Projects/example", actor: lead
+        )
+        _ = try store.add("Run the build", to: first.id, actor: lead)
         let pressed = try store.add("Human: press the new button and say whether its window opens", to: first.id,
-                                    actor: agent).items.last!
-        let second = try store.create(title: "Example: tidy the notes", workspace: "~/Projects/notes", actor: agent)
-        _ = try store.add("Human: choose the release day", to: second.id, actor: agent)
+                                    actor: lead).items.last!
+        let second = try store.create(title: "Example: tidy the notes", workspace: "~/Projects/notes", actor: lead)
+        _ = try store.add("Human: choose the release day", to: second.id, actor: helper)
 
         let panel = ChecklistPanel(store: store,
                                    archive: ChecklistArchiveWriter(directory: directory.appendingPathComponent("archive")))
+        panel.updatePeers([
+            AgentMailPeer(name: "claude-example-1234", label: "example", harness: "claude", session: "s1",
+                          live: true, cwd: "/work", address: "example-lead", aliases: ["claude-example-1234"])
+        ])
         panel.alphaValue = 0
         panel.attachContentIfNeeded()
         panel.model.startObserving()
@@ -412,6 +429,8 @@ final class ChecklistPanel: NSPanel {
         }
     }
 
+    var onVisibilityChange: ((Bool) -> Void)?
+
     func updatePeers(_ peers: [AgentMailPeer]) {
         model.updatePeers(peers)
     }
@@ -420,7 +439,10 @@ final class ChecklistPanel: NSPanel {
 
     func open() {
         attachContentIfNeeded()
-        if !isVisible { model.startObserving() }
+        if !isVisible {
+            model.startObserving()
+            onVisibilityChange?(true)
+        }
         defaults?.set(true, forKey: Self.openKey)
         makeKeyAndOrderFront(nil)
         // A status-menu selection can leave the other application active, and this panel
@@ -440,14 +462,17 @@ final class ChecklistPanel: NSPanel {
         guard defaults?.bool(forKey: Self.openKey) == true, !isVisible else { return }
         attachContentIfNeeded()
         model.startObserving()
+        onVisibilityChange?(true)
         orderFront(nil)
     }
 
     override func close() {
+        let wasVisible = isVisible
         defaults?.set(false, forKey: Self.openKey)
         model.stopObserving()
         model.releaseData()
         super.close()
+        if wasVisible { onVisibilityChange?(false) }
         // Release the SwiftUI hosting graph after AppKit unwinds the closing event.
         Task { @MainActor [weak self] in
             guard let self, !self.isVisible else { return }
@@ -801,6 +826,7 @@ private struct ChecklistBrowser: View {
                         }
                     }
                     .help(shown.map { "\(list.title)\nCreated by \($0.label)" + ($0.detail.map { " (\($0))" } ?? "") } ?? list.title)
+                    .accessibilityLabel(shown.map { "\(list.title), created by \($0.label)" } ?? list.title)
                     .tag(list.id)
                 }
             }
@@ -888,28 +914,7 @@ private struct ChecklistDetail: View {
                 .help(list.title)
             if let creator = list.creator {
                 let shown = WorkChecklist.displayCreator(creator, peers: model.peers)
-                HStack(spacing: 6) {
-                    if shown.isLive {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 6, height: 6)
-                            .help("Agent is currently live")
-                    }
-                    Label(shown.label, systemImage: creator.human ? "person" : "terminal")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                    if let detail = shown.detail {
-                        Text("· \(detail)")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                .help("Created by \(shown.label)" + (shown.detail.map { " (\($0))" } ?? ""))
+                CreatorBadge(creator: creator, shown: shown, prefix: "Created by", selectable: true)
             }
             if !list.workspace.isEmpty {
                 Label(list.workspace, systemImage: "folder")
@@ -968,27 +973,36 @@ private struct ChecklistDetail: View {
 
     private func rows(_ items: [ChecklistItem]) -> some View {
         ForEach(items, id: \.id) { item in
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Toggle(item.text, isOn: Binding(
-                    get: { item.done },
-                    set: { done in model.save { try $0.set(done, item: item.id, in: list.id, actor: .user) } }
-                ))
-                .toggleStyle(.checkbox)
-                .disabled(list.finishedAt != nil)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if list.finishedAt == nil {
-                    Button {
-                        model.remove(item: item, from: list)
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(3)
-                            .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Toggle(item.text, isOn: Binding(
+                        get: { item.done },
+                        set: { done in model.save { try $0.set(done, item: item.id, in: list.id, actor: .user) } }
+                    ))
+                    .toggleStyle(.checkbox)
+                    .disabled(list.finishedAt != nil)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if list.finishedAt == nil {
+                        Button {
+                            model.remove(item: item, from: list)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(3)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Remove item and save as Markdown to ~/Downloads/vitalschecklist")
+                        .accessibilityLabel("Remove \(item.text)")
                     }
-                    .buttonStyle(.plain)
-                    .help("Remove item and save as Markdown to ~/Downloads/vitalschecklist")
-                    .accessibilityLabel("Remove \(item.text)")
+                }
+                if let adder = list.itemAdder(for: item.id), adder != list.creator {
+                    let shown = WorkChecklist.displayCreator(adder, peers: model.peers)
+                    Text("Added by \(shown.label)")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 22)
                 }
             }
             .contextMenu {
@@ -1089,6 +1103,13 @@ private struct ForYouDetail: View {
                                     .accessibilityLabel("Remove \(item.text)")
                                 }
                             }
+                            if let adder = group.list.itemAdder(for: item.id), adder != group.list.creator {
+                                let shown = WorkChecklist.displayCreator(adder, peers: model.peers)
+                                Text("Added by \(shown.label)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.leading, 22)
+                            }
                             if model.handingBack == item.id {
                                 HStack(spacing: 8) {
                                     TextField("What did not work?", text: $reason)
@@ -1120,20 +1141,18 @@ private struct ForYouDetail: View {
                             }
                         }
                     } header: {
-                        HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Button(group.list.title) { model.selection = group.list.id }
                                 .buttonStyle(.link)
-                                .lineLimit(1)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
                                 .help("Show this checklist")
                             if let creator = group.list.creator {
                                 let shown = WorkChecklist.displayCreator(creator, peers: model.peers)
-                                Text("· \(shown.label)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
+                                CreatorBadge(creator: creator, shown: shown, prefix: "Created by")
                             }
                         }
+                        .padding(.bottom, 2)
                     }
                 }
             }
@@ -1141,6 +1160,48 @@ private struct ForYouDetail: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct CreatorBadge: View {
+    let creator: ChecklistActor
+    let shown: (label: String, detail: String?, isLive: Bool)
+    var prefix = "Created by"
+    var selectable = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if shown.isLive {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 6, height: 6)
+                    .help("Agent is currently live")
+            }
+            if selectable {
+                Label("\(prefix) \(shown.label)", systemImage: creator.human ? "person" : "terminal")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            } else {
+                Label("\(prefix) \(shown.label)", systemImage: creator.human ? "person" : "terminal")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if let detail = shown.detail {
+                Text("· \(detail)")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .help("\(prefix) \(shown.label)" + (shown.detail.map { " (\($0))" } ?? ""))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(prefix) \(shown.label)" + (shown.detail.map { ", \($0)" } ?? ""))
     }
 }
 

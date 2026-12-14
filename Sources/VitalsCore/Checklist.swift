@@ -57,6 +57,17 @@ public struct ChecklistWaiting: Encodable, Sendable, Equatable {
     public let workspace: String
     public let item: String
     public let text: String
+    public let createdBy: ChecklistActor?
+
+    public init(list: String, title: String, workspace: String, item: String, text: String,
+                createdBy: ChecklistActor? = nil) {
+        self.list = list
+        self.title = title
+        self.workspace = workspace
+        self.item = item
+        self.text = text
+        self.createdBy = createdBy
+    }
 }
 
 public struct ChecklistEvent: Codable, Sendable, Equatable {
@@ -173,6 +184,11 @@ public struct WorkChecklist: Codable, Sendable {
         createdBy ?? audit.first(where: { $0.action == "created" })?.actor
     }
 
+    /// Actor who added the given item, when its creation event is still inside the audit window.
+    public func itemAdder(for itemID: String) -> ChecklistActor? {
+        audit.first(where: { $0.itemID == itemID && $0.action == "added" })?.actor
+    }
+
     /// Formats a checklist creator using the registered agent-mail roster when available.
     public static func displayCreator(
         _ actor: ChecklistActor,
@@ -203,8 +219,10 @@ public struct WorkChecklist: Codable, Sendable {
     public var waitingForHuman: [ChecklistItem] { items.filter { $0.forHuman && !$0.done } }
 
     public var waiting: [ChecklistWaiting] {
-        waitingForHuman.map {
-            ChecklistWaiting(list: id, title: title, workspace: workspace, item: $0.id, text: $0.text)
+        let owner = creator
+        return waitingForHuman.map {
+            ChecklistWaiting(list: id, title: title, workspace: workspace, item: $0.id, text: $0.text,
+                             createdBy: owner)
         }
     }
 
@@ -351,7 +369,12 @@ public struct WaitingWatch: Sendable {
     public static func notice(for items: [ChecklistWaiting]) -> (title: String, message: String)? {
         guard let first = items.first else { return nil }
         let text = first.text.count > 160 ? first.text.prefix(159) + "…" : first.text
-        if items.count == 1 { return ("Waiting for you", "\(text) · \(first.title)") }
+        if items.count == 1 {
+            if let author = first.createdBy?.name, !author.isEmpty {
+                return ("Waiting for you", "\(text) · \(author) · \(first.title)")
+            }
+            return ("Waiting for you", "\(text) · \(first.title)")
+        }
         return ("\(items.count) new items wait for you", "\(text), and \(items.count - 1) more")
     }
 }

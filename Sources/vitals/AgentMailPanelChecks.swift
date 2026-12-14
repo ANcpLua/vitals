@@ -210,7 +210,7 @@ enum AgentMailPanelChecks {
             INSERT INTO peers VALUES('app:a','original','sample','/work',1,4000000000,0);
             """
         model.setMenuOpen(true)
-        defer { model.setMenuOpen(false); model.setPanelOpen(false) }
+        defer { model.setMenuOpen(false); model.setPanelOpen(false); model.setChecklistOpen(false) }
         try wait { calls() >= 2 && !model.reading && !model.listing }
         try FileManager.default.createDirectory(at: db.deletingLastPathComponent(), withIntermediateDirectories: true)
         try execute(db, schema + """
@@ -267,12 +267,17 @@ enum AgentMailPanelChecks {
         let closingExpiry = Date().addingTimeInterval(1.2)
         try execute(db, "UPDATE peers SET name='second-wal', until=\(closingExpiry.timeIntervalSince1970)")
         try wait { model.peers.first?.name == "second-wal" && !model.listing }
+        model.setChecklistOpen(true)
         model.setPanelOpen(false)
+        try settle()
+        try execute(db, "UPDATE peers SET name='checklist-only'")
+        try wait { model.peers.first?.name == "checklist-only" && !model.listing }
+        model.setChecklistOpen(false)
         try settle()
         let stopped = calls()
         try execute(db, "UPDATE peers SET name='closed'")
         try wait { Date() >= closingExpiry.addingTimeInterval(0.3) }
-        guard calls() == stopped else { throw CommandError.failure("Mail observer outlived both surfaces.") }
+        guard calls() == stopped else { throw CommandError.failure("Mail observer outlived all three surfaces.") }
     }
 
     private static func checkBridgeObservation(in directory: URL) throws {

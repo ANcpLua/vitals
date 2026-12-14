@@ -53,8 +53,19 @@ func runChecklistChecks() {
 
         var single = try WorkChecklist(title: "Release", workspace: "", actor: agent)
         try single.add("Human: choose", actor: agent)
+        let helper = ChecklistActor(name: "Helper agent", human: false)
+        try single.add("Run smoke", actor: helper)
+        let helperItem = single.items[1].id
+        expect(single.waiting.first?.createdBy == agent, "waiting entry did not carry the checklist creator")
+        expect(single.itemAdder(for: single.items[0].id) == agent && single.itemAdder(for: helperItem) == helper,
+               "itemAdder did not return each item's author")
         let one = WaitingWatch.notice(for: single.waiting)
-        expect(one?.title == "Waiting for you" && one?.message == "Human: choose · Release", "the banner for one item is wrong")
+        expect(one?.title == "Waiting for you" && one?.message == "Human: choose · Test agent · Release",
+               "the banner for one item is wrong: \(one?.message ?? "nil")")
+        let anonymous = ChecklistWaiting(list: single.id, title: "Release", workspace: "", item: single.items[0].id,
+                                         text: "Human: choose", createdBy: nil)
+        expect(WaitingWatch.notice(for: [anonymous])?.message == "Human: choose · Release",
+               "the banner without a creator fell back wrongly")
         try single.add("Human: sign", actor: agent)
         try single.add("Human: read", actor: agent)
         let three = WaitingWatch.notice(for: single.waiting)
