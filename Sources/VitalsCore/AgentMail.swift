@@ -20,6 +20,35 @@ public struct AgentMailReachablePeer: Codable, Equatable, Sendable {
     }
 }
 
+/// Typed harness identity behind `AgentMailPeer.harness`, keeping unknown strings lossless.
+public enum AgentHarness: Equatable, Hashable, Sendable {
+    case claude
+    case agy
+    case cloud
+    case app
+    case other(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "claude": self = .claude
+        case "agy": self = .agy
+        case "cloud": self = .cloud
+        case "app": self = .app
+        default: self = .other(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .claude: "claude"
+        case .agy: "agy"
+        case .cloud: "cloud"
+        case .app: "app"
+        case .other(let name): name
+        }
+    }
+}
+
 public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     /// The inbox's original address. It never changes, so polls and selections key by it.
     public let name: String
@@ -42,6 +71,11 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     public var id: String { name }
     /// The one name to show for this inbox.
     public var messagingName: String { address.isEmpty ? name : address }
+    public var harnessKind: AgentHarness { AgentHarness(rawValue: harness) }
+    /// Hosted relay mailboxes carry `name = "cloud-<label>"`; repeating `label` beneath `@name` is noise.
+    public var hasRedundantCloudLabel: Bool {
+        harnessKind == .cloud && name.lowercased() == "cloud-\(label.lowercased())"
+    }
 
     public init(name: String, label: String, harness: String, session: String, live: Bool, cwd: String,
                 address: String = "", ref: String = "", aliases: [String] = [],

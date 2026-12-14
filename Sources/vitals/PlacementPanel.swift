@@ -57,7 +57,7 @@ final class PlacementPanel: NSPanel {
         isReleasedWhenClosed = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         surface.boxType = .custom
-        surface.borderType = .noBorder
+        surface.borderWidth = 0
         surface.titlePosition = .noTitle
         surface.contentViewMargins = .zero
         surface.contentView = background

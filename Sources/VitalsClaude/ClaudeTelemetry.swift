@@ -73,8 +73,7 @@ public struct StatusIncident: Sendable, Equatable {
         return lines.joined(separator: "\n\n")
     }
 
-    // DateFormatter is thread-safe for formatting since macOS 10.9.
-    nonisolated(unsafe) private static let stamp: DateFormatter = {
+    private static let stamp: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")

@@ -58,8 +58,8 @@ final class PlacementTone: @unchecked Sendable {
             return noErr
         }
         engine.attach(source)
-        engine.connect(source, to: engine.mainMixerNode, format: format)
         do {
+            try engine.connectNode(source, to: engine.mainMixerNode, format: format)
             try engine.start()
             self.engine = engine
         } catch {

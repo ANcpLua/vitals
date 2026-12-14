@@ -427,7 +427,7 @@ private struct AgentMailBrowser: View {
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 330)
                 Spacer()
                 Toggle("Keep on top", isOn: $pinned)
-                    .onChange(of: pinned) { setPinned($0) }
+                    .onChange(of: pinned) { _, value in setPinned(value) }
                 Button {
                     if model.showingQuestions { model.refreshRoster(); model.readInbox() }
                     else if model.showingInbox { model.readInbox() } else { model.refreshRoster() }
@@ -575,19 +575,17 @@ private struct RecipientLabel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("@" + peer.messagingName).font(.headline)
-            if peer.harness != "app" {
+            if peer.harnessKind != .app {
                 let original = peer.messagingName == peer.name ? "" : "@" + peer.name
-                let redundantCloudLabel = peer.harness == "cloud"
-                    && peer.name.lowercased() == "cloud-\(peer.label.lowercased())"
-                let label = (redundantCloudLabel || [peer.name, peer.messagingName].contains(peer.label)) ? "" : peer.label
-                let platform = peer.harness == "cloud" ? (peer.via ?? "") : ""
+                let label = (peer.hasRedundantCloudLabel || [peer.name, peer.messagingName].contains(peer.label)) ? "" : peer.label
+                let platform = peer.harnessKind == .cloud ? (peer.via ?? "") : ""
                 let context = [platform, peer.harness, label, peer.displayFolder, original]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
                 Text(context).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).help(context)
             }
             HStack(spacing: 6) {
-                if peer.harness == "cloud" {
+                if peer.harnessKind == .cloud {
                     Text(status?.pendingQuestion == true ? "asks you" : "hosted")
                     if let at = peer.lastCallAt {
                         let age = Format.age(since: at, now: .now)

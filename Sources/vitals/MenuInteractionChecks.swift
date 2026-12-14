@@ -400,7 +400,7 @@ enum MenuInteractionChecks {
               other.cacheText(at: now) == "Cache expiry not reported",
               let app = model.rows.first(where: { $0.peer?.name == "app" }),
               app.context.isEmpty, app.record(title: model.title(app)) == "@app",
-              let cloud = model.rows.first(where: { $0.peer?.harness == "cloud" }),
+              let cloud = model.rows.first(where: { if case .hosted = $0.subject { return true }; return false }),
               cloud.primary(title: nil) == "@cloud-review", cloud.context == "cloud",
               model.detailLines(app, width: 320).map(\.plain) == ["Cache expiry not reported"],
               model.rows[1].primary(title: nil) == sessions[1].name,

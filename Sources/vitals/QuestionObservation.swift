@@ -137,7 +137,7 @@ final class QuestionObservation: @unchecked Sendable {
 
     private func requiresDiscovery(path: String) -> Bool {
         path.hasPrefix(projects.path + "/") && peers.contains(where: {
-            $0.harness == "claude" && $0.cwd.isEmpty && path.hasSuffix("/" + $0.session + ".jsonl")
+            $0.harnessKind == .claude && $0.cwd.isEmpty && path.hasSuffix("/" + $0.session + ".jsonl")
         })
     }
 
@@ -191,7 +191,7 @@ final class QuestionObservation: @unchecked Sendable {
 
     private static func valid(_ peers: [AgentMailPeer]) -> [AgentMailPeer] {
         peers.filter {
-            $0.name != "human" && $0.harness == "claude"
+            $0.name != "human" && $0.harnessKind == .claude
                 && !$0.session.isEmpty && !$0.session.contains("/") && ![".", ".."].contains($0.session)
         }
     }
@@ -199,7 +199,7 @@ final class QuestionObservation: @unchecked Sendable {
     private static func discoverFiles(for peers: [AgentMailPeer], projects: URL) -> [String: URL] {
         var found: [String: URL] = [:]
         var projectFolders: [URL]?
-        for peer in peers where peer.harness == "claude" {
+        for peer in peers where peer.harnessKind == .claude {
             let leaf = peer.session + ".jsonl"
             if !peer.cwd.isEmpty {
                 found[peer.name] = projects.appendingPathComponent(ClaudeTranscripts.slug(peer.cwd)).appendingPathComponent(leaf)

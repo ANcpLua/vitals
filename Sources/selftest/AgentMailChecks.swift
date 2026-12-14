@@ -64,14 +64,18 @@ func runAgentMailChecks() async throws {
     """#.utf8))
     let expectedLastCall = GeminiSessionParser.parseTimestamp("2026-12-07T21:29:42Z")
     guard roster[0].address.isEmpty, roster[0].aliases.isEmpty, roster[0].messagingName == "fixture-one",
+          roster[0].harnessKind == .other("other"), roster[0].harnessKind.rawValue == "other",
+          !roster[0].hasRedundantCloudLabel,
           roster[0].via == nil, roster[0].lastCallAt == nil,
           named.count == 2,
-          let peer = named.first, peer.messagingName == "onboarding", peer.ref == "00cf40",
+          let peer = named.first, peer.harnessKind == .claude, peer.messagingName == "onboarding", peer.ref == "00cf40",
           ["@onboarding", "Onboarding", "consoleapp1-56", "@claude-example-0123456789", "onboarding [00cf40]"]
             .allSatisfy(peer.answers(to:)),
           !peer.answers(to: "onboarding [ffffff]"), !peer.answers(to: "other"),
           try JSONDecoder().decode(AgentMailPeer.self, from: JSONEncoder().encode(peer)) == peer,
-          let cloudPeer = named.last, cloudPeer.via == "gemini-web", cloudPeer.lastCallAt == expectedLastCall,
+          let cloudPeer = named.last, cloudPeer.harnessKind == .cloud, cloudPeer.hasRedundantCloudLabel,
+          AgentHarness(rawValue: "agy") == .agy, AgentHarness(rawValue: "app") == .app,
+          cloudPeer.via == "gemini-web", cloudPeer.lastCallAt == expectedLastCall,
           try JSONDecoder().decode(AgentMailPeer.self, from: JSONEncoder().encode(cloudPeer)) == cloudPeer else {
         throw MailCheckFailure("session names")
     }

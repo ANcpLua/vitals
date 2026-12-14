@@ -1,0 +1,98 @@
+import AppKit
+import VitalsClaude
+import VitalsCore
+
+/// PNG of the section on the menu's dark material, for `vitals sessions-preview`.
+@MainActor
+enum SessionsPreview {
+    static func write(_ model: ClaudeSectionModel, to url: URL) throws {
+        let view = ClaudeSectionView(model: model)
+        let pad: CGFloat = 10
+        let bounds = NSRect(x: 0, y: 0, width: view.frame.width + pad * 2, height: view.frame.height + pad * 2)
+        let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        let container = NSView(frame: bounds)
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor(srgbRed: 0.16, green: 0.16, blue: 0.17, alpha: 1).cgColor
+        view.frame.origin = NSPoint(x: pad, y: pad)
+        container.addSubview(view)
+        window.contentView = container
+        container.layoutSubtreeIfNeeded()
+        container.display()
+        guard let rep = container.bitmapImageRepForCachingDisplay(in: container.bounds) else { throw CocoaError(.fileWriteUnknown) }
+        container.cacheDisplay(in: container.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+        try png.write(to: url)
+    }
+
+    /// Warm, a background session waiting for input, about to expire, cold,
+    /// an auto-fix PR whose CI fails, and an agy chat on its estimated clock.
+    static func samples(now: Date, telemetry: ClaudeTelemetrySnapshot) -> ClaudeSectionModel {
+        func session(
+            _ pid: Int32, _ name: String, _ cwd: String, _ status: ClaudeSession.Status, hours: Double,
+            kind: String = "interactive", waitingFor: String? = nil
+        ) -> ClaudeSession {
+            ClaudeSession(pid: pid, sessionId: "sample-\(pid)", name: name, kind: kind, status: status, cwd: cwd,
+                          startedAt: now.addingTimeInterval(-hours * 3_600), updatedAt: now, version: "2.1.292",
+                          waitingFor: waitingFor)
+        }
+        func cache(ttl: TimeInterval, ago: TimeInterval, requests: Int, misses: Int = 0, repaid: Int = 0,
+                   cause: PromptCache.MissCause? = nil, hit: Double, prompt: Int) -> PromptCache {
+            PromptCache(ttl: ttl, lastRequestAt: now.addingTimeInterval(-ago), requests: requests, misses: misses,
+                        missRecacheTokens: repaid, lastMissAt: misses > 0 ? now.addingTimeInterval(-ago - 900) : nil,
+                        lastMissCause: cause, hitRatio: hit, recacheTokens: prompt, version: "2.1.292")
+        }
+        let home = "/Users/example"
+        let warm = session(41_001, "Sessions view", home + "/Projects/example", .busy, hours: 1)
+        let waiting = session(41_005, "Nightly analyzer run", home + "/Projects/example", .waiting, hours: 2,
+                              kind: "bg", waitingFor: "input needed")
+        let expiring = session(41_002, "Rename the interfaces", home + "/Projects/example", .idle, hours: 5)
+        let cold = session(41_003, "Review notes", home + "/Projects/example", .idle, hours: 16)
+        let failing = session(41_004, "Migrate the build paths", home + "/Projects/example", .idle, hours: 16)
+        let coldCache = cache(ttl: 3_600, ago: 3 * 3_600, requests: 212, misses: 2, repaid: 1_300_000, cause: .expired, hit: 0.94, prompt: 912_000)
+        let neon = GeminiSession(
+            environment: .antigravity, sessionId: "0a1b2c3d-0000-4000-8000-000000000000", pid: 41_006,
+            title: "Review today's commits", model: "gemini-4-neon-xhigh", status: .idle, cwd: home + "/Projects/example",
+            lastActiveAt: now.addingTimeInterval(-34 * 60), lastContext: 392_000,
+            cache: ImplicitCache(lastRequestAt: now.addingTimeInterval(-34 * 60), requests: 185, misses: 3,
+                                 missRepaidTokens: 1_100_000, hitRatio: 0.96, recacheTokens: 392_000)
+        )
+        let pr = BoundPullRequest(number: 700, repo: "example-org/example", branch: "bugfix/example-branch", baseRef: "develop")
+        return ClaudeSectionModel(
+            telemetry: telemetry,
+            sessions: ClaudeSessionsSnapshot(sessions: [warm, waiting, expiring, cold, failing], capturedAt: now),
+            now: now,
+            burns: [
+                warm.pid: SessionBurn(pid: warm.pid, name: warm.name, cwd: warm.cwd,
+                                      counts: TokenCounts(calls: 10, cacheRead: 3_500_000), minutes: 15,
+                                      title: "Track prompt cache changes in the menu"),
+                expiring.pid: SessionBurn(pid: expiring.pid, name: expiring.name, cwd: expiring.cwd,
+                                          counts: TokenCounts(), minutes: 15, lastContext: 180_000, asksUser: true)
+            ],
+            caches: [
+                warm.pid: SessionCache(
+                    main: cache(ttl: 3_600, ago: 22 * 60, requests: 48, hit: 0.91, prompt: 240_000),
+                    subagents: [SubagentCache(id: "a1", label: "Explore desktop store",
+                                              cache: cache(ttl: 300, ago: 170, requests: 12, hit: 0.84, prompt: 61_000))]
+                ),
+                expiring.pid: SessionCache(
+                    main: cache(ttl: 3_600, ago: 52 * 60, requests: 30, misses: 1, repaid: 140_000, hit: 0.88, prompt: 180_000),
+                    subagents: [SubagentCache(id: "a2", label: "Run the test target",
+                                              cache: cache(ttl: 300, ago: 280, requests: 9, misses: 2, repaid: 180_000, cause: .expired, hit: 0.41, prompt: 92_000))]
+                ),
+                cold.pid: SessionCache(main: coldCache, hint: PromptCacheText.hint(coldCache, runningVersion: "2.1.292", instructionsEdited: false, now: now)),
+                failing.pid: SessionCache(main: cache(ttl: 3_600, ago: 6 * 60, requests: 21, hit: 0.9, prompt: 150_000))
+            ],
+            autoFix: [
+                failing.pid: AutoFixSession(
+                    pid: failing.pid, localId: "local_sample", cliSessionId: failing.sessionId, pr: pr,
+                    activity: AutoFixActivity(kinds: ["CI failure"], at: now.addingTimeInterval(-9 * 60), pushed: "da8f1b6"),
+                    status: PullRequestStatus(state: "OPEN", ci: .failing, failingChecks: ["build / ubuntu-latest"],
+                                              reviewDecision: "REVIEW_REQUIRED", mergeable: "MERGEABLE", fetchedAt: now)
+                )
+            ],
+            processes: [failing.pid: ProcessUsage(cpuPercent: 0.3, footprintBytes: 274_726_912)],
+            gemini: [neon]
+        )
+    }
+}

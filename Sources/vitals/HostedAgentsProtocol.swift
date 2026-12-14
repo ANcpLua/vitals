@@ -266,7 +266,7 @@ enum HostedAgentsProtocol {
             let wakesName = (obj["wakesIdleChat"] as? String)
                 ?? (state == "woke" ? (obj["recipient"] as? String) : nil)
             guard let target = wakesName,
-                  let peer = peers.first(where: { $0.answers(to: target) && $0.harness == "claude" && !$0.live }),
+                  let peer = peers.first(where: { $0.answers(to: target) && $0.harnessKind == .claude && !$0.live }),
                   let cache = cacheLookup(peer), !cache.warm else { return data }
             obj["recacheTokens"] = cache.recacheTokens
             return (try? JSONSerialization.data(withJSONObject: obj)) ?? data

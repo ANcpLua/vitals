@@ -12,13 +12,14 @@ struct AgentInstructionRoute: Identifiable {
     }
 
     static func routes(for recipients: [AgentMailPeer], home: ClaudeHome) -> [Self] {
-        let sessions = recipients.contains { $0.harness == "claude" } ? ClaudeSessionStore.load(home: home).sessions : []
+        let sessions = recipients.contains { $0.harnessKind == .claude } ? ClaudeSessionStore.load(home: home).sessions : []
         return recipients.map { Self(peer: $0, home: home, sessions: sessions) }
     }
 
     private init(peer: AgentMailPeer, home: ClaudeHome, sessions: [ClaudeSession]) {
         name = peer.name
-        if peer.harness == "claude" {
+        switch peer.harnessKind {
+        case .claude:
             let session = sessions.first {
                 UUID(uuidString: peer.session) != nil && $0.sessionId == peer.session
             }
@@ -38,12 +39,15 @@ struct AgentInstructionRoute: Identifiable {
                 let process = session.map { ", pid \($0.pid)" } ?? ""
                 guidance = "Choose \(label) in the Claude Code session list and type there. If absent, open its local chat in \(peer.cwd) (session \(peer.session)\(process)) and run /remote-control. Open the link that chat displays."
             }
-        } else if peer.harness == "cloud" {
+        case .cloud:
             url = nil
             guidance = "Open the hosted chat for @\(peer.messagingName) and type your instruction there."
-        } else {
+        case .app:
             url = nil
-            guidance = "Open \(peer.harness == "app" ? "Claude.app" : peer.harness) and type in the chat named \(peer.label) (@\(peer.messagingName))."
+            guidance = "Open Claude.app and type in the chat named \(peer.label) (@\(peer.messagingName))."
+        case .agy, .other:
+            url = nil
+            guidance = "Open \(peer.harness) and type in the chat named \(peer.label) (@\(peer.messagingName))."
         }
     }
 

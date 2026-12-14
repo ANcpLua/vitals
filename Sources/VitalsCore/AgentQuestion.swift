@@ -41,7 +41,7 @@ public struct QuestionTranscript: Sendable {
 
     public mutating func consume(_ line: Data) {
         guard let row = try? JSONSerialization.jsonObject(with: line) as? Object else { return }
-        if peer.harness == "claude" { claude(row) }
+        if peer.harnessKind == .claude { claude(row) }
     }
 
     private mutating func clear() {

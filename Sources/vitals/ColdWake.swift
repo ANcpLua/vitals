@@ -21,9 +21,9 @@ enum ColdWake {
     /// agent-mail's to answer, and a session without a readable transcript is let through.
     static func refusal(to address: String, peers: [AgentMailPeer], cache: (AgentMailPeer) -> Cache?) -> String? {
         let matches = peers.filter { $0.answers(to: address) }
-        guard matches.count == 1, let peer = matches.first, peer.harness == "claude", !peer.live,
+        guard matches.count == 1, let peer = matches.first, peer.harnessKind == .claude, !peer.live,
               let state = cache(peer), !state.warm else { return nil }
-        let live = peers.filter { $0.harness == "claude" && $0.live }.map { "@" + $0.messagingName }
+        let live = peers.filter { $0.harnessKind == .claude && $0.live }.map { "@" + $0.messagingName }
         let others = live.isEmpty
             ? "No Claude Code session is live right now."
             : "Live now: " + live.joined(separator: ", ") + "."
@@ -35,7 +35,7 @@ enum ColdWake {
 
     /// The cache state from the tail of the session's transcript, as the Agents menu reads it.
     static func cache(of peer: AgentMailPeer, home: ClaudeHome = ClaudeHome(), now: Date = .now) -> Cache? {
-        guard peer.harness == "claude", !peer.cwd.isEmpty, !peer.session.isEmpty,
+        guard peer.harnessKind == .claude, !peer.cwd.isEmpty, !peer.session.isEmpty,
               !peer.session.contains("/"), ![".", ".."].contains(peer.session) else { return nil }
         let transcript = home.root.appendingPathComponent("projects")
             .appendingPathComponent(ClaudeTranscripts.slug(peer.cwd))

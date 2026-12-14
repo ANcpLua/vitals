@@ -7,25 +7,56 @@ extension AgentMailPeer {
     var displayFolder: String { (cwd as NSString).abbreviatingWithTildeInPath }
 }
 
-/// Roster identity and local session telemetry (Claude Code or Gemini) are independently optional sources.
+/// One row in Active Sessions and `vitals gemini`.
+///
+/// The `Subject` sum type makes illegal combinations unrepresentable: local `agy` rows always carry
+/// a locked `GeminiSession` (stale `agy` leases never appear), `geminiWeb` rows never carry a mail
+/// peer, and hosted relay peers are distinct from local peer-only entries.
 struct AgentSessionRow: Equatable {
-    let peer: AgentMailPeer?
-    let session: ClaudeSession?
-    let gemini: GeminiSession?
-
-    init(peer: AgentMailPeer?, session: ClaudeSession?, gemini: GeminiSession? = nil) {
-        self.peer = peer
-        self.session = session
-        self.gemini = gemini
+    enum Subject: Equatable {
+        case claude(ClaudeSession, peer: AgentMailPeer?)
+        case antigravity(GeminiSession, peer: AgentMailPeer?)
+        case geminiWeb(GeminiSession)
+        case hosted(AgentMailPeer)
+        case peerOnly(AgentMailPeer)
     }
 
-    var addressOnly: Bool { peer?.harness == "app" || peer?.name == "app" }
+    let subject: Subject
+
+    var peer: AgentMailPeer? {
+        switch subject {
+        case .claude(_, let peer), .antigravity(_, let peer): peer
+        case .geminiWeb: nil
+        case .hosted(let peer), .peerOnly(let peer): peer
+        }
+    }
+
+    var session: ClaudeSession? {
+        if case .claude(let session, _) = subject { return session }
+        return nil
+    }
+
+    var gemini: GeminiSession? {
+        switch subject {
+        case .antigravity(let gemini, _), .geminiWeb(let gemini): gemini
+        case .claude, .hosted, .peerOnly: nil
+        }
+    }
+
+    var addressOnly: Bool {
+        if case .peerOnly(let peer) = subject {
+            return peer.harnessKind == .app || peer.name == "app"
+        }
+        return false
+    }
 
     /// Key linking this row to its ``AgentTranscriptGroup`` in ``ClaudeSectionModel/transcripts``.
     var transcriptKey: String? {
-        if let session { return "claude:\(session.pid)" }
-        if let gemini, gemini.environment == .antigravity { return "agy:\(gemini.sessionId.lowercased())" }
-        return nil
+        switch subject {
+        case .claude(let session, _): "claude:\(session.pid)"
+        case .antigravity(let gemini, _): "agy:\(gemini.sessionId.lowercased())"
+        case .geminiWeb, .hosted, .peerOnly: nil
+        }
     }
 
     static func relayIDs(_ sessions: [ClaudeSession], arguments: [Int32: [String]],
@@ -51,7 +82,12 @@ struct AgentSessionRow: Equatable {
         }
         let hidden = relayIDs(sessions, arguments: arguments, directory: directory)
         return merge(sessions, gemini: gemini, peers: RegisteredRoster.snapshot(), hiddenSessions: hidden, now: now)
-            .filter { $0.session != nil || $0.gemini != nil || $0.peer?.harness == "cloud" }
+            .filter {
+                switch $0.subject {
+                case .claude, .antigravity, .geminiWeb, .hosted: true
+                case .peerOnly: false
+                }
+            }
     }
 
     static func merge(_ sessions: [ClaudeSession], gemini: [GeminiSession] = [],
@@ -66,10 +102,13 @@ struct AgentSessionRow: Equatable {
         var byAgySession: [String: AgentMailPeer] = [:]
         for peer in roster where !peer.session.isEmpty {
             let key = peer.session.lowercased()
-            if peer.harness == "claude", byClaudeSession[key] == nil {
+            switch peer.harnessKind {
+            case .claude where byClaudeSession[key] == nil:
                 byClaudeSession[key] = peer
-            } else if peer.harness == "agy", byAgySession[key] == nil {
+            case .agy where byAgySession[key] == nil:
                 byAgySession[key] = peer
+            default:
+                break
             }
         }
 
@@ -83,7 +122,7 @@ struct AgentSessionRow: Equatable {
             guard id.isEmpty || claudeIDs.insert(id).inserted else { continue }
             let peer = byClaudeSession[id]
             if let peer, !names.insert(peer.name).inserted { continue }
-            rows.append(Self(peer: peer, session: session))
+            rows.append(Self(subject: .claude(session, peer: peer)))
         }
 
         var agyRows: [Self] = []
@@ -95,10 +134,10 @@ struct AgentSessionRow: Equatable {
                 guard id.isEmpty || agyIDs.insert(id).inserted else { continue }
                 let peer = byAgySession[id]
                 if let peer, !names.insert(peer.name).inserted { continue }
-                agyRows.append(Self(peer: peer, session: nil, gemini: entry))
+                agyRows.append(Self(subject: .antigravity(entry, peer: peer)))
             case .geminiApp:
                 guard id.isEmpty || webIDs.insert(id).inserted else { continue }
-                webRows.append(Self(peer: nil, session: nil, gemini: entry))
+                webRows.append(Self(subject: .geminiWeb(entry)))
             }
         }
 
@@ -111,24 +150,27 @@ struct AgentSessionRow: Equatable {
         }
         rows.append(contentsOf: otherAgy)
 
-        var sessionsByHarness: [String: Set<String>] = ["claude": claudeIDs, "agy": agyIDs]
+        var sessionsByHarness: [String: Set<String>] = ["claude": claudeIDs]
         var cloudRows: [Self] = []
         for peer in roster where peer.live {
-            // Every running local agy process (interactive or -p) holds flock on presence/<uuid>.lock
-            // before agent-mail registers it (measured 2026-12-14 on agy 1.5.30), so GeminiSessionStore
-            // already surfaces every live local agy chat. An unmatched agy peer is a stale lease from a
-            // killed or deleted session (or a filtered subagent); hosted Neon chats use harness "cloud".
-            if peer.harness == "agy" { continue }
-            if !peer.session.isEmpty,
-               !sessionsByHarness[peer.harness, default: []].insert(peer.session.lowercased()).inserted { continue }
-            guard names.insert(peer.name).inserted else { continue }
-            if peer.harness == "cloud" {
+            switch peer.harnessKind {
+            case .agy:
+                // Every running local agy process holds flock on presence/<uuid>.lock before
+                // registering in agent-mail, so GeminiSessionStore already surfaced it above.
+                continue
+            case .cloud:
+                if !peer.session.isEmpty,
+                   !sessionsByHarness[peer.harness, default: []].insert(peer.session.lowercased()).inserted { continue }
+                guard names.insert(peer.name).inserted else { continue }
                 if let lastCallAt = peer.lastCallAt, now.timeIntervalSince(lastCallAt) >= Self.cloudFreshnessLimit {
                     continue
                 }
-                cloudRows.append(Self(peer: peer, session: nil))
-            } else {
-                rows.append(Self(peer: peer, session: nil))
+                cloudRows.append(Self(subject: .hosted(peer)))
+            case .claude, .app, .other:
+                if !peer.session.isEmpty,
+                   !sessionsByHarness[peer.harness, default: []].insert(peer.session.lowercased()).inserted { continue }
+                guard names.insert(peer.name).inserted else { continue }
+                rows.append(Self(subject: .peerOnly(peer)))
             }
         }
         cloudRows.sort { left, right in
@@ -144,9 +186,18 @@ struct AgentSessionRow: Equatable {
 
     /// The one name for messaging: agent-mail's address when registered; otherwise the session title or fallback.
     func primary(title: String?) -> String {
-        if let peer { return "@" + peer.messagingName }
-        if let gemini { return gemini.fallbackName }
-        return session?.registryName ?? title ?? session?.name ?? ""
+        switch subject {
+        case .claude(let session, let peer):
+            if let peer { return "@" + peer.messagingName }
+            return session.registryName ?? title ?? session.name
+        case .antigravity(let gemini, let peer):
+            if let peer { return "@" + peer.messagingName }
+            return gemini.fallbackName
+        case .geminiWeb(let gemini):
+            return gemini.fallbackName
+        case .hosted(let peer), .peerOnly(let peer):
+            return "@" + peer.messagingName
+        }
     }
 
     /// The inbox's original address, kept beside the name for logs and handoffs that used it.
@@ -163,36 +214,41 @@ struct AgentSessionRow: Equatable {
     }
 
     var context: String {
-        guard !addressOnly else { return "" }
-        if let gemini {
-            switch gemini.environment {
-            case .antigravity:
-                let folder = gemini.abbreviatedCwd() ?? peer?.displayFolder ?? ""
-                return [gemini.environment.rawValue, gemini.displayModel ?? "", folder]
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " · ")
-            case .geminiApp:
-                return [gemini.environment.rawValue, gemini.browser ?? ""]
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " · ")
-            }
-        }
-        if let peer, peer.harness == "cloud" {
+        if addressOnly { return "" }
+        switch subject {
+        case .claude(let session, let peer):
+            let harness = peer?.harness ?? AgentHarness.claude.rawValue
+            let folder = session.abbreviatedCwd()
+            return [harness, folder].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .antigravity(let gemini, let peer):
+            let folder = gemini.abbreviatedCwd() ?? peer?.displayFolder ?? ""
+            return [gemini.environment.rawValue, gemini.displayModel ?? "", folder]
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+        case .geminiWeb(let gemini):
+            return [gemini.environment.rawValue, gemini.browser ?? ""]
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+        case .hosted(let peer):
             if GeminiSessionParser.isNeonCloudPeer(peer) { return "gemini.app · cloud" }
             if peer.via?.lowercased() == "claude.ai" { return "claude.ai · cloud" }
             return "cloud"
+        case .peerOnly(let peer):
+            return [peer.harness, peer.displayFolder].filter { !$0.isEmpty }.joined(separator: " · ")
         }
-        let harness = peer?.harness ?? "claude"
-        let folder = session?.abbreviatedCwd() ?? peer?.displayFolder ?? ""
-        return [harness, folder].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     func record(title: String?) -> String {
         let name = primary(title: title)
         if addressOnly { return name }
-        if let session { return ClaudeSessionText.line(session, displayName: name) }
-        if let gemini { return gemini.plainLine(displayName: name, separator: ClaudeSessionText.separator) }
-        return [name, context].filter { !$0.isEmpty }.joined(separator: ClaudeSessionText.separator)
+        switch subject {
+        case .claude(let session, _):
+            return ClaudeSessionText.line(session, displayName: name)
+        case .antigravity(let gemini, _), .geminiWeb(let gemini):
+            return gemini.plainLine(displayName: name, separator: ClaudeSessionText.separator)
+        case .hosted, .peerOnly:
+            return [name, context].filter { !$0.isEmpty }.joined(separator: ClaudeSessionText.separator)
+        }
     }
 }
 
@@ -217,6 +273,6 @@ struct AgentRowStatus: Equatable, Sendable {
     }
 
     func cacheText(at now: Date) -> String {
-        return cache.map { PromptCacheText.line($0, now: now) } ?? "Cache expiry not reported"
+        cache.map { PromptCacheText.line($0, now: now) } ?? "Cache expiry not reported"
     }
 }
