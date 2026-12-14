@@ -1,5 +1,15 @@
 # Vitals changes
 
+## 2026-12-14
+
+- **The cache line drops the TTL label, draws its bar, and agy chats get the same line.** A session row read `cache ● 1h ▓▓▓▓▓ 59m left`, which Alexander took for a cache that lasts 1h 59m on 2026-12-14.
+  - **Line.** It now reads `cache ● ▓▓▓▓▓ 59m left · hit 91% · misses 0`; a subagent's line in the tooltip loses its `5m` the same way. The tooltip still names the TTL and where it came from.
+  - **Bar.** In the menu the five text cells are a drawn gauge: a capsule on a dim track that empties with the time left, in the line's colour, outlined under Increase Contrast. Five cells moved once in twelve minutes of an hour. Copied text, the tooltip, the CLI and what VoiceOver reads keep the cells.
+  - **agy.** An `agy` chat showed `implicit cache · hit 91% · 10 reqs` in grey. It now gets the line of a Claude Code session, in its colours: `cache ● ▓▓▓░░ ~26m left · hit 96% · misses 3`, then `cache ○ likely cold · next message re-caches 392k tokens`. The misses come from `transcript.jsonl`, by the rule used for Claude Code: a model step that reads less than half of the prompt before it and pays for 1,024 input tokens or more.
+  - **The hour is an estimate.** `agy` and its transcript name no lifetime, hence `~` and `likely`. Measured on this Mac on 2026-12-14 over the Neon requests since 2026-12-09 with a prompt of 20k tokens or more: after a pause of 5 to 20 minutes 7 of 66 missed, after 20 to 60 minutes 15 of 48 (9 of them in nine sessions within three seconds on 2026-12-11), after 60 to 90 minutes 4 of 8, after 90 minutes or more 15 of 15. The figure lives in `PromptCache.implicitWindow`. An `agy` chat is not folded away or offered for closing as cold, and **Message agents** shows its countdown as `Cache ~` and its end as `Cache likely cold`.
+  - **Code.** `GeminiSession.cacheRequests`, `cacheHitRatio` and `cacheSummary` became one `cache: ImplicitCache?`; `vitals gemini` and `vitals burn` print the new line.
+  - **Checks.** `selftest` covers the miss count on a sample transcript, `claude-selftest` the lines and the estimated clock, `menu-overflow-selftest` the agy row's detail line and copied text. No click, key or control changed.
+
 ## 2026-12-11
 
 - **Mail to a hosted chat leaves within one heartbeat.** Measured on 2026-12-11 with Vitals `847554b` installed: a long message from the Mac to a hosted chat (agent-mail state `outbound_blob`) was queued at 09:33:00 and went out only at about 09:37, when a hosted chat's call to the Mac drained the queue. The file watch on the mailbox database looked for rows in state `outbound` and missed `outbound_blob`, so nothing else woke the drain.

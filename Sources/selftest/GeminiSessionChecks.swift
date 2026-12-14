@@ -146,10 +146,33 @@ private func checkAgyTranscriptParsing() {
           working.recentCalls == 1,
           working.lastContext == 100_000,
           working.averageContext == 100_000,
-          working.cacheRequests == 2,
-          let ratio = working.cacheHitRatio, abs(ratio - (90_000.0 / 110_000.0)) < 0.0001,
+          let workingCache = working.cache, workingCache.requests == 2,
+          abs(workingCache.hitRatio - (90_000.0 / 110_000.0)) < 0.0001,
+          workingCache.misses == 0, workingCache.lastMissAt == nil, workingCache.recacheTokens == 100_000,
+          workingCache.lastRequestAt == GeminiSessionParser.parseTimestamp("2026-12-04T09:58:00Z"),
           !working.asksUser else {
         fail("working agy transcript facts mismatch: \(working)")
+    }
+
+    // A miss pays most of the prompt again: the third step reads nothing of the 100k before it.
+    // The fourth reads them. The fifth is a shrunk conversation that pays for 900 new tokens,
+    // under the floor, so it is no miss. The first step has nothing before it to miss.
+    let missLog = workingLog + "\n" + """
+    {"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:58:30Z","model":"gemini-4-neon-xhigh","input_tokens":101000,"cache_read_tokens":0,"output_tokens":50,"tool_calls":[{"name":"run_command"}]}
+    {"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:59:00Z","model":"gemini-4-neon-xhigh","input_tokens":2000,"cache_read_tokens":100000,"output_tokens":50,"tool_calls":[{"name":"run_command"}]}
+    {"step_index":6,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:59:30Z","model":"gemini-4-neon-xhigh","input_tokens":900,"cache_read_tokens":20000,"output_tokens":50}
+    """
+    guard let missed = GeminiSessionParser.parseAgyTranscript(missLog, now: now).cache,
+          missed.requests == 5, missed.misses == 1, missed.missRepaidTokens == 101_000,
+          missed.lastMissAt == GeminiSessionParser.parseTimestamp("2026-12-04T09:58:30Z"),
+          missed.lastRequestAt == GeminiSessionParser.parseTimestamp("2026-12-04T09:59:30Z"),
+          missed.recacheTokens == 20_900 else {
+        fail("agy cache misses mismatch: \(String(describing: GeminiSessionParser.parseAgyTranscript(missLog, now: now).cache))")
+    }
+    let undatedLog = #"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":2000,"cache_read_tokens":18000}"#
+    guard GeminiSessionParser.parseAgyTranscript(undatedLog, now: now).cache == nil,
+          GeminiSessionParser.parseAgyTranscript("", now: now).cache == nil else {
+        fail("an agy transcript without a dated model step has no cache clock to start")
     }
 
     let askingLog = """
@@ -384,7 +407,8 @@ private func checkGeminiSessionStoreEndToEnd() {
               agy.isNeon,
               agy.status == .working,
               agy.shortBurn == "×1 · 50k (5%) ctx",
-              agy.cacheSummary == "implicit cache · hit 90% · 1 req" else {
+              let agyCache = agy.cache, agyCache.requests == 1, abs(agyCache.hitRatio - 0.9) < 0.0001,
+              agyCache.misses == 0 else {
             fail("end-to-end agy discovery mismatch: \(cliOnly.sessions)")
         }
 
@@ -425,7 +449,7 @@ private func checkGeminiSessionStoreEndToEnd() {
               updated.status == .idle,
               updated.asksUser,
               updated.recentCalls == 2,
-              updated.cacheRequests == 2 else {
+              updated.cache?.requests == 2 else {
             fail("incremental agy transcript read mismatch: count \(beforeIncremental)->\(afterIncremental), inc=\(incremental.sessions), cold=\(cold.sessions)")
         }
         GeminiSessionStore.clearCaches()

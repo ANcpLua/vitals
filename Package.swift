@@ -19,7 +19,7 @@ let package = Package(
             linkerSettings: [.linkedFramework("Carbon")]
         ),
         .executableTarget(name: "selftest", dependencies: ["VitalsCore", "VitalsKernel"]),
-        .executableTarget(name: "claude-selftest", dependencies: ["VitalsClaude"]),
+        .executableTarget(name: "claude-selftest", dependencies: ["VitalsClaude", "VitalsCore"]),
         .executableTarget(name: "mcp-selftest", dependencies: ["VitalsMCP"])
     ]
 )

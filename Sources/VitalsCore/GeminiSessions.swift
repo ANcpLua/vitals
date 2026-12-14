@@ -8,6 +8,38 @@ public enum GeminiEnvironment: String, Codable, Equatable, Sendable {
     case geminiApp = "gemini.app"
 }
 
+/// What an `agy` transcript shows of Gemini's implicit prompt cache: each model step carries
+/// `input_tokens` (paid in full) and `cache_read_tokens`. `agy` reports no lifetime for the
+/// cache; the app adds an estimated one where it draws the clock.
+public struct ImplicitCache: Equatable, Sendable {
+    /// Below this many freshly paid tokens a smaller cache read is a growing conversation, not
+    /// a miss. The same floor as for Claude Code's transcripts.
+    public static let missFloor = 1_024
+
+    public let lastRequestAt: Date
+    public let requests: Int
+    /// Requests that paid most of the prompt again instead of reading it.
+    public let misses: Int
+    /// Input tokens those misses paid in full.
+    public let missRepaidTokens: Int
+    public let lastMissAt: Date?
+    /// Cache reads over all prompt tokens, 0...1.
+    public let hitRatio: Double
+    /// Prompt size of the last request: what the next one pays once the cache is cold.
+    public let recacheTokens: Int
+
+    public init(lastRequestAt: Date, requests: Int, misses: Int = 0, missRepaidTokens: Int = 0,
+                lastMissAt: Date? = nil, hitRatio: Double, recacheTokens: Int) {
+        self.lastRequestAt = lastRequestAt
+        self.requests = requests
+        self.misses = misses
+        self.missRepaidTokens = missRepaidTokens
+        self.lastMissAt = lastMissAt
+        self.hitRatio = hitRatio
+        self.recacheTokens = recacheTokens
+    }
+}
+
 /// A live local Antigravity (`agy`) session or an open `gemini.google.com/app/<id>` browser tab.
 public struct GeminiSession: Equatable, Identifiable, Sendable {
     public enum Status: String, Codable, Equatable, Sendable {
@@ -39,8 +71,8 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
     public let recentCalls: Int
     public let lastContext: Int?
     public let averageContext: Int?
-    public let cacheRequests: Int
-    public let cacheHitRatio: Double?
+    /// Nil until the transcript has a dated model step with prompt tokens.
+    public let cache: ImplicitCache?
     public let asksUser: Bool
     /// Kernel start time of `pid`, when resolved, for process-scoped transcript grouping.
     public let processStartedAt: Date?
@@ -73,8 +105,7 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         recentCalls: Int = 0,
         lastContext: Int? = nil,
         averageContext: Int? = nil,
-        cacheRequests: Int = 0,
-        cacheHitRatio: Double? = nil,
+        cache: ImplicitCache? = nil,
         asksUser: Bool = false,
         processStartedAt: Date? = nil,
         transcriptPath: String? = nil,
@@ -102,8 +133,7 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         self.recentCalls = recentCalls
         self.lastContext = lastContext
         self.averageContext = averageContext
-        self.cacheRequests = cacheRequests
-        self.cacheHitRatio = cacheHitRatio
+        self.cache = environment == .antigravity ? cache : nil
         self.asksUser = asksUser
         self.processStartedAt = processStartedAt
         self.transcriptPath = transcriptPath.flatMap { $0.isEmpty ? nil : $0 }
@@ -153,14 +183,6 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
             return TokenFormat.shortContext(lastContext)
         }
         return ""
-    }
-
-    /// Honest implicit-cache hit summary for `agy` without inventing an expiry clock.
-    public var cacheSummary: String? {
-        guard environment == .antigravity, let ratio = cacheHitRatio, cacheRequests > 0 else { return nil }
-        let percent = Int((ratio * 100).rounded())
-        let unit = cacheRequests == 1 ? "req" : "reqs"
-        return "implicit cache · hit \(percent)% · \(cacheRequests) \(unit)"
     }
 
     /// Host and path for `gemini.app` rows, without the `https://` scheme prefix.
@@ -221,8 +243,7 @@ public struct AgyTranscriptFacts: Equatable, Sendable {
     public var recentCalls: Int
     public var lastContext: Int?
     public var averageContext: Int?
-    public var cacheRequests: Int
-    public var cacheHitRatio: Double?
+    public var cache: ImplicitCache?
     public var asksUser: Bool
 
     public init(
@@ -232,8 +253,7 @@ public struct AgyTranscriptFacts: Equatable, Sendable {
         recentCalls: Int = 0,
         lastContext: Int? = nil,
         averageContext: Int? = nil,
-        cacheRequests: Int = 0,
-        cacheHitRatio: Double? = nil,
+        cache: ImplicitCache? = nil,
         asksUser: Bool = false
     ) {
         self.model = model
@@ -242,8 +262,7 @@ public struct AgyTranscriptFacts: Equatable, Sendable {
         self.recentCalls = recentCalls
         self.lastContext = lastContext
         self.averageContext = averageContext
-        self.cacheRequests = cacheRequests
-        self.cacheHitRatio = cacheHitRatio
+        self.cache = cache
         self.asksUser = asksUser
     }
 }
@@ -446,6 +465,10 @@ public enum GeminiSessionParser {
         var cacheRequests: Int
         var totalInput: Int
         var totalCacheRead: Int
+        var lastRequestAt: Date?
+        var cacheMisses: Int
+        var missRepaidTokens: Int
+        var lastMissAt: Date?
         var plannerCalls: [PlannerCall]
 
         /// Incrementally folds newly appended complete JSONL lines into this summary.
@@ -488,6 +511,15 @@ public enum GeminiSessionParser {
                     let cacheRead = (object["cache_read_tokens"] as? NSNumber)?.intValue ?? 0
                     let promptTokens = max(0, input) + max(0, cacheRead)
                     if promptTokens > 0 {
+                        // The same rule as for Claude Code: a request that reads less than half
+                        // of what the one before held, and pays for more than a few new tokens,
+                        // paid the prompt again.
+                        if let before = lastContext, cacheRead < before / 2, input >= ImplicitCache.missFloor {
+                            cacheMisses += 1
+                            missRepaidTokens += input
+                            lastMissAt = createdAt ?? lastMissAt
+                        }
+                        if let createdAt { lastRequestAt = max(lastRequestAt ?? createdAt, createdAt) }
                         lastContext = promptTokens
                         cacheRequests += 1
                         totalInput += max(0, input)
@@ -519,6 +551,10 @@ public enum GeminiSessionParser {
             cacheRequests: 0,
             totalInput: 0,
             totalCacheRead: 0,
+            lastRequestAt: nil,
+            cacheMisses: 0,
+            missRepaidTokens: 0,
+            lastMissAt: nil,
             plannerCalls: []
         )
 
@@ -575,7 +611,14 @@ public enum GeminiSessionParser {
             let asksUser = status == .idle && lastPlannerAsksQuestion
             let averageContext = recentContextCount > 0 ? recentContextSum / recentContextCount : nil
             let denominator = totalInput + totalCacheRead
-            let hitRatio = denominator > 0 ? Double(totalCacheRead) / Double(denominator) : nil
+            let cache = lastRequestAt.flatMap { at -> ImplicitCache? in
+                guard denominator > 0, let lastContext else { return nil }
+                return ImplicitCache(
+                    lastRequestAt: at, requests: cacheRequests, misses: cacheMisses,
+                    missRepaidTokens: missRepaidTokens, lastMissAt: lastMissAt,
+                    hitRatio: Double(totalCacheRead) / Double(denominator), recacheTokens: lastContext
+                )
+            }
             let activity: Date?
             if let lastActivityAt, let summaryUpdatedAt {
                 activity = max(lastActivityAt, summaryUpdatedAt)
@@ -590,8 +633,7 @@ public enum GeminiSessionParser {
                 recentCalls: recentCalls,
                 lastContext: lastContext,
                 averageContext: averageContext,
-                cacheRequests: cacheRequests,
-                cacheHitRatio: hitRatio,
+                cache: cache,
                 asksUser: asksUser
             )
         }

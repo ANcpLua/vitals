@@ -1,6 +1,7 @@
 import Foundation
 import os
 import VitalsClaude
+import VitalsCore
 
 var failures: [String] = []
 
@@ -590,7 +591,17 @@ do {
 
     let now = t0
     let warm = PromptCache(ttl: 3_600, lastRequestAt: now.addingTimeInterval(-22 * 60), requests: 10, hitRatio: 0.91, recacheTokens: 912_000)
-    expect(PromptCacheText.line(warm, now: now) == "cache ● 1h ▓▓▓▓░ 38m left · hit 91% · misses 0", "warm line: \(PromptCacheText.line(warm, now: now))")
+    expect(PromptCacheText.line(warm, now: now) == "cache ● ▓▓▓▓░ 38m left · hit 91% · misses 0", "warm line: \(PromptCacheText.line(warm, now: now))")
+    expect(abs(warm.fractionLeft(now: now) - 38.0 / 60.0) < 0.0001 && warm.fractionLeft(now: now.addingTimeInterval(7_200)) == 0
+           && warm.fractionLeft(now: now.addingTimeInterval(-3_600)) == 1, "the gauge's share runs from 1 to 0")
+    // agy names no lifetime: the hour is an estimate, so the clock says "~" and its end "likely cold".
+    let implicit = PromptCache(implicit: ImplicitCache(lastRequestAt: now.addingTimeInterval(-22 * 60), requests: 10, misses: 2,
+                                                       missRepaidTokens: 400_000, hitRatio: 0.96, recacheTokens: 392_000))
+    expect(implicit.ttl == PromptCache.implicitWindow && implicit.ttlSource == .estimated && implicit.missRecacheTokens == 400_000,
+           "implicit cache window: \(implicit)")
+    expect(PromptCacheText.line(implicit, now: now) == "cache ● ▓▓▓▓░ ~38m left · hit 96% · misses 2", "implicit warm line: \(PromptCacheText.line(implicit, now: now))")
+    expect(PromptCacheText.line(implicit, now: now.addingTimeInterval(3_600)) == "cache ○ likely cold · next message re-caches 392k tokens",
+           "implicit cold line: \(PromptCacheText.line(implicit, now: now.addingTimeInterval(3_600)))")
     expect(!warm.isExpiring(now: now) && warm.isExpiring(now: now.addingTimeInterval(27 * 60)), "expiring under a fifth of the TTL")
     let cold = PromptCache(ttl: 3_600, lastRequestAt: now.addingTimeInterval(-7_200), requests: 10, misses: 1, lastMissCause: .expired, hitRatio: 0.9, recacheTokens: 912_400, version: "2.1.292")
     expect(PromptCacheText.line(cold, now: now) == "cache ○ cold · next message re-caches 912k tokens · last miss: expired", "cold line: \(PromptCacheText.line(cold, now: now))")
@@ -601,7 +612,7 @@ do {
     let smallCold = PromptCache(ttl: 300, lastRequestAt: now.addingTimeInterval(-900), requests: 2, hitRatio: 0.5, recacheTokens: 50_000, version: "2.1.291")
     expect(PromptCacheText.hint(smallCold, runningVersion: "2.1.292", instructionsEdited: false, now: now) == nil, "a cold cache gets no re-read hint")
     let subagent = SubagentCache(id: "a", label: "Run tests", cache: PromptCache(ttl: 300, lastRequestAt: now.addingTimeInterval(-280), requests: 4, misses: 2, missRecacheTokens: 180_000, hitRatio: 0.4, recacheTokens: 92_000))
-    expect(PromptCacheText.subagentLine(subagent, now: now) == "↳ Run tests · ● 5m ▓░░░░ 20s left · misses 2, re-paid 180k", "subagent line: \(PromptCacheText.subagentLine(subagent, now: now))")
+    expect(PromptCacheText.subagentLine(subagent, now: now) == "↳ Run tests · ● ▓░░░░ 20s left · misses 2, re-paid 180k", "subagent line: \(PromptCacheText.subagentLine(subagent, now: now))")
 
     let config = CacheTTLConfig.parse(settings: Data(#"{"promptCacheTtl":"5m","env":{"CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL":"1h"}}"#.utf8), environment: ["CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"])
     expect(config == CacheTTLConfig(main: 3_600, subagent: 3_600), "ttl overrides: \(config)")

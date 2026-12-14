@@ -74,7 +74,9 @@ enum ClaudeCommands {
                 if gemini.environment == .antigravity {
                     if row.peer != nil, let title = gemini.title { detail += "  ·  title \(title)" }
                     if !gemini.shortBurn.isEmpty { detail += "  ·  \(gemini.shortBurn)" }
-                    if let cache = gemini.cacheSummary { detail += "  ·  \(cache)" }
+                    if let cache = gemini.cache {
+                        detail += "  ·  " + PromptCacheText.line(PromptCache(implicit: cache), now: now)
+                    }
                 } else if let at = gemini.lastActiveAt, !gemini.isActiveTab {
                     let age = Format.age(since: at, now: now)
                     detail += "  ·  " + (age == "just now" ? age : "\(age) ago")
@@ -99,7 +101,8 @@ enum ClaudeCommands {
             } else if let gemini = row.gemini, gemini.environment == .antigravity {
                 let pidText = gemini.pid.map { " pid \($0)" } ?? ""
                 let summary = [gemini.displayModel, gemini.shortBurn.isEmpty ? "no calls in the last 15 min" : gemini.shortBurn,
-                               gemini.cacheSummary, gemini.abbreviatedCwd()]
+                               gemini.cache.map { PromptCacheText.line(PromptCache(implicit: $0), now: now) },
+                               gemini.abbreviatedCwd()]
                     .compactMap { $0 }
                     .joined(separator: " · ")
                 Printer.out("session   \(row.primary(title: gemini.title))\(pidText)  agy · \(summary)")

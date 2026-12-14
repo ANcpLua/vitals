@@ -41,14 +41,16 @@ enum MenuInteractionChecks {
         let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "SAMPLE", detail: ""),
                                                 usage: .unavailable("usage not read in the check"), capturedAt: now)
         let model = SessionsPreview.samples(now: now, telemetry: telemetry)
-        guard model.coldRows.map({ $0.session?.name }) == ["Review notes"], model.visibleSessions.count == 4,
+        guard model.coldRows.map({ $0.session?.name }) == ["Review notes"], model.visibleSessions.count == 5,
+              // An agy chat is never folded as cold: its clock is an estimate.
+              model.visibleSessions.last?.gemini?.environment == .antigravity,
               !model.visibleSessions.contains(where: { model.isCold($0) }), model.hiddenSessionCount == 1,
               model.foldedSessions.last?.session?.name == "Review notes" else {
             throw CommandError.failure("The Claude block did not fold away exactly the session with the cold cache.")
         }
         var tight = model
         tight.sessionRowLimit = 2
-        guard tight.visibleSessions.count == 2, tight.foldedSessions.count == 3,
+        guard tight.visibleSessions.count == 2, tight.foldedSessions.count == 4,
               tight.foldedSessions.last?.session?.name == "Review notes" else {
             throw CommandError.failure("With room for two agents the block did not fold the rest away with the cold session last.")
         }
@@ -512,8 +514,8 @@ enum MenuInteractionChecks {
             recentCalls: 6,
             lastContext: 180_000,
             averageContext: 180_000,
-            cacheRequests: 10,
-            cacheHitRatio: 0.91
+            cache: ImplicitCache(lastRequestAt: now.addingTimeInterval(-22 * 60), requests: 10, misses: 1,
+                                 missRepaidTokens: 170_000, hitRatio: 0.91, recacheTokens: 180_000)
         )
         let webSession = GeminiSession(
             environment: .geminiApp,
@@ -565,9 +567,15 @@ enum MenuInteractionChecks {
               model.status(agyRow).turn == .working,
               model.detailLines(agyRow, width: 320).map(\.plain) == [
                   "title: agy-neon-sample",
-                  "implicit cache · hit 91% · 10 reqs",
+                  "cache ● ▓▓▓▓░ ~38m left · hit 91% · misses 1",
                   "jsonl: transcript.jsonl (+full)"
               ],
+              // The agy chat's clock is drawn like a Claude Code session's: a gauge at the share that is
+              // left, in the warm colour, and a tooltip that says the hour is an estimate.
+              model.detailLines(agyRow, width: 320)[1].segments.contains(where: {
+                  $0.color == Palette.mint && $0.text == "▓▓▓▓░" && abs(($0.gauge ?? 0) - 38.0 / 60.0) < 0.0001
+              }),
+              model.tooltipLines(for: agyRow).contains(where: { $0.contains("agy reports no lifetime, 1h is an estimate") }),
               let webRow = model.rows.first(where: { $0.gemini?.environment == .geminiApp }),
               webRow.primary(title: model.title(webRow)) == "Fixture Web Chat",
               webRow.context == "gemini.app · Chrome",
@@ -588,7 +596,7 @@ enum MenuInteractionChecks {
               copyAllButton.accessibilityPerformPress(),
               let allText = copiedAll,
               allText.contains("Address & harness: @neon-example-0123456789 · agy\nModel & effort: neon xhigh\nState & PID: working · pid 55001\n"),
-              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (18%) ctx\nCache stats: implicit cache · hit 91% · 10 reqs\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
+              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (18%) ctx\nCache stats: cache ● ▓▓▓▓░ ~38m left · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
               allText.contains("\n\nName & harness: Fixture Web Chat · gemini.app · Chrome\nState: active tab\nURL: https://gemini.google.com/app/deadbeef12345678"),
               allText.contains("Address & harness: @cloud-neon-web-1a2b · gemini.app · cloud\nState: hosted · hosted relay inbox") else {
             throw CommandError.failure("Copy all did not emit labeled multi-block headers: \(copiedAll ?? "nil")")

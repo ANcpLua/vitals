@@ -592,13 +592,15 @@ private struct RecipientLabel: View {
                     Text("·")
                     if let cache = status?.cache {
                         TimelineView(.explicit([Date.now, cache.expiresAt])) { clock in
+                            // An agy chat's lifetime is an estimate (`PromptCache.implicitWindow`).
+                            let estimated = cache.ttlSource == .estimated
                             if cache.isWarm(now: clock.date) {
                                 HStack(spacing: 3) {
-                                    Text("Cache")
+                                    Text(estimated ? "Cache ~" : "Cache")
                                     Text(timerInterval: cache.lastRequestAt...cache.expiresAt, countsDown: true)
                                         .monospacedDigit()
                                 }
-                            } else { Text("Cache expired") }
+                            } else { Text(estimated ? "Cache likely cold" : "Cache expired") }
                         }
                     } else { Text("Cache expiry not reported") }
                 }

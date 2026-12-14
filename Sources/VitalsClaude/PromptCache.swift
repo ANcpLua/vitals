@@ -1,4 +1,5 @@
 import Foundation
+import VitalsCore
 
 // MARK: - Prompt cache from the transcripts
 
@@ -14,6 +15,8 @@ public struct PromptCache: Codable, Equatable, Sendable {
         /// `promptCacheTtl` / `subagentPromptCacheTtl` or their environment variables.
         case setting
         case standard = "default"
+        /// No lifetime is reported: `agy`'s implicit cache, see ``PromptCache/implicitWindow``.
+        case estimated
     }
 
     public enum MissCause: String, Codable, Sendable {
@@ -70,6 +73,29 @@ public struct PromptCache: Codable, Equatable, Sendable {
 
     /// Warm with less than a fifth of the TTL left.
     public func isExpiring(now: Date) -> Bool { isWarm(now: now) && remaining(now: now) < ttl * 0.2 }
+
+    /// The share of the TTL still left, 0...1.
+    public func fractionLeft(now: Date) -> Double { ttl > 0 ? min(1, remaining(now: now) / ttl) : 0 }
+}
+
+extension PromptCache {
+    /// How long Gemini's implicit cache is taken to last for an `agy` conversation. `agy` and its
+    /// transcript name no lifetime, so this is an estimate from this Mac's transcripts, measured
+    /// on 2026-12-14 over the Neon requests since 2026-12-09 whose prompt was 20k tokens or more
+    /// (a miss read less than half of the previous prompt): after a pause of 5 to 20 minutes 7 of
+    /// 66 missed, after 20 to 60 minutes 15 of 48 (9 of them in nine sessions within three
+    /// seconds on 2026-12-11), after 60 to 90 minutes 4 of 8 and after 90 minutes or more 15 of
+    /// 15. So the clock is drawn with "~" and its end says "likely cold". Measure again before
+    /// changing it.
+    public static let implicitWindow: TimeInterval = 3_600
+
+    public init(implicit cache: ImplicitCache) {
+        self.init(
+            ttl: Self.implicitWindow, ttlSource: .estimated, lastRequestAt: cache.lastRequestAt,
+            requests: cache.requests, misses: cache.misses, missRecacheTokens: cache.missRepaidTokens,
+            lastMissAt: cache.lastMissAt, hitRatio: cache.hitRatio, recacheTokens: cache.recacheTokens
+        )
+    }
 }
 
 /// A subagent transcript under `<session>/subagents`, labelled from its
@@ -312,34 +338,40 @@ public enum PromptCacheText {
         "\(max(1, Int((Double(tokens) / 1_000).rounded())))k"
     }
 
-    /// Five cells, one per fifth of the TTL still left, rounded up.
+    /// Five cells, one per fifth of the TTL still left, rounded up. Text only: the menu draws
+    /// a gauge in their place.
     public static func bar(_ cache: PromptCache, now: Date) -> String {
-        let filled = min(5, Int((cache.remaining(now: now) / cache.ttl * 5).rounded(.up)))
+        let filled = min(5, Int((cache.fractionLeft(now: now) * 5).rounded(.up)))
         return String(repeating: "▓", count: filled) + String(repeating: "░", count: 5 - filled)
     }
 
+    /// "38m left", or "~38m left" where the lifetime is an estimate.
     public static func left(_ cache: PromptCache, now: Date) -> String {
         let seconds = Int(cache.remaining(now: now))
-        return seconds >= 60 ? "\(seconds / 60)m left" : "\(seconds)s left"
+        return (cache.ttlSource == .estimated ? "~" : "")
+            + (seconds >= 60 ? "\(seconds / 60)m left" : "\(seconds)s left")
     }
 
-    /// "cache ● 1h ▓▓▓▓░ 38m left · hit 91% · misses 0" or
+    /// "cache ● ▓▓▓▓░ 38m left · hit 91% · misses 0" or
     /// "cache ○ cold · next message re-caches 912k tokens · last miss: expired".
+    /// The line does not name the TTL: "1h ▓▓▓▓▓ 59m left" read as a lifetime of 1h 59m
+    /// (2026-12-14). The time left and the bar say it, the tooltip names it.
     public static func line(_ cache: PromptCache, now: Date) -> String {
         if cache.isWarm(now: now) {
-            return "cache ● \(ttl(cache.ttl)) \(bar(cache, now: now)) \(left(cache, now: now))"
+            return "cache ● \(bar(cache, now: now)) \(left(cache, now: now))"
                 + " · hit \(Int((cache.hitRatio * 100).rounded()))% · misses \(cache.misses)"
         }
-        return "cache ○ cold · next message re-caches \(kilo(cache.recacheTokens)) tokens"
+        return "cache ○ \(cache.ttlSource == .estimated ? "likely cold" : "cold")"
+            + " · next message re-caches \(kilo(cache.recacheTokens)) tokens"
             + (cache.lastMissCause.map { " · last miss: \($0.rawValue)" } ?? "")
     }
 
-    /// "↳ Verify candidates · ● 5m ▓▓░░░ 2m left · misses 1, re-paid 180k";
+    /// "↳ Verify candidates · ● ▓▓░░░ 2m left · misses 1, re-paid 180k";
     /// the misses only when there were some.
     public static func subagentLine(_ subagent: SubagentCache, now: Date) -> String {
         let cache = subagent.cache
         let state = cache.isWarm(now: now)
-            ? "● \(ttl(cache.ttl)) \(bar(cache, now: now)) \(left(cache, now: now))"
+            ? "● \(bar(cache, now: now)) \(left(cache, now: now))"
             : "○ cold · re-caches \(kilo(cache.recacheTokens))"
         let misses = cache.misses == 0 ? "" : " · misses \(cache.misses), re-paid \(kilo(cache.missRecacheTokens))"
         return "↳ \(subagent.label) · \(state)\(misses)"

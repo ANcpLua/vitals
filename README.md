@@ -111,14 +111,14 @@ tool call, index and local transcript path when available. A waiting agent can u
 to request separate advice from a working peer or a one-shot helper. Give the helper the
 question and relevant context, identify its answer under its own address, and let it exit.
 
-**Agents** lists each working mailbox alongside tracked Claude Code sessions and detected Gemini Neon sessions across two Google environments: local Antigravity CLI (`agy`, discovered from held `presence/*.lock` files, `annotations/*.pbtxt`, `conversation_summaries.db` and `transcript.jsonl`, reporting implicit cache hit ratio without a fake expiry clock) and open `https://gemini.google.com/app/<id>` tabs (`gemini.app`, read from running Chromium browsers' `Session_*` logs with no Apple Events or Accessibility permissions; live `@cloud-neon-*` relay mailboxes appear as `gemini.app · cloud`). A row leads with
+**Agents** lists each working mailbox alongside tracked Claude Code sessions and detected Gemini Neon sessions across two Google environments: local Antigravity CLI (`agy`, discovered from held `presence/*.lock` files, `annotations/*.pbtxt`, `conversation_summaries.db` and `transcript.jsonl`; its cache line counts the misses the transcript shows and runs an estimated one-hour clock, marked `~`, because `agy` reports no lifetime) and open `https://gemini.google.com/app/<id>` tabs (`gemini.app`, read from running Chromium browsers' `Session_*` logs with no Apple Events or Accessibility permissions; live `@cloud-neon-*` relay mailboxes appear as `gemini.app · cloud`). A row leads with
 its @ address in the turn's color: for a Claude Code session that is the session name,
 which `/peers` and agent-mail share. Every value under it says what it is: **auto title** is the
 title Claude generated, **your rename** a `/rename` that differs from the name above, **title** an
 Antigravity annotation title, **original
 address** the `claude-<folder>-<hash>` address and **earlier name** a name the inbox had before.
 Both addresses still reach the same inbox; a title is no address.
-Rows show the turn state (`open` for browser tabs) and prompt-cache time when the harness reports it. **Terminal closed**
+Rows show the turn state (`open` for browser tabs) and, for Claude Code sessions and `agy` chats, the prompt cache: a gauge that empties as the time left runs out (green, amber under a fifth, red and `cold` after it), the hit rate and the misses. **Terminal closed**
 marks a Claude Code or Antigravity process whose terminal tab or window is gone while it keeps running, so nobody
 can type to it. **Exit** on a terminal Claude session's row asks on the first click; the second puts the
 line that resumes it (its folder, session ID and name) on the clipboard and sends SIGINT, also to a

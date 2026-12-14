@@ -169,7 +169,8 @@ struct ClaudeSectionModel: Equatable {
             turn = .unknown
         }
         return AgentRowStatus(turn: pending && turn != .terminalClosed ? .asksYou : turn, pendingQuestion: pending,
-                              cache: row.session.flatMap { caches[$0.pid]?.main },
+                              cache: row.session.flatMap { caches[$0.pid]?.main }
+                                  ?? row.gemini?.cache.map(PromptCache.init(implicit:)),
                               isHosted: row.peer?.harness == "cloud")
     }
 
@@ -244,10 +245,7 @@ struct ClaudeSectionModel: Equatable {
                 let suffix = gemini.pid.map { " · pid \($0)" } ?? ""
                 lines.append(SessionLine("its terminal is gone, nobody can type to it\(suffix)", Palette.coral))
             }
-            switch gemini.environment {
-            case .antigravity:
-                lines.append(SessionLine(gemini.cacheSummary ?? cacheText, Palette.detail))
-            case .geminiApp:
+            if gemini.environment == .geminiApp {
                 var parts: [String] = []
                 if gemini.isActiveTab { parts.append("active tab") }
                 if let shortURL = gemini.shortURL { parts.append(shortURL) }
@@ -262,7 +260,8 @@ struct ClaudeSectionModel: Equatable {
             } else {
                 lines.append(SessionLine("hosted relay inbox", Palette.detail))
             }
-        } else if row.gemini == nil {
+        } else if row.gemini?.environment != .geminiApp {
+            // A Claude Code session and an agy chat get the same line; a browser tab has no cache to read.
             if let cache = status.cache {
                 lines.append(cacheLine(cacheText, cache))
             } else {
@@ -301,8 +300,9 @@ struct ClaudeSectionModel: Equatable {
     }
 
     /// Green while warm, yellow under a fifth of the TTL, red when cold.
-    /// Differentiate Without Color adds the word as well. The bar's empty
-    /// cells are dimmed: at this size "░" looks nearly solid.
+    /// Differentiate Without Color adds the word as well. The text's bar cells
+    /// become a drawn gauge: at this size "░" looked nearly solid, and five
+    /// cells moved once in twelve minutes.
     @MainActor
     private func cacheLine(_ text: String, _ cache: PromptCache) -> SessionLine {
         let color: NSColor
@@ -323,10 +323,11 @@ struct ClaudeSectionModel: Equatable {
         let end = state.range(of: " · ")?.lowerBound ?? state.endIndex
         var segments: [SessionLine.Segment] = [.init(String(text[..<mark]), Palette.detail)]
         let clock = state[..<end]
-        if let first = clock.firstIndex(of: "░"), let last = clock.lastIndex(of: "░") {
+        let isCell: (Character) -> Bool = { $0 == "▓" || $0 == "░" }
+        if let first = clock.firstIndex(where: isCell), let last = clock.lastIndex(where: isCell) {
             let cells = first..<clock.index(after: last)
             segments.append(.init(String(state[..<cells.lowerBound]), color))
-            segments.append(.init(String(state[cells]), color.withAlphaComponent(0.4)))
+            segments.append(.init(String(state[cells]), color, gauge: cache.fractionLeft(now: now)))
             segments.append(.init(String(state[cells.upperBound..<end]), color))
         } else {
             segments.append(.init(String(state[..<end]), color))
@@ -338,21 +339,33 @@ struct ClaudeSectionModel: Equatable {
     /// Hover text: effective TTL and where it came from, expiry, request counts.
     func cacheTooltip(_ session: ClaudeSession) -> String? {
         guard let cache = caches[session.pid], let main = cache.main else { return nil }
-        let source: String
-        switch main.ttlSource {
-        case .observed: source = "from the cache bucket the last request wrote"
-        case .setting: source = "from promptCacheTtl / CLAUDE_CODE_PROMPT_CACHE_TTL"
-        case .standard: source = "default for the main conversation"
-        }
+        return cacheTooltip(main, subagents: cache.subagents)
+    }
+
+    func cacheTooltip(_ main: PromptCache, subagents: [SubagentCache] = []) -> String {
         let clock = DateFormatter.localizedString(from: main.expiresAt, dateStyle: .none, timeStyle: .short)
-        var text = "prompt cache: TTL \(PromptCacheText.ttl(main.ttl)) \(source); "
-            + (main.isWarm(now: now) ? "expires \(clock)" : "went cold \(clock)")
-            + "; \(main.requests) requests, hit \(Int((main.hitRatio * 100).rounded()))%, \(main.misses) misses"
+        let lifetime = PromptCacheText.ttl(main.ttl)
+        var text: String
+        switch main.ttlSource {
+        case .estimated:
+            text = "implicit cache: agy reports no lifetime, \(lifetime) is an estimate from this Mac's transcripts; "
+                + (main.isWarm(now: now) ? "likely warm until \(clock)" : "likely cold since \(clock)")
+        case .observed, .setting, .standard:
+            let source: String
+            switch main.ttlSource {
+            case .observed: source = "from the cache bucket the last request wrote"
+            case .setting: source = "from promptCacheTtl / CLAUDE_CODE_PROMPT_CACHE_TTL"
+            default: source = "default for the main conversation"
+            }
+            text = "prompt cache: TTL \(lifetime) \(source); "
+                + (main.isWarm(now: now) ? "expires \(clock)" : "went cold \(clock)")
+        }
+        text += "; \(main.requests) requests, hit \(Int((main.hitRatio * 100).rounded()))%, \(main.misses) misses"
         if main.missRecacheTokens > 0 { text += " re-paid \(PromptCacheText.kilo(main.missRecacheTokens))" }
-        for subagent in cache.subagents {
+        for subagent in subagents {
             text += "\n" + PromptCacheText.subagentLine(subagent, now: now)
         }
-        if !cache.subagents.isEmpty { text += "\nsubagents get 5m unless subagentPromptCacheTtl says otherwise" }
+        if !subagents.isEmpty { text += "\nsubagents get 5m unless subagentPromptCacheTtl says otherwise" }
         return text
     }
 
@@ -434,7 +447,10 @@ struct ClaudeSectionModel: Equatable {
                 workspace = gemini.cwd ?? (row.peer?.cwd.isEmpty == false ? row.peer?.cwd : nil)
                 conversationId = gemini.sessionId
                 if !gemini.shortBurn.isEmpty { contextBurn = gemini.shortBurn }
-                cacheStats = gemini.cacheSummary ?? cacheText
+                cacheStats = cacheText
+                if includeCacheDetail, let cache = rowStatus.cache {
+                    cacheDetailLines = [cacheTooltip(cache)]
+                }
             case .geminiApp:
                 harness = [gemini.environment.rawValue, gemini.browser].compactMap { $0 }.joined(separator: " · ")
                 var tabState = gemini.isActiveTab ? "active tab" : gemini.status.rawValue
@@ -532,10 +548,14 @@ struct SessionLine: Equatable {
     struct Segment: Equatable {
         let text: String
         let color: NSColor
+        /// Drawn in place of the text as a gauge filled to this share, 0...1. `plain`, the
+        /// tooltip and what VoiceOver reads keep the text.
+        let gauge: Double?
 
-        init(_ text: String, _ color: NSColor) {
+        init(_ text: String, _ color: NSColor, gauge: Double? = nil) {
             self.text = text
             self.color = color
+            self.gauge = gauge
         }
     }
 
@@ -555,16 +575,57 @@ struct SessionLine: Equatable {
 
     var plain: String { segments.map(\.text).joined() }
 
+    @MainActor
     func attributed(_ font: NSFont) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = rows > 1 ? .byWordWrapping : .byTruncatingTail
         let result = NSMutableAttributedString()
         for segment in segments {
-            result.append(NSAttributedString(string: segment.text, attributes: [
+            let attributes: [NSAttributedString.Key: Any] = [
                 .foregroundColor: segment.color, .font: font, .paragraphStyle: paragraph
-            ]))
+            ]
+            if let gauge = segment.gauge {
+                let drawn = NSMutableAttributedString(attachment: Self.gauge(gauge, color: segment.color, font: font))
+                drawn.addAttributes(attributes, range: NSRange(location: 0, length: drawn.length))
+                result.append(drawn)
+            } else {
+                result.append(NSAttributedString(string: segment.text, attributes: attributes))
+            }
         }
         return result
+    }
+
+    /// A capsule as wide as four digits and half a capital high, centred on the capitals:
+    /// a dim track and the share that is left on it. A share above zero stays at least a
+    /// dot, so the last minute is not an empty track. Increase Contrast outlines the track.
+    @MainActor
+    static func gauge(_ fraction: Double, color: NSColor, font: NSFont) -> NSTextAttachment {
+        let height = max(4, (font.capHeight * 0.62).rounded())
+        let size = NSSize(width: height * 9, height: height)
+        let share = max(0, min(1, fraction))
+        let outlined = Palette.increaseContrast
+        let image = NSImage(size: size, flipped: false) { rect in
+            let radius = rect.height / 2
+            let track = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            color.withAlphaComponent(0.24).setFill()
+            track.fill()
+            if share > 0 {
+                var filled = rect
+                filled.size.width = max(rect.height, (rect.width * share).rounded())
+                color.setFill()
+                NSBezierPath(roundedRect: filled, xRadius: radius, yRadius: radius).fill()
+            }
+            if outlined {
+                let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+                color.setStroke()
+                outline.stroke()
+            }
+            return true
+        }
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = NSRect(x: 0, y: ((font.capHeight - height) / 2).rounded(), width: size.width, height: height)
+        return attachment
     }
 }
 
@@ -1149,6 +1210,8 @@ final class ClaudeSessionRowView: NSView {
         for (label, line) in zip(lineLabels, lines) {
             label.attributedStringValue = line.attributed(ClaudeSectionModel.detailFont)
             label.toolTip = line.plain
+            // A drawn gauge is an attachment character; VoiceOver reads the text it stands for.
+            label.setAccessibilityValue(line.plain)
         }
 
         toolTip = (model.tooltipLines(for: row) + ["Click to copy"]).joined(separator: "\n")
@@ -1311,7 +1374,7 @@ enum SessionsPreview {
     }
 
     /// Warm, a background session waiting for input, about to expire, cold,
-    /// and an auto-fix PR whose CI fails.
+    /// an auto-fix PR whose CI fails, and an agy chat on its estimated clock.
     static func samples(now: Date, telemetry: ClaudeTelemetrySnapshot) -> ClaudeSectionModel {
         func session(
             _ pid: Int32, _ name: String, _ cwd: String, _ status: ClaudeSession.Status, hours: Double,
@@ -1335,6 +1398,13 @@ enum SessionsPreview {
         let cold = session(41_003, "Review notes", home + "/Projects/example", .idle, hours: 16)
         let failing = session(41_004, "Migrate the build paths", home + "/Projects/example", .idle, hours: 16)
         let coldCache = cache(ttl: 3_600, ago: 3 * 3_600, requests: 212, misses: 2, repaid: 1_300_000, cause: .expired, hit: 0.94, prompt: 912_000)
+        let neon = GeminiSession(
+            environment: .antigravity, sessionId: "0a1b2c3d-0000-4000-8000-000000000000", pid: 41_006,
+            title: "Review today's commits", model: "gemini-4-neon-xhigh", status: .idle, cwd: home + "/Projects/example",
+            lastActiveAt: now.addingTimeInterval(-34 * 60), lastContext: 392_000,
+            cache: ImplicitCache(lastRequestAt: now.addingTimeInterval(-34 * 60), requests: 185, misses: 3,
+                                 missRepaidTokens: 1_100_000, hitRatio: 0.96, recacheTokens: 392_000)
+        )
         let pr = BoundPullRequest(number: 700, repo: "example-org/example", branch: "bugfix/example-branch", baseRef: "develop")
         return ClaudeSectionModel(
             telemetry: telemetry,
@@ -1369,7 +1439,8 @@ enum SessionsPreview {
                                               reviewDecision: "REVIEW_REQUIRED", mergeable: "MERGEABLE", fetchedAt: now)
                 )
             ],
-            processes: [failing.pid: ProcessUsage(cpuPercent: 0.3, footprintBytes: 274_726_912)]
+            processes: [failing.pid: ProcessUsage(cpuPercent: 0.3, footprintBytes: 274_726_912)],
+            gemini: [neon]
         )
     }
 }
