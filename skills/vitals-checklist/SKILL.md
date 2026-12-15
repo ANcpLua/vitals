@@ -51,18 +51,14 @@ long-running step: the watch sleeps until there is a change to read and exits af
 delivering it. Keep the revision you last read as your cursor. With no open `Human:` line
 there is nothing to watch for, so end a pending watch then and when leaving the task.
 
-Add a `Human:` line for a step only Alexander can take: what "What stays Alexander's" in
-`~/.claude/CLAUDE.md` reserves (money, messages or public posts outside `github.com/ANcpLua`
-in Alexander's own voice, `~/Desktop`, a device prompt or pasted secret such as Touch ID, a
-passkey, a 2FA code, a macOS privacy prompt or a client secret, a product goal or taste fork),
-or a step at their device or in their browser that your work waits for, such as a click. Any
-agent adds such a line, with or without a report target to report to, and it needs no tag:
-a report target would have to hand that click to Alexander as well, and often has no
-computer use. `agent-aspects` lets a `Human:` line through without a reason since
-2026-12-15. One more case comes from the repository whose app Alexander operates: where its
-`CLAUDE.md` asks for it, a changed interaction ends with one `Human:` line that lists the
-clicks for Alexander to try, and their tick is the acceptance (Vitals: "Verify and ship",
-since 2026-12-09). Any choice the agent can
+Add a `Human:` line for what "What stays Alexander's" in `~/.claude/CLAUDE.md`
+reserves: money, messages or public posts outside `github.com/ANcpLua` in Alexander's own
+voice, `~/Desktop`, a device prompt or pasted secret (Touch ID, passkey, 2FA code, macOS
+privacy prompt, client secret), or a product goal or taste fork. One more case comes from
+the repository whose app Alexander operates: where its `CLAUDE.md` asks for it, a changed
+interaction ends with one `Human:` line that lists the clicks for Alexander to try, and
+their tick is the acceptance (Vitals: "Verify and ship", since 2026-12-09). Such a line needs
+no tag: `agent-aspects` lets a `Human:` line through without a reason since 2026-12-15. Any choice the agent can
 make on its own (such as picking a release day, an implementation detail or a routine
 cleanup) is made under your Vollmacht and recorded as an agent line with the reading
 noted. Vitals collects `Human:` lines from every list under **Waiting for you**, so add
