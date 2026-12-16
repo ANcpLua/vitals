@@ -1,5 +1,16 @@
 # Vitals changes
 
+## 2026-12-16
+
+- **Gemini Web chats get rules written for a browser chat.** `mac_rules` for `gemini-web` now serves `~/.config/hosted-rules/gemini-web.md`, the "gemini-web" rendering of the dotfiles' `mac.md` (dotfiles 3a33b7e and b58ea49), instead of agy's `~/.gemini/GEMINI.md`, whose shell and CLI lines a browser chat cannot use. Point 2 of the Gemini Web decision of 2026-12-15. The **Hosted agents** menu names the new file; `hosted-agents-selftest` checks that agy's file is no longer sent.
+
+- **Hosted web chats stay in Active Sessions; × hides one for the day; + adds one by its address.** Point 3 of the Gemini Web decision of 2026-12-15 (dotfiles `docs/gemini-web-proposal-2026-12-15.md`).
+  - **Merge.** A hosted `@cloud-*` inbox no longer leaves the list 10 minutes after its last call. It stays, newest call first, until **×** hides it or the relay drops the inbox after seven days. agent-mail's own `CLOUD_LIVE_TTL`, which decides who is live for `to='all'`, is unchanged.
+  - **×.** Hosted, Gemini Web tab and added rows have a **×** button (accessibility label "Hide for today"). It hides the row for the rest of the local day.
+  - **+.** Beside **Copy all**, **+** reads the clipboard. A `https://claude.ai/chat/<uuid>` or `https://gemini.google.com/app/<id>` address becomes its own row ("claude.ai · added"), or shows the chat again if **×** hid it today; anything else changes nothing and the button says "no chat address" for two seconds. The relay knows no chat addresses, so an added chat is not matched to a `@cloud-*` inbox.
+  - **State.** What **×** and **+** change lives in `/private/tmp/vitals-<uid>-webchats.json` (mode 0600, written by an atomic rename). It survives a restart of Vitals and is gone after a restart of the Mac. Both redraw the block from local data without asking the usage endpoint.
+  - **Checks.** `selftest` covers address parsing, the day rollover and the file; `menu-overflow-selftest` covers the uncapped hosted rows, × and + in the model, and the × button on a hosted row.
+
 ## 2026-12-14
 
 - **Hide stale local agy leases without a locked process.** When an `agy` session was killed or deleted before its `Stop` hook ran, `agent-mail` kept `active = 1` until the 1-hour lease expired, and `AgentSessionRow.merge` turned the unmatched `agy` peer into a ghost row (`no question seen`, `Cache expiry not reported`) in Active Sessions and `vitals gemini`.

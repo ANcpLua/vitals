@@ -1,6 +1,7 @@
 import AppKit
 import VitalsClaude
 import VitalsCore
+import VitalsKernel
 
 @MainActor
 final class ClaudeSectionView: NSView {
@@ -12,9 +13,18 @@ final class ClaudeSectionView: NSView {
     private let sessionsLabel = NSTextField(labelWithString: "Agents")
     private let sessionsDetail = NSTextField(labelWithString: "")
     private let copyAllLabel = FlashLabel(text: "Copy all")
+    private let addLabel = FlashLabel(text: "+")
     private let refreshLabel = FlashLabel(text: "Refresh")
     /// Asks for fresh usage numbers and sessions. The caption says when they were last read.
     var onRefresh: (@MainActor () -> Void)?
+    /// Draws the block again after **+** or **×**, without asking for usage numbers.
+    var onShadowChange: (@MainActor () -> Void)?
+    /// Writes what **+** and **×** change. Replaced by the interaction checks, which must not write `/tmp`.
+    var updateShadow: @MainActor (@escaping (inout WebChatShadow) -> Void) -> Void = { change in
+        _ = try? WebChatShadowStore().update(change)
+    }
+    /// What **+** reads. Replaced by the interaction checks, which must not read the clipboard.
+    var readClipboard: @MainActor () -> String? = { NSPasteboard.general.string(forType: .string) }
     private let moreButton = NSButton(title: "", target: nil, action: nil)
     private let closeColdButton = NSButton(title: "", target: nil, action: nil)
     /// "or close" was clicked once: until when a second click ends the cold sessions.
@@ -82,6 +92,9 @@ final class ClaudeSectionView: NSView {
 
         copyAllLabel.toolTip = "Copy every agent, including hidden ones"
         copyAllLabel.setAccessibilityLabel("Copy all agents")
+        addLabel.toolTip = "Copy a claude.ai or gemini.google.com chat address, then click + to list that chat"
+        addLabel.setAccessibilityLabel("Add web chat from clipboard")
+        addLabel.onClick = { [weak self] in self?.addWebChat() }
         copyAllLabel.onClick = { [weak self] in
             guard let self else { return }
             self.copyText(self.model.copyAllText())
@@ -95,6 +108,7 @@ final class ClaudeSectionView: NSView {
         refreshLabel.setAccessibilityLabel("Refresh Claude")
         refreshLabel.onClick = { [weak self] in self?.onRefresh?() }
         addSubview(copyAllLabel)
+        addSubview(addLabel)
         addSubview(refreshLabel)
         addSubview(moreButton)
         addSubview(closeColdButton)
@@ -124,6 +138,22 @@ final class ClaudeSectionView: NSView {
     @objc private func toggleRemainingSessions() {
         sessionsExpanded.toggle()
         updateRemainingSessions()
+    }
+
+    /// **+**: lists the chat whose claude.ai or Gemini Web address is on the clipboard, and shows it
+    /// again if **×** hid it today. Anything else leaves the list as it is and says so on the button.
+    private func addWebChat() {
+        guard let url = readClipboard().flatMap(WebChatLink.canonical) else {
+            addLabel.setText("no chat address")
+            needsLayout = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.addLabel.setText("+")
+                self?.needsLayout = true
+            }
+            return
+        }
+        updateShadow { $0.add(url, now: .now) }
+        onShadowChange?()
     }
 
     private func updateRemainingSessions() {
@@ -251,6 +281,11 @@ final class ClaudeSectionView: NSView {
         sessionRows = model.visibleSessions.map { _ in
             let row = ClaudeSessionRowView()
             row.copyText = { [weak self] text in self?.copyText(text) }
+            row.onHide = { [weak self] key in
+                guard let self else { return }
+                self.updateShadow { $0.hide(key, now: .now) }
+                self.onShadowChange?()
+            }
             return row
         }
         usageRows.forEach(addSubview)
@@ -340,9 +375,11 @@ final class ClaudeSectionView: NSView {
 
         y -= ClaudeSectionModel.sessionsHeaderHeight
         let copyWidth: CGFloat = 58
-        sessionsLabel.frame = NSRect(x: inset, y: y + 15, width: contentWidth - copyWidth - 8, height: 18)
+        let addWidth = max(22, addLabel.fittingWidth)
+        sessionsLabel.frame = NSRect(x: inset, y: y + 15, width: contentWidth - copyWidth - addWidth - 14, height: 18)
         sessionsDetail.frame = NSRect(x: inset, y: y, width: contentWidth, height: 15)
         copyAllLabel.frame = NSRect(x: width - inset - copyWidth, y: y + 15, width: copyWidth, height: 18)
+        addLabel.frame = NSRect(x: copyAllLabel.frame.minX - 6 - addWidth, y: y + 15, width: addWidth, height: 18)
 
         for (row, lines) in zip(sessionRows, details) {
             let height = ClaudeSectionModel.rowHeight(lines)
@@ -373,6 +410,9 @@ final class ClaudeSessionRowView: NSView {
     private var copiedText = ""
     private var burn: SessionBurn?
     let exitButton = NSButton(title: "Exit", target: nil, action: nil)
+    /// Hides a hosted, Gemini Web or added chat for the rest of the day (``AgentSessionRow/shadowKey``).
+    let hideButton = NSButton(title: "×", target: nil, action: nil)
+    var onHide: (@MainActor (String) -> Void)?
     /// The session whose Exit was clicked once, and until when a second click ends it.
     private var armed: (sessionId: String, until: Date)?
     private var exiting: String?
@@ -401,9 +441,16 @@ final class ClaudeSessionRowView: NSView {
         exitButton.action = #selector(exitClicked)
         exitButton.toolTip = "Click twice: copies the command that resumes this session, then sends SIGINT"
         exitButton.isHidden = true
+        hideButton.bezelStyle = .inline
+        hideButton.font = NSFont.systemFont(ofSize: 11, weight: .bold)
+        hideButton.target = self
+        hideButton.action = #selector(hideClicked)
+        hideButton.toolTip = "Hide this chat until tomorrow or until the Mac restarts; + shows an added one again"
+        hideButton.setAccessibilityLabel("Hide for today")
+        hideButton.isHidden = true
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityChildren([exitButton])
+        setAccessibilityChildren([exitButton, hideButton])
         setAccessibilityHelp("Press to copy the session and its details")
 
         // The messaging name is the row's largest text, in its turn's color.
@@ -433,6 +480,7 @@ final class ClaudeSessionRowView: NSView {
         addSubview(cwdLabel)
         addSubview(burnLabel)
         addSubview(exitButton)
+        addSubview(hideButton)
     }
 
     required init?(coder: NSCoder) {
@@ -443,6 +491,11 @@ final class ClaudeSessionRowView: NSView {
         guard row != nil, !copiedText.isEmpty else { return }
         copyText(copiedText)
         flash(self)
+    }
+
+    @objc private func hideClicked() {
+        guard let key = row?.shadowKey else { return }
+        onHide?(key)
     }
 
     /// The first click asks, the second within five seconds ends the session.
@@ -494,7 +547,7 @@ final class ClaudeSessionRowView: NSView {
             if let burn { summary.append(burn.long) }
         case .antigravity(let gemini, _):
             if !gemini.shortBurn.isEmpty { summary.append(gemini.shortBurn) }
-        case .geminiWeb, .hosted, .peerOnly:
+        case .geminiWeb, .webChat, .hosted, .peerOnly:
             break
         }
         if !marker.isHidden { summary.append(marker.stringValue) }
@@ -541,6 +594,9 @@ final class ClaudeSessionRowView: NSView {
             } else {
                 burnLabel.stringValue = ""
             }
+        case .webChat(let link):
+            let age = Format.age(since: link.addedAt, now: model.now)
+            burnLabel.stringValue = age == "just now" ? "added" : "added \(age) ago"
         case .hosted(let peer):
             if let at = peer.lastCallAt {
                 let age = Format.age(since: at, now: model.now)
@@ -598,6 +654,7 @@ final class ClaudeSessionRowView: NSView {
         } else {
             exitButton.isHidden = true
         }
+        hideButton.isHidden = row.shadowKey == nil
         needsLayout = true
     }
 
@@ -613,6 +670,11 @@ final class ClaudeSessionRowView: NSView {
             let buttonWidth = ceil(exitButton.intrinsicContentSize.width) + 4
             exitButton.frame = NSRect(x: nameEnd - 4 - buttonWidth, y: top + 15, width: buttonWidth, height: 16)
             nameEnd = exitButton.frame.minX
+        }
+        if !hideButton.isHidden {
+            let buttonWidth = max(18, ceil(hideButton.intrinsicContentSize.width) + 4)
+            hideButton.frame = NSRect(x: nameEnd - 4 - buttonWidth, y: top + 15, width: buttonWidth, height: 16)
+            nameEnd = hideButton.frame.minX
         }
         nameLabel.frame = NSRect(x: content.minX, y: top + 14, width: max(0, nameEnd - content.minX - gap), height: 18)
         turnLabel.frame = NSRect(x: content.maxX - turnWidth, y: top + 15, width: turnWidth, height: 16)
@@ -644,7 +706,9 @@ final class ClaudeSessionRowView: NSView {
 extension ClaudeSessionRowView: NSGestureRecognizerDelegate {
     /// A click on Exit is the button's alone; elsewhere it copies the row.
     func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
-        exitButton.isHidden || !exitButton.frame.contains(convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        return (exitButton.isHidden || !exitButton.frame.contains(point))
+            && (hideButton.isHidden || !hideButton.frame.contains(point))
     }
 }
 

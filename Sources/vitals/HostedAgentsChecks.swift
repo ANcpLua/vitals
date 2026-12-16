@@ -416,10 +416,10 @@ enum HostedAgentsChecks {
     private static func checkRules(in home: URL) throws {
         let files = FileManager.default
         let claude = home.appendingPathComponent(".claude/CLAUDE.md")
-        let gemini = home.appendingPathComponent(".gemini/GEMINI.md")
+        let gemini = home.appendingPathComponent(".config/hosted-rules/gemini-web.md")
         guard HostedRules.read(home: home).frame.isEmpty,
               HostedRules.read(home: home).problems == [
-                  "~/.claude/CLAUDE.md is missing or unreadable", "~/.gemini/GEMINI.md is missing or unreadable",
+                  "~/.claude/CLAUDE.md is missing or unreadable", "~/.config/hosted-rules/gemini-web.md is missing or unreadable",
               ], HostedRules.signature(home: home) == ["missing", "missing"] else {
             throw CommandError.failure("Missing rules files were not reported as missing.")
         }
@@ -429,6 +429,8 @@ enum HostedAgentsChecks {
         try Data(text.utf8).write(to: claude)
         try Data(String(repeating: "x", count: HostedRules.limit).utf8).write(to: gemini)
         try Data("not one of the two files".utf8).write(to: home.appendingPathComponent(".claude/settings.json"))
+        try files.createDirectory(at: home.appendingPathComponent(".gemini"), withIntermediateDirectories: true)
+        try Data("agy's file, no longer sent".utf8).write(to: home.appendingPathComponent(".gemini/GEMINI.md"))
         let both = HostedRules.read(home: home)
         guard both.problems.isEmpty, both.frame.count == 2,
               both.frame[0] == ["platform": "claude.ai", "text": text],
@@ -440,14 +442,14 @@ enum HostedAgentsChecks {
         let oversized = HostedRules.read(home: home)
         guard HostedRules.signature(home: home) != before, oversized != both,
               oversized.frame == [["platform": "claude.ai", "text": text]],
-              oversized.problems == ["~/.gemini/GEMINI.md has 16001 bytes, over the relay's 16000"] else {
+              oversized.problems == ["~/.config/hosted-rules/gemini-web.md has 16001 bytes, over the relay's 16000"] else {
             throw CommandError.failure("A rules file over the relay's limit was pushed or not reported.")
         }
         try Data([0xFF, 0xFE, 0x00]).write(to: gemini)
         try Data(" \n".utf8).write(to: claude)
         guard HostedRules.read(home: home).frame.isEmpty,
               HostedRules.read(home: home).problems == [
-                  "~/.claude/CLAUDE.md is empty", "~/.gemini/GEMINI.md is not UTF-8 text",
+                  "~/.claude/CLAUDE.md is empty", "~/.config/hosted-rules/gemini-web.md is not UTF-8 text",
               ] else {
             throw CommandError.failure("An empty or non-text rules file was pushed.")
         }

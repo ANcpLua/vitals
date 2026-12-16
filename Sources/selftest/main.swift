@@ -623,6 +623,7 @@ runChecklistTextChecks()
 runChecklistHandBackChecks()
 runChecklistEditChecks()
 runGeminiSessionChecks()
+runWebChatShadowChecks()
 runAgentSessionCopyChecks()
 runTranscriptLedgerChecks()
 

@@ -1,8 +1,10 @@
 import Darwin
 import Foundation
 
-/// The Mac's two instruction files that the relay serves to hosted chats through its tool
-/// `mac_rules`: a Claude chat gets `~/.claude/CLAUDE.md`, a Gemini chat `~/.gemini/GEMINI.md`.
+/// The two instruction files that the relay serves to hosted chats through its tool `mac_rules`:
+/// a Claude chat gets `~/.claude/CLAUDE.md`, a Gemini Web chat `~/.config/hosted-rules/gemini-web.md`.
+/// The latter is the "gemini-web" rendering of the dotfiles' `mac.md`, written for a browser chat
+/// without a shell (dotfiles 3a33b7e, 2026-12-16); until then Gemini Web got agy's `~/.gemini/GEMINI.md`.
 /// Vitals reads exactly these two installed files, as they are, and nothing else from the Mac.
 struct HostedRules: Equatable {
     /// `MAX_TEXT` in the relay's `src/protocol.rs` (read 2026-12-08): it keeps no longer file.
@@ -10,7 +12,7 @@ struct HostedRules: Equatable {
 
     static let sources: [(platform: String, path: String)] = [
         ("claude.ai", ".claude/CLAUDE.md"),
-        ("gemini-web", ".gemini/GEMINI.md"),
+        ("gemini-web", ".config/hosted-rules/gemini-web.md"),
     ]
 
     struct File: Equatable {

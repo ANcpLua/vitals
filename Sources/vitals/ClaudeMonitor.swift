@@ -111,6 +111,12 @@ final class ClaudeMonitor {
         cacheReleaseTask?.cancel()
     }
 
+    /// What **+** or **×** changed in Active Sessions: draws the block again from local data, without
+    /// asking the usage endpoint.
+    func shadowChanged() {
+        onChange?()
+    }
+
     func manualRefresh() {
         usageSuspended = false
         refreshTelemetry(forceCredentialReload: true)
@@ -167,7 +173,7 @@ final class ClaudeMonitor {
                                   gemini: lastScan?.gemini.sessions ?? [],
                                   peers: peers, pendingQuestions: pendingQuestions,
                                   hiddenSessions: lastScan?.discovery.hidden ?? [],
-                                  transcripts: groups)
+                                  shadow: WebChatShadowStore().load(), transcripts: groups)
     }
 
     /// Opening a consumer consumes accumulated events. Quiet reopenings reuse the snapshot.

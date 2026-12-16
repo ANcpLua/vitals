@@ -27,9 +27,10 @@ struct ClaudeSectionModel: Equatable {
          autoFix: [Int32: AutoFixSession] = [:], processes: [Int32: ProcessUsage] = [:],
          gemini: [GeminiSession] = [],
          peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = [],
-         transcripts: [String: AgentTranscriptGroup] = [:]) {
+         shadow: WebChatShadow? = nil, transcripts: [String: AgentTranscriptGroup] = [:]) {
         self.telemetry = telemetry
-        self.rows = AgentSessionRow.merge(sessions.sessions, gemini: gemini, peers: peers, hiddenSessions: hiddenSessions, now: now)
+        self.rows = AgentSessionRow.merge(sessions.sessions, gemini: gemini, peers: peers, hiddenSessions: hiddenSessions,
+                                          shadow: shadow, now: now)
         self.now = now
         self.burns = burns
         self.caches = caches
@@ -143,7 +144,7 @@ struct ClaudeSectionModel: Equatable {
                     activity.subagentSessions.insert(child.id.lowercased())
                     if let modified = child.modifiedAt { activity.lastActive[child.id.lowercased()] = modified }
                 }
-            case .hosted, .peerOnly:
+            case .webChat, .hosted, .peerOnly:
                 break
             }
         }
@@ -170,7 +171,7 @@ struct ClaudeSectionModel: Equatable {
             turn = geminiTurn(gemini)
             cache = gemini.cache.map(PromptCache.init(implicit:))
             isHosted = false
-        case .hosted:
+        case .hosted, .webChat:
             turn = .unknown
             cache = nil
             isHosted = true
@@ -216,7 +217,7 @@ struct ClaudeSectionModel: Equatable {
             if peer != nil, let title = gemini.title, fresh(title) { return [("title", title)] }
             if let label = peer?.label, fresh(label) { return [("label", label)] }
             return []
-        case .geminiWeb:
+        case .geminiWeb, .webChat:
             return []
         case .hosted(let peer):
             if peer.hasRedundantCloudLabel { return [] }
@@ -284,6 +285,11 @@ struct ClaudeSectionModel: Equatable {
             if gemini.isActiveTab { parts.append("active tab") }
             if let shortURL = gemini.shortURL { parts.append(shortURL) }
             if !parts.isEmpty { lines.append(SessionLine(parts.joined(separator: " · "), Palette.detail)) }
+        case .webChat(let link):
+            let age = Format.age(since: link.addedAt, now: now)
+            let ageText = age == "just now" ? age : "\(age) ago"
+            lines.append(SessionLine("added \(ageText) · \(link.url.replacingOccurrences(of: "https://", with: ""))",
+                                     Palette.detail))
         case .hosted(let peer):
             if let at = peer.lastCallAt {
                 let age = Format.age(since: at, now: now)
@@ -489,6 +495,10 @@ struct ClaudeSectionModel: Equatable {
             }
             state = tabState
             url = gemini.url
+        case .webChat(let link):
+            harness = row.context
+            state = "added by address"
+            url = link.url
         case .hosted(let peer):
             harness = row.context
             if let at = peer.lastCallAt {

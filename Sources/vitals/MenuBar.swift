@@ -314,6 +314,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         let view = ClaudeSectionView(model: claudeModel(launcherHeight: launcher.frame.height), width: Self.menuWidth)
         view.onRefresh = { [weak self] in self?.claude.manualRefresh() }
+        view.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
         view.setRefreshHint(Self.refreshCaption(claude.refreshHint))
         claudeView = view
         view.add(to: menu, expanded: sessionsExpanded)

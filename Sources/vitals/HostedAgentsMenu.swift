@@ -71,7 +71,7 @@ final class HostedAgentsMenu: NSObject {
         menu.addItem(.label("The copy skips clipboard history and other devices, and clears after two minutes."))
         menu.addItem(.label("Agents running as you can read the passphrase file too. Turn off keeps the relay away."))
         menu.addItem(.separator())
-        menu.addItem(.label("While on, hosted chats read ~/.claude/CLAUDE.md and ~/.gemini/GEMINI.md from the relay."))
+        menu.addItem(.label("While on, hosted chats read ~/.claude/CLAUDE.md and ~/.config/hosted-rules/gemini-web.md from the relay."))
         for problem in HostedRules.read().problems {
             menu.addItem(.label("Not sent to the relay: \(problem). Hosted chats keep the last copy.", color: Palette.coral))
         }

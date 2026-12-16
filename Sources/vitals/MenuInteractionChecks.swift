@@ -640,9 +640,11 @@ enum MenuInteractionChecks {
             filter: AgentMailRecipientFilter(),
             now: now
         ).map(\.name)
-        guard hostedModel.rows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x"],
+        // Hosted inboxes stay past agent-mail's 10 live minutes, newest call first, until × or the relay's 7 days.
+        guard hostedModel.rows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x",
+                                                         "cloud-opus-rollout-v2k7", "cloud-opus-old-9z9z"],
               let claudeHostedRow = hostedModel.rows.first,
-              let geminiHostedRow = hostedModel.rows.last,
+              let geminiHostedRow = hostedModel.rows.first(where: { $0.peer?.name == "cloud-gemini-skillcheck-4m9x" }),
               claudeHostedRow.context == "claude.ai · cloud",
               geminiHostedRow.context == "gemini.app · cloud",
               hostedModel.status(claudeHostedRow).turnText == "hosted",
@@ -652,12 +654,44 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Hosted relay freshness, via platform or composer quiet filter did not match: rows=\(hostedModel.rows.map { $0.peer?.name ?? "" }), recipients=\(hostedRecipients)")
         }
 
+        // × hides a row for the day; + lists a chat by its address and shows it again.
+        let addedURL = "https://claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb"
+        var shadow = WebChatShadow(day: WebChatShadow.day(of: now))
+        shadow.hide(WebChatShadow.hostedKey("cloud-opus-rollout-v2k7"), now: now)
+        shadow.add(addedURL, now: now.addingTimeInterval(-300))
+        let shadowModel = ClaudeSectionModel(
+            telemetry: telemetry, sessions: .empty, now: now,
+            peers: [freshGemini, freshClaude, staleCloud, ancientCloud], shadow: shadow
+        )
+        guard shadowModel.rows.map({ $0.shadowKey ?? "" }) == ["cloud:cloud-opus-check-1a2b", "cloud:cloud-gemini-skillcheck-4m9x",
+                                                               "cloud:cloud-opus-old-9z9z", "link:\(addedURL)"],
+              let addedRow = shadowModel.rows.last,
+              addedRow.context == "claude.ai · added",
+              addedRow.primary(title: nil) == "claude.ai chat 5bc5c9fa",
+              shadowModel.detailLines(addedRow, width: 320).map(\.plain) == ["added 5m ago · claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb"],
+              shadowModel.copyText(for: addedRow).contains("URL: \(addedURL)") else {
+            throw CommandError.failure("× or + did not change Active Sessions: \(shadowModel.rows.map { $0.shadowKey ?? "" })")
+        }
+        let hostedView = ClaudeSessionRowView()
+        var hidden: String?
+        hostedView.onHide = { hidden = $0 }
+        hostedView.update(claudeHostedRow, model: hostedModel, lines: hostedModel.detailLines(claudeHostedRow, width: 320))
+        guard !hostedView.hideButton.isHidden, hostedView.exitButton.isHidden,
+              hostedView.hideButton.accessibilityLabel() == "Hide for today",
+              (hostedView.accessibilityChildren() ?? []).contains(where: { ($0 as AnyObject) === hostedView.hideButton }) else {
+            throw CommandError.failure("A hosted row did not offer × as a reachable button.")
+        }
+        hostedView.hideButton.performClick(nil)
+        guard hidden == "cloud:cloud-opus-check-1a2b" else {
+            throw CommandError.failure("× on a hosted row did not name its inbox: \(String(describing: hidden))")
+        }
+
         let rowView = ClaudeSessionRowView()
         var agyCopied: String?
         rowView.copyText = { agyCopied = $0 }
         rowView.update(agyRow, model: model, lines: model.detailLines(agyRow, width: 320))
         let agyTexts = rowView.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue)
-        guard rowView.exitButton.isHidden,
+        guard rowView.exitButton.isHidden, rowView.hideButton.isHidden,
               agyTexts.contains("×6 · 180k (18%) ctx"),
               (rowView.accessibilityValue() as? String)?.contains("×6 · 180k (18%) ctx") == true,
               rowView.accessibilityPerformPress(),
