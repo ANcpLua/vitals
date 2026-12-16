@@ -159,6 +159,9 @@ final class ClaudeSectionView: NSView {
             }
             return
         }
+        addLabel.setText("+")
+        addLabel.setAccessibilityValue(nil)
+        needsLayout = true
         updateShadow { $0.add(url, now: .now) }
         onShadowChange?()
     }
