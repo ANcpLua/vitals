@@ -10,6 +10,7 @@
   - **+.** Beside **Copy all**, **+** reads the clipboard. A `https://claude.ai/chat/<uuid>` or `https://gemini.google.com/app/<id>` address becomes its own row ("claude.ai · added"), or shows the chat again if **×** hid it today; anything else changes nothing and the button says "no chat address" for two seconds. The relay knows no chat addresses, so an added chat is not matched to a `@cloud-*` inbox.
   - **State.** What **×** and **+** change lives in `/private/tmp/vitals-<uid>-webchats.json` (mode 0600, written by an atomic rename). It survives a restart of Vitals and is gone after a restart of the Mac. Both redraw the block from local data without asking the usage endpoint.
   - **Checks.** `selftest` covers address parsing, the day rollover and the file; `menu-overflow-selftest` covers the uncapped hosted rows, × and + in the model, and the × button on a hosted row.
+  - **Review fixes (Neon, same day).** **×** works on rows folded under "Show n more", where hosted chats usually sit; **+** takes Gemini addresses of a second Google account (`/u/<n>/app/<id>`, through `GeminiSessionParser.parseGeminiAppURL`); **×** on an added chat removes it, so it does not return after midnight; hosted and added chats stay out of the turn counts under **Agents**; VoiceOver hears the "no chat address" answer.
 
 ## 2026-12-14
 

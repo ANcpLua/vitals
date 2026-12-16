@@ -24,9 +24,11 @@ public struct WebChatLink: Codable, Equatable, Sendable {
     /// Query, fragment and surrounding whitespace are dropped.
     public static func canonical(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Gemini addresses, also /u/<n>/app/<id> of a second Google account, have one parser.
+        if let gemini = GeminiSessionParser.parseGeminiAppURL(trimmed) { return gemini.canonicalURL }
         guard !trimmed.contains(where: \.isWhitespace),
               var parts = URLComponents(string: trimmed),
-              parts.scheme == "https", let host = parts.host?.lowercased() else {
+              parts.scheme?.lowercased() == "https", let host = parts.host?.lowercased() else {
             return nil
         }
         parts.query = nil
@@ -37,9 +39,6 @@ public struct WebChatLink: Codable, Equatable, Sendable {
         case ("claude.ai", "chat"):
             guard UUID(uuidString: path[1]) != nil else { return nil }
             return "https://claude.ai/chat/\(path[1].lowercased())"
-        case ("gemini.google.com", "app"):
-            guard path[1].range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return nil }
-            return "https://gemini.google.com/app/\(path[1])"
         default:
             return nil
         }
@@ -79,8 +78,14 @@ public struct WebChatShadow: Codable, Equatable, Sendable {
     public static func webKey(_ chatID: String) -> String { "web:\(chatID)" }
     public static func linkKey(_ url: String) -> String { "link:\(url)" }
 
+    /// Hides a hosted or Gemini tab row for the day. An added chat is removed instead, so it does
+    /// not come back after midnight; **+** adds it again.
     public mutating func hide(_ key: String, now: Date, calendar: Calendar = .current) {
         self = current(now, calendar: calendar)
+        if let removed = added.firstIndex(where: { Self.linkKey($0.url) == key }) {
+            added.remove(at: removed)
+            return
+        }
         hidden.insert(key)
     }
 

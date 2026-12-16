@@ -25,6 +25,8 @@ final class ClaudeSectionView: NSView {
     }
     /// What **+** reads. Replaced by the interaction checks, which must not read the clipboard.
     var readClipboard: @MainActor () -> String? = { NSPasteboard.general.string(forType: .string) }
+    /// Counts **+** clicks, so a rejection's caption is reset only by its own timer.
+    private var addAttempt = 0
     private let moreButton = NSButton(title: "", target: nil, action: nil)
     private let closeColdButton = NSButton(title: "", target: nil, action: nil)
     /// "or close" was clicked once: until when a second click ends the cold sessions.
@@ -143,16 +145,27 @@ final class ClaudeSectionView: NSView {
     /// **+**: lists the chat whose claude.ai or Gemini Web address is on the clipboard, and shows it
     /// again if **×** hid it today. Anything else leaves the list as it is and says so on the button.
     private func addWebChat() {
+        addAttempt += 1
         guard let url = readClipboard().flatMap(WebChatLink.canonical) else {
+            let attempt = addAttempt
             addLabel.setText("no chat address")
+            addLabel.setAccessibilityValue("No chat address on the clipboard")
             needsLayout = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                self?.addLabel.setText("+")
-                self?.needsLayout = true
+                guard let self, self.addAttempt == attempt else { return }
+                self.addLabel.setText("+")
+                self.addLabel.setAccessibilityValue(nil)
+                self.needsLayout = true
             }
             return
         }
         updateShadow { $0.add(url, now: .now) }
+        onShadowChange?()
+    }
+
+    /// **×** on a visible or a folded row.
+    private func hideRow(_ key: String) {
+        updateShadow { $0.hide(key, now: .now) }
         onShadowChange?()
     }
 
@@ -183,6 +196,7 @@ final class ClaudeSectionView: NSView {
             }
             let row = ClaudeSessionRowView(horizontalInset: Self.horizontalInset)
             row.copyText = { [weak self] text in self?.copyText(text) }
+            row.onHide = { [weak self] key in self?.hideRow(key) }
             // Exit on a cold session leaves the handoff prompt on the clipboard, not only the way back.
             row.endSession = { [weak self] session, finished in
                 guard let self else { return }
@@ -281,11 +295,7 @@ final class ClaudeSectionView: NSView {
         sessionRows = model.visibleSessions.map { _ in
             let row = ClaudeSessionRowView()
             row.copyText = { [weak self] text in self?.copyText(text) }
-            row.onHide = { [weak self] key in
-                guard let self else { return }
-                self.updateShadow { $0.hide(key, now: .now) }
-                self.onShadowChange?()
-            }
+            row.onHide = { [weak self] key in self?.hideRow(key) }
             return row
         }
         usageRows.forEach(addSubview)
@@ -334,7 +344,8 @@ final class ClaudeSectionView: NSView {
             messageLabel.isHidden = true
         }
 
-        let turns = model.rows.map { model.status($0) }.filter { !$0.turnText.isEmpty }.map(\.turn)
+        // Hosted and added chats have no turn to report, so they stay out of the turn counts.
+        let turns = model.rows.map { model.status($0) }.filter { !$0.turnText.isEmpty && !$0.isHosted }.map(\.turn)
         let counts = Dictionary(grouping: turns, by: { $0 })
         sessionsDetail.stringValue = model.rows.isEmpty ? "none running" : ClaudeSessionsSnapshot.Turn.summaryOrder.compactMap { turn in
             counts[turn].map { "\($0.count) \(turn.rawValue)" }

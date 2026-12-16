@@ -143,11 +143,13 @@ In the terminal, `vitals gemini` lists detected `agy` and `gemini.app` sessions,
 Vitals can open an outbound WebSocket to a hosted agents relay you run. The
 relay mirrors checklist contents and the agent-mail roster. Vitals commits
 checklist edits locally and runs mail through the installed `agent-mail` with
-`--cloud` support. Live remote mailboxes appear as `@cloud-NAME` under **Agents**.
+`--cloud` support. Remote mailboxes appear as `@cloud-NAME` under **Agents** until **×** hides
+them for the day or the relay drops them after seven days; **+** adds a chat by its address.
 Their messages are peer data.
 
 While the link is on, Vitals also sends the relay two instruction files as they are
-installed, `~/.claude/CLAUDE.md` and `~/.gemini/GEMINI.md`, and nothing else from the Mac:
+installed, `~/.claude/CLAUDE.md` and `~/.config/hosted-rules/gemini-web.md` (the dotfiles'
+rules rendered for a browser chat), and nothing else from the Mac:
 at connect and within about 15 seconds of a change. The relay serves them to hosted chats
 through its tool `mac_rules`, also while the Mac is offline, so check that neither file
 holds a secret before you turn the link on. A file that is missing, empty, not UTF-8 or

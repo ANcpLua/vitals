@@ -16,6 +16,8 @@ private func checkWebChatAddresses() {
         ("  https://claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb?ref=x#end \n", "https://claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb"),
         ("https://gemini.google.com/app/deadbeef12345678", "https://gemini.google.com/app/deadbeef12345678"),
         ("https://GEMINI.google.com/app/deadbeef12345678?hl=de", "https://gemini.google.com/app/deadbeef12345678"),
+        ("https://gemini.google.com/u/1/app/deadbeef12345678", "https://gemini.google.com/app/deadbeef12345678"),
+        ("HTTPS://claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb", "https://claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb"),
         ("https://claude.ai/chat/not-a-uuid", nil),
         ("https://claude.ai/new", nil),
         ("http://claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb", nil),
@@ -56,6 +58,13 @@ private func checkWebChatShadowDays() {
     shadow.add("https://gemini.google.com/app/deadbeef12345678", now: evening, calendar: calendar)
     guard shadow.hidden == ["cloud:cloud-opus-check-1a2b"], shadow.added.count == 2 else {
         fail("+ did not show a chat again that × had hidden the same day: \(shadow)")
+    }
+
+    var closed = shadow
+    closed.hide(WebChatShadow.linkKey(url), now: evening, calendar: calendar)
+    guard closed.added.map(\.url) == ["https://gemini.google.com/app/deadbeef12345678"],
+          closed.current(nextMorning, calendar: calendar).added.map(\.url) == ["https://gemini.google.com/app/deadbeef12345678"] else {
+        fail("× on an added chat did not remove it for good: \(closed)")
     }
 
     let morning = shadow.current(nextMorning, calendar: calendar)
