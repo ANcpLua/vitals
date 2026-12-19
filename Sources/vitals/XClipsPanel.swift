@@ -412,13 +412,13 @@ private struct XClipsView: View {
                 .disabled(model.isClipping)
                 .accessibilityLabel("Paste URL from clipboard")
 
-                Button(model.isClipping ? "Clipping…" : "Clip") {
+                Button(model.isClipping ? "Extracting…" : "Extract") {
                     model.clip()
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!model.canClip)
-                .accessibilityLabel("Clip X post")
+                .accessibilityLabel("Extract X post")
             }
 
             if model.detectedFromClipboard {
@@ -458,11 +458,11 @@ private struct XClipsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Save Manual Clip") {
+                        Button("Save Manually") {
                             model.saveManualClip()
                         }
                         .disabled(!model.canSaveManual)
-                        .accessibilityLabel("Save manual clip")
+                        .accessibilityLabel("Save manually")
                     }
                 }
                 .padding(.top, 6)
@@ -590,7 +590,7 @@ private struct XClipsView: View {
             }
 
             if model.recentClips.isEmpty {
-                Text("No clips saved yet. Paste an x.com status URL above and press Clip.")
+                Text("No clips saved yet. Paste an x.com status URL above and press Extract.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
