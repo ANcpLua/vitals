@@ -21,6 +21,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let hostedAgents = HostedAgentsMenu()
     private let system = SystemWindow()
     private lazy var placementPanel = PlacementPanel()
+    private lazy var xClipsPanel = XClipsPanel()
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
     private let awake = AwakeMenu()
@@ -60,6 +61,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         mcp.slice,
         messagesSlice,
         transcripts.slice,
+        XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
         heatingOil.slice
     ]
 

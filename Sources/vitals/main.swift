@@ -106,7 +106,7 @@ do {
                     Printer.out(try await HeatingOilMenuChecks.checkLocalMenu())
                 } else {
                     try await HeatingOilMenuChecks.run()
-                    Printer.out("PASS  menu overflow actions, Placement and on-demand heating oil reads")
+                    Printer.out("PASS  menu overflow actions, Placement, X Clips and on-demand heating oil reads")
                 }
                 exit(0)
             } catch {

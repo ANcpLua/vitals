@@ -99,6 +99,8 @@ enum PreviewCommands {
                 entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
                       LauncherStatus(.neutral, "your mailbox, @human")),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
+                entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
+                      LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips")),
                 entry("heating-oil", "Heizöl-Monitor", "Heizöl", .symbol("flame.fill"), .service(running: calm), opens: false)
             ]
         }

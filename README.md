@@ -38,6 +38,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | MCP | Claude Code's MCP servers | servers and tools |
 | Messages | your mailbox, `@human` | nothing yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
+| X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Clip or Save Manual Clip |
 | Heizöl | nothing; it only reports | whether the service runs |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
@@ -268,6 +269,25 @@ adjust the tone volume. Space pauses or resumes the upload. Escape or clicking
 elsewhere closes the panel and stops the measurement. Upload stops automatically
 after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 `vitals placement 10 5`.
+
+## X Clips
+
+Press **X Clips** in the menu to archive an X post or long-form X Article locally into
+`~/RiderProjects/x-clips`. The feature is UI-only (no `vitals` CLI subcommand or relay MCP
+tool) and does no polling or network work at rest.
+
+When the panel opens, it pre-fills a recognized `x.com`, `twitter.com`, or mirror-host status
+URL from the clipboard if one is present. Pressing **Clip** fetches post metadata from the
+third-party FxTwitter API (`api.fxtwitter.com`) using an ephemeral `URLSession` (no cookies or
+credentials), downloads images and direct MP4 video streams from their media hosts (falling back
+to `/opt/homebrew/bin/yt-dlp` or `/usr/local/bin/yt-dlp` if a direct MP4 is missing or fails),
+writes `post.md`, `meta.json`, and `assets/` under `clips/<YYYY-MM-DD>-<handle>-<post_id>/`,
+rebuilds `INDEX.md`, and copies the `post.md` path to the clipboard. For login-walled posts, the
+**Manual fallback** section writes the same layout from pasted text. After either **Clip** or
+**Save Manual Clip** saves locally, Vitals asynchronously runs `git add`, `git commit`, and
+`git push` against any configured git remote on `~/RiderProjects/x-clips` while keeping video
+binaries (`*.mp4`, `*.mov`, `*.m4v`, `*.webm`, `*.mkv`) gitignored locally; offline or missing
+remotes surface a non-fatal inline warning without failing the local clip.
 
 ## System and configuration
 

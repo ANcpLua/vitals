@@ -627,5 +627,8 @@ runWebChatShadowChecks()
 runAgentSessionCopyChecks()
 runTranscriptLedgerChecks()
 
-do { try await runAgentMailChecks() }
-catch { fail("agent-mail commands: \(error.localizedDescription)") }
+do {
+    try await runAgentMailChecks()
+    try await runXClipChecks()
+}
+catch { fail("async checks: \(error.localizedDescription)") }
