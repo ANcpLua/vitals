@@ -344,7 +344,7 @@ public enum AutoFixEvents {
         private var awaitingPushOutput = false
 
         private static let event = Data(marker.utf8)
-        private static let actions = ["\"human\"", "git push", "gh api", "gh pr comment", "gh pr review"].map { Data($0.utf8) }
+        private static let actions = ["\"human\"", "\"humanTurn\"", "git push", "gh api", "gh pr comment", "gh pr review"].map { Data($0.utf8) }
         private static let pushOutput = Data("->".utf8)
 
         mutating func consume(_ data: Data) {
@@ -367,7 +367,7 @@ public enum AutoFixEvents {
                 if text.hasPrefix(marker), let stamp = object["timestamp"] as? String, let date = ClaudeTranscripts.date(stamp) {
                     activity = AutoFixActivity(kinds: kinds(text), at: date)
                     awaitingPushOutput = false
-                } else if (object["origin"] as? [String: Any])?["kind"] as? String == "human", !text.isEmpty {
+                } else if Self.isHuman(object), !text.isEmpty {
                     activity?.unanswered = false
                 } else if tracking, awaitingPushOutput {
                     for block in blocks where block["type"] as? String == "tool_result" {
@@ -392,6 +392,14 @@ public enum AutoFixEvents {
             default:
                 break
             }
+        }
+        private static func isHuman(_ object: [String: Any]) -> Bool {
+            // Claude Code 2.1.347+ omits origin on some human turns, using turnOrigin "human"
+            // or humanTurn true on queued prompts (matching interoception's transcript check).
+            if let origin = object["origin"] as? [String: Any] {
+                return origin["kind"] as? String == "human"
+            }
+            return object["turnOrigin"] as? String == "human" || object["humanTurn"] as? Bool == true
         }
     }
 

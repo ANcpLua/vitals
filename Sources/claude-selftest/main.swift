@@ -807,6 +807,12 @@ do {
     expect(activity?.kinds == ["review comment"] && activity?.action == "pushed da8f1b6, replied" && activity?.unanswered == true, "event and action: \(String(describing: activity))")
     let answered = AutoFixEvents.last(in: (log + [#"{"type":"user","origin":{"kind":"human"},"message":{"content":"thanks"}}"#]).joined(separator: "\n"))
     expect(answered?.unanswered == false, "a human message ends the event")
+    let turnOriginAnswered = AutoFixEvents.last(in: (log + [#"{"type":"user","turnOrigin":"human","message":{"content":"thanks"}}"#]).joined(separator: "\n"))
+    expect(turnOriginAnswered?.unanswered == false, "a turnOrigin human message ends the event")
+    let queuedAnswered = AutoFixEvents.last(in: (log + [#"{"type":"user","humanTurn":true,"message":{"content":"thanks"}}"#]).joined(separator: "\n"))
+    expect(queuedAnswered?.unanswered == false, "a queued humanTurn message ends the event")
+    let peerUnanswered = AutoFixEvents.last(in: (log + [#"{"type":"user","origin":{"kind":"peer"},"turnOrigin":"human","message":{"content":"peer"}}"#]).joined(separator: "\n"))
+    expect(peerUnanswered?.unanswered == true, "a non-human origin keeps the event unanswered")
     expect(AutoFixEvents.kinds("x\nFailing checks (1):\n> \"build\"") == ["CI failure"], "CI failure entry line")
     expect(AutoFixEvents.kinds("o/r PR #7 has merge conflicts with main.") == ["merge conflict"], "merge conflict sentence")
 
