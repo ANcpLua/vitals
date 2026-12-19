@@ -89,6 +89,14 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         environment == .antigravity && GeminiSessionParser.isNeonModel(model)
     }
 
+    public var isHelium: Bool {
+        environment == .antigravity && GeminiSessionParser.isHeliumModel(model)
+    }
+
+    public var isAllowedAgyModel: Bool {
+        environment == .antigravity && GeminiSessionParser.isAllowedAgyModel(model)
+    }
+
     public init(
         environment: GeminiEnvironment,
         sessionId: String,

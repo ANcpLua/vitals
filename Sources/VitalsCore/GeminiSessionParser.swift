@@ -12,17 +12,35 @@ public enum GeminiSessionParser {
         return model.range(of: #"\bneon\b|[-_]neon(?:[-_]|$)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    /// Formats `gemini-4-neon-xhigh` or `Gemini 4 Neon (XHigh)` as `neon xhigh`.
+    public static func isHeliumModel(_ model: String?) -> Bool {
+        guard let model else { return false }
+        return model.range(of: #"\bhelium\b|[-_]helium(?:[-_]|$)"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Models admitted for Antigravity (`agy`) agent-mail access: Gemini Neon and Gemini Helium.
+    /// Carbon, Hydrogen, Argon, and Claude-in-agy stay excluded.
+    public static func isAllowedAgyModel(_ model: String?) -> Bool {
+        isNeonModel(model) || isHeliumModel(model)
+    }
+
+    /// Formats `gemini-4-neon-xhigh` as `neon xhigh` and `gemini-helium-xhigh` as `helium xhigh`.
     public static func displayModel(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isNeonModel(trimmed) else { return trimmed }
+        let family: String
+        if isNeonModel(trimmed) {
+            family = "neon"
+        } else if isHeliumModel(trimmed) {
+            family = "helium"
+        } else {
+            return trimmed
+        }
         let lower = trimmed.lowercased()
         for tier in ["xhigh", "high", "medium", "low"] {
             if lower.range(of: #"(?:^|[\s(\-_])\#(tier)(?:$|[\s)\-_])"#, options: .regularExpression) != nil {
-                return "neon \(tier)"
+                return "\(family) \(tier)"
             }
         }
-        return "neon"
+        return family
     }
 
     /// Recognizes hosted relay mailboxes opened by Gemini web chats (`via == "gemini-web"`),

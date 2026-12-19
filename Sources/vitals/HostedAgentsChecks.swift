@@ -824,12 +824,13 @@ enum HostedAgentsChecks {
             throw CommandError.failure("not released notice did not close stale held item.")
         }
 
-        // agy-is-neon evaluation (A16): Neon -> 0, non-Neon -> 1, unknown -> 1, invalid -> nil (exit 2).
+        // agy-is-neon evaluation (A16): Neon/Helium -> 0, disallowed -> 1, unknown -> 1, invalid -> nil (exit 2).
         let agyHome = GeminiHome(root: directory.appendingPathComponent("agy"))
         let neonID = "60d6bdb1-a69d-4788-b75a-845eb4d548c6"
+        let heliumID = "65d6bdb1-a69d-4788-b75a-845eb4d548c5"
         let carbonID = "70d6bdb1-a69d-4788-b75a-845eb4d548c7"
         let missingID = "80d6bdb1-a69d-4788-b75a-845eb4d548c8"
-        for (cid, model) in [(neonID, "gemini-4-neon-xhigh"), (carbonID, "gemini-4-hydrogen-high")] {
+        for (cid, model) in [(neonID, "gemini-4-neon-xhigh"), (heliumID, "gemini-helium-xhigh"), (carbonID, "gemini-4-hydrogen-high")] {
             let turl = agyHome.transcriptURL(for: cid)
             try FileManager.default.createDirectory(at: turl.deletingLastPathComponent(), withIntermediateDirectories: true)
             let line = #"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T17:45:29Z","model":"\#(model)"}"# + "\n"
@@ -837,11 +838,13 @@ enum HostedAgentsChecks {
         }
         guard AgyNeonCommand.evaluate(conversationID: "not-a-uuid", home: agyHome) == nil,
               let rNeon = AgyNeonCommand.evaluate(conversationID: neonID, home: agyHome),
-              rNeon.exitCode == 0, rNeon.output.neon,
+              rNeon.exitCode == 0, rNeon.output.neon, !rNeon.output.helium, rNeon.output.allowed,
+              let rHelium = AgyNeonCommand.evaluate(conversationID: heliumID, home: agyHome),
+              rHelium.exitCode == 0, !rHelium.output.neon, rHelium.output.helium, rHelium.output.allowed,
               let rCarbon = AgyNeonCommand.evaluate(conversationID: carbonID, home: agyHome),
-              rCarbon.exitCode == 1, !rCarbon.output.neon,
+              rCarbon.exitCode == 1, !rCarbon.output.neon, !rCarbon.output.helium, !rCarbon.output.allowed,
               let rMissing = AgyNeonCommand.evaluate(conversationID: missingID, home: agyHome),
-              rMissing.exitCode == 1, !rMissing.output.neon, rMissing.output.model == nil else {
+              rMissing.exitCode == 1, !rMissing.output.neon, !rMissing.output.helium, !rMissing.output.allowed, rMissing.output.model == nil else {
             throw CommandError.failure("agy-is-neon evaluation did not match A16 contract.")
         }
 
@@ -865,10 +868,15 @@ enum HostedAgentsChecks {
 
         try Data(#"{"model": "Gemini 4 Hydrogen (Low)"}"#.utf8).write(to: agyHome.settingsURL)
         guard let rHookNeon = AgyNeonCommand.evaluate(conversationID: freshID, hookModel: "gemini-4-neon-low", home: agyHome),
-              rHookNeon.exitCode == 0, rHookNeon.output.neon,
+              rHookNeon.exitCode == 0, rHookNeon.output.neon, rHookNeon.output.allowed,
               let rCliNeon = AgyNeonCommand.evaluate(conversationID: freshID, cliModel: "gemini-4-neon", home: agyHome),
-              rCliNeon.exitCode == 0, rCliNeon.output.neon,
+              rCliNeon.exitCode == 0, rCliNeon.output.neon, rCliNeon.output.allowed,
+              let rHookHelium = AgyNeonCommand.evaluate(conversationID: freshID, hookModel: "gemini-helium-xhigh", home: agyHome),
+              rHookHelium.exitCode == 0, !rHookHelium.output.neon, rHookHelium.output.helium, rHookHelium.output.allowed,
+              let rCliHelium = AgyNeonCommand.evaluate(conversationID: freshID, cliModel: "gemini-helium", home: agyHome),
+              rCliHelium.exitCode == 0, !rCliHelium.output.neon, rCliHelium.output.helium, rCliHelium.output.allowed,
               AgyNeonCommand.run([freshID, "--hook-model", "gemini-4-neon-low"], home: agyHome) == 0,
+              AgyNeonCommand.run([freshID, "--hook-model", "gemini-helium-xhigh"], home: agyHome) == 0,
               AgyNeonCommand.run([freshID, "--bogus"], home: agyHome) == 2,
               AgyNeonCommand.run([freshID, "--hook-model", "--cli-model=gemini-4-neon"], home: agyHome) == 2,
               AgyNeonCommand.run([freshID, "--hook-model", "--bogus"], home: agyHome) == 2,

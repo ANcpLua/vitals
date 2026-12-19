@@ -2,19 +2,22 @@ import Foundation
 import VitalsCore
 import VitalsKernel
 
-/// Queries whether a local Antigravity (`agy`) conversation is currently running a Neon model (A16).
+/// Queries whether a local Antigravity (`agy`) conversation is currently running an admitted model
+/// (Gemini Neon or Gemini Helium).
 ///
 /// Prints one JSON line to stdout:
-/// `{"conversation":"<uuid>","model":"<raw-or-null>","neon":true|false}`
-/// Exit codes: `0` when identified and Neon, `1` when non-Neon or unknown, `2` on invalid arguments.
+/// `{"allowed":true|false,"conversation":"<uuid>","helium":true|false,"model":"<raw-or-null>","neon":true|false}`
+/// Exit codes: `0` when identified and Neon or Helium, `1` when disallowed or unknown, `2` on invalid arguments.
 enum AgyNeonCommand {
     struct Output: Encodable, Equatable {
         let conversation: String
         let model: String?
         let neon: Bool
+        let helium: Bool
+        let allowed: Bool
 
         private enum CodingKeys: String, CodingKey {
-            case conversation, model, neon
+            case conversation, model, neon, helium, allowed
         }
 
         func encode(to encoder: Encoder) throws {
@@ -22,6 +25,8 @@ enum AgyNeonCommand {
             try container.encode(conversation, forKey: .conversation)
             try container.encode(model, forKey: .model)
             try container.encode(neon, forKey: .neon)
+            try container.encode(helium, forKey: .helium)
+            try container.encode(allowed, forKey: .allowed)
         }
     }
 
@@ -40,7 +45,9 @@ enum AgyNeonCommand {
             home: home
         )
         let isNeon = model != nil && GeminiSessionParser.isNeonModel(model)
-        return (Output(conversation: canonical, model: model, neon: isNeon), isNeon ? 0 : 1)
+        let isHelium = model != nil && GeminiSessionParser.isHeliumModel(model)
+        let allowed = isNeon || isHelium
+        return (Output(conversation: canonical, model: model, neon: isNeon, helium: isHelium, allowed: allowed), allowed ? 0 : 1)
     }
 
     private static func validModelFlagValue(_ raw: String) -> String? {

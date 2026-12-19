@@ -54,16 +54,41 @@ private func checkGeminiModelsAndAnnotations() {
     guard GeminiSessionParser.isNeonModel("gemini-4-neon-xhigh"),
           GeminiSessionParser.isNeonModel("Gemini 4 Neon (XHigh)"),
           GeminiSessionParser.isNeonModel("gemini-4-neon"),
+          !GeminiSessionParser.isNeonModel("gemini-helium-xhigh"),
           !GeminiSessionParser.isNeonModel("claude-opus-5-5-high"),
           !GeminiSessionParser.isNeonModel("gemini-4-hydrogen-high"),
           !GeminiSessionParser.isNeonModel(nil) else {
         fail("Neon model detection misclassified a model name")
+    }
+    guard GeminiSessionParser.isHeliumModel("gemini-helium-xhigh"),
+          GeminiSessionParser.isHeliumModel("Gemini Helium (XHigh)"),
+          GeminiSessionParser.isHeliumModel("gemini-helium"),
+          !GeminiSessionParser.isHeliumModel("gemini-4-neon-xhigh"),
+          !GeminiSessionParser.isHeliumModel("gemini-4-carbon-high"),
+          !GeminiSessionParser.isHeliumModel("gemini-4-hydrogen-high"),
+          !GeminiSessionParser.isHeliumModel("claude-opus-5-5-high"),
+          !GeminiSessionParser.isHeliumModel(nil) else {
+        fail("Helium model detection misclassified a model name")
+    }
+    guard GeminiSessionParser.isAllowedAgyModel("gemini-4-neon-xhigh"),
+          GeminiSessionParser.isAllowedAgyModel("gemini-helium-xhigh"),
+          GeminiSessionParser.isAllowedAgyModel("Gemini Helium (Low)"),
+          !GeminiSessionParser.isAllowedAgyModel("gemini-4-carbon-high"),
+          !GeminiSessionParser.isAllowedAgyModel("gemini-4-hydrogen-high"),
+          !GeminiSessionParser.isAllowedAgyModel("claude-opus-5-5-high"),
+          !GeminiSessionParser.isAllowedAgyModel(nil) else {
+        fail("Allowed agy model detection misclassified a model name")
     }
     guard GeminiSessionParser.displayModel("gemini-4-neon-xhigh") == "neon xhigh",
           GeminiSessionParser.displayModel("Gemini 4 Neon (High)") == "neon high",
           GeminiSessionParser.displayModel("gemini-4-neon-medium") == "neon medium",
           GeminiSessionParser.displayModel("gemini-4-neon-low") == "neon low",
           GeminiSessionParser.displayModel("gemini-4-neon") == "neon",
+          GeminiSessionParser.displayModel("gemini-helium-xhigh") == "helium xhigh",
+          GeminiSessionParser.displayModel("Gemini Helium (High)") == "helium high",
+          GeminiSessionParser.displayModel("gemini-helium-medium") == "helium medium",
+          GeminiSessionParser.displayModel("gemini-helium-low") == "helium low",
+          GeminiSessionParser.displayModel("gemini-helium") == "helium",
           GeminiSessionParser.displayModel("claude-opus-5-5-high") == "claude-opus-5-5-high" else {
         fail("displayModel formatting mismatch")
     }

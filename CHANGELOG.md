@@ -1,5 +1,10 @@
 # Vitals changes
 
+## 2026-12-19
+
+- **Admit Gemini Helium alongside Neon in the agy model gate and session display.** `GeminiSessionParser` now recognizes Gemini Helium models (`isHeliumModel`, `isAllowedAgyModel`) and formats them as `helium xhigh`, `helium high`, `helium medium`, `helium low`, or `helium`. `vitals agy-is-neon` exits 0 for both Neon and Helium while keeping Carbon, Hydrogen, Argon, and Claude-in-agy rejected (exit 1), and reports `allowed`, `helium`, and `neon` fields in its JSON output.
+  - **Checks.** `selftest` covers `isHeliumModel`, `isAllowedAgyModel`, and `displayModel` for Helium tiers; `hosted-agents-selftest` verifies `AgyNeonCommand` exits 0 with `allowed: true, helium: true, neon: false` for `gemini-helium-xhigh` and keeps Hydrogen rejected. No click, key or control changed.
+
 ## 2026-12-16
 
 - **Gemini Web chats get rules written for a browser chat.** `mac_rules` for `gemini-web` now serves `~/.config/hosted-rules/gemini-web.md`, the "gemini-web" rendering of the dotfiles' `mac.md` (dotfiles 3a33b7e and b58ea49), instead of agy's `~/.gemini/GEMINI.md`, whose shell and CLI lines a browser chat cannot use. Point 2 of the Gemini Web decision of 2026-12-15. The **Hosted agents** menu names the new file; `hosted-agents-selftest` checks that agy's file is no longer sent.
