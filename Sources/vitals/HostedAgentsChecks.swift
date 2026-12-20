@@ -164,6 +164,7 @@ enum HostedAgentsChecks {
         try await checkV2ProtocolAndBridge(directory: directory)
         try await checkLongMail(directory: directory, store: store)
         try await checkHeartbeatDrain(directory: directory)
+        try await checkRosterMirrorOnLazySignOut(directory: directory)
         try await checkHumanChecklistEvents(directory: directory)
     }
 

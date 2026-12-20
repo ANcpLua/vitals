@@ -210,7 +210,7 @@ final class MailDatabaseReader: @unchecked Sendable {
                 cancellations: cancellations
             )
         }
-        // Renewing a live peer can move the deadline without changing a displayed row.
+        // Renewing a live or idle peer can move the deadline without changing a displayed row.
         let nextExpiry = peers.compactMap { $0.last.flatMap { TimeInterval($0) } }.min()
         let signature = MailDatabase.Signature(
             roster: peers.map { Array($0.dropLast()) },
@@ -246,13 +246,27 @@ final class MailDatabaseReader: @unchecked Sendable {
         defer { sqlite3_finalize(pragma) }
         guard case let .rows(infoRows) = stepRows(pragma) else { return false }
         let columns = Set(infoRows.compactMap { $0.dropFirst().first })
+        let tables = existingTables(db: db)
         let address = columns.contains("address") && columns.contains("ref") ? "address,ref," : ""
+        let oneshot = columns.contains("oneshot") ? "oneshot," : ""
+        let signedOutExpr = columns.contains("signed_out")
+            ? "CASE WHEN signed_out>0 THEN 1 ELSE 0 END AS signed_out," : ""
+        let signedOutCol = columns.contains("signed_out") ? "signed_out," : ""
+        let waiterCol = tables.contains("waiters")
+            ? "EXISTS(SELECT 1 FROM waiters w WHERE w.id=leases.id)," : ""
+        // Track both `unexpired` (until > now) and `live` (active AND until > now), plus
+        // `signed_out`, `oneshot`, and waiter presence: idle reachable agy/claude peers already
+        // have `live = 0`, so a lazy sign-out, quiet lease expiry, or waiter change must still
+        // perturb the roster signature while steady-state lease renewals do not.
         let peersSQL = """
             WITH leases AS (
-                SELECT id,name,label,cwd,\(address)until,active AND until>(julianday('now')-2440587.5)*86400 AS live
+                SELECT id,name,label,cwd,\(address)\(oneshot)\(signedOutExpr)until,
+                       until>(julianday('now')-2440587.5)*86400 AS unexpired,
+                       active AND until>(julianday('now')-2440587.5)*86400 AS live
                 FROM peers
             )
-            SELECT id,name,label,cwd,\(address)live,CASE WHEN live AND id<>'human:local' THEN until END
+            SELECT id,name,label,cwd,\(address)\(oneshot)\(signedOutCol)unexpired,live,\(waiterCol)
+                   CASE WHEN unexpired AND id<>'human:local' AND id NOT LIKE 'cloud:%' THEN until END
             FROM leases ORDER BY id
             """
         guard sqlite3_prepare_v2(db, peersSQL, -1, &peersStmt, nil) == SQLITE_OK else {
@@ -270,7 +284,6 @@ final class MailDatabaseReader: @unchecked Sendable {
             }
         }
         if includeBridge {
-            let tables = existingTables(db: db)
             if tables.contains("mail") {
                 let mailCols = tableColumns(db: db, table: "mail")
                 let keyExpr = mailCols.contains("tag")
@@ -319,7 +332,7 @@ final class MailDatabaseReader: @unchecked Sendable {
 
     private func existingTables(db: OpaquePointer) -> Set<String> {
         var stmt: OpaquePointer?
-        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mail','notices','cancellations')"
+        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mail','notices','cancellations','waiters')"
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
         defer { sqlite3_finalize(stmt) }
         guard case let .values(names) = stepFirstColumn(stmt) else { return [] }

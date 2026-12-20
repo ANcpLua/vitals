@@ -110,6 +110,142 @@ extension HostedAgentsChecks {
             throw CommandError.failure("A heartbeat over unchanged outbound rows started agent-mail again.")
         }
     }
+
+    /// Lazy sign-out (`until <= now, signed_out > 0`) and quiet lease expiry on already-idle agy
+    /// peers must promptly push an updated `"roster"` frame to the relay without polling, while
+    /// lease renewals on idle peers must push nothing.
+    static func checkRosterMirrorOnLazySignOut(directory: URL) async throws {
+        let root = directory.appendingPathComponent("roster-signout")
+        let state = root.appendingPathComponent("mail-state")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let checklists = root.appendingPathComponent("checklists")
+        let database = state.appendingPathComponent("mail.sqlite")
+
+        func execSQL(_ sql: String) throws {
+            var connection: OpaquePointer?
+            defer { sqlite3_close(connection) }
+            guard sqlite3_open(database.path, &connection) == SQLITE_OK else {
+                throw CommandError.failure("Could not open roster-signout fixture database.")
+            }
+            sqlite3_busy_timeout(connection, 3000)
+            guard sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK else {
+                throw CommandError.failure("Roster-signout fixture SQL failed: " + String(cString: sqlite3_errmsg(connection)))
+            }
+        }
+
+        let now = Date().timeIntervalSince1970
+        try execSQL("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE peers(
+                id TEXT PRIMARY KEY, name TEXT, label TEXT, cwd TEXT,
+                active INTEGER, until REAL, address TEXT DEFAULT '', ref TEXT DEFAULT '',
+                oneshot INTEGER DEFAULT 0, signed_out REAL DEFAULT 0
+            );
+            CREATE TABLE waiters(id TEXT PRIMARY KEY, token TEXT, armed REAL, transcript TEXT DEFAULT '', pid INTEGER DEFAULT 0);
+            CREATE TABLE mail(n INTEGER PRIMARY KEY, recipient TEXT, state TEXT, msg_id TEXT, tag TEXT);
+            INSERT INTO peers(id, name, label, cwd, active, until, oneshot, signed_out)
+            VALUES('human:local', 'human', 'human', '/work', 1, \(now + 86400), 0, 0);
+            INSERT INTO peers(id, name, label, cwd, active, until, oneshot, signed_out)
+            VALUES('agy:idle-signout', 'neon-nami-dead0001', 'neon-nami-dead0001', '/work/nami', 0, \(now + 3600), 0, 0);
+            """)
+
+        let helper = root.appendingPathComponent("agent-mail")
+        try Data("""
+        #!/usr/bin/python3
+        import json, sqlite3, sys, time
+        args = sys.argv[1:]
+        if args == ["list", "--json", "--snapshot", "--reachable"]:
+            conn = sqlite3.connect("\(database.path)")
+            conn.row_factory = sqlite3.Row
+            now = time.time()
+            waiters = {r["id"] for r in conn.execute("SELECT id FROM waiters")}
+            out = []
+            for r in conn.execute("SELECT * FROM peers ORDER BY active DESC, name"):
+                if r["id"].startswith("cloud:") or r["until"] <= now or r["oneshot"]:
+                    continue
+                if not (r["active"] or r["id"].startswith("agy:") or (r["id"].startswith("claude:") and r["id"] in waiters)):
+                    continue
+                out.append({
+                    "address": r["address"] or r["name"],
+                    "harness": r["id"].split(":", 1)[0],
+                    "state": "working" if r["active"] else "waiting",
+                })
+            print(json.dumps(out))
+        elif args[0] == "_notices-pop":
+            print('{"notices":[],"cancellations":[]}')
+        else:
+            print('[]')
+        """.utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+
+        let relay = try LoopbackRelay()
+        defer { relay.stop() }
+        let port = try await relay.start()
+        let link = HostedAgentsLink(
+            configuration: HostedAgentsConfiguration(url: URL(string: "ws://127.0.0.1:\(port)/link")!, token: "test-only-token"),
+            store: ChecklistStore(directory: checklists),
+            mail: AgentMailClient(executable: helper),
+            database: MailDatabase(url: database),
+            linkStore: AgentMailLinkStore(url: root.appendingPathComponent("links.json"))
+        )
+        link.start { _ in }
+        defer { link.stop() }
+
+        func until(_ seconds: Double, _ condition: () -> Bool) async -> Bool {
+            let end = ContinuousClock.now + .seconds(seconds)
+            while ContinuousClock.now < end {
+                if condition() { return true }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            return condition()
+        }
+        func rosterFrames() -> [String] {
+            relay.received.filter { $0.contains("\"type\":\"roster\"") }
+        }
+
+        guard await until(10, { relay.received.contains { $0.contains("\"type\":\"snapshot\"") } }) else {
+            throw CommandError.failure("The link sent no initial snapshot in roster-signout check.")
+        }
+        let snapshot = relay.received.first { $0.contains("\"type\":\"snapshot\"") } ?? ""
+        guard snapshot.contains("\"neon-nami-dead0001\""), snapshot.contains("\"waiting\"") else {
+            throw CommandError.failure("Initial snapshot missed the idle waiting agy peer: \(snapshot)")
+        }
+        try await Task.sleep(for: .milliseconds(450))
+        let baselineFrames = rosterFrames().count
+
+        // Renewing the idle peer's lease must not push a redundant roster frame.
+        try execSQL("UPDATE peers SET until = \(now + 3660) WHERE id = 'agy:idle-signout'")
+        try await Task.sleep(for: .milliseconds(550))
+        guard rosterFrames().count == baselineFrames else {
+            throw CommandError.failure("Renewing an idle peer's lease pushed a redundant roster frame.")
+        }
+
+        // Lazy sign-out on the idle peer must push a roster frame removing it promptly.
+        let signOutAt = Date().timeIntervalSince1970
+        try execSQL("UPDATE peers SET until = \(signOutAt - 1), signed_out = \(signOutAt) WHERE id = 'agy:idle-signout'")
+        guard await until(5, { rosterFrames().count == baselineFrames + 1 }) else {
+            throw CommandError.failure("Lazy sign-out on an idle agy peer did not push an updated roster frame.")
+        }
+        let afterSignOut = rosterFrames().last ?? ""
+        guard !afterSignOut.contains("neon-nami-dead0001"), afterSignOut.contains("\"human\"") else {
+            throw CommandError.failure("Updated roster frame after lazy sign-out still contained the signed-out peer: \(afterSignOut)")
+        }
+
+        // Quiet lease expiry on an idle peer (no DB writes at expiry) must also push a roster frame.
+        let expiring = Date().timeIntervalSince1970 + 0.8
+        try execSQL("""
+            INSERT INTO peers(id, name, label, cwd, active, until, oneshot, signed_out)
+            VALUES('agy:idle-expire', 'neon-expire-0002', 'neon-expire-0002', '/work', 0, \(expiring), 0, 0)
+            """)
+        guard await until(5, { rosterFrames().count == baselineFrames + 2 }),
+              rosterFrames().last?.contains("neon-expire-0002") == true else {
+            throw CommandError.failure("Inserting an idle agy peer did not push a roster frame.")
+        }
+        guard await until(5, { rosterFrames().count == baselineFrames + 3 }),
+              rosterFrames().last?.contains("neon-expire-0002") == false else {
+            throw CommandError.failure("Quiet lease expiry on an idle agy peer did not push a roster frame removing it.")
+        }
+    }
 }
 
 /// A WebSocket relay on 127.0.0.1 that records the link's frames and sends the given ones.

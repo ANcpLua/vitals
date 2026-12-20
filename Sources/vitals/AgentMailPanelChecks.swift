@@ -370,6 +370,79 @@ enum AgentMailPanelChecks {
         // A long message's row (state outbound_blob, 2026-12-11) wakes the bridge like any other.
         try execute("INSERT INTO mail(n, recipient, state, msg_id, tag) VALUES(2, 'cloud:opus', 'outbound_blob', 'm2', 'tag-2')")
         try wait { bridgeCalls == 4 }
+
+        try checkIdlePeerLivenessObservation(in: directory)
+    }
+
+    private static func checkIdlePeerLivenessObservation(in directory: URL) throws {
+        let db = directory.appendingPathComponent("idle-liveness/mail.sqlite")
+        try FileManager.default.createDirectory(at: db.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func execute(_ sql: String) throws {
+            var connection: OpaquePointer?
+            defer { sqlite3_close(connection) }
+            guard sqlite3_open(db.path, &connection) == SQLITE_OK else { throw CommandError.failure("Idle fixture open failed.") }
+            sqlite3_busy_timeout(connection, 3000)
+            guard sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK else {
+                throw CommandError.failure("Idle fixture SQL failed: " + String(cString: sqlite3_errmsg(connection)))
+            }
+        }
+        let now = Date().timeIntervalSince1970
+        try execute("""
+            CREATE TABLE peers(id TEXT PRIMARY KEY, name TEXT, label TEXT, cwd TEXT, active INTEGER, until REAL,
+                               address TEXT DEFAULT '', ref TEXT DEFAULT '', oneshot INTEGER DEFAULT 0, signed_out REAL DEFAULT 0);
+            CREATE TABLE waiters(id TEXT PRIMARY KEY, token TEXT, armed REAL, transcript TEXT DEFAULT '', pid INTEGER DEFAULT 0);
+            INSERT INTO peers(id, name, label, cwd, active, until, oneshot, signed_out)
+            VALUES('agy:idle-1', 'neon-nami-1', 'neon-nami-1', '/work', 0, \(now + 3600), 0, 0);
+            INSERT INTO peers(id, name, label, cwd, active, until, oneshot, signed_out)
+            VALUES('claude:idle-c', 'claude-work-1', 'claude-work-1', '/work', 0, \(now + 3600), 0, 0);
+            """)
+
+        var rosterCalls = 0
+        let observer = AgentMailObservation(
+            database: MailDatabase(url: db),
+            includeInbox: false,
+            includeBridgeChanges: false,
+            coalesce: .milliseconds(60)
+        ) { roster, _ in
+            if roster { rosterCalls += 1 }
+        }
+        observer.start()
+        defer { observer.stop() }
+        try wait { rosterCalls == 1 }
+
+        func settle() throws {
+            let until = Date().addingTimeInterval(0.3)
+            try wait { Date() >= until }
+        }
+
+        // Renewing an idle peer's lease must not cause spurious roster refreshes.
+        try execute("UPDATE peers SET until = \(now + 3660) WHERE id = 'agy:idle-1'")
+        try settle()
+        guard rosterCalls == 1 else {
+            throw CommandError.failure("Renewing an idle agy peer lease triggered a spurious roster refresh (\(rosterCalls)).")
+        }
+
+        // Lazy sign-out on an already-idle agy peer (active stays 0) must wake the roster watch.
+        try execute("UPDATE peers SET until = \(now - 1), signed_out = \(now) WHERE id = 'agy:idle-1'")
+        try wait { rosterCalls == 2 }
+
+        // Waiter arm and release on an idle claude peer must each wake the roster watch.
+        try execute("INSERT INTO waiters(id, token, armed) VALUES('claude:idle-c', 'tok-1', \(now))")
+        try wait { rosterCalls == 3 }
+        try execute("DELETE FROM waiters WHERE id = 'claude:idle-c'")
+        try wait { rosterCalls == 4 }
+
+        // Quiet lease expiry on an idle agy peer (no further writes) must wake the roster watch.
+        let expiring = Date().timeIntervalSince1970 + 0.65
+        try execute("""
+            INSERT INTO peers(id, name, label, cwd, active, until, oneshot, signed_out)
+            VALUES('agy:expiring', 'neon-exp', 'neon-exp', '/work', 0, \(expiring), 0, 0)
+            """)
+        try wait { rosterCalls == 5 }
+        try wait { rosterCalls == 6 }
+        guard Date().timeIntervalSince1970 >= expiring else {
+            throw CommandError.failure("Quiet idle lease expiry fired before the deadline.")
+        }
     }
 
     private static func wait(until done: () -> Bool) throws {

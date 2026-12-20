@@ -406,6 +406,7 @@ private final class HostedAgentsConnection {
             ))
             sentRevisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
             lastRoster = peers
+            HostedAgentsLink.log.notice("Snapshot pushed to the relay (\(peers.count) reachable)")
             noteRules(rules)
             // Drain pending continue_stopped actions, local notices, and outbound rows on every connect (A5, A12).
             await drainMailBridge()
@@ -438,6 +439,7 @@ private final class HostedAgentsConnection {
                     if peers != lastRoster {
                         try await send(Wire.encode("roster", fields: ["roster": try Wire.json(peers)]))
                         lastRoster = peers
+                        HostedAgentsLink.log.notice("Roster pushed to the relay (\(peers.count) reachable)")
                     }
                 }
                 if changes.contains(.rules) {
