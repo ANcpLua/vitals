@@ -71,14 +71,6 @@ install_current() {
     bundle_current && agent_plist matches && [[ $(readlink "$cli") == "$binary" ]] && agent_matches && agent_running_or_quit
 }
 
-can_reload_signature() {
-    /usr/sbin/ioreg -r -c IOPMrootDomain -d 1 | awk '
-        /<class IOPMrootDomain,/ { root = 1 }
-        /"AppleClamshellState" = Yes/ { closed = 1 }
-        END { exit !(root && !closed) }
-    '
-}
-
 unload_agent() {
     if agent_loaded; then
         launchctl bootout "$service" || return 1
@@ -90,6 +82,22 @@ unload_agent() {
         echo "Timed out unloading $label" >&2
         return 1
     fi
+}
+
+caffeinate_pid=
+start_handoff_awake() {
+    [[ -z $caffeinate_pid ]] || return 0
+    # Hold system and display sleep assertions across the brief bootout -> bootstrap handoff
+    # so closed-lid updates never drop idle sleep protection while Vitals restarts.
+    /usr/bin/caffeinate -di -w "$$" >/dev/null 2>&1 &
+    caffeinate_pid=$!
+}
+
+stop_handoff_awake() {
+    [[ -n $caffeinate_pid ]] || return 0
+    kill "$caffeinate_pid" 2>/dev/null || true
+    wait "$caffeinate_pid" 2>/dev/null || true
+    caffeinate_pid=
 }
 
 wait_for_agent() {
@@ -309,11 +317,18 @@ plist_temp=
 app_changed=no
 plist_changed=no
 service_changed=no
-reload_signature=no
 was_loaded=no
 previous_plist=
 previous_pid=
 restore() {
+    if [[ $service_changed == yes ]]; then
+        # A rejected launchctl operation before any file change can leave the original job running.
+        if [[ $app_changed == no && $plist_changed == no && -n $previous_pid \
+              && $(agent_field pid) == "$previous_pid" && $(agent_field path) == "$previous_plist" ]]; then
+            return 0
+        fi
+        unload_agent || return 1
+    fi
     if [[ $app_changed == yes ]]; then
         if [[ -e "$stage/Vitals.app" ]]; then
             publish_bundle "$stage/Vitals.app" "$app" || return 1
@@ -328,19 +343,8 @@ restore() {
             rm -f "$plist" || return 1
         fi
     fi
-    if [[ $service_changed == yes ]]; then
-        # A rejected launchctl operation can leave the original job running.
-        if [[ -n $previous_pid && $(agent_field pid) == "$previous_pid" && $(agent_field path) == "$previous_plist" ]]; then
-            return 0
-        fi
-        if [[ $previous_plist == "$plist" && $plist_changed == no && $reload_signature == no ]] && agent_matches; then
-            launchctl kickstart -k "$service" && wait_for_agent || return 1
-        else
-            unload_agent || return 1
-            if [[ $was_loaded == yes ]]; then
-                launchctl bootstrap "$domain" "$previous_plist" && wait_for_agent || return 1
-            fi
-        fi
+    if [[ $service_changed == yes && $was_loaded == yes ]]; then
+        launchctl bootstrap "$domain" "$previous_plist" && wait_for_agent || return 1
     fi
 }
 
@@ -353,6 +357,7 @@ cleanup() {
     elif [[ -n $stage ]]; then
         rm -rf "$stage"
     fi
+    stop_handoff_awake
     [[ -z $plist_temp ]] || rm -f "$plist_temp"
     rm -f "$lock"
     exit "$status"
@@ -373,20 +378,30 @@ if [[ $mode == install ]] || ! bundle_current; then
     pack check "$stage"
     packed=yes
 fi
-# The install lock covers this check, the atomic swap and launchd handoff.
+# The install lock covers this check, the unload, atomic swap and launchd bootstrap.
 if [[ -n $published_commit ]]; then check_published_main; fi
-if [[ $packed == yes ]]; then
-    publish_bundle "$stage/Vitals.app" "$app"
-    app_changed=yes
-fi
 if agent_loaded; then
     was_loaded=yes
     previous_plist=$(agent_field path)
     previous_pid=$(agent_field pid)
 fi
-if [[ $app_changed == yes ]] && can_reload_signature; then
-    # A loaded job can still carry the previous ad-hoc binary's cdhash requirement.
-    reload_signature=yes
+need_reload=no
+if [[ $packed == yes ]] || ! agent_plist matches || { [[ $was_loaded == yes ]] && ! agent_matches; }; then
+    # Every ad-hoc rebuild changes the binary's CDHash. Unloading before swapping and bootstrapping
+    # fresh clears launchd's cached LWCR cdhash constraint (which otherwise kills the first respawn
+    # under `kickstart -k` with SIGKILL / OS_REASON_CODESIGNING Launch Constraint Violation, even
+    # when the lid is closed). MenuBar only clears Stay awake's shared kernel clamshell bit on
+    # explicit Quit, not SIGTERM, and `caffeinate -di` bridges the ~200 ms handoff.
+    need_reload=yes
+fi
+if [[ $was_loaded == yes && $need_reload == yes ]]; then
+    start_handoff_awake
+    service_changed=yes
+    unload_agent
+fi
+if [[ $packed == yes ]]; then
+    publish_bundle "$stage/Vitals.app" "$app"
+    app_changed=yes
 fi
 if ! agent_plist matches; then
     [[ ! -e "$plist" ]] || cp -p "$plist" "$stage/previous.plist"
@@ -395,19 +410,15 @@ if ! agent_plist matches; then
     mv -f "$plist_temp" "$plist"
     plist_changed=yes
 fi
-if [[ $was_loaded == yes ]] && { [[ $plist_changed == yes || $reload_signature == yes ]] || ! agent_matches; }; then
-    service_changed=yes
-    unload_agent
-fi
 if ! agent_loaded; then
     service_changed=yes
     launchctl bootstrap "$domain" "$plist"
-elif [[ $app_changed == yes ]] || ! agent_running_or_quit; then
+elif ! agent_running_or_quit; then
     service_changed=yes
-    # A launchd restart leaves the shared clamshell override armed during the handoff.
     launchctl kickstart -k "$service"
 fi
 if [[ $service_changed == yes ]]; then wait_for_agent "$previous_pid"; fi
+stop_handoff_awake
 new_pid=$(agent_field pid) || new_pid=
 stop_stray_instances "$new_pid"
 cleanup_stale_bundles_and_launchservices
