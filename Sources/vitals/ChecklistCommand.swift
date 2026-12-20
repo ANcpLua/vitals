@@ -5,22 +5,26 @@ import VitalsKernel
 enum ChecklistCommand {
     private static let help = """
     Usage: vitals checklist COMMAND [OPTIONS]
-      list
-      create TITLE [--workspace PATH]
-      show ID
-      add ID TEXT [--for-human]
-      edit ID ITEM TEXT
-      remove ID ITEM
-      assign ID ITEM human|agents
+      list [--all] [--workspace PATH]
+      create TITLE [--workspace PATH] [--actor NAME] [--full]
+      show ID [--audit]
+      add ID TEXT [--for-human] [--actor NAME] [--full]
+      edit ID ITEM TEXT [--actor NAME] [--full]
+      remove ID ITEM [--actor NAME] [--full]
+      assign ID ITEM human|agents [--actor NAME] [--full]
       waiting
-      check ID ITEM
-      uncheck ID ITEM
-      finish ID
-      reopen ID
+      check ID ITEM [--actor NAME] [--full]
+      uncheck ID ITEM [--actor NAME] [--full]
+      finish ID [--actor NAME] [--full]
+      reopen ID [--actor NAME] [--full]
       changes ID REVISION [--human]
       watch ID REVISION [--human]
 
-    Commands print JSON. List returns summaries. Show includes the items and recent activity.
+    Commands print JSON. List returns open summaries by default (--all includes finished lists;
+    --workspace filters to one path). Show prints the checklist and its items without activity
+    history (--audit includes recent activity). Write commands print a compact receipt (id,
+    revision, and itemID/done/forHuman/finishedAt where applicable; --full prints the complete
+    checklist including audit).
     Quote titles and item text containing spaces.
     A new checklist uses the current directory as its workspace by default.
     Supply --actor NAME on writes or set VITALS_CHECKLIST_ACTOR (default: cli).
@@ -55,34 +59,50 @@ enum ChecklistCommand {
             let store = ChecklistStore()
             switch command {
             case "list":
-                try printJSON(store.summaries())
+                let workspace = options.workspace.map(Self.standardizedWorkspace)
+                try printJSON(store.summaries(includeFinished: options.includeAll, workspace: workspace))
             case "create":
-                let path = options.workspace ?? FileManager.default.currentDirectoryPath
-                let workspace = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
-                try printJSON(store.create(title: values[0], workspace: workspace, actor: options.actor))
+                let workspace = Self.standardizedWorkspace(options.workspace ?? FileManager.default.currentDirectoryPath)
+                let created = try store.create(title: values[0], workspace: workspace, actor: options.actor)
+                try printWrite(created, full: options.fullOutput) { .created(created) }
             case "show":
-                try printJSON(store.load(values[0]))
+                let list = try store.load(values[0])
+                if options.includeAudit {
+                    try printJSON(list)
+                } else {
+                    try printJSON(ChecklistView(list))
+                }
             case "add":
-                try printJSON(store.add(values[1], to: values[0], forHuman: options.forHuman ? true : nil,
-                                        actor: options.actor))
+                let updated = try store.add(values[1], to: values[0], forHuman: options.forHuman ? true : nil,
+                                            actor: options.actor)
+                try printWrite(updated, full: options.fullOutput) {
+                    guard let item = updated.items.last else { return .list(updated) }
+                    return .item(item, in: updated)
+                }
             case "edit":
-                try printJSON(store.edit(item: values[1], text: values[2], in: values[0], actor: options.actor))
+                let updated = try store.edit(item: values[1], text: values[2], in: values[0], actor: options.actor)
+                try printItemWrite(updated, itemID: values[1], full: options.fullOutput)
             case "remove":
-                try printJSON(store.remove(item: values[1], in: values[0], actor: options.actor))
+                let updated = try store.remove(item: values[1], in: values[0], actor: options.actor)
+                try printWrite(updated, full: options.fullOutput) { .removed(itemID: values[1], in: updated) }
             case "assign":
                 guard ["human", "agents"].contains(values[2]) else {
                     throw UsageError("Assign an item to human or agents.")
                 }
-                try printJSON(store.assign(item: values[1], toHuman: values[2] == "human", in: values[0],
-                                           actor: options.actor))
+                let updated = try store.assign(item: values[1], toHuman: values[2] == "human", in: values[0],
+                                               actor: options.actor)
+                try printItemWrite(updated, itemID: values[1], full: options.fullOutput)
             case "waiting":
                 try printJSON(store.waiting())
             case "check", "uncheck":
-                try printJSON(store.set(command == "check", item: values[1], in: values[0], actor: options.actor))
+                let updated = try store.set(command == "check", item: values[1], in: values[0], actor: options.actor)
+                try printItemWrite(updated, itemID: values[1], full: options.fullOutput)
             case "finish":
-                try printJSON(store.finish(values[0], actor: options.actor))
+                let updated = try store.finish(values[0], actor: options.actor)
+                try printWrite(updated, full: options.fullOutput) { .list(updated) }
             case "reopen":
-                try printJSON(store.reopen(values[0], actor: options.actor))
+                let updated = try store.reopen(values[0], actor: options.actor)
+                try printWrite(updated, full: options.fullOutput) { .list(updated) }
             case "changes", "watch":
                 guard let revision = Int(values[1]), revision >= 0 else {
                     throw UsageError("REVISION must be a nonnegative integer.")
@@ -105,11 +125,37 @@ enum ChecklistCommand {
         }
     }
 
+    private static func standardizedWorkspace(_ path: String) -> String {
+        URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
+    }
+
+    private static func printWrite(
+        _ list: WorkChecklist,
+        full: Bool,
+        receipt: () -> ChecklistReceipt
+    ) throws {
+        if full {
+            try printJSON(list)
+        } else {
+            try printJSON(receipt())
+        }
+    }
+
+    private static func printItemWrite(_ list: WorkChecklist, itemID: String, full: Bool) throws {
+        try printWrite(list, full: full) {
+            guard let item = list.items.first(where: { $0.id == itemID }) else { return .list(list) }
+            return .item(item, in: list)
+        }
+    }
+
     private struct Options {
         var values: [String] = []
         var workspace: String?
         var humanOnly = false
         var forHuman = false
+        var includeAll = false
+        var includeAudit = false
+        var fullOutput = false
         var actorName: String?
 
         var actor: ChecklistActor {
@@ -137,7 +183,13 @@ enum ChecklistCommand {
                     humanOnly = true
                 case "--for-human" where command == "add":
                     forHuman = true
-                case "--workspace" where command == "create":
+                case "--all" where command == "list":
+                    includeAll = true
+                case "--audit" where command == "show":
+                    includeAudit = true
+                case "--full" where writes.contains(command):
+                    fullOutput = true
+                case "--workspace" where ["create", "list"].contains(command):
                     workspace = try Self.optionValue(value, iterator: &iterator)
                 case "--actor" where writes.contains(command):
                     actorName = try Self.optionValue(value, iterator: &iterator)

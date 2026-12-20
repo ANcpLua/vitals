@@ -3,21 +3,35 @@ name: vitals-checklist
 description: Start or resume a shared Vitals checklist for multi-step work. Keep its progress current; Alexander reads it in the menu and acts on its Human lines.
 ---
 
-Use one Vitals list for the piece of work. Run `vitals checklist list`, then use
-`vitals checklist show "$list_id"` to resume the matching title and workspace.
-If this is new work, create a list with a short outcome as its title. The
-default workspace is the current directory. Use `--workspace PATH` when the
-work belongs elsewhere.
+Use one Vitals list for the piece of work. Run `vitals checklist list` (open checklists by
+default since 2026-12-20; pass `--all` to include finished lists, `--workspace PATH` to
+filter to one workspace, or both), then use `vitals checklist show "$list_id"` to resume the matching
+title and workspace. `show` omits the `audit` log by default; pass `--audit` when you need
+recent activity (last 128 events). If this is new work, create a list with a short outcome as its title. The
+default workspace is the current directory. Use `--workspace PATH` when the work belongs
+elsewhere.
 
 ```sh
 export VITALS_CHECKLIST_ACTOR='release-agent'
 vitals checklist create "Ship the release"
 ```
 
-Choose a descriptive actor for this session and keep using it on writes. Commands
-return JSON. Take the list `id` and initial `revision` from the result. Add a short
-line for each outcome Alexander can verify. Give collaborators the same list ID
-and the item IDs they own. Use this list as the task plan throughout the session.
+Choose a descriptive actor for this session and keep using it on writes. Commands return JSON.
+Since 2026-12-20 write commands (`create`, `add`, `edit`, `remove`, `assign`, `check`,
+`uncheck`, `finish`, `reopen`) print a compact JSON receipt instead of dumping the full
+checklist, so callers can parse `id`, `revision`, and (for item commands)
+`itemID` directly without stripping `items` or `audit`:
+
+- `create`: `id`, `revision`, `title`, `workspace`
+- `add`, `edit`, `assign`, `check`, `uncheck`: `id`, `revision`, `itemID`, `done`, `forHuman`
+- `remove`: `id`, `revision`, `itemID`
+- `finish`: `id`, `revision`, `finishedAt`
+- `reopen`: `id`, `revision`
+
+Pass `--full` on any write command when a caller explicitly needs the complete checklist JSON
+including `items` and `audit`. Add a short line for each outcome Alexander can verify. Give
+collaborators the same list ID and the item IDs they own. Use this list as the task plan
+throughout the session.
 
 ```sh
 vitals checklist add "$list_id" "Run the release build"
@@ -35,8 +49,9 @@ vitals checklist remove "$list_id" "$item_id"
 drops the `Human:` prefix moves the item with it, to Alexander or back to the agents, and
 Vitals announces a line that newly waits for them. `remove` takes a line off the list that
 should never have stood there, such as a duplicate or a hook's false record; work that was
-done is ticked, not removed. Both return the list and are recorded in its activity with the
-text and your actor name, which is where Alexander sees them. Neither works on a finished
+done is ticked, not removed. Both return a compact receipt (`--full` returns the complete
+checklist) and are recorded in its activity with the text and your actor name, which is where
+Alexander sees them. Neither works on a finished
 list, and on the two lists Vitals keeps for agent mail (`Agent mail: held`, `Agent mail: dead
 letters`) only Alexander changes a line, in the app. Hosted chats do not have the two
 commands: the relay's `checklist_update` adds, ticks and assigns.
@@ -58,7 +73,7 @@ privacy prompt, client secret), or a product goal or taste fork. One more case c
 the repository whose app Alexander operates: where its `CLAUDE.md` asks for it, a changed
 interaction ends with one `Human:` line that lists the clicks for Alexander to try, and
 their tick is the acceptance (Vitals: "Verify and ship", since 2026-12-09). Such a line needs
-no tag: `agent-aspects` lets a `Human:` line through without a reason since 2026-12-15. Any choice the agent can
+no tag: `interoception` lets a `Human:` line through without a reason since 2026-12-15. Any choice the agent can
 make on its own (such as picking a release day, an implementation detail or a routine
 cleanup) is made under your Vollmacht and recorded as an agent line with the reading
 noted. Vitals collects `Human:` lines from every list under **Waiting for you**, so add

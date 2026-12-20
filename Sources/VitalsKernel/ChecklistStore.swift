@@ -23,8 +23,9 @@ public struct ChecklistStore: Sendable {
         try lists { $0 }
     }
 
-    public func summaries() throws -> [ChecklistSummary] {
-        try lists(ChecklistSummary.init)
+    public func summaries(includeFinished: Bool = true, workspace: String? = nil) throws -> [ChecklistSummary] {
+        ChecklistSummary.filter(try lists(ChecklistSummary.init),
+                                includeFinished: includeFinished, workspace: workspace)
     }
 
     /// Project each checklist as it is read, so discovery can discard item and

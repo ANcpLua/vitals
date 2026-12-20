@@ -81,7 +81,7 @@ class ChecklistTests(unittest.TestCase):
         tmp.write_text(json.dumps(data))
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
-        return self.read('show', key)
+        return self.read('show', key, '--audit')
 
     def watch(self, *args):
         proc = subprocess.Popen(self.command('watch', *args), cwd=self.workspace, env=self.env,
@@ -105,18 +105,28 @@ class ChecklistTests(unittest.TestCase):
         title = 'Ship the menu update'
         made = self.read('create', title)
         key = made['id']
+        self.assertEqual(set(made), {'id', 'revision', 'title', 'workspace'})
         self.assertEqual(made['title'], title)
         self.assertEqual(Path(made['workspace']).resolve(), self.workspace)
-        self.assertTrue(made['createdAt'])
-        self.assertTrue(made['updatedAt'])
-        self.assertEqual(made['items'], [])
-        self.assertEqual(made['audit'][-1]['actor'], {'name': 'Test agent', 'human': False})
+        shown = self.read('show', key)
+        self.assertNotIn('audit', shown)
+        self.assertTrue(shown['createdAt'])
+        self.assertTrue(shown['updatedAt'])
+        self.assertEqual(shown['items'], [])
+        shown_audit = self.read('show', key, '--audit')
+        self.assertEqual(shown_audit['audit'][-1]['actor'], {'name': 'Test agent', 'human': False})
+        self.assertEqual({k: v for k, v in shown_audit.items() if k != 'audit'}, shown)
         self.assertEqual([entry['id'] for entry in self.read('list')], [key])
 
         text = 'Verify the CLI output'
-        self.read('add', key, text, '--actor', 'Named contributor')
-        added = self.read('show', key)
+        add_receipt = self.read('add', key, text, '--actor', 'Named contributor')
+        self.assertEqual(set(add_receipt), {'id', 'revision', 'itemID', 'done', 'forHuman'})
+        self.assertEqual(add_receipt['id'], key)
+        self.assertEqual(add_receipt['revision'], made['revision'] + 1)
+        self.assertEqual((add_receipt['done'], add_receipt['forHuman']), (False, False))
+        added = self.read('show', key, '--audit')
         item, = added['items']
+        self.assertEqual(add_receipt['itemID'], item['id'])
         self.assertEqual((item['text'], item['done']), (text, False))
         self.assertEqual(added['audit'][-1]['actor'], {'name': 'Named contributor', 'human': False})
         self.assertEqual(added['revision'], made['revision'] + 1)
@@ -124,19 +134,30 @@ class ChecklistTests(unittest.TestCase):
         for verb, tail in [('check', [item['id']]), ('uncheck', [item['id']]),
                            ('check', [item['id']]), ('finish', []), ('reopen', [])]:
             with self.subTest(verb=verb, previous_revision=previous['revision']):
-                self.read(verb, key, *tail)
-                current = self.read('show', key)
+                receipt = self.read(verb, key, *tail)
+                self.assertNotIn('items', receipt)
+                self.assertNotIn('audit', receipt)
+                self.assertEqual(receipt['id'], key)
+                self.assertEqual(receipt['revision'], previous['revision'] + 1)
+                current = self.read('show', key, '--audit')
                 self.assertEqual(current['revision'], previous['revision'] + 1)
                 self.assertEqual(len(current['audit']), len(previous['audit']) + 1)
                 if tail:
+                    self.assertEqual(receipt['itemID'], item['id'])
+                    self.assertEqual(receipt['done'], verb == 'check')
+                    self.assertEqual(receipt['forHuman'], False)
                     self.assertEqual(current['items'][0]['done'], verb == 'check')
                     self.assertEqual(current['audit'][-1]['itemID'], item['id'])
                 elif verb == 'finish':
+                    self.assertTrue(receipt.get('finishedAt'))
+                    self.assertEqual(receipt['finishedAt'], current['finishedAt'])
                     self.assertTrue(current['finishedAt'])
                 else:
+                    self.assertNotIn('finishedAt', receipt)
                     self.assertIsNone(current.get('finishedAt'))
-                self.read(verb, key, *tail)
-                unchanged = self.read('show', key)
+                repeat = self.read(verb, key, *tail)
+                unchanged = self.read('show', key, '--audit')
+                self.assertEqual(repeat['revision'], current['revision'])
                 self.assertEqual(unchanged['revision'], current['revision'])
                 self.assertEqual(unchanged['audit'], current['audit'])
                 previous = current
@@ -146,21 +167,30 @@ class ChecklistTests(unittest.TestCase):
         self.assertEqual(changes['revision'], previous['revision'])
         self.assertEqual(self.read('changes', key, previous['revision'])['events'], [])
 
-    def test_workspaces_and_finished_lists(self):
+    def test_workspaces_finished_lists_and_full_flags(self):
         folder = self.workspace / 'release project'
         folder.mkdir()
-        made = self.read('create', 'Release', '--workspace', folder)
+        made = self.read('create', 'Release', '--workspace', folder, '--full')
         key = made['id']
         self.assertEqual(Path(made['workspace']).resolve(), folder)
+        self.assertEqual(made, self.read('show', key, '--audit'))
         active_id = self.read('create', 'Review')['id']
-        active = self.read('add', active_id, 'Read the release notes')
-        added = self.read('add', key, 'Build')
+        active = self.read('add', active_id, 'Read the release notes', '--full')
+        self.assertEqual(active, self.read('show', active_id, '--audit'))
+        added = self.read('add', key, 'Build', '--full')
         item = added['items'][0]['id']
         self.assertNotEqual(self.invoke('finish', key).returncode, 0)
-        self.assertEqual(self.read('show', key), added)
+        self.assertEqual(self.read('show', key, '--audit'), added)
+        self.assertEqual(self.read('list', '--workspace', folder)[0]['id'], key)
+        self.assertEqual([entry['id'] for entry in self.read('list', '--workspace', self.workspace)], [active_id])
         self.read('check', key, item)
-        finished = self.read('finish', key)
-        summaries = self.read('list')
+        finished = self.read('finish', key, '--full')
+        self.assertEqual(finished, self.read('show', key, '--audit'))
+        # Default list omits finished lists; --all includes them; --workspace composes with both.
+        self.assertEqual([entry['id'] for entry in self.read('list')], [active_id])
+        self.assertEqual(self.read('list', '--workspace', folder), [])
+        self.assertEqual([entry['id'] for entry in self.read('list', '--all', '--workspace', folder)], [key])
+        summaries = self.read('list', '--all')
         self.assertEqual([entry['id'] for entry in summaries], [active_id, key])
         for summary, detail in zip(summaries, [active, finished]):
             for field in ('title', 'workspace', 'updatedAt', 'revision'):
@@ -173,9 +203,28 @@ class ChecklistTests(unittest.TestCase):
         for args in [('add', key, 'Publish'), ('uncheck', key, item)]:
             with self.subTest(args=args):
                 self.assertNotEqual(self.invoke(*args).returncode, 0)
-        self.assertEqual(self.read('show', key), finished)
-        self.read('reopen', key)
-        self.assertFalse(self.read('uncheck', key, item)['items'][0]['done'])
+        self.assertEqual(self.read('show', key, '--audit'), finished)
+        self.assertNotIn('audit', self.read('show', key))
+        self.assertEqual(self.read('show', key)['finishedAt'], finished['finishedAt'])
+        reopened = self.read('reopen', key, '--full')
+        self.assertEqual(reopened, self.read('show', key, '--audit'))
+        self.assertEqual([entry['id'] for entry in self.read('list')], [key, active_id])
+        self.assertFalse(self.read('uncheck', key, item, '--full')['items'][0]['done'])
+        # Invalid option combinations fail with usage error (exit 2).
+        for bad in (
+            ('list', '--full'),
+            ('list', '--audit'),
+            ('show', key, '--full'),
+            ('show', key, '--all'),
+            ('add', key, 'x', '--all'),
+            ('add', key, 'x', '--audit'),
+            ('waiting', '--all'),
+            ('changes', key, 0, '--full'),
+        ):
+            with self.subTest(bad=bad):
+                res = self.invoke(*bad)
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertEqual(res.stdout, '')
 
     def test_cli_ignores_vitals_checklist_human_env_var(self):
         # A14: VITALS_CHECKLIST_HUMAN=1 is removed; every CLI write records human: false.
@@ -183,11 +232,11 @@ class ChecklistTests(unittest.TestCase):
         help_out = self.invoke('--help').stdout
         self.assertNotIn('VITALS_CHECKLIST_HUMAN', help_out)
         made = self.read('create', 'Spoof check', extra_env=spoof)
-        self.assertEqual(made['audit'][-1]['actor']['human'], False)
         key = made['id']
+        self.assertEqual(self.read('show', key, '--audit')['audit'][-1]['actor']['human'], False)
         added = self.read('add', key, 'Item 1', extra_env=spoof)
-        self.assertEqual(added['audit'][-1]['actor']['human'], False)
-        item_id = added['items'][0]['id']
+        self.assertEqual(self.read('show', key, '--audit')['audit'][-1]['actor']['human'], False)
+        item_id = added['itemID']
         for cmd in (
             ('assign', key, item_id, 'human'),
             ('check', key, item_id),
@@ -196,7 +245,8 @@ class ChecklistTests(unittest.TestCase):
             ('finish', key),
             ('reopen', key),
         ):
-            updated = self.read(*cmd, extra_env=spoof)
+            self.read(*cmd, extra_env=spoof)
+            updated = self.read('show', key, '--audit')
             self.assertEqual(updated['audit'][-1]['actor']['human'], False, cmd)
         self.assertEqual(self.read('changes', key, 0, '--human')['events'], [])
 
@@ -259,11 +309,13 @@ class ChecklistTests(unittest.TestCase):
         ]
         for text, expected in texts:
             with self.subTest(text=text):
-                item = self.read('add', key, text)['items'][-1]
-                self.assertEqual((item['text'], item['forHuman']), (text, expected))
-        flagged = self.read('add', key, 'Sign the form', '--for-human')['items'][-1]
+                receipt = self.read('add', key, text)
+                self.assertEqual(receipt['forHuman'], expected)
+                item = self.read('show', key)['items'][-1]
+                self.assertEqual((item['id'], item['text'], item['forHuman']), (receipt['itemID'], text, expected))
+        flagged = self.read('add', key, 'Sign the form', '--for-human')
         self.assertTrue(flagged['forHuman'])
-        self.assertEqual(self.invoke('check', key, flagged['id'], '--for-human').returncode, 2)
+        self.assertEqual(self.invoke('check', key, flagged['itemID'], '--for-human').returncode, 2)
 
         current = self.read('show', key)
         mine = [item for item in current['items'] if item['forHuman']]
@@ -296,16 +348,20 @@ class ChecklistTests(unittest.TestCase):
         event = taken['audit'][-1]
         self.assertEqual((event['action'], event['itemID'], event['text'], event['actor']),
                          ('assigned to human', build['id'], 'Run the build', {'name': 'Reviewer', 'human': True}))
-        self.assertEqual(self.read('assign', key, build['id'], 'human')['revision'], cursor + 1)
+        repeat_assign = self.read('assign', key, build['id'], 'human')
+        self.assertEqual((repeat_assign['revision'], repeat_assign['itemID'], repeat_assign['forHuman']),
+                         (cursor + 1, build['id'], True))
         self.assertEqual(self.read('changes', key, cursor, '--human')['events'], [event])
         self.assertEqual(len(self.read('waiting')), 8)
-        back = self.read('assign', key, mine[0]['id'], 'agents')
+        back_receipt = self.read('assign', key, mine[0]['id'], 'agents')
+        self.assertEqual((back_receipt['itemID'], back_receipt['forHuman']), (mine[0]['id'], False))
+        back = self.read('show', key, '--audit')
         self.assertFalse(back['items'][0]['forHuman'])
         self.assertEqual(back['audit'][-1]['action'], 'assigned to agents')
         self.assertEqual(len(self.read('waiting')), 7)
         self.assertEqual(self.invoke('assign', key, build['id'], 'someone').returncode, 2)
         self.assertEqual(self.invoke('assign', key, key, 'human').returncode, 1)
-        self.assertEqual(self.read('show', key), back)
+        self.assertEqual(self.read('show', key, '--audit'), back)
 
         # A file from before the field existed has no forHuman, so only the text tells:
         # the flag of 'Sign the form' and both assignments above are not in such a file.
@@ -326,20 +382,24 @@ class ChecklistTests(unittest.TestCase):
 
     def test_edit_and_remove_items(self):
         usage = self.invoke('--help').stdout
-        self.assertIn('edit ID ITEM TEXT', usage)
-        self.assertIn('remove ID ITEM', usage)
+        self.assertIn('list [--all] [--workspace PATH]', usage)
+        self.assertIn('show ID [--audit]', usage)
+        self.assertIn('edit ID ITEM TEXT [--actor NAME] [--full]', usage)
+        self.assertIn('remove ID ITEM [--actor NAME] [--full]', usage)
         key = self.read('create', 'Reword and remove')['id']
-        self.read('add', key, 'Run the biuld')
-        self.read('add', key, 'Human: choose the day')
-        listed = self.read('add', key, 'Deployed')
-        build, day, wrong = (item['id'] for item in listed['items'])
-        before = self.read('check', key, build)
+        build = self.read('add', key, 'Run the biuld')['itemID']
+        day = self.read('add', key, 'Human: choose the day')['itemID']
+        wrong = self.read('add', key, 'Deployed')['itemID']
+        before = self.read('check', key, build, '--full')
 
         # An edited item stays the same item: its ID, its place and its tick. A spoofed
         # environment does not make the edit the person's.
-        edited = self.read('edit', key, build, 'Run the build', '--actor', 'Named contributor',
-                           extra_env={'VITALS_CHECKLIST_HUMAN': '1'})
-        self.assertEqual(edited, self.read('show', key))
+        edited_receipt = self.read('edit', key, build, 'Run the build', '--actor', 'Named contributor',
+                                   extra_env={'VITALS_CHECKLIST_HUMAN': '1'})
+        self.assertEqual(set(edited_receipt), {'id', 'revision', 'itemID', 'done', 'forHuman'})
+        self.assertEqual((edited_receipt['itemID'], edited_receipt['done'], edited_receipt['forHuman']),
+                         (build, True, False))
+        edited = self.read('show', key, '--audit')
         self.assertEqual(edited['items'][0], {'id': build, 'text': 'Run the build', 'done': True, 'forHuman': False})
         self.assertEqual(edited['items'][1:], before['items'][1:])
         self.assertEqual(edited['revision'], before['revision'] + 1)
@@ -348,20 +408,22 @@ class ChecklistTests(unittest.TestCase):
                          ('edited', build, 'Run the build', {'name': 'Named contributor', 'human': False}))
         self.assertEqual(self.read('changes', key, before['revision'])['events'], [event])
         self.assertEqual(self.read('edit', key, build, ' Run the build ')['revision'], edited['revision'])
-        dashed = self.read('edit', key, build, '--', '--release build')
+        dashed = self.read('edit', key, build, '--full', '--', '--release build')
         self.assertEqual(dashed['items'][0]['text'], '--release build')
         current = self.read('edit', key, build, 'Run the build')
 
         # Whose item it is follows the text only when the edit adds or drops the prefix.
         reworded = self.read('edit', key, day, 'Human: choose the release day')
-        self.assertEqual((reworded['revision'], reworded['items'][1]['forHuman']), (current['revision'] + 1, True))
-        handed = self.read('edit', key, wrong, 'Human: confirm the deploy')
+        self.assertEqual((reworded['revision'], reworded['forHuman']), (current['revision'] + 1, True))
+        handed = self.read('edit', key, wrong, 'Human: confirm the deploy', '--full')
         self.assertEqual(handed['revision'], reworded['revision'] + 2)
         self.assertEqual([(e['action'], e['itemID'], e['text']) for e in handed['audit'][-2:]],
                          [('edited', wrong, 'Human: confirm the deploy'),
                           ('assigned to human', wrong, 'Human: confirm the deploy')])
         self.assertEqual([entry['item'] for entry in self.read('waiting')], [day, wrong])
-        taken = self.read('edit', key, wrong, 'Deployed')
+        taken_receipt = self.read('edit', key, wrong, 'Deployed')
+        self.assertFalse(taken_receipt['forHuman'])
+        taken = self.read('show', key, '--audit')
         self.assertFalse(taken['items'][2]['forHuman'])
         self.assertEqual(taken['audit'][-1]['action'], 'assigned to agents')
         self.assertEqual([entry['item'] for entry in self.read('waiting')], [day])
@@ -377,12 +439,15 @@ class ChecklistTests(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertTrue(result.stderr.strip())
                 self.assertEqual(result.stdout, '')
-        self.assertEqual(self.read('show', key), taken)
+        self.assertEqual(self.read('show', key, '--audit'), taken)
 
         # Removal takes the item off the list and keeps its text in the activity.
-        removed = self.read('remove', key, wrong, '--actor', 'Named contributor',
-                            extra_env={'VITALS_CHECKLIST_HUMAN': '1'})
-        self.assertEqual(removed, self.read('show', key))
+        removed_receipt = self.read('remove', key, wrong, '--actor', 'Named contributor',
+                                    extra_env={'VITALS_CHECKLIST_HUMAN': '1'})
+        self.assertEqual(set(removed_receipt), {'id', 'revision', 'itemID'})
+        self.assertEqual((removed_receipt['id'], removed_receipt['itemID'], removed_receipt['revision']),
+                         (key, wrong, taken['revision'] + 1))
+        removed = self.read('show', key, '--audit')
         self.assertEqual(removed['items'], taken['items'][:2])
         self.assertEqual(removed['revision'], taken['revision'] + 1)
         event = removed['audit'][-1]
@@ -393,25 +458,26 @@ class ChecklistTests(unittest.TestCase):
         summary, = [entry for entry in self.read('list') if entry['id'] == key]
         self.assertEqual((summary['itemCount'], summary['completedCount'], summary['waitingForHuman']), (2, 1, 1))
         # With the open item gone the list can be finished, and a finished list is not edited.
-        self.read('remove', key, day)
-        finished = self.read('finish', key)
+        removed_full = self.read('remove', key, day, '--full')
+        self.assertEqual(removed_full, self.read('show', key, '--audit'))
+        finished = self.read('finish', key, '--full')
         for args in [('edit', key, build, 'Run it again'), ('remove', key, build)]:
             with self.subTest(args=args):
                 self.assertEqual(self.invoke(*args).returncode, 1)
-        self.assertEqual(self.read('show', key), finished)
+        self.assertEqual(self.read('show', key, '--audit'), finished)
 
         # On the lists Vitals keeps for agent mail the person's tick releases a message and
         # their removal drops it, so the CLI neither rewords nor removes a line there.
         for title in ('Agent mail: held', 'Agent mail: dead letters'):
             with self.subTest(title=title):
                 mail = self.read('create', title)['id']
-                held = self.read('add', mail, 'Held: a message from a hosted chat', '--for-human')
+                held = self.read('add', mail, 'Held: a message from a hosted chat', '--for-human', '--full')
                 line = held['items'][0]['id']
                 for args in [('edit', mail, line, 'Human: tick this'), ('remove', mail, line)]:
                     result = self.invoke(*args)
                     self.assertEqual(result.returncode, 1)
                     self.assertIn('agent mail', result.stderr)
-                self.assertEqual(self.read('show', mail), held)
+                self.assertEqual(self.read('show', mail, '--audit'), held)
 
     def test_readers_reject_invalid_cursors(self):
         made = self.read('create', 'Validate revision')
@@ -430,15 +496,19 @@ class ChecklistTests(unittest.TestCase):
 
         def add(label):
             committed = self.read('add', key, label)
-            self.assertEqual(committed['audit'][-1]['text'], label)
-            return committed['revision']
+            self.assertEqual(committed['id'], key)
+            self.assertTrue(committed['itemID'])
+            return committed['revision'], committed['itemID']
 
         with ThreadPoolExecutor(max_workers=8) as workers:
-            revisions = list(workers.map(add, labels))
+            results = list(workers.map(add, labels))
+        revisions = [rev for rev, _ in results]
+        item_ids = [item_id for _, item_id in results]
         self.assertCountEqual(revisions, range(cursor + 1, cursor + len(labels) + 1))
-        current = self.read('show', key)
+        self.assertEqual(len(set(item_ids)), len(labels))
+        current = self.read('show', key, '--audit')
         self.assertCountEqual([item['text'] for item in current['items']], labels)
-        self.assertEqual(len({item['id'] for item in current['items']}), len(labels))
+        self.assertCountEqual([item['id'] for item in current['items']], item_ids)
         self.assertEqual(current['revision'], cursor + len(labels))
         audit = current['audit']
         latest = current['revision']

@@ -317,3 +317,77 @@ func runChecklistEditChecks() {
     }
     print("ok    checklist edit: an agent rewords and removes items, the Human prefix moves an item, the agent-mail lists stay the person's")
 }
+
+// Compact CLI projections omit audit/items by default while keeping the fields callers act on.
+func runChecklistProjectionChecks() {
+    let agent = ChecklistActor(name: "Test agent", human: false)
+    func expect(_ condition: Bool, _ message: String) {
+        if !condition { fail("checklist projection: \(message)") }
+    }
+    func encodeObject(_ value: some Encodable) throws -> [String: Any] {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(value)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            fail("checklist projection: encoded value was not a JSON object")
+        }
+        return object
+    }
+    do {
+        var openA = try WorkChecklist(title: "Open A", workspace: "/work/a", actor: agent)
+        try openA.add("Build", actor: agent)
+        let item = openA.items[0]
+
+        var doneA = try WorkChecklist(title: "Done A", workspace: "/work/a", actor: agent)
+        try doneA.add("Ship", actor: agent)
+        try doneA.set(true, item: doneA.items[0].id, actor: agent)
+        try doneA.finish(actor: agent)
+
+        let openB = try WorkChecklist(title: "Open B", workspace: "/work/b", actor: agent)
+        let summaries = [openA, openB, doneA].map(ChecklistSummary.init)
+
+        expect(ChecklistSummary.filter(summaries, includeFinished: false).map(\.id) == [openA.id, openB.id],
+               "open-only summary filter included a finished checklist")
+        expect(ChecklistSummary.filter(summaries, includeFinished: true).map(\.id) == [openA.id, openB.id, doneA.id],
+               "all-summaries filter dropped a checklist")
+        expect(ChecklistSummary.filter(summaries, includeFinished: false, workspace: "/work/a").map(\.id) == [openA.id],
+               "workspace + open-only filter did not match exactly the open list in /work/a")
+        expect(ChecklistSummary.filter(summaries, includeFinished: true, workspace: "/work/a").map(\.id) == [openA.id, doneA.id],
+               "workspace + includeFinished filter did not include both lists in /work/a")
+
+        let viewObj = try encodeObject(ChecklistView(openA))
+        expect(viewObj["audit"] == nil, "ChecklistView included audit")
+        expect((viewObj["id"] as? String) == openA.id && (viewObj["revision"] as? Int) == openA.revision
+               && (viewObj["title"] as? String) == "Open A" && (viewObj["workspace"] as? String) == "/work/a",
+               "ChecklistView dropped core fields: \(viewObj)")
+        expect((viewObj["items"] as? [[String: Any]])?.count == 1, "ChecklistView dropped items")
+
+        let createdObj = try encodeObject(ChecklistReceipt.created(openB))
+        expect(Set(createdObj.keys) == ["id", "revision", "title", "workspace"],
+               "created receipt had unexpected keys: \(createdObj.keys)")
+
+        let itemObj = try encodeObject(ChecklistReceipt.item(item, in: openA))
+        expect(Set(itemObj.keys) == ["done", "forHuman", "id", "itemID", "revision"]
+               && (itemObj["itemID"] as? String) == item.id && (itemObj["done"] as? Bool) == false
+               && (itemObj["forHuman"] as? Bool) == false,
+               "item receipt had unexpected payload: \(itemObj)")
+
+        let removedObj = try encodeObject(ChecklistReceipt.removed(itemID: item.id, in: openA))
+        expect(Set(removedObj.keys) == ["id", "itemID", "revision"] && (removedObj["itemID"] as? String) == item.id,
+               "removed receipt had unexpected keys: \(removedObj.keys)")
+
+        let finishedObj = try encodeObject(ChecklistReceipt.list(doneA))
+        expect(Set(finishedObj.keys) == ["finishedAt", "id", "revision"],
+               "finished receipt had unexpected keys: \(finishedObj.keys)")
+
+        var reopened = doneA
+        try reopened.reopen(actor: agent)
+        let reopenedObj = try encodeObject(ChecklistReceipt.list(reopened))
+        expect(Set(reopenedObj.keys) == ["id", "revision"],
+               "reopened receipt had unexpected keys: \(reopenedObj.keys)")
+    } catch {
+        fail("checklist projection: \(error.localizedDescription)")
+    }
+    print("ok    checklist projection: open/workspace summary filter, audit-free view, and compact receipts omit bloat")
+}

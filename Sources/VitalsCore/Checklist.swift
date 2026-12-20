@@ -110,6 +110,94 @@ public struct ChecklistSummary: Encodable, Sendable {
         waitingForHuman = list.waitingForHuman.count
         createdBy = list.creator
     }
+
+    /// Selects open (or all) summaries, optionally narrowed to one standardized workspace path.
+    public static func filter(
+        _ summaries: [ChecklistSummary],
+        includeFinished: Bool,
+        workspace: String? = nil
+    ) -> [ChecklistSummary] {
+        summaries.filter { summary in
+            (includeFinished || summary.finishedAt == nil)
+                && (workspace == nil || summary.workspace == workspace)
+        }
+    }
+}
+
+/// Checklist snapshot without its activity history, emitted by `vitals checklist show` by default.
+public struct ChecklistView: Encodable, Sendable, Equatable {
+    public let formatVersion: Int
+    public let id: String
+    public let title: String
+    public let workspace: String
+    public let createdAt: Date
+    public let createdBy: ChecklistActor?
+    public let updatedAt: Date
+    public let finishedAt: Date?
+    public let revision: Int
+    public let items: [ChecklistItem]
+
+    public init(_ list: WorkChecklist) {
+        formatVersion = list.formatVersion
+        id = list.id
+        title = list.title
+        workspace = list.workspace
+        createdAt = list.createdAt
+        createdBy = list.creator
+        updatedAt = list.updatedAt
+        finishedAt = list.finishedAt
+        revision = list.revision
+        items = list.items
+    }
+}
+
+/// Compact CLI confirmation emitted by checklist mutations unless `--full` is requested.
+public struct ChecklistReceipt: Encodable, Sendable, Equatable {
+    public let id: String
+    public let revision: Int
+    public let itemID: String?
+    public let done: Bool?
+    public let forHuman: Bool?
+    public let finishedAt: Date?
+    public let title: String?
+    public let workspace: String?
+
+    public init(
+        id: String,
+        revision: Int,
+        itemID: String? = nil,
+        done: Bool? = nil,
+        forHuman: Bool? = nil,
+        finishedAt: Date? = nil,
+        title: String? = nil,
+        workspace: String? = nil
+    ) {
+        self.id = id
+        self.revision = revision
+        self.itemID = itemID
+        self.done = done
+        self.forHuman = forHuman
+        self.finishedAt = finishedAt
+        self.title = title
+        self.workspace = workspace
+    }
+
+    public static func created(_ list: WorkChecklist) -> Self {
+        Self(id: list.id, revision: list.revision, title: list.title, workspace: list.workspace)
+    }
+
+    public static func item(_ item: ChecklistItem, in list: WorkChecklist) -> Self {
+        Self(id: list.id, revision: list.revision, itemID: item.id, done: item.done,
+             forHuman: item.forHuman, finishedAt: list.finishedAt)
+    }
+
+    public static func removed(itemID: String, in list: WorkChecklist) -> Self {
+        Self(id: list.id, revision: list.revision, itemID: itemID, finishedAt: list.finishedAt)
+    }
+
+    public static func list(_ list: WorkChecklist) -> Self {
+        Self(id: list.id, revision: list.revision, finishedAt: list.finishedAt)
+    }
 }
 
 public enum ChecklistError: String, LocalizedError, Sendable {

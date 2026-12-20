@@ -1,5 +1,13 @@
 # Vitals changes
 
+## 2026-12-20
+
+- **Compact `vitals checklist` CLI defaults with opt-in full, audit, and finished views.** Based on a 7-day transcript audit (1,182 CLI calls, 2.54 MB / ~634k raw tokens), `vitals checklist` now emits slim JSON by default while preserving `HostedAgentsProtocol` full checklist frames for `agents-relay`.
+  - **List and show.** `vitals checklist list` returns open checklists by default (`--all` includes finished lists; `--workspace PATH` filters to one standardized workspace path and composes with `--all`). `vitals checklist show ID` emits `ChecklistView` (metadata, `revision`, `finishedAt` when finished, and `items` without `audit`); `--audit` returns the full `WorkChecklist` including recent activity (last 128 events).
+  - **Compact write receipts.** Write commands (`create`, `add`, `edit`, `remove`, `assign`, `check`, `uncheck`, `finish`, `reopen`) emit `ChecklistReceipt` JSON by default (`id` and `revision`, plus `title`/`workspace` on `create`, `itemID`/`done`/`forHuman` on `add`/`edit`/`assign`/`check`/`uncheck`, `itemID` on `remove`, and `finishedAt` when finished) and accept `--full` to print the complete `WorkChecklist` including `items` and `audit`. `HostedAgentsProtocol.swift` is unchanged.
+  - **Benchmark and docs.** A 15-item lifecycle (`list`, `create`, 15 `add`, `show`, 15 `check`, `finish`) dropped from 188,806 B (~47,202 tokens) to 6,937 B (~1,734 tokens, -96.33%) on an empty store, and from 267,605 B (~66,901 tokens) to 13,016 B (~3,254 tokens, -95.14%) on a store seeded with 19 open and 202 finished checklists. `skills/vitals-checklist/SKILL.md` documents the compact receipts and `--all`, `--workspace`, `--audit`, and `--full` flags.
+  - **Checks.** `selftest` (`runChecklistProjectionChecks()` in `Sources/selftest/ChecklistChecks.swift`) covers `ChecklistSummary.filter`, `ChecklistView`, and `ChecklistReceipt`; `scripts/test_checklist.py` covers compact receipts, `--full`, `--all`, `--workspace`, `--audit`, and invalid flag exits (exit 2). No click, key or control changed.
+
 ## 2026-12-19
 
 - **Human-only X Clips launcher tile and floating archive panel.** Adds an **X Clips** button to the launcher that opens a floating panel (`XClipsPanel`) for archiving X posts, long-form X Articles, quoted posts, images, and videos locally into `~/RiderProjects/x-clips`. No `vitals` CLI subcommand or relay MCP tool is exposed, and nothing polls or fetches at rest (closing the panel cancels recent-list reloads while allowing an already-started clip or git sync to finish).
