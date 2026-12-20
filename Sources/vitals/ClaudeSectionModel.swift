@@ -291,13 +291,20 @@ struct ClaudeSectionModel: Equatable {
             lines.append(SessionLine("added \(ageText) · \(link.url.replacingOccurrences(of: "https://", with: ""))",
                                      Palette.detail))
         case .hosted(let peer):
+            var parts: [String] = []
             if let at = peer.lastCallAt {
                 let age = Format.age(since: at, now: now)
                 let ageText = age == "just now" ? age : "\(age) ago"
-                lines.append(SessionLine("last call \(ageText) · hosted relay inbox", Palette.detail))
-            } else {
-                lines.append(SessionLine("hosted relay inbox", Palette.detail))
+                parts.append("last call \(ageText)")
             }
+            if peer.openRequests > 0 {
+                parts.append(peer.openRequests == 1 ? "1 open" : "\(peer.openRequests) open")
+            }
+            if peer.unreadCount > 0 {
+                parts.append("\(peer.unreadCount) unread")
+            }
+            parts.append("hosted relay inbox")
+            lines.append(SessionLine(parts.joined(separator: " · "), Palette.detail))
         case .peerOnly:
             lines.append(status.cache.map { cacheLine(cacheText, $0) } ?? SessionLine(cacheText, Palette.detail))
         }

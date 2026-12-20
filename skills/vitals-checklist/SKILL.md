@@ -12,11 +12,13 @@ default workspace is the current directory. Use `--workspace PATH` when the work
 elsewhere.
 
 ```sh
-export VITALS_CHECKLIST_ACTOR='release-agent'
+export VITALS_CHECKLIST_ACTOR='<your-agent-mail-address>' # your session's agent-mail address (without @)
 vitals checklist create "Ship the release"
 ```
 
-Choose a descriptive actor for this session and keep using it on writes. Commands return JSON.
+Set `VITALS_CHECKLIST_ACTOR` (or `--actor`) to this session's `agent-mail` address (or alias)
+so Vitals can route reactive human-click events back to you; omitting it defaults to `cli` and
+arbitrary labels that do not resolve in `agent-mail` receive no reactive wakeups. Commands return JSON.
 Since 2026-12-20 write commands (`create`, `add`, `edit`, `remove`, `assign`, `check`,
 `uncheck`, `finish`, `reopen`) print a compact JSON receipt instead of dumping the full
 checklist, so callers can parse `id`, `revision`, and (for item commands)
@@ -59,12 +61,23 @@ commands: the relay's `checklist_update` adds, ticks and assigns.
 Agents write the list. As of 2026-12-09 Alexander reads it in the menu and edits only
 `Human:` lines, ticking one when its step is done, and an agent may check or edit a
 `Human:` line as well, for instance after Alexander says in the chat that it is done. The
-steering to read is therefore a tick on a `Human:` line your work waits for. While such a
-line is open, read `vitals checklist changes "$list_id" "$revision" --human` before the step
-that needs it, or start `vitals checklist watch "$list_id" "$revision" --human` alongside a
-long-running step: the watch sleeps until there is a change to read and exits after
-delivering it. Keep the revision you last read as your cursor. With no open `Human:` line
-there is nothing to watch for, so end a pending watch then and when leaving the task.
+steering to read is therefore a tick on a `Human:` line your work waits for. Since 2026-12-20, whenever a checklist records any `actor.human == true` audit action other than
+`created` (`added`, `checked`, `unchecked`, `removed`, `assigned to agents`/`assigned to human`,
+`finished`, `reopened`, and `edited` if written as human — including Hand back's `added` +
+`assigned to agents`), Vitals skips agent-mail-kept lists and unroutable owners (empty names,
+`actor.human == true`, `cli`, `you`, `human`, `vitals-mail-bridge`, `cloud-*`), routes via the
+item's `itemAdder` (from the 128-event `audit` window, falling back to `list.creator`), and
+invokes `agent-mail _vitals-event`, which delivers only when that name resolves uniquely to a
+reachable local `claude:` or `agy:` session. Each event becomes one `[vitals]` line (`[vitals]
+<list8> rev <N>: You <action> <item8> ("<excerpt>")`, omitting `<item8>` on list-level events,
+joined with newlines per recipient when multi-step actions like Hand back are observed in the same
+reload pass): active turns see it on their next hook, idle sessions with an armed waiter wake
+without a background `vitals checklist watch` process, and waiterless idle `agy:` sessions park it
+until their next turn. Cursors advance on each observation, so events whose actor is missing or
+unreachable are dropped without retry. Keep `vitals checklist changes "$list_id" "$revision" --human` for explicit
+point-in-time checks, and use `vitals checklist watch "$list_id" "$revision" --human` when running
+hookless, in scripts, or without a resolvable local `agent-mail` actor (and end any manual watch
+once done).
 
 Add a `Human:` line for what "What stays Alexander's" in `~/.claude/CLAUDE.md`
 reserves: money, messages or public posts outside `github.com/ANcpLua` in Alexander's own

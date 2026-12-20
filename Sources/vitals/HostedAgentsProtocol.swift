@@ -40,10 +40,30 @@ enum HostedAgentsProtocol {
         let address: String?
         let via: String
         let lastCallAt: String
+        let unreadCount: Int?
+        let openRequests: Int?
+
+        init(
+            name: String,
+            address: String?,
+            via: String,
+            lastCallAt: String,
+            unreadCount: Int? = nil,
+            openRequests: Int? = nil
+        ) {
+            self.name = name
+            self.address = address
+            self.via = via
+            self.lastCallAt = lastCallAt
+            self.unreadCount = unreadCount
+            self.openRequests = openRequests
+        }
 
         enum CodingKeys: String, CodingKey {
             case name, address, via
             case lastCallAt = "last_call_at"
+            case unreadCount = "unread_count"
+            case openRequests = "open_requests"
         }
     }
 

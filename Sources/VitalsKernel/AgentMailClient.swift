@@ -189,6 +189,12 @@ public struct AgentMailClient: Sendable {
         return try await bridge(["_notices-ack"] + ids)
     }
 
+    /// Injects a trusted 1-line Vitals UI human checklist event into a reachable local session.
+    public func vitalsEvent(to recipient: String, text: String) async throws -> Data {
+        let target = recipient.hasPrefix("@") ? recipient : "@\(recipient)"
+        return try await bridge(["_vitals-event", "--", target], body: text)
+    }
+
     private func bridge(_ arguments: [String], body: String? = nil) async throws -> Data {
         try Task.checkCancellation()
         return try await Self.blocking { try run(arguments, body: body) }

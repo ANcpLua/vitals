@@ -8,13 +8,25 @@ public struct AgentMailReachablePeer: Codable, Equatable, Sendable {
     public let harness: String
     /// `working` while the chat is in a turn, `waiting` while it waits and still reads its mail.
     public let state: String
+    public let name: String?
+    public let aliases: [String]?
     public let folder: String?
     public let title: String?
 
-    public init(address: String, harness: String, state: String, folder: String? = nil, title: String? = nil) {
+    public init(
+        address: String,
+        harness: String,
+        state: String,
+        name: String? = nil,
+        aliases: [String]? = nil,
+        folder: String? = nil,
+        title: String? = nil
+    ) {
         self.address = address
         self.harness = harness
         self.state = state
+        self.name = name
+        self.aliases = aliases
         self.folder = folder
         self.title = title
     }
@@ -67,6 +79,14 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     public let via: String?
     /// Most recent MCP call timestamp for hosted relay peers (`lastCallAt` in `agent-mail list --json`).
     public let lastCallAt: Date?
+    /// Whether this inbox reads mail now (working, or idle with a waiter / active agy lease).
+    public let reachable: Bool
+    /// When the local session explicitly signed out (`SessionEnd`, `agent-mail leave`, or released agy lock).
+    public let signedOut: Date?
+    /// Unread messages queued on the relay for hosted peers (`unreadCount` from `_sync-hosted`).
+    public let unreadCount: Int
+    /// Open unanswered requests owned by hosted peers (`openRequests` from `_sync-hosted`).
+    public let openRequests: Int
 
     public var id: String { name }
     /// The one name to show for this inbox.
@@ -79,7 +99,9 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
 
     public init(name: String, label: String, harness: String, session: String, live: Bool, cwd: String,
                 address: String = "", ref: String = "", aliases: [String] = [],
-                via: String? = nil, lastCallAt: Date? = nil) {
+                via: String? = nil, lastCallAt: Date? = nil,
+                reachable: Bool? = nil, signedOut: Date? = nil,
+                unreadCount: Int = 0, openRequests: Int = 0) {
         self.name = name
         self.label = label
         self.harness = harness
@@ -92,16 +114,23 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         let trimmedVia = via?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.via = (trimmedVia?.isEmpty == false) ? trimmedVia : nil
         self.lastCallAt = lastCallAt
+        self.reachable = reachable ?? live
+        self.signedOut = signedOut
+        self.unreadCount = max(0, unreadCount)
+        self.openRequests = max(0, openRequests)
     }
 
     enum CodingKeys: String, CodingKey {
         case name, label, harness, session, live, cwd, address, ref, aliases, via, lastCallAt
+        case reachable, signedOut, unreadCount, openRequests
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let rawLastCall = try values.decodeIfPresent(String.self, forKey: .lastCallAt)
         let parsedLastCall = rawLastCall.flatMap(GeminiSessionParser.parseTimestamp)
+        let rawSignedOut = try values.decodeIfPresent(String.self, forKey: .signedOut)
+        let parsedSignedOut = rawSignedOut.flatMap(GeminiSessionParser.parseTimestamp)
         self.init(name: try values.decode(String.self, forKey: .name),
                   label: try values.decode(String.self, forKey: .label),
                   harness: try values.decode(String.self, forKey: .harness),
@@ -112,7 +141,11 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
                   ref: try values.decodeIfPresent(String.self, forKey: .ref) ?? "",
                   aliases: try values.decodeIfPresent([String].self, forKey: .aliases) ?? [],
                   via: try values.decodeIfPresent(String.self, forKey: .via),
-                  lastCallAt: parsedLastCall)
+                  lastCallAt: parsedLastCall,
+                  reachable: try values.decodeIfPresent(Bool.self, forKey: .reachable),
+                  signedOut: parsedSignedOut,
+                  unreadCount: try values.decodeIfPresent(Int.self, forKey: .unreadCount) ?? 0,
+                  openRequests: try values.decodeIfPresent(Int.self, forKey: .openRequests) ?? 0)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -130,6 +163,12 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         if let lastCallAt {
             try container.encode(Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(lastCallAt), forKey: .lastCallAt)
         }
+        try container.encode(reachable, forKey: .reachable)
+        if let signedOut {
+            try container.encode(Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(signedOut), forKey: .signedOut)
+        }
+        if unreadCount > 0 { try container.encode(unreadCount, forKey: .unreadCount) }
+        if openRequests > 0 { try container.encode(openRequests, forKey: .openRequests) }
     }
 
     /// Whether a name such as a message's `from` (`@name`, `name [ref]`) names this inbox.

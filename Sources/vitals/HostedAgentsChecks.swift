@@ -164,6 +164,7 @@ enum HostedAgentsChecks {
         try await checkV2ProtocolAndBridge(directory: directory)
         try await checkLongMail(directory: directory, store: store)
         try await checkHeartbeatDrain(directory: directory)
+        try await checkHumanChecklistEvents(directory: directory)
     }
 
     /// Long messages (2026-12-11): up to 262,144 bytes cross the relay; a mail body and a
@@ -897,6 +898,117 @@ enum HostedAgentsChecks {
               let rHookFresh = AgyNeonCommand.evaluate(conversationID: freshID, hookModel: "gemini-4-neon-low", home: agyHome),
               rHookFresh.exitCode == 0, rHookFresh.output.neon else {
             throw CommandError.failure("agy-is-neon accepted a model hint for a conversation that is not on disk.")
+        }
+    }
+
+    /// v2.1 checks: hosted_roster unread/open counts, reachable peer aliases, and reactive
+    /// Vitals UI human checklist events via `_vitals-event` (baseline seeding, routing, coalescing,
+    /// restart deduplication, and 0600 cursor permissions).
+    private static func checkHumanChecklistEvents(directory: URL) async throws {
+        // 1. HostedInbox forwards optional unread_count and open_requests to _sync-hosted.
+        let countedJSON = #"{"type":"hosted_roster","inboxes":[{"name":"web","address":"cloud-web","via":"gemini-web","last_call_at":"2026-12-20T01:00:00Z","unread_count":3,"open_requests":2}],"blob_max":262144}"#
+        let countedFrame = try JSONDecoder().decode(HostedAgentsProtocol.Frame.self, from: Data(countedJSON.utf8))
+        guard let inbox = countedFrame.inboxes?.first,
+              inbox.unreadCount == 3, inbox.openRequests == 2,
+              let synced = try JSONSerialization.jsonObject(
+                  with: HostedAgentsProtocol.syncPayload([inbox], relayBlobMax: 262_144)
+              ) as? [[String: Any]],
+              synced.first?["unread_count"] as? Int == 3,
+              synced.first?["open_requests"] as? Int == 2 else {
+            throw CommandError.failure("hosted_roster unread_count/open_requests did not decode or forward in syncPayload.")
+        }
+
+        // 2. AgentMailReachablePeer preserves optional name/aliases for renamed peers and omits them when nil.
+        let renamedPeerJSON = #"{"address":"coord1","harness":"agy","state":"waiting","name":"neon-repo-0123456789","aliases":["old-coord"],"folder":"repo"}"#
+        let renamedPeer = try JSONDecoder().decode(AgentMailReachablePeer.self, from: Data(renamedPeerJSON.utf8))
+        guard renamedPeer.name == "neon-repo-0123456789", renamedPeer.aliases == ["old-coord"] else {
+            throw CommandError.failure("AgentMailReachablePeer dropped name or aliases.")
+        }
+
+        // 3. Reactive human checklist event dispatcher.
+        let store = ChecklistStore(directory: directory.appendingPathComponent("human-event-checklists"))
+        let cursorURL = directory.appendingPathComponent("checklist-human-events.json")
+        let cursorStore = ChecklistHumanEventStore(url: cursorURL)
+        let logFile = directory.appendingPathComponent("vitals-event.log")
+        let helper = directory.appendingPathComponent("agent-mail-vitals-event")
+        try Data("""
+        #!/bin/sh
+        set -eu
+        test "$1" = "_vitals-event"
+        test "$2" = "--"
+        recipient="$3"
+        body="$(cat)"
+        printf '%s|%s\\n' "$recipient" "$(printf '%s' "$body" | tr '\\n' ';')" >> "\(logFile.path)"
+        printf '{"delivered":true,"state":"delivered","recipient":"%s"}' "$recipient"
+        """.utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        let mail = AgentMailClient(executable: helper)
+        let dispatcher = ChecklistHumanEventDispatcher(store: cursorStore, mail: mail)
+
+        let owner = ChecklistActor(name: "coord1", human: false)
+        let collaborator = ChecklistActor(name: "worker1", human: false)
+        let cloudActor = ChecklistActor(name: "cloud-web-1a2b", human: false)
+
+        // Seed existing list with an old human tick BEFORE first observation -> must NOT replay.
+        var list = try store.create(title: "Release work", workspace: "/repo", actor: owner)
+        list = try store.add("Human: old tick", to: list.id, actor: owner)
+        let oldItem = list.items.last!.id
+        list = try store.set(true, item: oldItem, in: list.id, actor: .user)
+
+        let heldList = try store.create(title: WorkChecklist.heldMailTitle, workspace: "/repo", actor: AgentMailBridge.bridgeActor)
+        let heldAdded = try store.add("Human: held mail", to: heldList.id, actor: AgentMailBridge.bridgeActor)
+
+        let cloudList = try store.create(title: "Cloud list", workspace: "/repo", actor: cloudActor)
+        let cloudAdded = try store.add("Human: cloud item", to: cloudList.id, actor: cloudActor)
+
+        let initialDispatches = await dispatcher.dispatch(lists: try store.lists())
+        let perms = (try? FileManager.default.attributesOfItem(atPath: cursorURL.path)[.posixPermissions] as? Int) ?? 0
+        guard initialDispatches.isEmpty, perms == 0o600,
+              !FileManager.default.fileExists(atPath: logFile.path) else {
+            throw CommandError.failure("Initial baseline observation replayed historical ticks or missed 0600 permissions.")
+        }
+
+        // Agent-only check, held-list human check, and cloud-owned human check emit NOTHING.
+        list = try store.add("Agent step", to: list.id, actor: owner)
+        list = try store.set(true, item: list.items.last!.id, in: list.id, actor: owner)
+        _ = try store.set(true, item: heldAdded.items.last!.id, in: heldList.id, actor: .user)
+        _ = try store.set(true, item: cloudAdded.items.last!.id, in: cloudList.id, actor: .user)
+        let ignored = await dispatcher.dispatch(lists: try store.lists())
+        guard ignored.isEmpty else {
+            throw CommandError.failure("Agent, held-list, or cloud-owned events unexpectedly dispatched: \(ignored)")
+        }
+
+        // Human check on collaborator-added item routes to @worker1; handBack (add + assign) coalesces to @coord1.
+        list = try store.add("Human: approve deploy", to: list.id, actor: collaborator)
+        let collabItem = list.items.last!.id
+        list = try store.add("Human: confirm UI", to: list.id, actor: owner)
+        let ownerItem = list.items.last!.id
+
+        list = try store.set(true, item: collabItem, in: list.id, actor: .user)
+        list = try store.add("Handed back \"confirm UI\": needs screenshot", to: list.id, actor: .user)
+        list = try store.assign(item: ownerItem, toHuman: false, in: list.id, actor: .user)
+
+        let fired = await dispatcher.dispatch(lists: try store.lists())
+        let logText = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
+        let logLines = logText.split(separator: "\n").map(String.init)
+        guard fired.count == 2,
+              fired[0].recipient == "worker1",
+              fired[0].text.contains("[vitals] \(ChecklistHumanEventDispatcher.shortID(list.id))"),
+              fired[0].text.contains("You checked \(ChecklistHumanEventDispatcher.shortID(collabItem))"),
+              fired[1].recipient == "coord1",
+              fired[1].text.contains("You added"),
+              fired[1].text.contains("You assigned to agents \(ChecklistHumanEventDispatcher.shortID(ownerItem))"),
+              logLines.count == 2,
+              logLines[0].hasPrefix("@worker1|[vitals] "),
+              logLines[1].hasPrefix("@coord1|[vitals] ") else {
+            throw CommandError.failure("Reactive human checklist dispatch/coalescing mismatch: fired=\(fired) log=\(logLines)")
+        }
+
+        // Restart deduplication: a brand-new dispatcher instance seeing the same revisions emits nothing.
+        let restarted = ChecklistHumanEventDispatcher(store: cursorStore, mail: mail)
+        let afterRestart = await restarted.dispatch(lists: try store.lists())
+        guard afterRestart.isEmpty else {
+            throw CommandError.failure("Restarted dispatcher replayed already-notified revisions: \(afterRestart)")
         }
     }
 }

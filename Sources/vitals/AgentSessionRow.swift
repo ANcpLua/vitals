@@ -98,10 +98,23 @@ struct AgentSessionRow: Equatable {
             }
     }
 
-    /// Hosted `@cloud-*` inboxes stay listed after agent-mail stops counting them as live (10 minutes
-    /// after their last call), until **×** hides them for the day or the relay drops the inbox after
-    /// seven days (Gemini Web decision of 2026-12-15, point 3). `shadow` hides rows and adds the chats
-    /// added by address.
+    /// Recency window matching `agents-relay`'s default `mail_roster` hosted filter (2 hours):
+    /// idle hosted inboxes with zero open requests and zero unread mail drop out of Active Sessions
+    /// past this window so day-old ghosts stop cluttering the menu.
+    static let hostedRecencyWindow: TimeInterval = 2 * 3600
+
+    static func isIdleStaleHosted(_ peer: AgentMailPeer, now: Date) -> Bool {
+        guard peer.harnessKind == .cloud,
+              peer.openRequests == 0,
+              peer.unreadCount == 0,
+              let lastCall = peer.lastCallAt else { return false }
+        return now.timeIntervalSince(lastCall) > hostedRecencyWindow
+    }
+
+    /// Hosted `@cloud-*` inboxes stay listed while recent (within `hostedRecencyWindow`) or while
+    /// they hold open requests or unread mail, until **×** hides them for the day. Idle hosted
+    /// ghosts with zero open requests and zero unread mail past `hostedRecencyWindow` hide
+    /// automatically. `shadow` hides rows and adds the chats added by address.
     static func merge(_ sessions: [ClaudeSession], gemini: [GeminiSession] = [],
                       peers: [AgentMailPeer], hiddenSessions: Set<String>, shadow: WebChatShadow? = nil,
                       now: Date = .now) -> [Self] {
@@ -172,6 +185,7 @@ struct AgentSessionRow: Equatable {
                 // registering in agent-mail, so GeminiSessionStore already surfaced it above.
                 continue
             case .cloud:
+                if Self.isIdleStaleHosted(peer, now: now) { continue }
                 if !peer.session.isEmpty,
                    !sessionsByHarness[peer.harness, default: []].insert(peer.session.lowercased()).inserted { continue }
                 guard names.insert(peer.name).inserted else { continue }

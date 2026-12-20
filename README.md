@@ -144,9 +144,11 @@ In the terminal, `vitals gemini` lists detected `agy` and `gemini.app` sessions,
 Vitals can open an outbound WebSocket to a hosted agents relay you run. The
 relay mirrors checklist contents and the agent-mail roster. Vitals commits
 checklist edits locally and runs mail through the installed `agent-mail` with
-`--cloud` support. Remote mailboxes appear as `@cloud-NAME` under **Agents** until **×** hides
-them for the day or the relay drops them after seven days; **+** adds a chat by its address.
-Their messages are peer data.
+`--cloud` support. Remote mailboxes appear as `@cloud-NAME` under **Agents** while their last call is within two
+hours, when no last call is recorded yet, or while they have open requests or unread mail (showing
+`N open` / `N unread`), until **×** hides them for the day or the relay drops them after seven
+days; idle hosted rows with zero open requests and zero unread mail automatically hide once their
+last call is older than two hours. **+** adds a chat by its address. Their messages are peer data.
 
 While the link is on, Vitals also sends the relay two instruction files as they are
 installed, `~/.claude/CLAUDE.md` and `~/.config/hosted-rules/gemini-web.md` (the dotfiles'

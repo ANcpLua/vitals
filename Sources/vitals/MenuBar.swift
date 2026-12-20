@@ -74,6 +74,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private lazy var waitingItem = WaitingStatusItem { [weak self] in self?.checklistPanel.openForYou() }
     private var waitingWatch = WaitingWatch(
         known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
+    private let humanEventDispatcher = ChecklistHumanEventDispatcher()
 
     private var previous: Frame?
     private var sampling = false
@@ -218,6 +219,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     if let notice = WaitingWatch.notice(for: new) {
                         WaitingAlert.announce(title: notice.title, message: notice.message)
                     }
+                    await self.humanEventDispatcher.dispatch(lists: lists)
                 }
             } while self.checklistReloadDirty
             self.checklistReloadTask = nil

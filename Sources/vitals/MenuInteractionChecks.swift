@@ -631,26 +631,34 @@ enum MenuInteractionChecks {
             session: "opus-old-9z9z", live: false, cwd: "",
             via: "claude.ai", lastCallAt: now.addingTimeInterval(-3 * 86_400)
         )
+        let ancientOpenCloud = AgentMailPeer(
+            name: "cloud-opus-pending-7p7p", label: "opus-pending-7p7p", harness: "cloud",
+            session: "opus-pending-7p7p", live: false, cwd: "",
+            via: "claude.ai", lastCallAt: now.addingTimeInterval(-3 * 86_400),
+            unreadCount: 2, openRequests: 1
+        )
         let hostedModel = ClaudeSectionModel(
             telemetry: telemetry, sessions: .empty, now: now,
-            peers: [freshGemini, freshClaude, staleCloud, ancientCloud]
+            peers: [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud]
         )
         let hostedRecipients = AgentMailRecipients.select(
-            [freshGemini, freshClaude, staleCloud, ancientCloud],
+            [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud],
             activity: hostedModel.mailActivity,
             filter: AgentMailRecipientFilter(),
             now: now
         ).map(\.name)
-        // Hosted inboxes stay past agent-mail's 10 live minutes, newest call first, until × or the relay's 7 days.
+        // Idle hosted ghosts (>2h, 0 open, 0 unread) auto-hide; recent (<2h) and pending hosted rows stay visible.
         guard hostedModel.rows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x",
-                                                         "cloud-opus-rollout-v2k7", "cloud-opus-old-9z9z"],
+                                                         "cloud-opus-rollout-v2k7", "cloud-opus-pending-7p7p"],
               let claudeHostedRow = hostedModel.rows.first,
               let geminiHostedRow = hostedModel.rows.first(where: { $0.peer?.name == "cloud-gemini-skillcheck-4m9x" }),
+              let pendingHostedRow = hostedModel.rows.first(where: { $0.peer?.name == "cloud-opus-pending-7p7p" }),
               claudeHostedRow.context == "claude.ai · cloud",
               geminiHostedRow.context == "gemini.app · cloud",
               hostedModel.status(claudeHostedRow).turnText == "hosted",
               hostedModel.detailLines(claudeHostedRow, width: 320).map(\.plain) == ["last call 1m ago · hosted relay inbox"],
               hostedModel.detailLines(geminiHostedRow, width: 320).map(\.plain) == ["last call 2m ago · hosted relay inbox"],
+              hostedModel.detailLines(pendingHostedRow, width: 320).map(\.plain) == ["last call 3d ago · 1 open · 2 unread · hosted relay inbox"],
               hostedRecipients == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x", "cloud-opus-rollout-v2k7"] else {
             throw CommandError.failure("Hosted relay freshness, via platform or composer quiet filter did not match: rows=\(hostedModel.rows.map { $0.peer?.name ?? "" }), recipients=\(hostedRecipients)")
         }
@@ -662,10 +670,10 @@ enum MenuInteractionChecks {
         shadow.add(addedURL, now: now.addingTimeInterval(-300))
         let shadowModel = ClaudeSectionModel(
             telemetry: telemetry, sessions: .empty, now: now,
-            peers: [freshGemini, freshClaude, staleCloud, ancientCloud], shadow: shadow
+            peers: [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud], shadow: shadow
         )
         guard shadowModel.rows.map({ $0.shadowKey ?? "" }) == ["cloud:cloud-opus-check-1a2b", "cloud:cloud-gemini-skillcheck-4m9x",
-                                                               "cloud:cloud-opus-old-9z9z", "link:\(addedURL)"],
+                                                               "cloud:cloud-opus-pending-7p7p", "link:\(addedURL)"],
               let addedRow = shadowModel.rows.last,
               addedRow.context == "claude.ai · added",
               addedRow.primary(title: nil) == "claude.ai chat 5bc5c9fa",
