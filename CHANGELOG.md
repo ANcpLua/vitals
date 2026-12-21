@@ -3,9 +3,9 @@
 ## 2026-12-21
 
 - **Hide hosted chats that have not called for a day, unread mail or not.** On 2026-12-21 five claude.ai inboxes, 4 to 6 days silent with 1 or 2 unread messages, were listed as agents while one remote chat was open: `isIdleStaleHosted` hid only rows with nothing unread or open, and `agents-relay` keeps a hosted inbox, and the mail it never picked up, for 7 days after its last call.
-  - **Hide.** `AgentSessionRow.isIdleStaleHosted` now also hides a hosted row whose `lastCallAt` is older than `AgentSessionRow.hostedDormantWindow` (24 hours, the relay's request lifetime). Rows within a day keep their `N open` / `N unread` detail line; the composer's `mailActivity` still reads every hosted peer.
+  - **Hide.** `AgentSessionRow.isIdleStaleHosted` now also hides a hosted row whose `lastCallAt` is older than `AgentSessionRow.hostedDormantWindow` (24 hours, the relay's request lifetime). Rows with open requests or unread mail within a day keep their `N open` / `N unread` detail line; idle rows past 2 hours still hide, and the composer's `mailActivity` still reads every hosted peer.
   - **Relay.** `agents-relay` `8c66eef` pushes `hosted_roster` when a hosted chat calls in a new 15-minute step, so a chat that comes back after two idle hours with nothing unread or open shows again instead of staying hidden.
-  - **Checks.** `menu-overflow-selftest` (`MenuInteractionChecks.swift`) verifies that a 3-day-old hosted sample with unread mail hides while a 5-hour-old one with open and unread counts stays. No click, key or control changed.
+  - **Checks.** `menu-overflow-selftest` (`Sources/vitals/MenuInteractionChecks.swift`) verifies that a 3-day-old hosted sample with unread mail hides while a 5-hour-old one with open and unread counts stays. No click, key or control changed.
 
 ## 2026-12-20
 
