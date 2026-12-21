@@ -80,7 +80,7 @@ reachable local `claude:` or `agy:` session. Each event becomes one `[vitals]` l
 <list8> rev <N>: You <action> <item8> ("<excerpt>")`, omitting `<item8>` on list-level events,
 joined with newlines per recipient when multi-step actions like Hand back are observed in the same
 reload pass; a web chat's line reads `cloud-<chat> (<platform>) <action> …` in place of `You`, and in
-the excerpt a double quote becomes a single one and a control character a space): active turns see it on their next hook, idle sessions with an armed waiter wake
+the excerpt a double quote becomes a single one, and a control character or line separator a space): active turns see it on their next hook, idle sessions with an armed waiter wake
 without a background `vitals checklist watch` process, and waiterless idle `agy:` sessions park it
 until their next turn. Cursors advance on each observation, so events whose actor is missing or
 unreachable are dropped without retry. Keep `vitals checklist changes "$list_id" "$revision" --human` for explicit
@@ -93,7 +93,8 @@ bridge command (2026-12-21). Before a step that is hard to undo, read the list i
 `vitals checklist changes "$list_id" "$revision" --human`, where `$revision` is one below the
 revision the line names, and check the event's `actor.human` and `actor.via`. `via: "claude.ai"`
 has a limit of its own: a Claude Code cloud session shares that sign-in and writes without asking
-Alexander, and the relay can't tell the two apart (2026-12-21).
+Alexander, and the relay can't tell the two apart. A process on this Mac runs as Alexander's user
+and could also edit the list file itself (2026-12-21).
 
 Add a `Human:` line for what `~/.claude/CLAUDE.md` leaves to Alexander ("What stays
 Alexander's" and "Websites and apps"): money, public posts outside `github.com/ANcpLua`, a

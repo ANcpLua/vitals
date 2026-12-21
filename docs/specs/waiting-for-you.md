@@ -67,11 +67,12 @@ Read at commit `087ba01` on 2026-11-30. CLI results were measured the same day w
   click anywhere else opens the menu (`Sources/vitals/MenuBar.swift:64-75`).
 - **Banner.** On every change to the checklist folder Vitals compares the open items with the ones
   it already knew and announces those an agent put in front of Alexander: added, assigned to
-  Alexander or unchecked by a non-human actor. What Alexander did themselves stays quiet
+  Alexander or unchecked by a non-human actor, and since 2026-12-21 also by a web chat. What
+  Alexander did themselves in the window stays quiet
   (`Checklist.swift:236-259`, `MenuBar.swift:146-158`). The known set is saved in user defaults under
   `ChecklistWaitingKnown`, so items added while Vitals was not running are announced at its next
   start (`MenuBar.swift:27-28`, `:149`). One item gives the title "Waiting for you" and the text
-  "item · list" (since 2026-12-21 "item · who put it there · list"); several give "N new items wait for you" (`Checklist.swift:261-265`). The bell in
+  "item · list" (since 2026-12-21 "item · who put it there · list", where the activity still tells); several give "N new items wait for you" (`Checklist.swift:261-265`). The bell in
   the checklist window chooses no notification, a silent banner, or a banner with a system sound,
   `Glass` by default (`Sources/vitals/WaitingAlert.swift:6-35`).
 - **Finishing.** `finish` refuses while any item is open, including items that wait for Alexander
@@ -92,7 +93,7 @@ $ vitals checklist waiting
 
 The output above is from a synthetic list measured on 2026-11-30; the IDs differ on every run.
 
-Agents use the CLI or, from claude.ai, the relay's `checklist_update`. They can add items, assign
+Agents use the CLI or, from claude.ai or Gemini Web, the relay's `checklist_update`. They can add items, assign
 them to Alexander and back, and check or uncheck them. A list with an item still waiting for
 Alexander cannot be finished. Alexander's own edits from the window, and since 2026-12-21 those of a
 web chat, are recorded with a human actor, so an agent reads them with `vitals checklist changes ID REVISION --human`.
@@ -127,8 +128,8 @@ expected when one expectation was reversed on purpose.
 
 ### A3
 
-When an agent adds, assigns or unchecks an item for Alexander, then Vitals shows one banner for it.
-When Alexander does the same, or the item was already waiting, there is no banner. Items added while
+When an agent, or since 2026-12-21 a web chat, adds, assigns or unchecks an item for Alexander, then
+Vitals shows one banner for it. When Alexander does the same in the window, or the item was already waiting, there is no banner. Items added while
 Vitals was not running are announced once it starts.
 
 **Proof:** `.build/debug/selftest` (after `swift build --product selftest`) prints `ok    checklist
