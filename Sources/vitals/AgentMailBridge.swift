@@ -7,12 +7,7 @@ import VitalsKernel
 /// Owner-only (`0600`) correlation map linking checklist items on `"Agent mail: held"` and
 /// `"Agent mail: dead letters"` to their underlying `agent-mail` / relay message and notice IDs.
 struct AgentMailLinkStore: Sendable {
-    enum Kind: String, Codable, Sendable, Equatable {
-        case held
-        case hopLocal = "hop_local"
-        case hopHosted = "hop_hosted"
-        case deadLetter = "dead_letter"
-    }
+    typealias Kind = AgentMailItemKind
 
     struct Entry: Codable, Sendable, Equatable {
         let kind: Kind
@@ -141,6 +136,12 @@ struct AgentMailLinkStore: Sendable {
         loadState().entries
     }
 
+    /// What an item stands for, or nil for one this store does not know, also when its file is
+    /// missing or unreadable.
+    func kind(of itemID: String) -> Kind? {
+        loadState().entries[itemID]?.kind
+    }
+
     func save(_ map: [String: Entry]) throws {
         var state = loadState()
         state.entries = map
@@ -149,8 +150,9 @@ struct AgentMailLinkStore: Sendable {
 }
 
 /// Projects `agent-mail` and relay notices into the `"Agent mail: held"` and
-/// `"Agent mail: dead letters"` Vitals checklists and turns human-only UI checks/removals
-/// into Release, Drop, Continue, and Dismiss actions (section 4.4 of the v2 contract).
+/// `"Agent mail: dead letters"` Vitals checklists and turns the person's UI checks/removals
+/// into Release, Drop, Continue, and Dismiss actions (section 4.4 of the v2 contract). A web
+/// chat's check or removal closes a dead letter and nothing else (2026-12-21).
 @MainActor
 final class AgentMailBridge {
     static let heldListTitle = WorkChecklist.heldMailTitle
@@ -400,7 +402,7 @@ final class AgentMailBridge {
         }
     }
 
-    // MARK: - Human-only UI action observer (A9, A11, A13, A14)
+    // MARK: - UI action observer (A9, A11, A13, A14)
 
     /// Emits any hosted `continue_stopped` actions that were recorded while disconnected or
     /// backpressured, persisting remaining items after each failure.
@@ -432,20 +434,22 @@ final class AgentMailBridge {
         }
     }
 
-    /// Processes unprocessed `actor.human == true` `checked` and `removed` events on the two
-    /// special lists using the persisted revision cursor in `agent-mail-links.json`, so human
-    /// actions clicked while disconnected or across restarts are never skipped.
-    /// CLI writes always carry `actor.human == false` (A14) and are strictly ignored.
-    ///
-    /// Returns `true` when `agent-mail` may have queued durable `state = 'outbound'` records
-    /// (`released` / `dropped by Alexander` sender records or continued `@cloud-*` mail) that the
-    /// caller should drain immediately when connected.
     private func mutateLinkState(_ body: (inout AgentMailLinkStore.State) -> Void) throws {
         var fresh = linkStore.loadState()
         body(&fresh)
         try linkStore.saveState(fresh)
     }
 
+    /// Processes unprocessed `checked` and `removed` events on the two special lists using the
+    /// persisted revision cursor in `agent-mail-links.json`, so human actions clicked while
+    /// disconnected or across restarts are never skipped. `ChecklistActor.settles` decides whose
+    /// event acts: the person's click on every kind, a web chat's write (`actor.via`) on a dead
+    /// letter alone. Every other event is ignored and leaves the item linked for the person's
+    /// click; CLI writes always carry `actor.human == false` (A14).
+    ///
+    /// Returns `true` when `agent-mail` may have queued durable `state = 'outbound'` records
+    /// (`released` / `dropped by Alexander` sender records or continued `@cloud-*` mail) that the
+    /// caller should drain immediately when connected.
     @discardableResult
     func handleChecklistEvents(
         in lists: [WorkChecklist],
@@ -460,7 +464,8 @@ final class AgentMailBridge {
                 .sorted { $0.revision < $1.revision }
             for event in humanEvents {
                 let current = linkStore.loadState()
-                guard let itemID = event.itemID, let entry = current.entries[itemID] else {
+                guard let itemID = event.itemID, let entry = current.entries[itemID],
+                      event.actor.settles(entry.kind) else {
                     if event.revision > (current.processedRevisions[list.id] ?? 0) {
                         try mutateLinkState {
                             $0.processedRevisions[list.id] = max($0.processedRevisions[list.id] ?? 0, event.revision)
@@ -510,7 +515,11 @@ final class AgentMailBridge {
                 // Re-read linkStore synchronously after any await so concurrent notice
                 // projections on @MainActor are never overwritten.
                 try mutateLinkState { state in
-                    state.entries.removeValue(forKey: itemID)
+                    // A ticked dead letter stays on the list, and its kind stays known until the
+                    // line is removed, so that a web chat can still take it off.
+                    if entry.kind != .deadLetter || event.action == "removed" {
+                        state.entries.removeValue(forKey: itemID)
+                    }
                     if let pendingAction,
                        !state.pendingStopped.contains(where: { $0.messageId == pendingAction.messageId }) {
                         state.pendingStopped.append(pendingAction)

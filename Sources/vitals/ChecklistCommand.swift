@@ -28,7 +28,8 @@ enum ChecklistCommand {
     Quote titles and item text containing spaces.
     A new checklist uses the current directory as its workspace by default.
     Supply --actor NAME on writes or set VITALS_CHECKLIST_ACTOR (default: cli).
-    CLI writes always record human: false; only interactive edits in the Vitals app mark human: true.
+    CLI writes always record human: false and no platform. Human: true marks an edit in the Vitals
+    app, and with "via" the write of a web chat on that platform.
     An item waits for the person when its text starts with "Human:" or it is added with
     --for-human; assign moves an existing item. Waiting lists every open item of that kind.
     Edit replaces an item's text and keeps its ID, its tick and whose it is; only an edit that
@@ -36,7 +37,7 @@ enum ChecklistCommand {
     Both are recorded in the list's activity with the text, and neither works on a finished
     list or on the lists Vitals keeps for agent mail.
     Changes start after REVISION. Watch waits for a matching edit or pruned history,
-    prints one result, and exits. --human selects edits marked as human.
+    prints one result, and exits. --human selects edits marked as human, a web chat's included.
     """
 
     private struct UsageError: Error {

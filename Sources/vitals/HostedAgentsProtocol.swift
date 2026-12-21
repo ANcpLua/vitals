@@ -133,7 +133,7 @@ enum HostedAgentsProtocol {
 
         struct Arguments: Decodable, Sendable {
             enum Action: String, Decodable {
-                case add, check, uncheck
+                case add, check, uncheck, edit, remove
                 case assignHuman = "assign_human"
                 case assignAgents = "assign_agents"
             }
@@ -174,10 +174,13 @@ enum HostedAgentsProtocol {
         private static let replyIDPattern =
             "\\A([a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\\z"
 
+        /// `mailItemKind` is the link store's answer for an item on the two agent-mail lists.
+        /// Without it no kind is known and every hosted change there is refused.
         func run(
             store: ChecklistStore,
             mail: AgentMailClient,
             deadline: Date,
+            mailItemKind: @escaping @Sendable (String) -> AgentMailItemKind? = { _ in nil },
             cacheLookup: @Sendable (AgentMailPeer) -> ColdWake.Cache? = { ColdWake.cache(of: $0) }
         ) async throws -> ResultData {
             guard arguments.chat.range(of: "\\A[a-z0-9][a-z0-9-]{0,31}\\z", options: .regularExpression) != nil else {
@@ -190,7 +193,9 @@ enum HostedAgentsProtocol {
             var preReplyPeers: [AgentMailPeer]?
             switch name {
             case .checklistUpdate:
-                let list = try await Task.detached(priority: .utility) { try update(store: store, deadline: deadline) }.value
+                let list = try await Task.detached(priority: .utility) {
+                    try update(store: store, deadline: deadline, mailItemKind: mailItemKind)
+                }.value
                 return .checklist(list)
             case .mailSend:
                 // A text over 16,000 bytes becomes a blob in agent-mail; the snapshot's blob_max
@@ -292,23 +297,26 @@ enum HostedAgentsProtocol {
             return (try? JSONSerialization.data(withJSONObject: obj)) ?? data
         }
 
-        private func update(store: ChecklistStore, deadline: Date) throws -> WorkChecklist {
+        private func update(store: ChecklistStore, deadline: Date,
+                            mailItemKind: (String) -> AgentMailItemKind?) throws -> WorkChecklist {
             guard deadline.timeIntervalSinceNow > 0 else { throw RelayError.expired }
             guard let list = arguments.list, let action = arguments.action, let item = arguments.item,
-                  valid(item) else { throw RelayError.invalidArguments }
-            let actor = ChecklistActor(name: "cloud-" + arguments.chat, human: false)
-            let id = list.uuidString.lowercased()
-            switch action {
-            case .add:
-                return try store.add(item, to: id, actor: actor)
-            case .check, .uncheck:
-                guard let itemID = UUID(uuidString: item) else { throw RelayError.invalidArguments }
-                return try store.set(action == .check, item: itemID.uuidString.lowercased(), in: id, actor: actor)
-            case .assignHuman, .assignAgents:
-                guard let itemID = UUID(uuidString: item) else { throw RelayError.invalidArguments }
-                return try store.assign(item: itemID.uuidString.lowercased(), toHuman: action == .assignHuman,
-                                        in: id, actor: actor)
+                  valid(item), (action == .edit) == (arguments.text != nil) else { throw RelayError.invalidArguments }
+            let change: HostedChecklistChange
+            switch (action, UUID(uuidString: item)?.uuidString.lowercased()) {
+            case (.add, _): change = .add(item)
+            case (.check, let itemID?): change = .check(itemID)
+            case (.uncheck, let itemID?): change = .uncheck(itemID)
+            case (.edit, let itemID?):
+                guard let text = arguments.text, valid(text) else { throw RelayError.invalidArguments }
+                change = .edit(itemID, text: text)
+            case (.remove, let itemID?): change = .remove(itemID)
+            case (.assignHuman, let itemID?): change = .assign(itemID, toHuman: true)
+            case (.assignAgents, let itemID?): change = .assign(itemID, toHuman: false)
+            case (_, nil): throw RelayError.invalidArguments
             }
+            return try store.apply(change, to: list.uuidString.lowercased(),
+                                   actor: .hosted(chat: arguments.chat, via: arguments.via), kind: mailItemKind)
         }
 
         private func valid(_ value: String, limit: Int = HostedAgentsProtocol.mailBodyLimit) -> Bool {
@@ -357,6 +365,10 @@ enum HostedAgentsProtocol {
             case .invalidArguments, .invalidFrame, .frameTooLarge:
                 return ClassifiedError(code: "invalid_argument", retryable: false, message: relayError.rawValue)
             }
+        }
+        // The list as it stands refuses the change, so the same call fails again.
+        if let refusal = error as? ChecklistError {
+            return ClassifiedError(code: "invalid_argument", retryable: false, message: refusal.rawValue)
         }
         let raw = error.localizedDescription
         let stripped = raw.hasPrefix("agent-mail: ") ? String(raw.dropFirst("agent-mail: ".count)) : raw
@@ -426,11 +438,13 @@ enum HostedAgentsProtocol {
 
     /// The first frame of a link. `blob_max` tells the relay the longest text this Vitals takes in
     /// a relayed mail_send or mail_reply; a relay sees none from a Vitals before 2026-12-11 and
-    /// then refuses a longer hosted send itself.
+    /// then refuses a longer hosted send itself. `checklist_edit` tells it that this Vitals knows
+    /// the checklist actions `edit` and `remove`; an unknown action in a call ends the link, so
+    /// the relay passes them on only when it is true (2026-12-21).
     static func snapshotFrame(checklists: Any, roster: Any, rules: Any) throws -> String {
         try encode("snapshot", fields: [
             "version": version, "checklists": checklists, "roster": roster, "rules": rules,
-            "blob_max": blobMax
+            "blob_max": blobMax, "checklist_edit": true
         ])
     }
 

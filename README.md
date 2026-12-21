@@ -51,7 +51,8 @@ work. In the open menu the arrow keys move between the buttons and Return presse
 
 Press **Checklists** to open **Progress checklists** and see active and finished work. Check or uncheck an
 item, or add a line to steer the agent working on that list. **Activity** shows who
-changed each item and when. The agent updates the same list from the shell. There it can
+changed each item and when, and says whether it was your click in Vitals, a web chat (with its
+platform) or an agent. The agent updates the same list from the shell. There it can
 also reword an item (`vitals checklist edit ID ITEM TEXT`) or take a wrong one off the list
 (`vitals checklist remove ID ITEM`), and **Activity** names both with the item's text.
 Finish a list once everything is checked. You can reopen it later.
@@ -77,7 +78,7 @@ the same view. macOS asks once whether Vitals may send notifications. The bell a
 checklist window holds the one choice for this: no notification, a banner without sound,
 or a banner with one of the system sounds, which plays when you choose it. The banner
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
-to yourself stays quiet.
+to yourself in Vitals stays quiet; one a web chat puts in front of you is announced.
 
 **Message agents…** opens your mailbox, `@human`. Select one or several addresses, or choose
 **All agents**, which mails every listed agent directly, idle ones included. Two filters, both on
@@ -159,6 +160,29 @@ through its tool `mac_rules`, also while the Mac is offline, so check that neith
 holds a secret before you turn the link on. A file that is missing, empty, not UTF-8 or
 over 16,000 bytes is not sent; the **Hosted agents** window names it in red and the relay
 keeps the last copy.
+
+A hosted chat changes checklists with the relay's tool `checklist_update`: it adds, ticks,
+unticks and assigns lines, and since 2026-12-21 it also rewords and removes them. Vitals tells
+the relay that it knows those two actions with `checklist_edit` in its snapshot, and a relay
+that sends an action Vitals does not know loses the link. A write from claude.ai or Gemini Web
+counts as yours, because both ask you before each one (seen 2026-12-20). The list records it as
+`{"name": "cloud-NAME", "human": true, "via": "claude.ai"}`, where `via` is the platform the
+relay read from the chat's sign-in. Any other platform, or none as from an older relay, stays
+`human: false`. Such a write wakes the session that owns the line, as your click does. A removed
+line leaves no file in Downloads; **Activity** keeps its text.
+
+On the two lists Vitals keeps for agent mail, **Agent mail: held** and **Agent mail: dead
+letters**, a hosted chat can only tick or remove a dead letter, which closes a notice; removing
+one takes a known platform. Releasing held mail and continuing a loop that stopped at the hop
+limit wait for your click in Vitals, although hop-limit lines stand next to the dead letters.
+Vitals decides by the kind it noted when it made the line, in
+`~/Library/Application Support/Vitals/agent-mail-links.json`, and refuses a line without one,
+such as a dead letter that was ticked before this version.
+
+What this cannot tell apart: a Claude Code cloud session uses the same claude.ai sign-in and
+runs without the question, so its writes count as yours too. A process on this Mac runs as your
+user; it can edit the checklist files, or point Vitals at a relay of its own. `vitals checklist`
+sets neither `human` nor `via`.
 
 A hosted chat's mail wakes an idle Claude Code session. When that session's prompt
 cache has expired, the wake would re-read its whole context at full price, so Vitals

@@ -182,6 +182,8 @@ enum HostedAgentsChecks {
         try await checkHeartbeatDrain(directory: directory)
         try await checkRosterMirrorOnLazySignOut(directory: directory)
         try await checkHumanChecklistEvents(directory: directory)
+        try await checkHostedChecklistWrites(directory: directory)
+        try await checkHostedChecklistLink(directory: directory)
     }
 
     /// Long messages (2026-12-11): up to 262,144 bytes cross the relay; a mail body and a

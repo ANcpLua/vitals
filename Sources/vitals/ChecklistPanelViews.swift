@@ -349,11 +349,11 @@ private struct ChecklistDetail: View {
     private var activity: some View {
         ForEach(list.audit.reversed(), id: \.revision) { event in
             VStack(alignment: .leading, spacing: 3) {
-                Label("\(event.actor.name) · \(event.action.capitalized)",
-                      systemImage: event.actor.human ? "person" : "terminal")
+                Label("\(event.actor.label) · \(event.action.capitalized)",
+                      systemImage: event.actor.origin.symbol)
                     .fontWeight(.medium)
                 if let text = event.text { Text(text).textSelection(.enabled) }
-                Text(event.date, format: .dateTime.year().month().day().hour().minute().second())
+                Text("\(event.actor.origin.caption) · \(event.date, format: .dateTime.year().month().day().hour().minute().second())")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -539,7 +539,7 @@ private struct CreatorBadge: View {
     }
 
     private var badgeLabel: some View {
-        Label("\(prefix) \(shown.label)", systemImage: creator.human ? "person" : "terminal")
+        Label("\(prefix) \(shown.label)", systemImage: creator.origin.symbol)
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
             .lineLimit(1)

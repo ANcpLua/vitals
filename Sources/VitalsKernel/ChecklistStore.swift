@@ -90,6 +90,12 @@ public struct ChecklistStore: Sendable {
         try update(id) { _ = try $0.remove(item: itemID, actor: actor) }
     }
 
+    /// A hosted chat's change; ``WorkChecklist/apply(_:actor:kind:date:)`` holds its rules.
+    public func apply(_ change: HostedChecklistChange, to id: String, actor: ChecklistActor,
+                      kind: (String) -> AgentMailItemKind?) throws -> WorkChecklist {
+        try update(id) { try $0.apply(change, actor: actor, kind: kind) }
+    }
+
     public func finish(_ id: String, actor: ChecklistActor) throws -> WorkChecklist {
         try update(id) { try $0.finish(actor: actor) }
     }

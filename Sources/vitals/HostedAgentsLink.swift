@@ -233,7 +233,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
                 var request = URLRequest(url: configuration.url)
                 request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
                 let connected = HostedAgentsConnection(request: request, store: store, mail: mail,
-                                                       bridge: bridge, database: database,
+                                                       bridge: bridge, linkStore: linkStore, database: database,
                                                        onReady: { onStatus($0) })
                 connection = connected
                 let activeSince = ContinuousClock.now
@@ -262,6 +262,7 @@ private final class HostedAgentsConnection {
     private let store: ChecklistStore
     private let mail: AgentMailClient
     private let bridge: AgentMailBridge
+    private let linkStore: AgentMailLinkStore
     /// Read on each heartbeat: the outbound rows of the mailbox database, without agent-mail.
     private let outboundReader: MailDatabaseReader
     /// The outbound rows the latest heartbeat read; a different non-empty set wakes one drain.
@@ -290,7 +291,7 @@ private final class HostedAgentsConnection {
     private var receiving: CheckedContinuation<URLSessionWebSocketTask.Message, any Error>?
 
     init(request: URLRequest, store: ChecklistStore, mail: AgentMailClient,
-         bridge: AgentMailBridge, database: MailDatabase, onReady: @escaping (Date) -> Void) {
+         bridge: AgentMailBridge, linkStore: AgentMailLinkStore, database: MailDatabase, onReady: @escaping (Date) -> Void) {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
@@ -300,6 +301,7 @@ private final class HostedAgentsConnection {
         self.store = store
         self.mail = mail
         self.bridge = bridge
+        self.linkStore = linkStore
         outboundReader = MailDatabaseReader(url: database.url)
         self.onReady = onReady
     }
@@ -582,7 +584,8 @@ private final class HostedAgentsConnection {
         guard !closed else { return }
         let reply: String
         do {
-            let outcome = try await operation.run(store: store, mail: mail, deadline: deadline)
+            let outcome = try await operation.run(store: store, mail: mail, deadline: deadline,
+                                                  mailItemKind: { [linkStore] in linkStore.kind(of: $0) })
             reply = try outcome.frame(id: id)
         } catch {
             reply = try Wire.errorFrame(id: id, for: error)

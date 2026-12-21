@@ -64,7 +64,8 @@ struct ChecklistHumanEventStore: Sendable {
 
 /// Emits 1-line trusted `[vitals]` events into the owning local session's `agent-mail` hook/waiter
 /// pipeline whenever Alexander checks, edits, removes, assigns, or hands back a checklist item in
-/// Vitals UI (`actor.human == true`), replacing background `vitals checklist watch` processes.
+/// Vitals UI, or a web chat does (`actor.human == true`, with `actor.via` for the chat), replacing
+/// background `vitals checklist watch` processes. The line names a web chat and its platform.
 @MainActor
 final class ChecklistHumanEventDispatcher {
     static let log = Logger(subsystem: "dev.ancplua.vitals", category: "checklist-events")
@@ -114,16 +115,19 @@ final class ChecklistHumanEventDispatcher {
         String(id.prefix(8))
     }
 
+    /// The text as it stands between the line's quotes: on one line and without a double quote of
+    /// its own, so that no text ends the quotation and poses as another event.
     static func excerpt(_ text: String?, limit: Int = 120) -> String {
         let collapsed = (text ?? "")
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
+            .replacingOccurrences(of: "\"", with: "'")
         guard collapsed.count > limit else { return collapsed }
         return String(collapsed.prefix(max(0, limit - 3))).trimmingCharacters(in: .whitespaces) + "..."
     }
 
     static func formatLine(for event: ChecklistEvent, in list: WorkChecklist) -> String {
-        let actorLabel = event.actor.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let actorLabel = event.actor.label.trimmingCharacters(in: .whitespacesAndNewlines)
         let who = actorLabel.isEmpty ? "You" : actorLabel
         let listShort = shortID(list.id)
         if let itemID = event.itemID {

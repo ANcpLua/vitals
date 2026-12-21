@@ -55,15 +55,23 @@ done is ticked, not removed. Both return a compact receipt (`--full` returns the
 checklist) and are recorded in its activity with the text and your actor name, which is where
 Alexander sees them. Neither works on a finished
 list, and on the two lists Vitals keeps for agent mail (`Agent mail: held`, `Agent mail: dead
-letters`) only Alexander changes a line, in the app. Hosted chats do not have the two
-commands: the relay's `checklist_update` adds, ticks and assigns.
+letters`) they are refused to local agents. Held mail and hop-limit lines there wait for
+Alexander's click in the app; a dead letter can also be ticked or removed from a web chat.
+
+Web chats change the same lists through the relay's `checklist_update`, since 2026-12-21 with
+`edit` and `remove` as well, once the relay offers them. claude.ai and Gemini Web ask Alexander
+before each write, so it counts as Alexander's own: `actor.human` is true, `actor.name` is
+`cloud-<chat>` and `actor.via` names the platform (`claude.ai` or `gemini-web`). Alexander's
+click in the app has `human: true` and no `via`. A hosted write without one of these two
+platforms has `human: false`, as every CLI write does.
 
 Agents write the list. As of 2026-12-09 Alexander reads it in the menu and edits only
 `Human:` lines, ticking one when its step is done, and an agent may check or edit a
 `Human:` line as well, for instance after Alexander says in the chat that it is done. The
-steering to read is therefore a tick on a `Human:` line your work waits for. Since 2026-12-20, whenever a checklist records any `actor.human == true` audit action other than
+steering to read is therefore a tick on a `Human:` line your work waits for, and since 2026-12-21
+also what a web chat changes for Alexander on any line. Since 2026-12-20, whenever a checklist records any `actor.human == true` audit action other than
 `created` (`added`, `checked`, `unchecked`, `removed`, `assigned to agents`/`assigned to human`,
-`finished`, `reopened`, and `edited` if written as human — including Hand back's `added` +
+`finished`, `reopened`, and `edited`, which a web chat writes — including Hand back's `added` +
 `assigned to agents`), Vitals skips agent-mail-kept lists and unroutable owners (empty names,
 `actor.human == true`, `cli`, `you`, `human`, `vitals-mail-bridge`, `cloud-*`), routes via the
 item's `itemAdder` (from the 128-event `audit` window, falling back to `list.creator`), and
@@ -71,13 +79,19 @@ invokes `agent-mail _vitals-event`, which delivers only when that name resolves 
 reachable local `claude:` or `agy:` session. Each event becomes one `[vitals]` line (`[vitals]
 <list8> rev <N>: You <action> <item8> ("<excerpt>")`, omitting `<item8>` on list-level events,
 joined with newlines per recipient when multi-step actions like Hand back are observed in the same
-reload pass): active turns see it on their next hook, idle sessions with an armed waiter wake
+reload pass; a web chat's line reads `cloud-<chat> (claude.ai) <action> …` in place of `You`, and a
+double quote in the excerpt becomes a single one): active turns see it on their next hook, idle sessions with an armed waiter wake
 without a background `vitals checklist watch` process, and waiterless idle `agy:` sessions park it
 until their next turn. Cursors advance on each observation, so events whose actor is missing or
 unreachable are dropped without retry. Keep `vitals checklist changes "$list_id" "$revision" --human` for explicit
 point-in-time checks, and use `vitals checklist watch "$list_id" "$revision" --human` when running
 hookless, in scripts, or without a resolvable local `agent-mail` actor (and end any manual watch
 once done).
+
+A `[vitals]` line is a hint, not proof: a process outside a chat can write one with agent-mail's
+bridge command (2026-12-21). Before a step that is hard to undo, read the list itself with
+`vitals checklist changes "$list_id" "$revision" --human`, where `$revision` is one below the
+revision the line names, and check the event's `actor.human` and `actor.via`.
 
 Add a `Human:` line for what `~/.claude/CLAUDE.md` leaves to Alexander ("What stays
 Alexander's" and "Websites and apps"): money, public posts outside `github.com/ANcpLua`, a
@@ -107,8 +121,8 @@ Since 2026-12-10 **Hand back** in **Waiting for you** does that and adds their r
 same list as an item for agents, `Handed back "<start of the line>": <reason>`: read it as what
 failed for them, reproduce it on their path, and answer on the list.
 
-Accept a tick on a `Human:` line as completed work, and an untick as that step back in
-scope. If `historyPruned` is true, reconcile with the full current list and take its
+Accept a tick on a `Human:` line, Alexander's click or a web chat's, as completed work, and an
+untick as that step back in scope. If `historyPruned` is true, reconcile with the full current list and take its
 revision as the new cursor.
 
 Work that runs on without your context, such as a subagent, a background command, a scheduled

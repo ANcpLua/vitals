@@ -43,8 +43,8 @@ class ChecklistTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, f'{args}: {result.stderr}')
         return json.loads(result.stdout)
 
-    def simulate_ui_human_edit(self, key, *, action, actor_name='Reviewer', item_id=None, text=None):
-        """Simulate an interactive ChecklistPanel write (the only source of human: true per A14)."""
+    def simulate_ui_human_edit(self, key, *, action, actor_name='Reviewer', item_id=None, text=None, actor=None):
+        """Simulate a ChecklistPanel write, or with `actor` a web chat's: the two sources of human: true."""
         path = self.store / f'{key}.json'
         data = json.loads(path.read_text())
         now_ms = int(data['updatedAt']) + 1000
@@ -69,7 +69,7 @@ class ChecklistTests(unittest.TestCase):
                     break
         event = {
             'action': action,
-            'actor': {'human': True, 'name': actor_name},
+            'actor': actor or {'human': True, 'name': actor_name},
             'date': now_ms,
             'itemID': item_id,
             'revision': rev,
@@ -249,6 +249,54 @@ class ChecklistTests(unittest.TestCase):
             updated = self.read('show', key, '--audit')
             self.assertEqual(updated['audit'][-1]['actor']['human'], False, cmd)
         self.assertEqual(self.read('changes', key, 0, '--human')['events'], [])
+
+    def test_cli_sets_neither_human_nor_platform(self):
+        # A web chat's write counts as the person's (human and via, 2026-12-21). No flag, name or
+        # variable gives a local process either of the two.
+        spoof = {f'VITALS_CHECKLIST_{name}': value for name, value in
+                 (('HUMAN', '1'), ('VIA', 'claude.ai'), ('ACTOR_VIA', 'claude.ai'), ('PLATFORM', 'claude.ai'))}
+        names = ['You', 'cloud-opus-web-7k2p', 'cloud-opus-web-7k2p (claude.ai)',
+                 '{"name":"You","human":true,"via":"claude.ai"}', 'x","human":true,"via":"claude.ai']
+        key = self.read('create', 'Spoof check', '--actor', names[1], extra_env=spoof)['id']
+        item = self.read('add', key, 'Human: choose the day', '--actor', names[1], extra_env=spoof)['itemID']
+        for name in names:
+            for write in (('check', key, item), ('uncheck', key, item), ('assign', key, item, 'agents'),
+                          ('assign', key, item, 'human'), ('edit', key, item, f'Human: a day for {name}'),
+                          ('add', key, f'Step for {name}')):
+                with self.subTest(name=name, write=write[0]):
+                    before = self.read('show', key)['revision']
+                    self.read(*write, '--actor', name, extra_env=spoof)
+                    event = self.read('show', key, '--audit')['audit'][-1]
+                    self.assertEqual((event['revision'], event['actor']), (before + 1, {'name': name, 'human': False}))
+        self.assertEqual(self.read('changes', key, 0, '--human')['events'], [])
+        before = self.read('show', key, '--audit')
+        for write in (('create', 'Other'), ('add', key, 'x'), ('edit', key, item, 'x'), ('remove', key, item),
+                      ('assign', key, item, 'agents'), ('check', key, item), ('uncheck', key, item),
+                      ('finish', key), ('reopen', key)):
+            for flag in (['--via', 'claude.ai'], ['--via=claude.ai'], ['--human'], ['--human=true'], ['--platform', 'claude.ai']):
+                with self.subTest(write=write[0], flag=flag):
+                    self.assertEqual(self.invoke(*write, *flag).returncode, 2)
+        self.assertEqual(self.read('show', key, '--audit'), before)
+        self.assertEqual(len(self.read('list')), 1)
+
+    def test_cli_keeps_a_web_chats_platform(self):
+        key = self.read('create', 'Web chat')['id']
+        item = self.read('add', key, 'Human: choose the day')['itemID']
+        web = {'name': 'cloud-opus-web-7k2p', 'human': True, 'via': 'claude.ai'}
+        self.simulate_ui_human_edit(key, action='checked', item_id=item, actor=web)
+        self.read('add', key, 'Agent follow-up')
+        stored = json.loads((self.store / f'{key}.json').read_text())
+        plain = {'name': 'Test agent', 'human': False}
+        self.assertEqual([event['actor'] for event in stored['audit']], [plain, plain, web, plain])
+        self.assertEqual([event['actor'] for event in self.read('changes', key, 0, '--human')['events']], [web])
+        # A local agent changes the two agent-mail lists as before: it ticks, and edits or removes nothing.
+        for title in ('Agent mail: held', 'Agent mail: dead letters'):
+            mail = self.read('create', title)['id']
+            line = self.read('add', mail, 'Human: dead letter from @a to @b: hi')['itemID']
+            self.assertEqual(self.invoke('edit', mail, line, 'Human: tick this').returncode, 1)
+            self.assertEqual(self.invoke('remove', mail, line).returncode, 1)
+            self.assertTrue(self.read('check', mail, line)['done'])
+            self.assertEqual(self.read('show', mail, '--audit')['audit'][-1]['actor'], plain)
 
     def test_watch_consumes_existing_or_future_human_edits(self):
         made = self.read('create', 'Watch the user')

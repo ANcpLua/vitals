@@ -2,14 +2,104 @@ import Foundation
 
 public struct ChecklistActor: Codable, Sendable, Equatable {
     public let name: String
+    /// True for the person's click in the app and for a web chat's write: claude.ai and Gemini
+    /// Web ask the person before each one (2026-12-21).
     public let human: Bool
+    /// The web platform a write came through, absent on every other write. Only ``hosted(chat:via:)``
+    /// sets it, so a caller with a name of its own, such as the CLI, cannot claim one.
+    public let via: String?
 
     public init(name: String, human: Bool) {
+        self.init(name: name, human: human, via: nil)
+    }
+
+    private init(name: String, human: Bool, via: String?) {
         self.name = name
         self.human = human
+        self.via = via
     }
 
     public static let user = ChecklistActor(name: "You", human: true)
+
+    /// The platforms whose chats ask the person before a write.
+    public static let webPlatforms: Set<String> = ["claude.ai", "gemini-web"]
+
+    /// The author of a write from the hosted agents relay, which stamps `via` from the chat's
+    /// sign-in. Any other platform, or none as from an older relay, is an agent.
+    public static func hosted(chat: String, via: String?) -> ChecklistActor {
+        let name = "cloud-" + chat
+        guard let via, webPlatforms.contains(via) else { return ChecklistActor(name: name, human: false) }
+        return ChecklistActor(name: name, human: true, via: via)
+    }
+
+    public enum Origin: Sendable, Equatable {
+        /// The person, in the app.
+        case click
+        /// A web chat on this platform, for the person.
+        case webChat(String)
+        case agent
+    }
+
+    public var origin: Origin {
+        guard human else { return .agent }
+        return via.map(Origin.webChat) ?? .click
+    }
+
+    /// The name, with the platform of a web chat.
+    public var label: String {
+        if case .webChat(let platform) = origin { return "\(name) (\(platform))" }
+        return name
+    }
+
+    /// Whether this actor's tick or removal of a line on an agent-mail list acts on the mail
+    /// behind it. A web chat closes a dead letter, which only reports something. Every other kind
+    /// releases, continues or drops mail and stays the person's click.
+    public func settles(_ kind: AgentMailItemKind?) -> Bool {
+        switch origin {
+        case .click: true
+        case .webChat: kind == .deadLetter
+        case .agent: false
+        }
+    }
+}
+
+extension ChecklistActor.Origin {
+    /// Says in words who made a change. An agent picks its own name, so the name alone does not tell.
+    public var caption: String {
+        switch self {
+        case .click: "Click in Vitals"
+        case .webChat(let platform): "Web chat on \(platform)"
+        case .agent: "Agent"
+        }
+    }
+
+    /// The SF Symbol beside the change.
+    public var symbol: String {
+        switch self {
+        case .click: "person"
+        case .webChat: "globe"
+        case .agent: "terminal"
+        }
+    }
+}
+
+/// What a line on one of the two agent-mail lists stands for. Vitals keeps it beside the lists
+/// (`agent-mail-links.json`); the line's text never decides it.
+public enum AgentMailItemKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case held
+    case hopLocal = "hop_local"
+    case hopHosted = "hop_hosted"
+    case deadLetter = "dead_letter"
+}
+
+/// One change a hosted chat asks for through the relay. Items are named by their ID.
+public enum HostedChecklistChange: Sendable, Equatable {
+    case add(String)
+    case check(String)
+    case uncheck(String)
+    case edit(String, text: String)
+    case remove(String)
+    case assign(String, toHuman: Bool)
 }
 
 public struct ChecklistItem: Codable, Sendable, Equatable {
@@ -211,6 +301,7 @@ public enum ChecklistError: String, LocalizedError, Sendable {
     case invalidRevision = "The revision must be between zero and the current checklist revision."
     case invalidFile = "The checklist file has an unsupported format or inconsistent identity."
     case mailList = "Vitals keeps this list for agent mail. Tick or remove its items in the app."
+    case mailClick = "On the agent-mail lists a chat can only tick or remove a dead letter. Held mail and hop-limit mail wait for Alexander's click in Vitals."
     case privateDirectory = "The checklist directory must be owned by you with permissions 0700."
 
     public var errorDescription: String? { rawValue }
@@ -282,7 +373,7 @@ public struct WorkChecklist: Codable, Sendable {
         _ actor: ChecklistActor,
         peers: [AgentMailPeer] = []
     ) -> (label: String, detail: String?, isLive: Bool) {
-        guard !actor.human else { return (actor.name, nil, false) }
+        guard !actor.human else { return (actor.label, nil, false) }
         if let peer = peers.first(where: { $0.answers(to: actor.name) }) {
             let bare = actor.name.trimmingCharacters(in: .whitespaces)
             let stripped = bare.hasPrefix("@") ? String(bare.dropFirst()) : bare
@@ -297,8 +388,8 @@ public struct WorkChecklist: Codable, Sendable {
     public static let heldMailTitle = "Agent mail: held"
     public static let deadLettersTitle = "Agent mail: dead letters"
 
-    /// What such an item says is what the person agrees to with a tick, so `edit` and `remove`
-    /// there are the person's alone.
+    /// What such an item says is what the person agrees to with a tick, so `edit` there is the
+    /// person's click alone, and so is `remove`, except for a dead letter in ``apply(_:actor:kind:date:)``.
     public var isKeptForAgentMail: Bool {
         title == Self.heldMailTitle || title == Self.deadLettersTitle
     }
@@ -366,6 +457,38 @@ public struct WorkChecklist: Codable, Sendable {
     public mutating func remove(item itemID: String, actor: ChecklistActor, date: Date = Date()) throws -> ChecklistItem {
         try requireOpen(actor)
         try requireOwnItems(actor)
+        return try take(item: itemID, actor: actor, date: date)
+    }
+
+    /// A hosted chat's change. On the two agent-mail lists it may only tick or remove a dead
+    /// letter; `kind` names what an item stands for, and an item without a known kind is refused.
+    public mutating func apply(_ change: HostedChecklistChange, actor: ChecklistActor,
+                               kind: (String) -> AgentMailItemKind?, date: Date = Date()) throws {
+        if isKeptForAgentMail {
+            switch change {
+            case .check(let itemID):
+                guard kind(itemID) == .deadLetter else { throw ChecklistError.mailClick }
+            case .remove(let itemID):
+                // As a local agent, a chat without a known platform removes nothing here.
+                guard actor.settles(kind(itemID)) else { throw ChecklistError.mailClick }
+            case .add, .uncheck, .edit, .assign:
+                throw ChecklistError.mailClick
+            }
+        }
+        switch change {
+        case .add(let text): try add(text, actor: actor, date: date)
+        case .check(let itemID): try set(true, item: itemID, actor: actor, date: date)
+        case .uncheck(let itemID): try set(false, item: itemID, actor: actor, date: date)
+        case .edit(let itemID, let text): try edit(item: itemID, text: text, actor: actor, date: date)
+        case .assign(let itemID, let toHuman): try assign(item: itemID, toHuman: toHuman, actor: actor, date: date)
+        case .remove(let itemID):
+            try requireOpen(actor)
+            try take(item: itemID, actor: actor, date: date)
+        }
+    }
+
+    @discardableResult
+    private mutating func take(item itemID: String, actor: ChecklistActor, date: Date) throws -> ChecklistItem {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
         let removed = items.remove(at: index)
         record("removed", text: removed.text, itemID: itemID, actor: actor, date: date)
@@ -416,7 +539,7 @@ public struct WorkChecklist: Codable, Sendable {
     }
 
     private func requireOwnItems(_ actor: ChecklistActor) throws {
-        guard actor.human || !isKeptForAgentMail else { throw ChecklistError.mailList }
+        guard actor.origin == .click || !isKeptForAgentMail else { throw ChecklistError.mailList }
     }
 
     private mutating func record(_ action: String, text: String, itemID: String? = nil,
@@ -438,8 +561,9 @@ public struct WaitingWatch: Sendable {
         self.known = known
     }
 
-    /// The items that started waiting since the last reading. An item the person put in front
-    /// of themself, by adding, assigning or unticking it, is not news to them.
+    /// The items that started waiting since the last reading. An item the person put in front of
+    /// themself in the app, by adding, assigning or unticking it, is not news to them. A web
+    /// chat's line is: the chat wrote it, so it is announced like an agent's.
     public mutating func update(_ lists: [WorkChecklist]) -> [ChecklistWaiting] {
         let waiting = lists.flatMap(\.waiting)
         let before = known
@@ -450,7 +574,7 @@ public struct WaitingWatch: Sendable {
             let cause = lists.first { $0.id == entry.list }?.audit.last {
                 $0.itemID == entry.item && ["added", "assigned to human", "unchecked"].contains($0.action)
             }
-            return cause?.actor.human != true
+            return cause?.actor.origin != .click
         }
     }
 

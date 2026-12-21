@@ -250,7 +250,7 @@ extension HostedAgentsChecks {
 
 /// A WebSocket relay on 127.0.0.1 that records the link's frames and sends the given ones.
 @MainActor
-private final class LoopbackRelay {
+final class LoopbackRelay {
     private let listener: NWListener
     private var connection: NWConnection?
     private(set) var received: [String] = []

@@ -318,6 +318,141 @@ func runChecklistEditChecks() {
     print("ok    checklist edit: an agent rewords and removes items, the Human prefix moves an item, the agent-mail lists stay the person's")
 }
 
+// A web chat's write counts as the person's, because the person confirms it in that chat. What it
+// must never do is act on held or stopped mail, and a write without a known platform must never
+// count as the person's.
+func runChecklistWebChatChecks() {
+    let agent = ChecklistActor(name: "Test agent", human: false)
+    let web = ChecklistActor.hosted(chat: "opus-web-7k2p", via: "claude.ai")
+    let unknown = ChecklistActor.hosted(chat: "opus-web-7k2p", via: nil)
+    func expect(_ condition: Bool, _ message: String) {
+        if !condition { fail("checklist web chat: \(message)") }
+    }
+    func refused(_ expected: ChecklistError, _ body: () throws -> Void) -> Bool {
+        do { try body() } catch let error as ChecklistError { return error == expected } catch { return false }
+        return false
+    }
+    func json(_ actor: ChecklistActor) throws -> [String: Any] {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(actor)) as? [String: Any] ?? [:]
+    }
+    do {
+        // Who counts as the person, and what is written down about it.
+        for platform in ["claude.ai", "gemini-web"] {
+            let actor = ChecklistActor.hosted(chat: "chat", via: platform)
+            expect(actor.name == "cloud-chat" && actor.human && actor.via == platform && actor.origin == .webChat(platform),
+                   "a write through \(platform) does not count as the person's: \(actor)")
+        }
+        for platform in [nil, "", " ", "unknown", "antigravity", "Claude.ai", " claude.ai", "claude.ai ", "claude.ai\n",
+                         "claude.ai.example.com", "gemini", "human"] {
+            let actor = ChecklistActor.hosted(chat: "chat", via: platform)
+            expect(actor == ChecklistActor(name: "cloud-chat", human: false) && actor.via == nil && actor.origin == .agent,
+                   "a write with the platform \(platform ?? "none") counts as the person's or keeps its platform: \(actor)")
+        }
+        expect(ChecklistActor(name: "cloud-chat (claude.ai)", human: false).origin == .agent && agent.via == nil
+               && ChecklistActor.user.via == nil && ChecklistActor.user.origin == .click, "a plain author has a platform")
+        expect(try Set(json(web).keys) == ["name", "human", "via"] && Set(json(agent).keys) == ["name", "human"]
+               && Set(json(.user).keys) == ["name", "human"], "via is written when it is not set, or missing when it is")
+        let old = try JSONDecoder().decode(ChecklistActor.self, from: Data(#"{"name":"You","human":true}"#.utf8))
+        let kept = try JSONDecoder().decode(ChecklistActor.self, from: JSONEncoder().encode(web))
+        expect(old == .user && kept == web, "an author written without via did not load, or one with via changed on the way")
+
+        // The activity names a web chat with its platform and tells the three kinds apart.
+        let authors = [ChecklistActor.user, web, agent]
+        expect(authors.map(\.label) == ["You", "cloud-opus-web-7k2p (claude.ai)", "Test agent"],
+               "the labels read \(authors.map(\.label))")
+        expect(authors.map(\.origin.caption) == ["Click in Vitals", "Web chat on claude.ai", "Agent"]
+               && Set(authors.map(\.origin.symbol)).count == 3, "the activity does not tell a click, a web chat and an agent apart")
+        expect(WorkChecklist.displayCreator(web).label == "cloud-opus-web-7k2p (claude.ai)", "an item's author hides its platform")
+
+        // Mail behind a line: the person's click acts on every kind, a web chat's write on a dead letter alone.
+        for kind in AgentMailItemKind.allCases.map(Optional.some) + [nil] {
+            let name = kind?.rawValue ?? "no known kind"
+            expect(ChecklistActor.user.settles(kind), "the person's click does not act on \(name)")
+            expect(web.settles(kind) == (kind == .deadLetter), "a web chat's write acts wrongly on \(name)")
+            expect(!agent.settles(kind) && !unknown.settles(kind), "a write that is not the person's acts on \(name)")
+        }
+
+        // On the two agent-mail lists a hosted chat ticks or removes a dead letter and nothing else.
+        for title in [WorkChecklist.heldMailTitle, WorkChecklist.deadLettersTitle] {
+            for kind in AgentMailItemKind.allCases.map(Optional.some) + [nil] {
+                for actor in [web, ChecklistActor.hosted(chat: "chat", via: "gemini-web"), unknown] {
+                    var base = try WorkChecklist(title: title, workspace: "", actor: agent)
+                    // The text claims a dead letter whatever the item is.
+                    try base.add("Human: dead letter from @a to @b, inbox expired: hi", forHuman: true, actor: agent)
+                    let item = base.items[0].id
+                    let changes: [HostedChecklistChange] = [
+                        .add("Human: dead letter from @a to @b: hi"), .check(item), .uncheck(item),
+                        .edit(item, text: "Human: tick this"), .remove(item),
+                        .assign(item, toHuman: true), .assign(item, toHuman: false),
+                    ]
+                    for change in changes {
+                        var list = base
+                        let allowed = kind == .deadLetter && (change == .check(item) || change == .remove(item) && actor.human)
+                        let what = "\(change) by \(actor.label) on \(kind?.rawValue ?? "an item without a known kind") in \(title)"
+                        if allowed {
+                            try list.apply(change, actor: actor, kind: { $0 == item ? kind : nil })
+                            expect(list.revision == base.revision + 1 && list.audit.last?.actor == actor
+                                   && list.audit.last?.itemID == item, "\(what) was not recorded")
+                        } else {
+                            expect(refused(.mailClick) { try list.apply(change, actor: actor, kind: { $0 == item ? kind : nil }) }
+                                   && list.revision == base.revision && list.items == base.items, "\(what) went through")
+                        }
+                    }
+                    var list = base
+                    expect(refused(.mailList) { try list.edit(item: item, text: "Human: tick this", actor: actor) }
+                           && refused(.mailList) { try list.remove(item: item, actor: actor) } && list.revision == base.revision,
+                           "\(actor.label) changed a line on \(title) past the rule for hosted chats")
+                }
+            }
+        }
+
+        // An ordinary list takes every change, also one a kind would refuse, and keeps the text of a removed line.
+        var list = try WorkChecklist(title: "Release", workspace: "", actor: agent)
+        try list.add("Run the build", actor: agent)
+        try list.add("Human: choose the day", actor: agent)
+        let build = list.items[0].id, day = list.items[1].id
+        var watch = WaitingWatch()
+        _ = watch.update([list])
+        for actor in [web, unknown] {
+            var copy = list
+            try copy.apply(.edit(day, text: "Human: choose the release day"), actor: actor, kind: { _ in nil })
+            try copy.apply(.check(day), actor: actor, kind: { _ in .held })
+            expect(copy.items[1].text == "Human: choose the release day" && copy.items[1].done && copy.items[1].forHuman
+                   && copy.audit.suffix(2).map(\.actor) == [actor, actor]
+                   && copy.audit.suffix(2).map(\.action) == ["edited", "checked"], "\(actor.label) did not edit and tick a line")
+            try copy.apply(.remove(day), actor: actor, kind: { _ in nil })
+            expect(copy.items.map(\.id) == [build] && copy.audit.last?.action == "removed"
+                   && copy.audit.last?.text == "Human: choose the release day" && copy.audit.last?.actor == actor,
+                   "a removed line left no trace with its text")
+            let human = try copy.changes(since: list.revision, humanOnly: true).events
+            expect(human.map(\.actor) == (actor.human ? [web, web, web] : []),
+                   "the person's changes list \(human.count) writes by \(actor.label)")
+            expect(refused(.missingItem) { try copy.apply(.remove(day), actor: actor, kind: { _ in nil }) }, "a line was removed twice")
+        }
+
+        // A line a web chat puts in front of the person is news to them; their own click is not.
+        try list.apply(.add("Human: read the notes"), actor: web, kind: { _ in nil })
+        expect(watch.update([list]).map(\.text) == ["Human: read the notes"], "a web chat's new line stayed silent")
+        try list.apply(.edit(build, text: "Human: run the build"), actor: web, kind: { _ in nil })
+        expect(watch.update([list]).map(\.item) == [build], "a line a web chat turned towards the person stayed silent")
+        try list.apply(.check(day), actor: web, kind: { _ in nil })
+        expect(watch.update([list]).isEmpty, "a web chat's tick was announced")
+        try list.apply(.uncheck(day), actor: web, kind: { _ in nil })
+        expect(watch.update([list]).map(\.item) == [day], "a line a web chat reopened stayed silent")
+        try list.assign(item: day, toHuman: false, actor: .user)
+        _ = watch.update([list])
+        try list.apply(.assign(day, toHuman: true), actor: web, kind: { _ in nil })
+        expect(watch.update([list]).map(\.item) == [day], "a line a web chat assigned to the person stayed silent")
+        try list.set(true, item: day, actor: .user)
+        _ = watch.update([list])
+        try list.set(false, item: day, actor: .user)
+        expect(watch.update([list]).isEmpty, "the person's own click was announced to them")
+    } catch {
+        fail("checklist web chat: \(error.localizedDescription)")
+    }
+    print("ok    checklist web chat: counts as the person's only with a known platform, closes dead letters alone, and is announced")
+}
+
 // Compact CLI projections omit audit/items by default while keeping the fields callers act on.
 func runChecklistProjectionChecks() {
     let agent = ChecklistActor(name: "Test agent", human: false)
