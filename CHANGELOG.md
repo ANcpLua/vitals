@@ -2,6 +2,9 @@
 
 ## 2026-12-21
 
+- **A web chat's broadcast can be confirmed.** Since 2026-12-21 agent-mail asks `agents-relay` whether it carried a hosted message (`GET /confirm`, relay `ff4209b`, dotfiles `85d4981`), by chat, message ID and text hash. A hosted `mail_send` to `all` reached agent-mail without the relay's key, so it always read as unconfirmed.
+  - **Key.** `AgentMailClient.cloud` (`Sources/VitalsKernel/AgentMailClient.swift`) passes the key of a broadcast as `--message-id`; a direct send and a reply already passed it as `--delivery-key`. An agent-mail from before `85d4981` refuses the flag, so update the dotfiles first.
+  - **Checks.** `hosted-agents-selftest` (`Sources/vitals/HostedAgentsChecks.swift`) sends a broadcast with a key to a stand-in agent-mail that accepts only these arguments. No click, key or control changed.
 - **Hide hosted chats that have not called for a day, unread mail or not.** On 2026-12-21 five claude.ai inboxes, 4 to 6 days silent with 1 or 2 unread messages, were listed as agents while one remote chat was open: `isIdleStaleHosted` hid only rows with nothing unread or open, and `agents-relay` keeps a hosted inbox, and the mail it never picked up, for 7 days after its last call.
   - **Hide.** `AgentSessionRow.isIdleStaleHosted` now also hides a hosted row whose `lastCallAt` is older than `AgentSessionRow.hostedDormantWindow` (24 hours, the relay's request lifetime). Rows with open requests or unread mail within a day keep their `N open` / `N unread` detail line; idle rows past 2 hours still hide, and the composer's `mailActivity` still reads every hosted peer.
   - **Relay.** `agents-relay` `8c66eef` pushes `hosted_roster` when a hosted chat calls in a new 15-minute step, so a chat that comes back after two idle hours with nothing unread or open shows again instead of staying hidden.

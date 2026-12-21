@@ -79,10 +79,10 @@ point-in-time checks, and use `vitals checklist watch "$list_id" "$revision" --h
 hookless, in scripts, or without a resolvable local `agent-mail` actor (and end any manual watch
 once done).
 
-Add a `Human:` line for what "What stays Alexander's" in `~/.claude/CLAUDE.md`
-reserves: money, public posts outside `github.com/ANcpLua`, a device prompt or pasted
-secret (Touch ID, passkey, 2FA code, macOS privacy prompt, client secret), or a product
-goal or taste fork. One more case comes from
+Add a `Human:` line for what `~/.claude/CLAUDE.md` leaves to Alexander ("What stays
+Alexander's" and "Websites and apps"): money, public posts outside `github.com/ANcpLua`, a
+device prompt or pasted secret (Touch ID, passkey, 2FA code, macOS privacy prompt, client
+secret), or a product goal or taste fork. One more case comes from
 the repository whose app Alexander operates: where its `CLAUDE.md` asks for it, a changed
 interaction ends with one `Human:` line that lists the clicks for Alexander to try, and
 their tick is the acceptance (Vitals: "Verify and ship", since 2026-12-09). Such a line needs
