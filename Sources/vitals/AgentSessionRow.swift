@@ -103,6 +103,12 @@ struct AgentSessionRow: Equatable {
     /// past this window so day-old ghosts stop cluttering the menu.
     static let hostedRecencyWindow: TimeInterval = 2 * 3600
 
+    /// A hosted chat whose last call is older than this is dormant: the relay ends its open
+    /// requests after a day (`REQUEST_TTL_SECS`), so only mail it never picked up still lists it,
+    /// for up to the 7 days the relay keeps its inbox. The Claude block folds it away (2026-12-21:
+    /// five claude.ai chats with 1 or 2 unread stood in the open list 4 to 6 days after their last call).
+    static let hostedDormantWindow: TimeInterval = 24 * 3600
+
     static func isIdleStaleHosted(_ peer: AgentMailPeer, now: Date) -> Bool {
         guard peer.harnessKind == .cloud,
               peer.openRequests == 0,

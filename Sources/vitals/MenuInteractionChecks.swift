@@ -662,6 +662,13 @@ enum MenuInteractionChecks {
               hostedRecipients == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x", "cloud-opus-rollout-v2k7"] else {
             throw CommandError.failure("Hosted relay freshness, via platform or composer quiet filter did not match: rows=\(hostedModel.rows.map { $0.peer?.name ?? "" }), recipients=\(hostedRecipients)")
         }
+        // A hosted chat silent for over a day folds behind "Show n more", unread mail and all.
+        guard hostedModel.openRows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x",
+                                                             "cloud-opus-rollout-v2k7"],
+              hostedModel.foldedSessions.map({ $0.peer?.name }) == ["cloud-opus-pending-7p7p"],
+              hostedModel.coldRows.isEmpty, hostedModel.hiddenSessionCount == 1 else {
+            throw CommandError.failure("A hosted chat dormant for over a day did not fold away: open=\(hostedModel.openRows.map { $0.peer?.name ?? "" }), folded=\(hostedModel.foldedSessions.map { $0.peer?.name ?? "" })")
+        }
 
         // × hides a row for the day; + lists a chat by its address and shows it again.
         let addedURL = "https://claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb"

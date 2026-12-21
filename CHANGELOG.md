@@ -1,5 +1,12 @@
 # Vitals changes
 
+## 2026-12-21
+
+- **Fold hosted chats that have not called for a day behind "Show n more sessions".** On 2026-12-21 five claude.ai inboxes with 1 or 2 unread messages stood in the open list 4 to 6 days after their last call: `isIdleStaleHosted` hides only rows with nothing unread or open, and `agents-relay` keeps a hosted inbox, and the mail it never picked up, for 7 days after its last call.
+  - **Fold.** `ClaudeSectionModel.isDormantHosted` takes a hosted row whose `lastCallAt` is older than `AgentSessionRow.hostedDormantWindow` (24 hours, the relay's request lifetime) out of `openRows`; `foldedSessions` lists such rows after the cold sessions, with their `N unread` detail line. `rows`, the composer's `mailActivity` and "or close n cold" are unchanged.
+  - **Relay.** `agents-relay` `8c66eef` pushes `hosted_roster` when a hosted chat calls in a new 15-minute step, so a chat that comes back after two idle hours with nothing unread or open shows again instead of staying hidden.
+  - **Checks.** `menu-overflow-selftest` (`MenuInteractionChecks.swift`) verifies that the 3-day-old hosted sample with unread mail folds away while the recent ones stay open. No click, key or control changed.
+
 ## 2026-12-20
 
 - **Keep the hosted relay roster mirror in sync on idle peer sign-outs and lease expiries.** Fixes stale `waiting` entries in `mail_roster` on `agents.otel.cc` after lazy sign-outs (such as `reconcile_agy_peers` marking closed idle `agy` chats `until <= now, signed_out > 0` during a failed `mail_send`).
