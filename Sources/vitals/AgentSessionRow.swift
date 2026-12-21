@@ -103,24 +103,24 @@ struct AgentSessionRow: Equatable {
     /// past this window so day-old ghosts stop cluttering the menu.
     static let hostedRecencyWindow: TimeInterval = 2 * 3600
 
-    /// A hosted chat whose last call is older than this is dormant: the relay ends its open
-    /// requests after a day (`REQUEST_TTL_SECS`), so only mail it never picked up still lists it,
-    /// for up to the 7 days the relay keeps its inbox. The Claude block folds it away (2026-12-21:
-    /// five claude.ai chats with 1 or 2 unread stood in the open list 4 to 6 days after their last call).
+    /// A hosted chat silent for longer than this is gone, unread mail or not: the relay ends its
+    /// open requests after a day (`REQUEST_TTL_SECS`), and what remains is mail the chat never
+    /// picked up, kept for the 7 days the relay keeps its inbox. On 2026-12-21 five such claude.ai
+    /// chats, 4 to 6 days silent with 1 or 2 unread, were listed while one remote chat was open.
     static let hostedDormantWindow: TimeInterval = 24 * 3600
 
     static func isIdleStaleHosted(_ peer: AgentMailPeer, now: Date) -> Bool {
-        guard peer.harnessKind == .cloud,
-              peer.openRequests == 0,
-              peer.unreadCount == 0,
-              let lastCall = peer.lastCallAt else { return false }
-        return now.timeIntervalSince(lastCall) > hostedRecencyWindow
+        guard peer.harnessKind == .cloud, let lastCall = peer.lastCallAt else { return false }
+        let silent = now.timeIntervalSince(lastCall)
+        if silent > hostedDormantWindow { return true }
+        return peer.openRequests == 0 && peer.unreadCount == 0 && silent > hostedRecencyWindow
     }
 
     /// Hosted `@cloud-*` inboxes stay listed while recent (within `hostedRecencyWindow`) or while
     /// they hold open requests or unread mail, until **×** hides them for the day. Idle hosted
-    /// ghosts with zero open requests and zero unread mail past `hostedRecencyWindow` hide
-    /// automatically. `shadow` hides rows and adds the chats added by address.
+    /// ghosts with zero open requests and zero unread mail past `hostedRecencyWindow`, and every
+    /// hosted chat past `hostedDormantWindow`, hide automatically. `shadow` hides rows and adds
+    /// the chats added by address.
     static func merge(_ sessions: [ClaudeSession], gemini: [GeminiSession] = [],
                       peers: [AgentMailPeer], hiddenSessions: Set<String>, shadow: WebChatShadow? = nil,
                       now: Date = .now) -> [Self] {

@@ -634,20 +634,27 @@ enum MenuInteractionChecks {
         let ancientOpenCloud = AgentMailPeer(
             name: "cloud-opus-pending-7p7p", label: "opus-pending-7p7p", harness: "cloud",
             session: "opus-pending-7p7p", live: false, cwd: "",
-            via: "claude.ai", lastCallAt: now.addingTimeInterval(-3 * 86_400),
+            via: "claude.ai", lastCallAt: now.addingTimeInterval(-5 * 3600),
             unreadCount: 2, openRequests: 1
+        )
+        let dormantCloud = AgentMailPeer(
+            name: "cloud-opus-notes-3q3q", label: "opus-notes-3q3q", harness: "cloud",
+            session: "opus-notes-3q3q", live: false, cwd: "",
+            via: "claude.ai", lastCallAt: now.addingTimeInterval(-3 * 86_400),
+            unreadCount: 2
         )
         let hostedModel = ClaudeSectionModel(
             telemetry: telemetry, sessions: .empty, now: now,
-            peers: [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud]
+            peers: [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud]
         )
         let hostedRecipients = AgentMailRecipients.select(
-            [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud],
+            [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud],
             activity: hostedModel.mailActivity,
             filter: AgentMailRecipientFilter(),
             now: now
         ).map(\.name)
-        // Idle hosted ghosts (>2h, 0 open, 0 unread) auto-hide; recent (<2h) and pending hosted rows stay visible.
+        // Idle hosted ghosts (>2h, 0 open, 0 unread) and every hosted chat silent for over a day
+        // (unread mail or not) auto-hide; recent (<2h) and pending hosted rows stay visible.
         guard hostedModel.rows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x",
                                                          "cloud-opus-rollout-v2k7", "cloud-opus-pending-7p7p"],
               let claudeHostedRow = hostedModel.rows.first,
@@ -658,16 +665,9 @@ enum MenuInteractionChecks {
               hostedModel.status(claudeHostedRow).turnText == "hosted",
               hostedModel.detailLines(claudeHostedRow, width: 320).map(\.plain) == ["last call 1m ago · hosted relay inbox"],
               hostedModel.detailLines(geminiHostedRow, width: 320).map(\.plain) == ["last call 2m ago · hosted relay inbox"],
-              hostedModel.detailLines(pendingHostedRow, width: 320).map(\.plain) == ["last call 3d ago · 1 open · 2 unread · hosted relay inbox"],
+              hostedModel.detailLines(pendingHostedRow, width: 320).map(\.plain) == ["last call 5h ago · 1 open · 2 unread · hosted relay inbox"],
               hostedRecipients == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x", "cloud-opus-rollout-v2k7"] else {
             throw CommandError.failure("Hosted relay freshness, via platform or composer quiet filter did not match: rows=\(hostedModel.rows.map { $0.peer?.name ?? "" }), recipients=\(hostedRecipients)")
-        }
-        // A hosted chat silent for over a day folds behind "Show n more", unread mail and all.
-        guard hostedModel.openRows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x",
-                                                             "cloud-opus-rollout-v2k7"],
-              hostedModel.foldedSessions.map({ $0.peer?.name }) == ["cloud-opus-pending-7p7p"],
-              hostedModel.coldRows.isEmpty, hostedModel.hiddenSessionCount == 1 else {
-            throw CommandError.failure("A hosted chat dormant for over a day did not fold away: open=\(hostedModel.openRows.map { $0.peer?.name ?? "" }), folded=\(hostedModel.foldedSessions.map { $0.peer?.name ?? "" })")
         }
 
         // × hides a row for the day; + lists a chat by its address and shows it again.
@@ -677,7 +677,7 @@ enum MenuInteractionChecks {
         shadow.add(addedURL, now: now.addingTimeInterval(-300))
         let shadowModel = ClaudeSectionModel(
             telemetry: telemetry, sessions: .empty, now: now,
-            peers: [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud], shadow: shadow
+            peers: [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud], shadow: shadow
         )
         guard shadowModel.rows.map({ $0.shadowKey ?? "" }) == ["cloud:cloud-opus-check-1a2b", "cloud:cloud-gemini-skillcheck-4m9x",
                                                                "cloud:cloud-opus-pending-7p7p", "link:\(addedURL)"],

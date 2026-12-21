@@ -70,26 +70,17 @@ struct ClaudeSectionModel: Equatable {
         return !cache.isWarm(now: now)
     }
 
-    /// A hosted chat that has not called for `AgentSessionRow.hostedDormantWindow`. The block folds
-    /// it away after the cold sessions; its row still shows the unread mail it never picked up.
-    func isDormantHosted(_ row: AgentSessionRow) -> Bool {
-        guard case .hosted(let peer) = row.subject, let lastCall = peer.lastCallAt else { return false }
-        return now.timeIntervalSince(lastCall) > AgentSessionRow.hostedDormantWindow
-    }
-
-    /// Every agent except the cold sessions and dormant hosted chats, in the list's order.
-    var openRows: [AgentSessionRow] { rows.filter { !isCold($0) && !isDormantHosted($0) } }
+    /// Every agent except the cold sessions, in the list's order.
+    var openRows: [AgentSessionRow] { rows.filter { !isCold($0) } }
     var coldRows: [AgentSessionRow] { rows.filter(isCold) }
-    var dormantHostedRows: [AgentSessionRow] { rows.filter(isDormantHosted) }
 
     var visibleSessions: [AgentSessionRow] {
         Array(openRows.prefix(sessionRowLimit))
     }
 
-    /// Behind "Show n more sessions": the agents that did not fit, the cold sessions, then the
-    /// dormant hosted chats.
+    /// Behind "Show n more sessions": the agents that did not fit, then the cold sessions.
     var foldedSessions: [AgentSessionRow] {
-        Array(openRows.dropFirst(sessionRowLimit)) + coldRows + dormantHostedRows
+        Array(openRows.dropFirst(sessionRowLimit)) + coldRows
     }
 
     var hiddenSessionCount: Int { foldedSessions.count }
