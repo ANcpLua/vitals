@@ -130,6 +130,22 @@ enum HostedAgentsChecks {
                                              chat: "test", deadline: .now + 5)
             throw CommandError.failure("Cloud mail sent an urgent request to all.")
         } catch AgentMailError.failed {}
+        // A broadcast carries the relay's key as its message ID, which the relay confirms (2026-12-21).
+        let broadcastKey = UUID()
+        let broadcastHelper = directory.appendingPathComponent("agent-mail-broadcast")
+        try Data("""
+        #!/bin/sh
+        set -eu
+        test "$#" -eq 5
+        test "$1" = "--cloud" && test "$2" = "test" && test "$3" = "all"
+        test "$4" = "--message-id" && test "$5" = "\(broadcastKey.uuidString.lowercased())"
+        test "$(cat)" = "for all"
+        printf '{"acceptedByLocalInbox":["fixture"]}'
+        """.utf8).write(to: broadcastHelper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: broadcastHelper.path)
+        _ = try await AgentMailClient(executable: broadcastHelper)
+            .cloud(.send(to: "all", text: "for all", requestReply: false, key: broadcastKey),
+                   chat: "test", deadline: .now + 5)
         // The relay's request ID reaches agent-mail as --request-id (item E, 2026-12-05).
         let requestID = "0123456789abcdef0123456789abcdef"
         let requestHelper = directory.appendingPathComponent("agent-mail-request-id")

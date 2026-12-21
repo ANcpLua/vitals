@@ -104,7 +104,9 @@ public struct AgentMailClient: Sendable {
             if urgent { flags.append("--urgent") }
             if requestReply { flags.append("--request-reply") }
             if !broadcast, wakeCold { flags.append("--wake-cold") }
-            if !broadcast, let key { flags += ["--delivery-key", key.uuidString.lowercased()] }
+            // The relay confirms a message by this key (agents-relay GET /confirm, 2026-12-21), so a
+            // broadcast carries it too, as its message ID: agent-mail has no delivery key for `all`.
+            if let key { flags += [broadcast ? "--message-id" : "--delivery-key", key.uuidString.lowercased()] }
             if let via, !via.isEmpty { flags += ["--via", via] }
             if let thread { flags += ["--thread", thread.uuidString.lowercased()] }
             if let hop { flags += ["--hop", String(hop)] }
