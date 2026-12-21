@@ -2,8 +2,9 @@ import Foundation
 
 public struct ChecklistActor: Codable, Sendable, Equatable {
     public let name: String
-    /// True for the person's click in the app and for a web chat's write: claude.ai and Gemini
-    /// Web ask the person before each one (2026-12-21).
+    /// True for the person's click in the app and for a web chat's write, because the chat asks the
+    /// person first. Gemini promises that while the action stands on "Always ask", and on "Allow"
+    /// only for what it considers sensitive (support.google.com/gemini/answer/18766567, read 2026-12-22).
     public let human: Bool
     /// The web platform a write came through, absent on every other write. Only ``hosted(chat:via:)``
     /// sets it, so a caller with a name of its own, such as the CLI, cannot claim one.
@@ -21,7 +22,7 @@ public struct ChecklistActor: Codable, Sendable, Equatable {
 
     public static let user = ChecklistActor(name: "You", human: true)
 
-    /// The platforms whose chats ask the person before a write.
+    /// The platforms whose chats ask the person before a write, as far as ``human`` says.
     public static let webPlatforms: Set<String> = ["claude.ai", "gemini-web"]
 
     /// The author of a write from the hosted agents relay, which stamps `via` from the chat's

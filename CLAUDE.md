@@ -45,7 +45,7 @@ for a local release check. For a runtime or installer change, `./install.sh` run
 full gate before installing the signed bundle. Exercise the changed surface through the
 installed app. For docs-only changes, verify the paths, commands and examples against source.
 
-A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try and carries `Rule: CLAUDE.md:<line>` with the line of this paragraph; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.
+A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.
 
 Since 2026-12-09 Claude's computer use can do that proof on Vitals (done on the installed
 `bd4ad2b`, and on the launcher of `46fd194` on 2026-12-10). The tool offers an app for approval
@@ -61,9 +61,9 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   not tried. It refuses drags in the menu bar, so only Alexander can move a menu-bar item.
 - When a batch starts, that front app becomes active again and the open Vitals menu closes. Open
   the menu and press its button within one batch; the window that opens then takes clicks, and
-  keys after a click in it. Keys were refused while the menu was open. After a click on something
-  in the menu that does not close it (the **Heizöl** state), the menu was still open in the next
-  batch, whose first click on the readings then closed it.
+  keys after a click in it. Keys were refused while the menu was open. After a click in the menu
+  that does not close it, the menu was still open in the next batch, whose first click on the
+  readings then closed it.
 - With the menu open, the buttons' roles, names and states can be read through the accessibility
   API from a shell (`AXExtrasMenuBar` of the app, identifiers `launcher.<id>`).
 - The background `app_*` tools need an open window and press through accessibility (`AXPress`):

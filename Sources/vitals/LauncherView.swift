@@ -17,12 +17,11 @@ struct LauncherEntry {
     let caption: String
     let face: Face
     let status: LauncherStatus
-    /// Nil for a feature that only reports, such as whether a service runs.
-    let open: (@MainActor () -> Void)?
+    let open: @MainActor () -> Void
 }
 
 /// A feature as the menu sees it: one line in the list that `MenuBarController` composes.
-/// The entry is read whenever the menu draws, and is nil while the feature is switched off.
+/// The entry is read whenever the menu draws; a feature without one has no button.
 struct LauncherSlice {
     let id: String
     let entry: @MainActor () -> LauncherEntry?
@@ -177,25 +176,25 @@ final class LauncherButton: NSView {
     required init?(coder: NSCoder) { nil }
 
     private func apply() {
-        setAccessibilityRole(entry.open == nil ? .staticText : .button)
+        setAccessibilityRole(.button)
         setAccessibilityIdentifier("launcher.\(entry.id)")
         setAccessibilityLabel(entry.name)
         setAccessibilityValue(entry.status.text)
         needsDisplay = true
     }
 
-    /// The same as a click: closes the menu and opens the feature. A button that only reports does nothing.
-    @discardableResult
-    func press() -> Bool {
-        guard let open = entry.open else { return false }
+    /// The same as a click: closes the menu and opens the feature.
+    func press() {
         action()
-        open()
+        entry.open()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        press()
         return true
     }
 
-    override func accessibilityPerformPress() -> Bool { press() }
-
-    override func mouseDown(with event: NSEvent) { pressed = entry.open != nil }
+    override func mouseDown(with event: NSEvent) { pressed = true }
 
     override func mouseUp(with event: NSEvent) {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
@@ -221,7 +220,7 @@ final class LauncherButton: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let tint = entry.status.tone.color
-        if entry.open != nil, hovered || pressed || isFocused {
+        if hovered || pressed || isFocused {
             Palette.track.withAlphaComponent(pressed ? 0.22 : 0.10).setFill()
             NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 8, yRadius: 8).fill()
         }

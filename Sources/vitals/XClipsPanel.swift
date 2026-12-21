@@ -726,7 +726,7 @@ enum XClipsPanelChecks {
               entry.status.tone == .neutral else {
             throw CommandError.failure("XClipsPanel.slice did not produce the expected launcher entry.")
         }
-        entry.open?()
+        entry.open()
         guard openedViaSlice else {
             throw CommandError.failure("XClipsPanel.slice open action did not fire.")
         }

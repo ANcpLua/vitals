@@ -39,7 +39,6 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Messages | your mailbox, `@human` | nothing yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save Manually |
-| Heizöl | nothing; it only reports | whether the service runs |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -165,7 +164,10 @@ A hosted chat changes checklists with the relay's tool `checklist_update`: it ad
 unticks and assigns lines, and since 2026-12-21 it also rewords and removes them. Vitals tells
 the relay that it knows those two actions with `checklist_edit` in its snapshot, and a relay
 that sends an action Vitals does not know loses the link. A write from claude.ai or Gemini Web
-counts as yours, because both ask you before each one (seen 2026-12-20). The list records it as
+counts as yours, because the chat asks you first: both did, also with all tools allowed (seen
+2026-12-20). Gemini promises the question while the action stands on **Always ask**, and on
+**Allow** only for what it considers sensitive ([Google's help](https://support.google.com/gemini/answer/18766567),
+read 2026-12-22). Vitals can't see that setting, so leave it on **Always ask**. The list records such a write as
 `{"name": "cloud-NAME", "human": true, "via": "claude.ai"}`, where `via` is the platform the
 relay read from the chat's sign-in. Any other platform, or none as from an older relay, stays
 `human: false`. Such a write wakes the session that owns the line, as your click does. A removed
@@ -317,12 +319,6 @@ binaries (`*.mp4`, `*.mov`, `*.m4v`, `*.webm`, `*.mkv`) gitignored locally; offl
 remotes surface a non-fatal inline warning without failing the local clip.
 
 ## System and configuration
-
-The **Heizöl** button shows one thing about the local heating-oil service: whether it runs.
-When the menu opens, Vitals tries one TCP connection to `127.0.0.1:8000` and sends no request,
-so opening the menu leaves the service idle. The button has no window.
-To show it on this Mac run `defaults write dev.ancplua.vitals HeatingOilMonitorEnabled -bool true`.
-To remove it run `defaults delete dev.ancplua.vitals HeatingOilMonitorEnabled` and reopen the menu.
 
 | Window | What you can see or do |
 | --- | --- |

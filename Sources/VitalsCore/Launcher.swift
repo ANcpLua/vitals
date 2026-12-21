@@ -130,13 +130,4 @@ extension LauncherStatus {
         files > 0 ? LauncherStatus(.neutral, "\(files) \(files == 1 ? "file" : "files")")
             : LauncherStatus(.off, "no live agents")
     }
-
-    /// One thing about the heating-oil service: whether it answers.
-    public static func service(running: Bool?) -> LauncherStatus {
-        switch running {
-        case true?: LauncherStatus(.good, "running")
-        case false?: LauncherStatus(.bad, "not running")
-        case nil: LauncherStatus(.neutral, "not checked yet")
-        }
-    }
 }

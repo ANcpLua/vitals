@@ -72,11 +72,8 @@ enum PreviewCommands {
     /// The launcher in two sets of synthetic states, so that every tone, face and badge can be looked at.
     static func launcher(_ arguments: [String]) throws {
         let directory = try directory(for: "launcher-preview", arguments: arguments)
-        func entry(_ id: String, _ name: String, _ caption: String, _ face: LauncherEntry.Face, _ status: LauncherStatus,
-                   opens: Bool = true) -> LauncherEntry {
-            var open: (@MainActor () -> Void)?
-            if opens { open = {} }
-            return LauncherEntry(id: id, name: name, caption: caption, face: face, status: status, open: open)
+        func entry(_ id: String, _ name: String, _ caption: String, _ face: LauncherEntry.Face, _ status: LauncherStatus) -> LauncherEntry {
+            LauncherEntry(id: id, name: name, caption: caption, face: face, status: status) {}
         }
         func entries(calm: Bool) -> [LauncherEntry] {
             let relay: LauncherStatus.RelayLink = calm ? .connected : .notSetUp
@@ -100,8 +97,7 @@ enum PreviewCommands {
                       LauncherStatus(.neutral, "your mailbox, @human")),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
-                      LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips")),
-                entry("heating-oil", "Heizöl-Monitor", "Heizöl", .symbol("flame.fill"), .service(running: calm), opens: false)
+                      LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips"))
             ]
         }
         for (name, calm) in [("launcher-calm", true), ("launcher-attention", false)] {

@@ -27,7 +27,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let awake = AwakeMenu()
     private let mcp = MCPMenu()
     private let transcripts = TranscriptsMenu()
-    private let heatingOil = HeatingOilStatus()
     private let clipboard: ClipboardMonitor = {
         let store = ClipboardMonitor.configuredStore()
         return ClipboardMonitor(url: store.url, isTestHistory: store.isTest)
@@ -61,8 +60,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         mcp.slice,
         messagesSlice,
         transcripts.slice,
-        XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
-        heatingOil.slice
+        XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() })
     ]
 
     /// Kept current by a watch on the checklist folder, for the menu bar, the launcher and the banner.
@@ -125,7 +123,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         credentials.onStatusChange = launcherChanged
         dotfiles.onStatusChange = launcherChanged
         awake.onStatusChange = launcherChanged
-        heatingOil.onStatusChange = launcherChanged
         mcp.onChange = launcherChanged
         mcp.sessionDirectories = { [weak self] in self?.claude.sessionDirectories ?? [] }
         transcripts.model = { [weak self] in self?.claude.model() }
@@ -232,7 +229,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         agentMail.setMenuOpen(true)
         claude.refreshSessions()
         refresh(refreshPurgeableDisk: true)
-        heatingOil.check()
         Task { @MainActor [weak self] in
             guard let self, self.menuIsOpen else { return }
             self.dotfiles.refreshIfNeeded()

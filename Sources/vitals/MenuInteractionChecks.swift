@@ -85,15 +85,13 @@ enum MenuInteractionChecks {
     }
 
     /// The launcher's buttons: each is one accessibility element with its feature's name and its
-    /// state in words, a press closes the menu and then opens the feature, and a button that only
-    /// reports does nothing. Real clicks are proven on the installed app.
+    /// state in words, and a press closes the menu and then opens the feature. Real clicks are
+    /// proven on the installed app.
     private static func checkLauncher() throws {
         @MainActor final class Log { var events: [String] = [] }
         let log = Log()
-        func entry(_ id: String, _ face: LauncherEntry.Face, _ status: LauncherStatus, opens: Bool = true) -> LauncherEntry {
-            var open: (@MainActor () -> Void)?
-            if opens { open = { log.events.append("open \(id)") } }
-            return LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: face, status: status, open: open)
+        func entry(_ id: String, _ face: LauncherEntry.Face, _ status: LauncherStatus) -> LauncherEntry {
+            LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: face, status: status) { log.events.append("open \(id)") }
         }
         let entries = [
             entry("relay", .pill(LauncherStatus.RelayLink.connected.word), .relay(.connected, label: "Connected since 21:52")),
@@ -101,7 +99,7 @@ enum MenuInteractionChecks {
             entry("placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
             entry("checklists", .symbol("checklist"), .checklists(waiting: 2)),
             entry("keys", .symbol("key.fill"), LauncherStatus(.attention, "3 missing · 6 need attention", count: 9)),
-            entry("service", .symbol("flame.fill"), .service(running: false), opens: false)
+            entry("transcripts", .symbol("doc.text.fill"), .transcripts(files: 0))
         ]
         let launcher = LauncherView(entries: entries, width: 352) { log.events.append("dismiss") }
         launcher.layoutSubtreeIfNeeded()
@@ -114,16 +112,13 @@ enum MenuInteractionChecks {
         for (button, entry) in zip(launcher.buttons, entries) {
             guard button.isAccessibilityElement(), button.accessibilityLabel() == entry.name,
                   button.accessibilityValue() as? String == entry.status.text,
-                  button.accessibilityRole() == (entry.open == nil ? .staticText : .button) else {
+                  button.accessibilityRole() == .button else {
                 throw CommandError.failure("The launcher button \(entry.id) is not one accessibility element with its name, state and role.")
             }
         }
         guard launcher.buttons[3].accessibilityValue() as? String == "2 for you",
               launcher.buttons[3].accessibilityPerformPress(), log.events == ["dismiss", "open checklists"] else {
             throw CommandError.failure("A press on a launcher button did not close the menu and then open its feature: \(log.events).")
-        }
-        guard !launcher.buttons[5].accessibilityPerformPress(), log.events.count == 2 else {
-            throw CommandError.failure("The button that only reports a service acted on a press.")
         }
         // The arrows walk the grid and Return presses the button they stopped on.
         func key(_ code: UInt16) throws {

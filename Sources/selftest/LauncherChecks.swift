@@ -74,8 +74,5 @@ func runLauncherChecks() {
            && LauncherStatus.servers(1, tools: 1, probing: true).text == "1 server · 1 tool · checking", "the MCP button counts wrongly")
     expect(LauncherStatus.transcripts(files: 0).tone == .off && LauncherStatus.transcripts(files: 23).text == "23 files",
            "the Transcripts button counts wrongly")
-    expect(LauncherStatus.service(running: true) == LauncherStatus(.good, "running")
-           && LauncherStatus.service(running: false) == LauncherStatus(.bad, "not running")
-           && LauncherStatus.service(running: nil).tone == .neutral, "the service button does not say running or not")
-    print("ok    launcher: each button's tone, badge and words for checklists, keys, dotfiles, Stay awake, System, relay, clipboard, MCP, transcripts and a service")
+    print("ok    launcher: each button's tone, badge and words for checklists, keys, dotfiles, Stay awake, System, relay, clipboard, MCP and transcripts")
 }

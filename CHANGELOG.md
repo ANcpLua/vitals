@@ -1,5 +1,11 @@
 # Vitals changes
 
+## 2026-12-22
+
+- **Heizöl is gone.** The oil is found, so the **Heizöl** button, its check of `127.0.0.1:8000`, the unused submenu with its client and checks, `menu-overflow-selftest --local-heating-oil` and the setting `HeatingOilMonitorEnabled` are removed. It was the only button that opened nothing, so `LauncherEntry.open` is no longer optional and every launcher button acts on a press. `defaults delete dev.ancplua.vitals HeatingOilMonitorEnabled` clears a leftover setting. No other click, key or control changed.
+- **When a web chat asks before it writes.** The README, `ChecklistActor` and the `vitals-checklist` skill said that Gemini Web asks before every write. Gemini promises that while the action stands on **Always ask**, and on **Allow** only for what it considers sensitive (support.google.com/gemini/answer/18766567, read 2026-12-22). What Vitals records is unchanged.
+- **Shorter `vitals-checklist` skill.** It points to `vitals checklist --help` for the write receipts and the full option list, and says of the reactive events who is woken, what the line looks like and when to use `changes` or `watch`.
+
 ## 2026-12-21
 
 - **Web chats edit and remove checklist lines, and their writes count as Alexander's.** claude.ai and Gemini Web ask before every write, also under "allow all tools" (seen 2026-12-20), so that click makes a web chat's write Alexander's own. With a relay that sends no platform every hosted write stays `human: false`, as before.
