@@ -74,7 +74,7 @@ While two such items are open, the menu bar shows a button of its own next to th
 **YOU 2** in a filled capsule. One click on it opens them. The readings open the menu as
 before. When an agent puts a new item
 in front of you, Vitals shows a banner and plays a sound, and a click on the banner opens
-the same view. macOS asks once whether Vitals may send notifications. The bell at the bottom of the
+the same view. The banner names who put the item there. macOS asks once whether Vitals may send notifications. The bell at the bottom of the
 checklist window holds the one choice for this: no notification, a banner without sound,
 or a banner with one of the system sounds, which plays when you choose it. The banner
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
@@ -173,11 +173,11 @@ line leaves no file in Downloads; **Activity** keeps its text.
 
 On the two lists Vitals keeps for agent mail, **Agent mail: held** and **Agent mail: dead
 letters**, a hosted chat can only tick or remove a dead letter, which closes a notice; removing
-one takes a known platform. Releasing held mail and continuing a loop that stopped at the hop
+one takes claude.ai or Gemini Web. Releasing held mail and continuing a loop that stopped at the hop
 limit wait for your click in Vitals, although hop-limit lines stand next to the dead letters.
 Vitals decides by the kind it noted when it made the line, in
 `~/Library/Application Support/Vitals/agent-mail-links.json`, and refuses a line without one,
-such as a dead letter that was ticked before this version.
+such as a dead letter that was ticked before 2026-12-21.
 
 What this cannot tell apart: a Claude Code cloud session uses the same claude.ai sign-in and
 runs without the question, so its writes count as yours too. A process on this Mac runs as your

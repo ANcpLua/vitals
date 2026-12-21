@@ -498,7 +498,10 @@ private struct ItemAdderCaption: View {
     var body: some View {
         if let adder = list.itemAdder(for: item.id), adder != list.creator {
             let shown = WorkChecklist.displayCreator(adder, peers: peers)
-            Text("Added by \(shown.label)")
+            // The name is the author's own choice, so the icon and the words say what they are.
+            Label("Added by \(shown.label)", systemImage: adder.origin.symbol)
+                .help(adder.origin.caption)
+                .accessibilityLabel("Added by \(shown.label), \(adder.origin.caption)")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .padding(.leading, 22)

@@ -447,6 +447,20 @@ func runChecklistWebChatChecks() {
         _ = watch.update([list])
         try list.set(false, item: day, actor: .user)
         expect(watch.update([list]).isEmpty, "the person's own click was announced to them")
+
+        // The banner names who put the line there, also on a list the person made.
+        for (author, name) in [(web, "cloud-opus-web-7k2p (claude.ai)"), (unknown, "cloud-opus-web-7k2p"), (agent, "Test agent")] {
+            var own = try WorkChecklist(title: "Trip", workspace: "", actor: .user)
+            try own.add("Pack", actor: .user)
+            var bell = WaitingWatch()
+            _ = bell.update([own])
+            try own.apply(.add("Human: approve the deploy"), actor: author, kind: { _ in nil })
+            let added = WaitingWatch.notice(for: bell.update([own]))?.message
+            try own.apply(.assign(own.items[0].id, toHuman: true), actor: author, kind: { _ in nil })
+            let assigned = WaitingWatch.notice(for: bell.update([own]))?.message
+            expect(added == "Human: approve the deploy · \(name) · Trip" && assigned == "Pack · \(name) · Trip",
+                   "the banner reads \(added ?? "nothing") and \(assigned ?? "nothing")")
+        }
     } catch {
         fail("checklist web chat: \(error.localizedDescription)")
     }

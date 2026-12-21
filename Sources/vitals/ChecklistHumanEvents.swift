@@ -116,9 +116,16 @@ final class ChecklistHumanEventDispatcher {
     }
 
     /// The text as it stands between the line's quotes: on one line and without a double quote of
-    /// its own, so that no text ends the quotation and poses as another event.
+    /// its own, so that no text ends the quotation and poses as another event. agent-mail puts
+    /// `[vitals]` before each line it finds, and Python also breaks lines at U+001C to U+001E,
+    /// which are no whitespace to Swift, so every control character counts as a space here.
     static func excerpt(_ text: String?, limit: Int = 120) -> String {
-        let collapsed = (text ?? "")
+        let breaks: Set<Unicode.GeneralCategory> = [.control, .lineSeparator, .paragraphSeparator]
+        var plain = String.UnicodeScalarView()
+        for scalar in (text ?? "").unicodeScalars {
+            plain.append(breaks.contains(scalar.properties.generalCategory) ? " " : scalar)
+        }
+        let collapsed = String(plain)
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
             .replacingOccurrences(of: "\"", with: "'")

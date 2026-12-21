@@ -51,7 +51,9 @@ Read at commit `087ba01` on 2026-11-30. CLI results were measured the same day w
 - **Hosted chats.** Through the relay, `checklist_update` takes `add`, `check`, `uncheck`,
   `assign_human` and `assign_agents` (`Sources/vitals/HostedAgentsProtocol.swift:46-50`). A hosted
   `add` has no flag, so the text convention decides, and the chat writes as a non-human actor named
-  `cloud-<chat>` (`HostedAgentsProtocol.swift:110-121`).
+  `cloud-<chat>` (`HostedAgentsProtocol.swift:110-121`). Since 2026-12-21 it also takes `edit` and
+  `remove`, and a chat on claude.ai or Gemini Web writes as a human actor with its platform in
+  `via` (`README.md`, "Hosted agents").
 - **Window.** The checklist window shows a **Waiting for you** entry at the top of its sidebar
   while items wait, with their count as badge (`Sources/vitals/ChecklistPanel.swift:426-431`). Its
   view groups the open items by list under the heading "N open items in M checklists"
@@ -69,7 +71,7 @@ Read at commit `087ba01` on 2026-11-30. CLI results were measured the same day w
   (`Checklist.swift:236-259`, `MenuBar.swift:146-158`). The known set is saved in user defaults under
   `ChecklistWaitingKnown`, so items added while Vitals was not running are announced at its next
   start (`MenuBar.swift:27-28`, `:149`). One item gives the title "Waiting for you" and the text
-  "item · list"; several give "N new items wait for you" (`Checklist.swift:261-265`). The bell in
+  "item · list" (since 2026-12-21 "item · who put it there · list"); several give "N new items wait for you" (`Checklist.swift:261-265`). The bell in
   the checklist window chooses no notification, a silent banner, or a banner with a system sound,
   `Glass` by default (`Sources/vitals/WaitingAlert.swift:6-35`).
 - **Finishing.** `finish` refuses while any item is open, including items that wait for Alexander
@@ -92,8 +94,8 @@ The output above is from a synthetic list measured on 2026-11-30; the IDs differ
 
 Agents use the CLI or, from claude.ai, the relay's `checklist_update`. They can add items, assign
 them to Alexander and back, and check or uncheck them. A list with an item still waiting for
-Alexander cannot be finished. Alexander's own edits from the window are recorded with a human actor, so an agent
-reads them with `vitals checklist changes ID REVISION --human`.
+Alexander cannot be finished. Alexander's own edits from the window, and since 2026-12-21 those of a
+web chat, are recorded with a human actor, so an agent reads them with `vitals checklist changes ID REVISION --human`.
 
 ## Acceptance criteria
 

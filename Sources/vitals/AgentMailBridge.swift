@@ -263,6 +263,11 @@ final class AgentMailBridge {
 
     // MARK: - Notice projection
 
+    /// The kind agent-mail and the relay give a dead letter. A notice of a kind this version does
+    /// not know still becomes a line, without a link: what it stands for is unknown, so a web chat
+    /// cannot take it off the list. Its line can appear twice if the first acknowledgment is lost.
+    private static let deadLetterKind = AgentMailItemKind.deadLetter.rawValue
+
     /// Drains `agent-mail _notices-pop`, projects items into Vitals checklists, emits any
     /// `cancel_request` frames via `emitFrame` (when connected), and acknowledges only synced IDs.
     func drainLocalNotices(emitFrame: ((String) throws -> Void)?) async throws {
@@ -343,13 +348,15 @@ final class AgentMailBridge {
                     preview: notice.preview
                 )
                 let itemID = try addItem(text, toListTitled: Self.deadLettersListTitle)
-                links[itemID] = AgentMailLinkStore.Entry(
-                    kind: .deadLetter,
-                    messageId: notice.messageID,
-                    noticeId: notice.id,
-                    senderChat: Self.hostedChatName(from: notice.sender)
-                )
-                changed = true
+                if notice.kind == Self.deadLetterKind {
+                    links[itemID] = AgentMailLinkStore.Entry(
+                        kind: .deadLetter,
+                        messageId: notice.messageID,
+                        noticeId: notice.id,
+                        senderChat: Self.hostedChatName(from: notice.sender)
+                    )
+                    changed = true
+                }
             }
             existingNoticeIDs.insert(notice.id)
         }
@@ -387,12 +394,14 @@ final class AgentMailBridge {
                     preview: notice.preview
                 )
                 let itemID = try addItem(text, toListTitled: Self.deadLettersListTitle)
-                links[itemID] = AgentMailLinkStore.Entry(
-                    kind: .deadLetter,
-                    messageId: notice.messageID,
-                    noticeId: notice.noticeID,
-                    senderChat: Self.hostedChatName(from: notice.sender)
-                )
+                if notice.kind == Self.deadLetterKind {
+                    links[itemID] = AgentMailLinkStore.Entry(
+                        kind: .deadLetter,
+                        messageId: notice.messageID,
+                        noticeId: notice.noticeID,
+                        senderChat: Self.hostedChatName(from: notice.sender)
+                    )
+                }
             }
             existingNoticeIDs.insert(notice.noticeID)
             changed = true

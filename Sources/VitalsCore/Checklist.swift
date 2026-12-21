@@ -147,16 +147,20 @@ public struct ChecklistWaiting: Encodable, Sendable, Equatable {
     public let workspace: String
     public let item: String
     public let text: String
+    /// The list's creator.
     public let createdBy: ChecklistActor?
+    /// Who put the item in front of the person, while the list's activity still tells.
+    public let waitingBy: ChecklistActor?
 
     public init(list: String, title: String, workspace: String, item: String, text: String,
-                createdBy: ChecklistActor? = nil) {
+                createdBy: ChecklistActor? = nil, waitingBy: ChecklistActor? = nil) {
         self.list = list
         self.title = title
         self.workspace = workspace
         self.item = item
         self.text = text
         self.createdBy = createdBy
+        self.waitingBy = waitingBy
     }
 }
 
@@ -401,8 +405,13 @@ public struct WorkChecklist: Codable, Sendable {
         let owner = creator
         return waitingForHuman.map {
             ChecklistWaiting(list: id, title: title, workspace: workspace, item: $0.id, text: $0.text,
-                             createdBy: owner)
+                             createdBy: owner, waitingBy: waitingCause(of: $0.id))
         }
+    }
+
+    /// Who last added the item, assigned it to the person or took its tick back.
+    private func waitingCause(of itemID: String) -> ChecklistActor? {
+        audit.last { $0.itemID == itemID && ["added", "assigned to human", "unchecked"].contains($0.action) }?.actor
     }
 
     /// Without `forHuman` the text decides: a line that starts with `Human:` waits for the person.
@@ -569,20 +578,16 @@ public struct WaitingWatch: Sendable {
         let before = known
         known = Set(waiting.map(\.item))
         guard let before else { return [] }
-        return waiting.filter { entry in
-            guard !before.contains(entry.item) else { return false }
-            let cause = lists.first { $0.id == entry.list }?.audit.last {
-                $0.itemID == entry.item && ["added", "assigned to human", "unchecked"].contains($0.action)
-            }
-            return cause?.actor.origin != .click
-        }
+        return waiting.filter { !before.contains($0.item) && $0.waitingBy?.origin != .click }
     }
 
     public static func notice(for items: [ChecklistWaiting]) -> (title: String, message: String)? {
         guard let first = items.first else { return nil }
         let text = first.text.count > 160 ? first.text.prefix(159) + "…" : first.text
         if items.count == 1 {
-            if let author = first.createdBy?.name, !author.isEmpty {
+            // Not the list's creator: on a list of the person's own that would put their name to
+            // a line somebody else wrote.
+            if let author = first.waitingBy?.label, !author.isEmpty {
                 return ("Waiting for you", "\(text) · \(author) · \(first.title)")
             }
             return ("Waiting for you", "\(text) · \(first.title)")
