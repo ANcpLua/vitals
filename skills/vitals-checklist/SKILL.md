@@ -76,8 +76,9 @@ device prompt or pasted secret (Touch ID, passkey, 2FA code, macOS privacy promp
 secret), or a product goal or taste fork. One more case comes from
 the repository whose app Alexander operates: where its `CLAUDE.md` asks for it, a changed
 interaction ends with one `Human:` line that lists the clicks for Alexander to try, and
-their tick is the acceptance (Vitals: "Verify and ship", since 2026-12-09). Such a line needs
-no tag: `interoception` lets a `Human:` line through without a reason since 2026-12-15. Any choice the agent can
+their tick is the acceptance (Vitals: "Verify and ship", since 2026-12-09). Any agent may add
+a `Human:` line directly, workers included; with a `Report to:` line, it also mails the line to each
+report target. Any choice the agent can
 make on its own (such as picking a release day, an implementation detail or a routine
 cleanup) is made under your Vollmacht and recorded as an agent line with the reading
 noted. Vitals collects `Human:` lines from every list under **Waiting for you**, so add
