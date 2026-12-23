@@ -9,6 +9,78 @@ struct UsageBarItem: Equatable {
     let fraction: Double
 }
 
+/// View state for the redesigned Agents section (both in the menu and in the pop-out window).
+/// Defaults to the cleanest view (`clean` scope, compact cards) while letting every agent and
+/// every detail be revealed in one click. `Copy all` always exports every agent regardless of view options.
+struct AgentViewOptions: Equatable, Sendable {
+    enum Scope: String, CaseIterable, Equatable, Sendable {
+        case clean
+        case all
+    }
+
+    var scope: Scope = .clean
+    /// In `.clean` mode, reveals active/warm detached workers (< 1h idle) without switching to `.all`.
+    var includeActiveDetached = false
+    /// In `.clean` mode, reveals cold interactive Claude sessions without switching to `.all`.
+    var includeCold = false
+    /// Default is compact 2-line cards; true expands every card's details.
+    var showAllDetails = false
+    /// Individually expanded card IDs (`AgentSessionRow.stableID`) when `showAllDetails` is false.
+    var expandedIDs: Set<String> = []
+    /// Optional search query used by the pop-out Agents window.
+    var searchQuery = ""
+
+    func isExpanded(_ id: String) -> Bool {
+        showAllDetails || expandedIDs.contains(id)
+    }
+
+    mutating func toggleExpanded(_ id: String) {
+        if showAllDetails {
+            showAllDetails = false
+            expandedIDs.remove(id)
+        } else if expandedIDs.contains(id) {
+            expandedIDs.remove(id)
+        } else {
+            expandedIDs.insert(id)
+        }
+    }
+}
+
+enum AgentTone: Equatable, Sendable {
+    case blue
+    case amber
+    case mint
+    case coral
+    case neutral
+
+    @MainActor var color: NSColor {
+        switch self {
+        case .blue: Palette.blue
+        case .amber: Palette.amber
+        case .mint: Palette.mint
+        case .coral: Palette.coral
+        case .neutral: Palette.secondary
+        }
+    }
+}
+
+struct CompactCacheChip: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case gauge(Double)
+        case dot(String)
+        case pill
+    }
+
+    let kind: Kind
+    let text: String
+    let tone: AgentTone
+}
+
+struct AgentCardAlert: Equatable, Sendable {
+    let text: String
+    let tone: AgentTone
+}
+
 struct ClaudeSectionModel: Equatable {
     let telemetry: ClaudeTelemetrySnapshot
     let geminiUsage: GeminiUsageSnapshot
@@ -59,41 +131,261 @@ struct ClaudeSectionModel: Equatable {
     static let usageRowHeight: CGFloat = 42
     static let messageHeight: CGFloat = 24
     static let headerHeight: CGFloat = 28
-    static let sessionsHeaderHeight: CGFloat = 36
-    static let sessionRowHeight: CGFloat = 37
-    static let moreHeight: CGFloat = 20
+    static let sessionsHeaderHeight: CGFloat = 34
+    static let filterBarHeight: CGFloat = 28
+    static let sectionDividerHeight: CGFloat = 9
     static let detailLineHeight: CGFloat = 14
     @MainActor static let detailFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
     static let bottomPadding: CGFloat = 6
-    static let maxSessionRows = 6
+    /// Detached workers (detached shared-server `agy`, Claude `bg` daemon, scratchpad workers) stay
+    /// hidden in the Clean default view until they have been idle/cold for at least one hour.
+    static let detachedColdThreshold: TimeInterval = 3_600
 
-    /// How many agents the block shows before "Show n more". The menu lowers it until the
-    /// block fits the screen without scrolling.
-    var sessionRowLimit = ClaudeSectionModel.maxSessionRows
+    /// True for background/detached workers that shouldn't clutter the Clean default view while
+    /// actively working or recently idle (< 1h).
+    func isDetachedWorker(_ row: AgentSessionRow) -> Bool {
+        switch row.subject {
+        case .antigravity(let gemini, _):
+            return gemini.isDetached
+        case .claude(let session, let peer):
+            return session.kind == "bg" || (peer == nil && session.isScratchpadWorker)
+        case .geminiWeb, .webChat, .hosted, .peerOnly:
+            return false
+        }
+    }
 
-    /// A Claude Code session that waits on a cold prompt cache: its next turn would read its whole
-    /// context again at full price. The block folds these away, and "or close" ends them.
+    /// Idle duration for a detached worker (0 while actively working).
+    func detachedIdleSeconds(_ row: AgentSessionRow) -> TimeInterval? {
+        guard isDetachedWorker(row) else { return nil }
+        switch row.subject {
+        case .antigravity(let gemini, _):
+            if gemini.status.isWorking { return 0 }
+            if let cache = gemini.cache { return cache.idle(now: now) }
+            if let last = gemini.lastActiveAt { return max(0, now.timeIntervalSince(last)) }
+            return nil
+        case .claude(let session, _):
+            if session.status.isWorking { return 0 }
+            if let last = caches[session.pid]?.main?.lastRequestAt { return max(0, now.timeIntervalSince(last)) }
+            return max(0, now.timeIntervalSince(session.updatedAt))
+        default:
+            return nil
+        }
+    }
+
+    /// True when a detached worker has been idle/cold for at least 1 hour and should surface in Clean view.
+    func isDetachedCold(_ row: AgentSessionRow) -> Bool {
+        guard let idle = detachedIdleSeconds(row) else { return false }
+        return idle >= Self.detachedColdThreshold
+    }
+
+    /// True when a detached worker is tucked away in the Clean default view (working or idle < 1h,
+    /// and not blocked waiting on the user or orphaned with a closed terminal).
+    func isHiddenDetachedWorker(_ row: AgentSessionRow) -> Bool {
+        guard isDetachedWorker(row), !isDetachedCold(row) else { return false }
+        let turn = status(row).turn
+        return turn != .needsYou && turn != .terminalClosed
+    }
+
+    /// A non-detached Claude Code session waiting on a cold prompt cache: its next turn would read
+    /// its whole context again at full price. Clean mode tucks these behind `+N cold` / `Close N`.
     func isCold(_ row: AgentSessionRow) -> Bool {
         guard case .claude(let session, _) = row.subject,
+              !isDetachedWorker(row),
               !session.status.isWorking,
               let cache = caches[session.pid]?.main else { return false }
         return !cache.isWarm(now: now)
     }
 
-    /// Every agent except the cold sessions, in the list's order.
-    var openRows: [AgentSessionRow] { rows.filter { !isCold($0) } }
+    /// Detached workers hidden in Clean default mode (working or < 1h idle).
+    var hiddenDetachedRows: [AgentSessionRow] { rows.filter(isHiddenDetachedWorker) }
+    /// Cold non-detached Claude Code sessions eligible for one-click handoff close.
     var coldRows: [AgentSessionRow] { rows.filter(isCold) }
 
-    var visibleSessions: [AgentSessionRow] {
-        Array(openRows.prefix(sessionRowLimit))
+    /// Rows shown for the active view options. `copyAllText()` never uses this filter and always
+    /// exports every row in `rows`.
+    func displayedRows(for options: AgentViewOptions = AgentViewOptions()) -> [AgentSessionRow] {
+        let scoped: [AgentSessionRow]
+        switch options.scope {
+        case .all:
+            // Keep active/open rows ahead of cold interactive Claude sessions so the list stays scannable.
+            let nonCold = rows.filter { !isCold($0) }
+            scoped = nonCold + coldRows
+        case .clean:
+            scoped = rows.filter { row in
+                if isHiddenDetachedWorker(row) && !options.includeActiveDetached { return false }
+                if isCold(row) && !options.includeCold { return false }
+                return true
+            }
+        }
+        let query = options.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return scoped }
+        return scoped.filter { row in
+            let fields: [String] = [
+                row.primary(title: title(row)),
+                row.originalAddress ?? "",
+                row.earlierNames.joined(separator: " "),
+                title(row) ?? "",
+                row.harnessBadge,
+                row.context,
+                row.fullWorkspace ?? "",
+                status(row).turnText
+            ]
+            return fields.contains { $0.lowercased().contains(query) }
+        }
     }
 
-    /// Behind "Show n more sessions": the agents that did not fit, then the cold sessions.
-    var foldedSessions: [AgentSessionRow] {
-        Array(openRows.dropFirst(sessionRowLimit)) + coldRows
+    /// Primary transcript path (if any) for quick Copy log / Reveal actions.
+    func primaryTranscriptPath(for row: AgentSessionRow) -> String? {
+        transcriptGroup(for: row)?.current?.path
     }
 
-    var hiddenSessionCount: Int { foldedSessions.count }
+    /// Compact identity subtitle shown only when it adds real recognition on a collapsed card
+    /// (for example a human title under a hash-based `@neon-…` address, or a Claude `waitingFor` reason).
+    func cardSubtitle(_ row: AgentSessionRow) -> String? {
+        switch row.subject {
+        case .antigravity(let gemini, let peer):
+            guard let title = gemini.title, !title.isEmpty else { return nil }
+            let primary = row.primary(title: self.title(row))
+            if primary == title { return nil }
+            // Show the title cleanly whenever the top address is an auto-generated peer hash or differs.
+            if peer != nil { return title }
+            return nil
+        case .claude(let session, _):
+            if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty {
+                return reason
+            }
+            return nil
+        case .geminiWeb(let gemini):
+            return gemini.shortURL
+        case .hosted(let peer):
+            var parts: [String] = []
+            if peer.openRequests > 0 { parts.append("\(peer.openRequests) open") }
+            if peer.unreadCount > 0 { parts.append("\(peer.unreadCount) unread") }
+            if !peer.hasRedundantCloudLabel, !peer.label.isEmpty {
+                parts.insert(peer.label, at: 0)
+            }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        case .webChat, .peerOnly:
+            return nil
+        }
+    }
+
+    /// High-signal alert strip shown on collapsed cards for critical states only.
+    func cardAlert(_ row: AgentSessionRow) -> AgentCardAlert? {
+        switch row.subject {
+        case .claude(let session, _):
+            if session.terminalClosed {
+                return AgentCardAlert(text: "Terminal closed · pid \(session.pid)", tone: .coral)
+            }
+            if isDetachedCold(row), let idle = detachedIdleSeconds(row) {
+                return AgentCardAlert(text: "Detached worker · cold \(PromptCacheText.idle(idle))", tone: .amber)
+            }
+            if let fix = autoFix[session.pid], let state = autoFixState(session) {
+                let tone: AgentTone = switch state {
+                case .watching: .blue
+                case .working: .amber
+                case .failing: .coral
+                case .ready: .mint
+                case .approval, .closed: .neutral
+                }
+                return AgentCardAlert(text: "\(AutoFix.marker(fix.pr)) · \(state.label)", tone: tone)
+            }
+            return nil
+        case .antigravity(let gemini, _):
+            if gemini.terminalClosed {
+                let suffix = gemini.pid.map { " · pid \($0)" } ?? ""
+                return AgentCardAlert(text: "Terminal closed\(suffix)", tone: .coral)
+            }
+            if isDetachedCold(row), let idle = detachedIdleSeconds(row) {
+                return AgentCardAlert(text: "Detached · cold \(PromptCacheText.idle(idle))", tone: .amber)
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    /// Compact context/activity readout for the right side of a card's telemetry line.
+    func compactContext(_ row: AgentSessionRow) -> (text: String, tone: AgentTone) {
+        switch row.subject {
+        case .claude(let session, _):
+            guard let burn = burns[session.pid] else { return ("", .neutral) }
+            let ctx = burn.counts.calls > 0 ? burn.counts.context : (burn.lastContext ?? 0)
+            let pct = ctx > 0 ? TokenFormat.contextPercent(ctx) : nil
+            let tone: AgentTone = if let pct {
+                pct >= 90 ? .coral : pct >= 75 ? .amber : .neutral
+            } else { .neutral }
+            if burn.counts.calls > 0, let pct {
+                return ("×\(burn.counts.calls) · \(pct)%", tone)
+            }
+            if let pct { return ("\(pct)%", tone) }
+            return (burn.short, .neutral)
+        case .antigravity(let gemini, _):
+            let ctx = gemini.lastContext ?? gemini.averageContext ?? 0
+            let pct = ctx > 0 ? TokenFormat.contextPercent(ctx) : nil
+            let tone: AgentTone = if let pct {
+                pct >= 90 ? .coral : pct >= 75 ? .amber : .neutral
+            } else { .neutral }
+            if gemini.recentCalls > 0, let pct {
+                return ("×\(gemini.recentCalls) · \(pct)%", tone)
+            }
+            if let pct { return ("\(pct)%", tone) }
+            if gemini.recentCalls > 0 { return ("×\(gemini.recentCalls)", .neutral) }
+            return ("", .neutral)
+        case .geminiWeb(let gemini):
+            if gemini.isActiveTab { return ("active", .mint) }
+            if let at = gemini.lastActiveAt {
+                let age = Format.age(since: at, now: now)
+                return (age == "just now" ? age : "\(age) ago", .neutral)
+            }
+            return ("", .neutral)
+        case .webChat(let link):
+            let age = Format.age(since: link.addedAt, now: now)
+            return (age == "just now" ? "added" : "\(age) ago", .neutral)
+        case .hosted(let peer):
+            if let at = peer.lastCallAt {
+                let age = Format.age(since: at, now: now)
+                return (age == "just now" ? age : "\(age) ago", .neutral)
+            }
+            return ("", .neutral)
+        case .peerOnly:
+            return ("", .neutral)
+        }
+    }
+
+    /// Compact cache chip for collapsed cards (never shows "Cache expiry not reported" noise).
+    func compactCacheChip(_ row: AgentSessionRow) -> CompactCacheChip? {
+        guard let cache = status(row).cache else { return nil }
+        if cache.ttlSource == .estimated {
+            let elapsed = PromptCacheText.idle(now.timeIntervalSince(cache.lastRequestAt))
+            switch cache.implicitWarmth(now: now) {
+            case .fresh:
+                return CompactCacheChip(
+                    kind: .dot(cache.lastRequestMissed ? "◐" : "●"),
+                    text: elapsed,
+                    tone: cache.lastRequestMissed ? .amber : .mint
+                )
+            case .variable:
+                return CompactCacheChip(kind: .dot("◐"), text: elapsed, tone: .amber)
+            case .likelyCold:
+                return CompactCacheChip(kind: .dot("○"), text: elapsed, tone: .coral)
+            }
+        }
+        if !cache.isWarm(now: now) {
+            return CompactCacheChip(kind: .pill, text: "cold", tone: .coral)
+        }
+        let secs = Int(cache.remaining(now: now))
+        let clock = secs >= 60 ? "\(secs / 60)m" : "\(secs)s"
+        let tone: AgentTone = cache.isExpiring(now: now) ? .amber : .mint
+        return CompactCacheChip(kind: .gauge(cache.fractionLeft(now: now)), text: clock, tone: tone)
+    }
+
+    /// Height of the top header block (Claude + Quotas + Agents header + filter bar).
+    /// Agent cards live below as their own menu items so AppKit handles scrolling cleanly with no "Show more" gate.
+    func headerBlockHeight(showsFilterBar: Bool) -> CGFloat {
+        Self.headerHeight + usageBlockHeight + Self.sectionDividerHeight + Self.sessionsHeaderHeight
+            + (showsFilterBar ? Self.filterBarHeight : 0) + Self.bottomPadding
+    }
 
     /// The prompt for the chat that takes over what closed cold sessions left: their names,
     /// folders, log files and the way back, as they are known now.
@@ -123,25 +415,6 @@ struct ClaudeSectionModel: Equatable {
     private var usageBlockHeight: CGFloat {
         let messageHeight: CGFloat = telemetry.usage.unavailableMessage != nil ? Self.messageHeight : 0
         return messageHeight + CGFloat(usageBars.count) * Self.usageRowHeight
-    }
-
-    /// The largest number of agents, up to `maxSessionRows`, whose rows fit into `available` points
-    /// together with the block's fixed parts. At least one agent is shown.
-    @MainActor
-    func rowLimit(fitting available: CGFloat, width: CGFloat) -> Int {
-        let fixed = Self.headerHeight + usageBlockHeight + Self.sessionsHeaderHeight + Self.bottomPadding
-        var used = fixed
-        var limit = 0
-        let open = openRows
-        let folded = rows.count - open.count
-        for row in open.prefix(Self.maxSessionRows) {
-            let height = Self.rowHeight(detailLines(row, width: width))
-            let more = open.count > limit + 1 || folded > 0 ? Self.moreHeight : 0
-            if limit > 0, used + height + more > available { break }
-            used += height
-            limit += 1
-        }
-        return max(1, limit)
     }
 
     var statusByPeerName: [String: AgentRowStatus] {
@@ -254,16 +527,6 @@ struct ClaudeSectionModel: Equatable {
     func title(_ row: AgentSessionRow) -> String? {
         let texts = titles(row).map(\.text)
         return texts.isEmpty ? nil : texts.joined(separator: " · ")
-    }
-
-    func height(with details: [[SessionLine]]) -> CGFloat {
-        Self.headerHeight + usageBlockHeight + Self.sessionsHeaderHeight
-            + details.reduce(0) { $0 + Self.rowHeight($1) }
-            + (hiddenSessionCount > 0 ? Self.moreHeight : 0) + Self.bottomPadding
-    }
-
-    static func rowHeight(_ lines: [SessionLine]) -> CGFloat {
-        sessionRowHeight + CGFloat(lines.reduce(0) { $0 + $1.rows }) * detailLineHeight
     }
 
     func autoFixState(_ session: ClaudeSession) -> AutoFixState? {

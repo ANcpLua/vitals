@@ -2,20 +2,31 @@ import AppKit
 import VitalsClaude
 import VitalsCore
 
-/// PNG of the section on the menu's dark material, for `vitals sessions-preview`.
+/// PNG of the section + stacked agent cards on the menu's dark material, for `vitals sessions-preview`.
 @MainActor
 enum SessionsPreview {
-    static func write(_ model: ClaudeSectionModel, to url: URL) throws {
-        let view = ClaudeSectionView(model: model)
+    static func write(_ model: ClaudeSectionModel, options: AgentViewOptions = AgentViewOptions(), to url: URL) throws {
+        let width = MenuBarController.menuWidth
+        let header = ClaudeSectionView(model: model, width: width, options: options)
+        let cards = header.buildCardViews()
         let pad: CGFloat = 10
-        let bounds = NSRect(x: 0, y: 0, width: view.frame.width + pad * 2, height: view.frame.height + pad * 2)
+        let totalHeight = header.frame.height + cards.reduce(0) { $0 + $1.frame.height } + pad * 2
+        let bounds = NSRect(x: 0, y: 0, width: width + pad * 2, height: totalHeight)
         let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         let container = NSView(frame: bounds)
         container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor(srgbRed: 0.16, green: 0.16, blue: 0.17, alpha: 1).cgColor
-        view.frame.origin = NSPoint(x: pad, y: pad)
-        container.addSubview(view)
+        container.layer?.backgroundColor = NSColor(srgbRed: 0.14, green: 0.14, blue: 0.155, alpha: 1).cgColor
+
+        var y = bounds.height - pad - header.frame.height
+        header.frame.origin = NSPoint(x: pad, y: y)
+        container.addSubview(header)
+        for card in cards {
+            y -= card.frame.height
+            card.frame.origin = NSPoint(x: pad, y: y)
+            container.addSubview(card)
+        }
+
         window.contentView = container
         container.layoutSubtreeIfNeeded()
         container.display()
@@ -26,7 +37,8 @@ enum SessionsPreview {
     }
 
     /// Warm, a background session waiting for input, about to expire, cold,
-    /// an auto-fix PR whose CI fails, and an agy chat on its estimated clock.
+    /// an auto-fix PR whose CI fails, a standalone agy chat, a detached warm agy worker (<1h, hidden in Clean),
+    /// and a detached cold agy worker (1h+, surfaced in Clean).
     static func samples(now: Date, telemetry: ClaudeTelemetrySnapshot) -> ClaudeSectionModel {
         func session(
             _ pid: Int32, _ name: String, _ cwd: String, _ status: ClaudeSession.Status, hours: Double,
@@ -43,20 +55,36 @@ enum SessionsPreview {
                         lastMissCause: cause, hitRatio: hit, recacheTokens: prompt, version: "2.1.292")
         }
         let home = "/Users/example"
-        let warm = session(41_001, "Sessions view", home + "/Projects/example", .busy, hours: 1)
-        let waiting = session(41_005, "Nightly analyzer run", home + "/Projects/example", .waiting, hours: 2,
+        let warm = session(41_001, "Sessions view", home + "/RiderProjects/vitals", .busy, hours: 1)
+        let waiting = session(41_005, "Nightly analyzer run", home + "/RiderProjects/nami", .waiting, hours: 2,
                               kind: "bg", waitingFor: "input needed")
-        let expiring = session(41_002, "Rename the interfaces", home + "/Projects/example", .idle, hours: 5)
-        let cold = session(41_003, "Review notes", home + "/Projects/example", .idle, hours: 16)
-        let failing = session(41_004, "Migrate the build paths", home + "/Projects/example", .idle, hours: 16)
+        let expiring = session(41_002, "Rename the interfaces", home + "/RiderProjects/RefTrace", .idle, hours: 5)
+        let cold = session(41_003, "Review notes", home + "/RiderProjects/example", .idle, hours: 16)
+        let failing = session(41_004, "Migrate the build paths", home + "/RiderProjects/example", .idle, hours: 16)
         let coldCache = cache(ttl: 3_600, ago: 3 * 3_600, requests: 212, misses: 2, repaid: 1_300_000, cause: .expired, hit: 0.94, prompt: 912_000)
         let neon = GeminiSession(
             environment: .antigravity, sessionId: "0a1b2c3d-0000-4000-8000-000000000000", pid: 41_006,
-            title: "Review today's commits", model: "gemini-4-neon-xhigh", status: .idle, cwd: home + "/Projects/example",
+            title: "Review today's commits", model: "gemini-4-neon-xhigh", status: .idle, cwd: home + "/RiderProjects/vitals",
             lastActiveAt: now.addingTimeInterval(-34 * 60), lastContext: 392_000,
             cache: ImplicitCache(lastRequestAt: now.addingTimeInterval(-34 * 60), requests: 185, misses: 3,
                                  missRepaidTokens: 1_100_000, hitRatio: 0.96, recacheTokens: 392_000,
                                  compactions: 1, lastHitRatio: 0.98)
+        )
+        let detachedWarm = GeminiSession(
+            environment: .antigravity, sessionId: "11111111-2222-4333-8444-555555555555", pid: 41_099,
+            title: "Background skill check", model: "gemini-4-neon-xhigh", status: .idle, cwd: home + "/RiderProjects",
+            lastActiveAt: now.addingTimeInterval(-18 * 60), lastContext: 135_000,
+            cache: ImplicitCache(lastRequestAt: now.addingTimeInterval(-18 * 60), requests: 14, misses: 0,
+                                 hitRatio: 0.93, recacheTokens: 135_000),
+            isSharedServer: true, isDetached: true
+        )
+        let detachedCold = GeminiSession(
+            environment: .antigravity, sessionId: "22222222-3333-4444-8555-666666666666", pid: 41_099,
+            title: "Stale detached refactor", model: "gemini-4-helium-high", status: .idle, cwd: home + "/RiderProjects/nami",
+            lastActiveAt: now.addingTimeInterval(-78 * 60), lastContext: 220_000,
+            cache: ImplicitCache(lastRequestAt: now.addingTimeInterval(-78 * 60), requests: 40, misses: 1,
+                                 hitRatio: 0.91, recacheTokens: 220_000),
+            isSharedServer: true, isDetached: true
         )
         let pr = BoundPullRequest(number: 700, repo: "example-org/example", branch: "bugfix/example-branch", baseRef: "develop")
         let sampleGeminiUsage = GeminiUsageSnapshot(
@@ -101,7 +129,7 @@ enum SessionsPreview {
                 )
             ],
             processes: [failing.pid: ProcessUsage(cpuPercent: 0.3, footprintBytes: 274_726_912)],
-            gemini: [neon]
+            gemini: [neon, detachedWarm, detachedCold]
         )
     }
 }

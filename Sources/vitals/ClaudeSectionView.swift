@@ -3,40 +3,54 @@ import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
+/// The Claude + Gemini usage block and the redesigned Agents header/filter bar inside the menu.
+/// Individual agent cards live immediately below as their own `NSMenuItem`s so AppKit scrolls a
+/// long list natively without any "Show more" fold button, while toggling filters or expanding a
+/// card updates the open menu in place.
 @MainActor
 final class ClaudeSectionView: NSView {
-    private static let horizontalInset: CGFloat = 16
-    private let contentWidth: CGFloat
+    private static let horizontalInset: CGFloat = 14
     private let sectionLabel = NSTextField(labelWithString: "Claude")
     private let statusBadge = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(labelWithString: "")
+    private let divider = NSView()
     private let sessionsLabel = NSTextField(labelWithString: "Agents")
     private let sessionsDetail = NSTextField(labelWithString: "")
-    private let copyAllLabel = FlashLabel(text: "Copy all")
-    private let addLabel = FlashLabel(text: "+")
+    private let addButton = PillButton(symbol: "plus", title: "", accessibility: "Add web chat from clipboard")
+    private let copyAllButton = PillButton(symbol: "doc.on.doc", title: "Copy all", accessibility: "Copy all agents")
+    private let popOutButton = PillButton(symbol: "arrow.up.right.square", title: "", accessibility: "Open Agents window")
     private let refreshLabel = FlashLabel(text: "Refresh")
+
+    private let scopeTrack = NSView()
+    private let cleanScopeButton = PillButton(symbol: nil, title: "Clean", accessibility: "Show clean agent list")
+    private let allScopeButton = PillButton(symbol: nil, title: "All", accessibility: "Show all agents")
+    private let detachedFilterButton = PillButton(symbol: nil, title: "", accessibility: "Toggle detached workers")
+    private let coldFilterButton = PillButton(symbol: nil, title: "", accessibility: "Toggle cold sessions")
+    private let closeColdButton = PillButton(symbol: nil, title: "", accessibility: "Close cold sessions")
+    private let densityButton = PillButton(symbol: "list.bullet.rectangle", title: "Details", accessibility: "Toggle detailed agent cards")
+
     /// Asks for fresh usage numbers and sessions. The caption says when they were last read.
     var onRefresh: (@MainActor () -> Void)?
-    /// Draws the block again after **+** or **×**, without asking for usage numbers.
+    /// Draws the block again after **+** or **Hide**, without asking for usage numbers.
     var onShadowChange: (@MainActor () -> Void)?
-    /// Writes what **+** and **×** change. Replaced by the interaction checks, which must not write `/tmp`.
+    /// Closes the menu and opens the standalone SwiftUI Agents window.
+    var onOpenWindow: (@MainActor () -> Void)?
+    /// Called whenever the user toggles filter/density/expanded state so the menu controller can remember it while open.
+    var onOptionsChange: (@MainActor (AgentViewOptions) -> Void)?
+    /// Writes what **+** and **Hide** change. Replaced by interaction checks, which must not write `/tmp`.
     var updateShadow: @MainActor (@escaping (inout WebChatShadow) -> Void) -> Void = { change in
         _ = try? WebChatShadowStore().update(change)
     }
-    /// What **+** reads. Replaced by the interaction checks, which must not read the clipboard.
+    /// What **+** reads. Replaced by interaction checks, which must not read the clipboard.
     var readClipboard: @MainActor () -> String? = { NSPasteboard.general.string(forType: .string) }
     /// Counts **+** clicks, so a rejection's caption is reset only by its own timer.
     private var addAttempt = 0
-    private let moreButton = NSButton(title: "", target: nil, action: nil)
-    private let closeColdButton = NSButton(title: "", target: nil, action: nil)
-    /// "or close" was clicked once: until when a second click ends the cold sessions.
+    /// "Close N" was clicked once: until when a second click ends the cold sessions.
     private var closeArmedUntil: Date?
     private var closingCold = false
-    /// What the last close did, shown in the button's place for a minute, also in the view that
-    /// replaces this one when the list changes.
+    /// What the last close did, shown in the button's place for a minute, also across view rebuilds.
     static var closedNote: (text: String, until: Date)?
-    /// Ends the sessions and reports the ones that are gone. Replaced by the interaction checks,
-    /// which must not signal a process.
+    /// Ends cold Claude sessions and reports the ones that are gone. Replaced by interaction checks.
     var endSessions: @MainActor ([ClaudeSession], @escaping @MainActor @Sendable ([ClaudeSession]) -> Void) -> Void = { sessions, finished in
         DispatchQueue.global(qos: .userInitiated).async {
             let ended = sessions.filter { ClaudeSessionExit.end($0) != .stillRunning }
@@ -50,22 +64,20 @@ final class ClaudeSectionView: NSView {
             DispatchQueue.main.async { finished(outcome) }
         }
     }
-    private var usageRows: [MetricBarView] = []
-    private var sessionRows: [ClaudeSessionRowView] = []
-    private weak var sectionItem: NSMenuItem?
-    private var remainingItems: [NSMenuItem] = []
-    private(set) var sessionsExpanded = false
-    private var details: [[SessionLine]]
-    private var model: ClaudeSectionModel
     /// Replaced by interaction checks so clipboard tests never touch the user's pasteboard.
     var copyText: @MainActor (String) -> Void = Clipboard.copy
 
-    init(model: ClaudeSectionModel, width: CGFloat = 352) {
+    private var usageRows: [MetricBarView] = []
+    private weak var sectionItem: NSMenuItem?
+    private var cardItems: [NSMenuItem] = []
+    private(set) var viewOptions: AgentViewOptions
+    private var model: ClaudeSectionModel
+
+    init(model: ClaudeSectionModel, width: CGFloat = MenuBarController.menuWidth, options: AgentViewOptions = AgentViewOptions()) {
         self.model = model
-        let contentWidth = width - Self.horizontalInset * 2
-        self.contentWidth = contentWidth
-        details = model.visibleSessions.map { model.detailLines($0, width: contentWidth) }
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: model.height(with: details)))
+        self.viewOptions = options
+        let height = model.headerBlockHeight(showsFilterBar: !model.rows.isEmpty)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
 
         sectionLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         sectionLabel.textColor = Palette.primary
@@ -80,48 +92,86 @@ final class ClaudeSectionView: NSView {
         messageLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         messageLabel.lineBreakMode = .byTruncatingTail
 
-        sessionsLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.08).cgColor
+
+        sessionsLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
         sessionsLabel.textColor = Palette.primary
         sessionsDetail.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         sessionsDetail.lineBreakMode = .byTruncatingTail
 
-        moreButton.isBordered = false
-        moreButton.alignment = .left
-        moreButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        moreButton.contentTintColor = Palette.secondary
-        moreButton.target = self
-        moreButton.action = #selector(toggleRemainingSessions)
+        scopeTrack.wantsLayer = true
+        scopeTrack.layer?.cornerRadius = 7
+        scopeTrack.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06).cgColor
+        scopeTrack.layer?.borderWidth = 1
+        scopeTrack.layer?.borderColor = NSColor.white.withAlphaComponent(0.08).cgColor
 
-        closeColdButton.isBordered = false
-        closeColdButton.alignment = .left
-        closeColdButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        closeColdButton.target = self
-        closeColdButton.action = #selector(closeColdClicked)
-        closeColdButton.setAccessibilityLabel("Close cold sessions")
+        cleanScopeButton.usesSegmentStyle = true
+        allScopeButton.usesSegmentStyle = true
+        cleanScopeButton.onClick = { [weak self] in self?.setScope(.clean) }
+        allScopeButton.onClick = { [weak self] in self?.setScope(.all) }
+        cleanScopeButton.toolTip = "Clean default: active agents plus detached workers cold for 1h+"
+        allScopeButton.toolTip = "Show every agent, including active detached workers and cold sessions"
 
-        copyAllLabel.toolTip = "Copy every agent, including hidden ones"
-        copyAllLabel.setAccessibilityLabel("Copy all agents")
-        addLabel.toolTip = "Copy a claude.ai or gemini.google.com chat address, then click + to list that chat"
-        addLabel.setAccessibilityLabel("Add web chat from clipboard")
-        addLabel.onClick = { [weak self] in self?.addWebChat() }
-        copyAllLabel.onClick = { [weak self] in
+        detachedFilterButton.onClick = { [weak self] in
+            guard let self else { return }
+            self.viewOptions.includeActiveDetached.toggle()
+            self.optionsChanged()
+        }
+        detachedFilterButton.toolTip = "Toggle active/warm detached workers (< 1h idle)"
+
+        coldFilterButton.onClick = { [weak self] in
+            guard let self else { return }
+            self.viewOptions.includeCold.toggle()
+            self.optionsChanged()
+        }
+        coldFilterButton.toolTip = "Toggle cold Claude Code sessions"
+
+        closeColdButton.onClick = { [weak self] in self?.closeColdClicked() }
+        closeColdButton.toolTip = "Click twice: ends cold Claude sessions and copies a handoff prompt"
+
+        densityButton.onClick = { [weak self] in
+            guard let self else { return }
+            self.viewOptions.showAllDetails.toggle()
+            self.optionsChanged()
+        }
+        densityButton.toolTip = "Switch between compact cards and full details for every agent"
+
+        addButton.toolTip = "Copy a claude.ai or gemini.google.com chat address, then click + to list that chat"
+        addButton.onClick = { [weak self] in self?.addWebChat() }
+
+        copyAllButton.toolTip = "Copy every agent (including hidden detached & cold) with full transcript paths"
+        copyAllButton.onClick = { [weak self] in
             guard let self else { return }
             self.copyText(self.model.copyAllText())
+            self.copyAllButton.flashSuccess("Copied \(self.model.rows.count)")
         }
+
+        popOutButton.toolTip = "Open Agents in a resizable window with search"
+        popOutButton.onClick = { [weak self] in self?.onOpenWindow?() }
+
+        refreshLabel.setAccessibilityLabel("Refresh usage")
+        refreshLabel.onClick = { [weak self] in self?.onRefresh?() }
 
         addSubview(sectionLabel)
         addSubview(statusBadge)
+        addSubview(refreshLabel)
         addSubview(messageLabel)
+        addSubview(divider)
         addSubview(sessionsLabel)
         addSubview(sessionsDetail)
-        refreshLabel.setAccessibilityLabel("Refresh usage")
-        refreshLabel.onClick = { [weak self] in self?.onRefresh?() }
-        addSubview(copyAllLabel)
-        addSubview(addLabel)
-        addSubview(refreshLabel)
-        addSubview(moreButton)
+        addSubview(addButton)
+        addSubview(copyAllButton)
+        addSubview(popOutButton)
+        scopeTrack.addSubview(cleanScopeButton)
+        scopeTrack.addSubview(allScopeButton)
+        addSubview(scopeTrack)
+        addSubview(detachedFilterButton)
+        addSubview(coldFilterButton)
         addSubview(closeColdButton)
-        rebuildRows()
+        addSubview(densityButton)
+
+        rebuildUsageRows()
         apply()
     }
 
@@ -129,197 +179,117 @@ final class ClaudeSectionView: NSView {
         return nil
     }
 
-    /// "Refresh · 1m ago": the small button in the block's header, in place of a menu row.
     func setRefreshHint(_ hint: String) {
         refreshLabel.setText("Refresh · \(hint)")
         refreshLabel.setAccessibilityValue(hint)
         needsLayout = true
     }
 
-    func add(to menu: NSMenu, expanded: Bool) {
+    func add(to menu: NSMenu, options: AgentViewOptions? = nil) {
+        if let options { viewOptions = options }
         let item = NSMenuItem.wrapping(self, width: frame.width)
         menu.addItem(item)
         sectionItem = item
-        sessionsExpanded = expanded
-        updateRemainingSessions()
+        apply()
+        reconcileCardItems()
     }
 
-    @objc private func toggleRemainingSessions() {
-        sessionsExpanded.toggle()
-        updateRemainingSessions()
+    /// Builds card views for static preview rendering (`vitals sessions-preview`).
+    func buildCardViews() -> [NSView] {
+        let displayed = model.displayedRows(for: viewOptions)
+        if displayed.isEmpty && !model.rows.isEmpty {
+            return [makeEmptyStateView()]
+        }
+        return displayed.map { makeCardView(for: $0) }
     }
 
-    /// **+**: lists the chat whose claude.ai or Gemini Web address is on the clipboard, and shows it
-    /// again if **×** hid it today. Anything else leaves the list as it is and says so on the button.
+    /// Updates in place while the header height and usage bar count stay unchanged; returns false if the menu should rebuild.
+    @discardableResult
+    func update(_ model: ClaudeSectionModel, options: AgentViewOptions? = nil) -> Bool {
+        if let options { viewOptions = options }
+        let newHeight = model.headerBlockHeight(showsFilterBar: !model.rows.isEmpty)
+        guard model.usageBars.count == usageRows.count,
+              newHeight == frame.height else { return false }
+        self.model = model
+        apply()
+        reconcileCardItems()
+        return true
+    }
+
+    private func setScope(_ scope: AgentViewOptions.Scope) {
+        guard viewOptions.scope != scope else { return }
+        viewOptions.scope = scope
+        optionsChanged()
+    }
+
+    private func optionsChanged() {
+        onOptionsChange?(viewOptions)
+        applyFilterBar()
+        reconcileCardItems()
+        needsLayout = true
+    }
+
     private func addWebChat() {
         addAttempt += 1
         guard let url = readClipboard().flatMap(WebChatLink.canonical) else {
             let attempt = addAttempt
-            addLabel.setText("no chat address")
-            addLabel.setAccessibilityValue("No chat address on the clipboard")
+            addButton.setContent(symbol: nil, title: "no chat URL")
+            addButton.setAccessibilityValue("No chat address on the clipboard")
             needsLayout = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 guard let self, self.addAttempt == attempt else { return }
-                self.addLabel.setText("+")
-                self.addLabel.setAccessibilityValue(nil)
+                self.addButton.setContent(symbol: "plus", title: "")
+                self.addButton.setAccessibilityValue(nil)
                 self.needsLayout = true
             }
             return
         }
-        addLabel.setText("+")
-        addLabel.setAccessibilityValue(nil)
+        addButton.setContent(symbol: "plus", title: "")
+        addButton.setAccessibilityValue(nil)
         needsLayout = true
         updateShadow { $0.add(url, now: .now) }
         onShadowChange?()
     }
 
-    /// **×** on a visible or a folded row.
     private func hideRow(_ key: String) {
         updateShadow { $0.hide(key, now: .now) }
         onShadowChange?()
     }
 
-    private func updateRemainingSessions() {
-        let count = model.hiddenSessionCount
-        moreButton.isHidden = count == 0
-        moreButton.title = sessionsExpanded ? "Show fewer sessions"
-            : "Show \(count) more \(count == 1 ? "session" : "sessions")"
-        moreButton.setAccessibilityExpanded(sessionsExpanded)
-        updateCloseCold()
-
-        guard let sectionItem, let menu = sectionItem.menu else { return }
-        let remainingCount = sessionsExpanded ? count : 0
-        while remainingItems.count > remainingCount {
-            menu.removeItem(remainingItems.removeLast())
-        }
-        guard remainingCount > 0 else { return }
-
-        // Each additional session is its own menu item so AppKit can scroll a long list.
-        let firstIndex = menu.index(of: sectionItem) + 1
-        for (offset, session) in model.foldedSessions.enumerated() {
-            let lines = model.detailLines(session, width: contentWidth)
-            let height = ClaudeSectionModel.rowHeight(lines)
-            if offset < remainingItems.count, let row = remainingItems[offset].view as? ClaudeSessionRowView,
-               row.frame.height == height {
-                row.update(session, model: model, lines: lines)
-                continue
-            }
-            let row = ClaudeSessionRowView(horizontalInset: Self.horizontalInset)
-            row.copyText = { [weak self] text in self?.copyText(text) }
-            row.onHide = { [weak self] key in self?.hideRow(key) }
-            // Exit on a cold session leaves the handoff prompt on the clipboard, not only the way back.
-            row.endSession = { [weak self] session, finished in
-                guard let self else { return }
-                let model = self.model
-                guard model.rows.contains(where: { $0.session?.pid == session.pid && model.isCold($0) }) else {
-                    self.copyText(ClaudeSessionExit.resumeCommand(session))
-                    self.endSessions([session]) { ended in finished(ended.isEmpty ? .stillRunning : .exited) }
-                    return
-                }
-                self.endSessions([session]) { [weak self] ended in
-                    if let prompt = model.handoff(for: ended) { self?.copyText(prompt) }
-                    finished(ended.isEmpty ? .stillRunning : .exited)
-                }
-            }
-            row.endAgySession = { [weak self] gemini, finished in
-                guard let self else { return }
-                self.copyText(AgySessionExit.resumeCommand(gemini))
-                self.endAgySession(gemini, finished)
-            }
-            row.frame.size.height = height
-            row.update(session, model: model, lines: lines)
-            let item = NSMenuItem.wrapping(row, width: frame.width)
-            if offset < remainingItems.count {
-                menu.removeItem(remainingItems[offset])
-                remainingItems[offset] = item
-            } else {
-                remainingItems.append(item)
-            }
-            menu.insertItem(item, at: firstIndex + offset)
-        }
-    }
-
-    /// "or close n cold" beside "Show n more sessions": the first click asks, the second within
-    /// five seconds ends the cold sessions and copies the handoff prompt.
-    private func updateCloseCold() {
-        let cold = model.coldRows.count
-        let asking = (closeArmedUntil ?? .distantPast) > Date()
-        if closingCold {
-            closeColdButton.title = "closing…"
-        } else if asking {
-            closeColdButton.title = "close \(cold) cold \(cold == 1 ? "session" : "sessions")?"
-        } else if let note = Self.closedNote, note.until > Date() {
-            closeColdButton.title = note.text
-        } else {
-            closeColdButton.title = "or close \(cold) cold"
-        }
-        let showsNote = !closingCold && !asking && (Self.closedNote?.until ?? .distantPast) > Date()
-        closeColdButton.isHidden = model.hiddenSessionCount == 0 || (cold == 0 && !showsNote && !closingCold)
-        closeColdButton.isEnabled = cold > 0 && !closingCold
-        closeColdButton.contentTintColor = asking ? Palette.amber : Palette.secondary
-        closeColdButton.setAccessibilityValue(closeColdButton.title)
-        needsLayout = true
-    }
-
-    @objc private func closeColdClicked() {
+    private func closeColdClicked() {
         let cold = model.coldRows.compactMap(\.session)
         guard !cold.isEmpty, !closingCold else { return }
         guard let until = closeArmedUntil, until > Date() else {
             closeArmedUntil = Date().addingTimeInterval(5)
             Self.closedNote = nil
-            updateCloseCold()
+            applyFilterBar()
+            needsLayout = true
             return
         }
         closeArmedUntil = nil
         closingCold = true
-        updateCloseCold()
-        // The names and log files as they are now: the list forgets a session once it is gone.
-        let model = model
+        applyFilterBar()
+        needsLayout = true
+        let snapshot = model
         endSessions(cold) { [weak self] ended in
             let note: String
-            if let prompt = model.handoff(for: ended) {
+            if let prompt = snapshot.handoff(for: ended) {
                 self?.copyText(prompt)
-                note = "closed \(ended.count) · prompt copied"
+                note = "closed \(ended.count) · copied"
             } else {
                 note = "still running"
             }
             ClaudeSectionView.closedNote = (note, Date().addingTimeInterval(60))
             self?.closingCold = false
-            self?.updateCloseCold()
+            self?.applyFilterBar()
+            self?.needsLayout = true
         }
     }
 
-    /// A menu item cannot resize in place. Measure the new detail lines once
-    /// and reuse them for both drawing and layout.
-    @discardableResult
-    func update(_ model: ClaudeSectionModel) -> Bool {
-        let details = model.visibleSessions.map { model.detailLines($0, width: contentWidth) }
-        guard model.usageBars.count == usageRows.count,
-              details.count == sessionRows.count,
-              model.height(with: details) == frame.height else { return false }
-        self.model = model
-        self.details = details
-        apply()
-        return true
-    }
-
-    private func rebuildRows() {
+    private func rebuildUsageRows() {
         usageRows.forEach { $0.removeFromSuperview() }
-        sessionRows.forEach { $0.removeFromSuperview() }
         usageRows = model.usageBars.map { _ in MetricBarView() }
-        sessionRows = model.visibleSessions.map { _ in
-            let row = ClaudeSessionRowView()
-            row.copyText = { [weak self] text in self?.copyText(text) }
-            row.onHide = { [weak self] key in self?.hideRow(key) }
-            row.endAgySession = { [weak self] gemini, finished in
-                guard let self else { return }
-                self.copyText(AgySessionExit.resumeCommand(gemini))
-                self.endAgySession(gemini, finished)
-            }
-            return row
-        }
         usageRows.forEach(addSubview)
-        sessionRows.forEach(addSubview)
     }
 
     private func apply() {
@@ -364,7 +334,6 @@ final class ClaudeSectionView: NSView {
             messageLabel.isHidden = true
         }
 
-        // Hosted and added chats have no turn to report, so they stay out of the turn counts.
         let turns = model.rows.map { model.status($0) }.filter { !$0.turnText.isEmpty && !$0.isHosted }.map(\.turn)
         let counts = Dictionary(grouping: turns, by: { $0 })
         sessionsDetail.stringValue = model.rows.isEmpty ? "none running" : ClaudeSessionsSnapshot.Turn.summaryOrder.compactMap { turn in
@@ -373,12 +342,152 @@ final class ClaudeSectionView: NSView {
         sessionsDetail.toolTip = sessionsDetail.stringValue
         sessionsDetail.textColor = turns.contains(where: \.needsUser) ? Palette.amber
             : turns.contains(.working) ? Palette.blue : Palette.detail
-        copyAllLabel.isHidden = model.rows.isEmpty
-        for (index, session) in model.visibleSessions.enumerated() {
-            sessionRows[index].update(session, model: model, lines: details[index])
-        }
-        updateRemainingSessions()
+
+        copyAllButton.isHidden = model.rows.isEmpty
+        copyAllButton.toolTip = "Copy all \(model.rows.count) agents (including hidden detached & cold) with transcript paths"
+        applyFilterBar()
         needsLayout = true
+    }
+
+    private func applyFilterBar() {
+        let hasRows = !model.rows.isEmpty
+        scopeTrack.isHidden = !hasRows
+        densityButton.isHidden = !hasRows
+
+        cleanScopeButton.isActive = viewOptions.scope == .clean
+        allScopeButton.setContent(symbol: nil, title: "All \(model.rows.count)")
+        allScopeButton.isActive = viewOptions.scope == .all
+
+        let hiddenDetached = model.hiddenDetachedRows.count
+        let cold = model.coldRows.count
+        let inClean = viewOptions.scope == .clean
+
+        detachedFilterButton.isHidden = !hasRows || !inClean || hiddenDetached == 0
+        detachedFilterButton.setContent(symbol: nil, title: cold > 0 ? "+\(hiddenDetached) det" : "+\(hiddenDetached) detached")
+        detachedFilterButton.isActive = viewOptions.includeActiveDetached
+        detachedFilterButton.accentTone = .blue
+
+        coldFilterButton.isHidden = !hasRows || !inClean || cold == 0
+        coldFilterButton.setContent(symbol: nil, title: "+\(cold) cold")
+        coldFilterButton.isActive = viewOptions.includeCold
+        coldFilterButton.accentTone = .amber
+
+        let asking = (closeArmedUntil ?? .distantPast) > Date()
+        let activeNote = (Self.closedNote?.until ?? .distantPast) > Date() ? Self.closedNote?.text : nil
+        if closingCold {
+            closeColdButton.setContent(symbol: nil, title: "closing…")
+            closeColdButton.accentTone = .neutral
+            closeColdButton.isActive = false
+            closeColdButton.isEnabled = false
+            closeColdButton.isHidden = !hasRows
+        } else if asking {
+            closeColdButton.setContent(symbol: nil, title: "Close \(cold)?")
+            closeColdButton.accentTone = .amber
+            closeColdButton.isActive = true
+            closeColdButton.isEnabled = true
+            closeColdButton.isHidden = !hasRows || cold == 0
+        } else if let activeNote {
+            closeColdButton.setContent(symbol: nil, title: activeNote)
+            closeColdButton.accentTone = .mint
+            closeColdButton.isActive = true
+            closeColdButton.isEnabled = false
+            closeColdButton.isHidden = !hasRows
+        } else {
+            closeColdButton.setContent(symbol: nil, title: "Close \(cold)")
+            closeColdButton.accentTone = .neutral
+            closeColdButton.isActive = false
+            closeColdButton.isEnabled = cold > 0
+            closeColdButton.isHidden = !hasRows || cold == 0
+        }
+        closeColdButton.setAccessibilityValue(closeColdButton.currentTitle)
+
+        densityButton.setContent(
+            symbol: viewOptions.showAllDetails ? "rectangle.compress.vertical" : "rectangle.expand.vertical",
+            title: viewOptions.showAllDetails ? "Compact" : "Details"
+        )
+        densityButton.isActive = viewOptions.showAllDetails
+        densityButton.accentTone = .blue
+    }
+
+    private func reconcileCardItems() {
+        guard let sectionItem, let menu = sectionItem.menu else { return }
+        let displayed = model.displayedRows(for: viewOptions)
+        let views: [NSView]
+        if displayed.isEmpty && !model.rows.isEmpty {
+            views = [makeEmptyStateView()]
+        } else {
+            views = displayed.map { makeCardView(for: $0) }
+        }
+        while cardItems.count > views.count {
+            menu.removeItem(cardItems.removeLast())
+        }
+        let firstIndex = menu.index(of: sectionItem) + 1
+        for (offset, view) in views.enumerated() {
+            if offset < cardItems.count,
+               let existing = cardItems[offset].view as? AgentCardView,
+               let nextCard = view as? AgentCardView,
+               existing.frame.height == nextCard.frame.height,
+               existing.rowID == nextCard.rowID {
+                let row = displayed[offset]
+                let expanded = viewOptions.isExpanded(row.stableID)
+                existing.update(row, model: model, expanded: expanded)
+                continue
+            }
+            let item = NSMenuItem.wrapping(view, width: frame.width)
+            if offset < cardItems.count {
+                menu.removeItem(cardItems[offset])
+                cardItems[offset] = item
+                menu.insertItem(item, at: firstIndex + offset)
+            } else {
+                cardItems.append(item)
+                menu.insertItem(item, at: firstIndex + offset)
+            }
+        }
+    }
+
+    private func makeCardView(for row: AgentSessionRow) -> AgentCardView {
+        let expanded = viewOptions.isExpanded(row.stableID)
+        let card = AgentCardView(width: frame.width)
+        card.copyText = { [weak self] text in self?.copyText(text) }
+        card.onHide = { [weak self] key in self?.hideRow(key) }
+        card.onToggleExpand = { [weak self] id in
+            guard let self else { return }
+            self.viewOptions.toggleExpanded(id)
+            self.optionsChanged()
+        }
+        card.endSession = { [weak self] session, finished in
+            guard let self else { return }
+            let snapshot = self.model
+            guard snapshot.rows.contains(where: { $0.session?.pid == session.pid && snapshot.isCold($0) }) else {
+                self.copyText(ClaudeSessionExit.resumeCommand(session))
+                self.endSessions([session]) { ended in finished(ended.isEmpty ? .stillRunning : .exited) }
+                return
+            }
+            self.endSessions([session]) { [weak self] ended in
+                if let prompt = snapshot.handoff(for: ended) { self?.copyText(prompt) }
+                finished(ended.isEmpty ? .stillRunning : .exited)
+            }
+        }
+        card.endAgySession = { [weak self] gemini, finished in
+            guard let self else { return }
+            self.copyText(AgySessionExit.resumeCommand(gemini))
+            self.endAgySession(gemini, finished)
+        }
+        card.update(row, model: model, expanded: expanded)
+        return card
+    }
+
+    private func makeEmptyStateView() -> AgentEmptyStateView {
+        let detached = model.hiddenDetachedRows.count
+        let cold = model.coldRows.count
+        var parts: [String] = []
+        if detached > 0 { parts.append("\(detached) detached") }
+        if cold > 0 { parts.append("\(cold) cold") }
+        let message = parts.isEmpty ? "No matching agents" : "All quiet · \(parts.joined(separator: " · ")) hidden"
+        let empty = AgentEmptyStateView(width: frame.width, message: message) { [weak self] in
+            self?.setScope(.all)
+        }
+        return empty
     }
 
     override func layout() {
@@ -388,7 +497,7 @@ final class ClaudeSectionView: NSView {
         let contentWidth = width - inset * 2
         var y = bounds.height - ClaudeSectionModel.headerHeight
 
-        sectionLabel.frame = NSRect(x: inset, y: y + 5, width: contentWidth - 108, height: 20)
+        sectionLabel.frame = NSRect(x: inset, y: y + 5, width: contentWidth - 116, height: 20)
         let statusWidth = statusBadge.intrinsicContentSize.width + 14
         statusBadge.frame = NSRect(x: width - inset - statusWidth, y: y + 6, width: statusWidth, height: 16)
         let refreshWidth = min(refreshLabel.fittingWidth, max(0, statusBadge.frame.minX - inset - 70))
@@ -403,50 +512,111 @@ final class ClaudeSectionView: NSView {
             row.frame = NSRect(x: inset, y: y, width: contentWidth, height: ClaudeSectionModel.usageRowHeight)
         }
 
-        y -= ClaudeSectionModel.sessionsHeaderHeight
-        let copyWidth: CGFloat = 58
-        let addWidth = max(22, addLabel.fittingWidth)
-        sessionsLabel.frame = NSRect(x: inset, y: y + 15, width: contentWidth - copyWidth - addWidth - 14, height: 18)
-        sessionsDetail.frame = NSRect(x: inset, y: y, width: contentWidth, height: 15)
-        copyAllLabel.frame = NSRect(x: width - inset - copyWidth, y: y + 15, width: copyWidth, height: 18)
-        addLabel.frame = NSRect(x: copyAllLabel.frame.minX - 6 - addWidth, y: y + 15, width: addWidth, height: 18)
+        y -= ClaudeSectionModel.sectionDividerHeight
+        divider.frame = NSRect(x: inset, y: y + 4, width: contentWidth, height: 1)
 
-        for (row, lines) in zip(sessionRows, details) {
-            let height = ClaudeSectionModel.rowHeight(lines)
-            y -= height
-            row.frame = NSRect(x: inset, y: y, width: contentWidth, height: height)
+        y -= ClaudeSectionModel.sessionsHeaderHeight
+        let buttonHeight: CGFloat = 20
+        var rightX = width - inset
+        let popOutWidth: CGFloat = 24
+        popOutButton.frame = NSRect(x: rightX - popOutWidth, y: y + 13, width: popOutWidth, height: buttonHeight)
+        rightX = popOutButton.frame.minX - 5
+
+        if !copyAllButton.isHidden {
+            let copyWidth = max(64, copyAllButton.fittingWidth)
+            copyAllButton.frame = NSRect(x: rightX - copyWidth, y: y + 13, width: copyWidth, height: buttonHeight)
+            rightX = copyAllButton.frame.minX - 5
         }
-        if model.hiddenSessionCount > 0 {
-            y -= ClaudeSectionModel.moreHeight
-            let moreWidth = min(ceil(moreButton.intrinsicContentSize.width) + 4, contentWidth)
-            moreButton.frame = NSRect(x: inset, y: y, width: moreWidth, height: ClaudeSectionModel.moreHeight)
-            closeColdButton.frame = NSRect(x: inset + moreWidth + 6, y: y, width: max(0, contentWidth - moreWidth - 6),
-                                           height: ClaudeSectionModel.moreHeight)
+        let addWidth = max(24, addButton.fittingWidth)
+        addButton.frame = NSRect(x: rightX - addWidth, y: y + 13, width: addWidth, height: buttonHeight)
+
+        sessionsLabel.frame = NSRect(x: inset, y: y + 14, width: max(60, addButton.frame.minX - inset - 8), height: 18)
+        sessionsDetail.frame = NSRect(x: inset, y: y - 1, width: contentWidth, height: 15)
+
+        if !scopeTrack.isHidden {
+            y -= ClaudeSectionModel.filterBarHeight
+            let barY = y + 3
+            let cleanW = cleanScopeButton.fittingWidth
+            let allW = allScopeButton.fittingWidth
+            let segPad: CGFloat = 2
+            let trackW = cleanW + allW + segPad * 2 + 2
+            scopeTrack.frame = NSRect(x: inset, y: barY, width: trackW, height: 22)
+            cleanScopeButton.frame = NSRect(x: segPad, y: segPad, width: cleanW, height: 18)
+            allScopeButton.frame = NSRect(x: segPad + cleanW + 2, y: segPad, width: allW, height: 18)
+
+            let densityW = densityButton.fittingWidth
+            densityButton.frame = NSRect(x: width - inset - densityW, y: barY + 1, width: densityW, height: 20)
+
+            var chipX = scopeTrack.frame.maxX + 6
+            let maxChipX = densityButton.frame.minX - 6
+            for button in [detachedFilterButton, coldFilterButton, closeColdButton] where !button.isHidden {
+                let w = button.fittingWidth
+                if chipX + w <= maxChipX {
+                    button.frame = NSRect(x: chipX, y: barY + 1, width: w, height: 20)
+                    chipX += w + 4
+                } else {
+                    button.frame = .zero
+                }
+            }
         }
     }
 }
 
+/// Modern macOS dark-mode card for one agent inside the menu.
+/// Compact by default (name + status pill + harness/model pill + workspace + context% + compact cache chip);
+/// clicking the card or chevron expands all metadata (aliases, full cache stats, transcript paths, actions) in place.
 @MainActor
-final class ClaudeSessionRowView: NSView {
-    private let horizontalInset: CGFloat
+final class AgentCardView: NSView {
+    private static let outerHorizontalInset: CGFloat = 12
+    private static let outerVerticalInset: CGFloat = 3
+    private static let cardCornerRadius: CGFloat = 10
+    private static let cardLeftPadding: CGFloat = 14
+    private static let cardRightPadding: CGFloat = 10
+    private static let cardTopPadding: CGFloat = 8
+    private static let cardBottomPadding: CGFloat = 8
+    private static let topRowHeight: CGFloat = 20
+    private static let subtitleHeight: CGFloat = 15
+    private static let telemetryRowHeight: CGFloat = 18
+    private static let alertRowHeight: CGFloat = 20
+    private static let actionBarHeight: CGFloat = 22
+
+    private let cardSurface = NSView()
+    private let accentBar = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
-    private let turnLabel = NSTextField(labelWithString: "")
-    private let marker = NSTextField(labelWithString: "")
-    private let cwdLabel = NSTextField(labelWithString: "")
-    private let burnLabel = NSTextField(labelWithString: "")
-    private var lineLabels: [NSTextField] = []
-    private var lines: [SessionLine] = []
+    private let subtitleLabel = NSTextField(labelWithString: "")
+    private let statusPill = NSTextField(labelWithString: "")
+    private let chevronView = NSImageView()
+    private let harnessPill = NSTextField(labelWithString: "")
+    private let detachedPill = NSTextField(labelWithString: "")
+    private let workspaceLabel = NSTextField(labelWithString: "")
+    private let contextLabel = NSTextField(labelWithString: "")
+    private let cacheChipLabel = NSTextField(labelWithString: "")
+    private let alertLabel = NSTextField(labelWithString: "")
+    private let drawerDivider = NSView()
+    private var detailLabels: [NSTextField] = []
+    private var detailLines: [SessionLine] = []
+
+    let copyButton = PillButton(symbol: "doc.on.doc", title: "", accessibility: "Copy agent details")
+    let drawerCopyButton = PillButton(symbol: "doc.on.doc", title: "Copy", accessibility: "Copy full agent details")
+    let copyLogButton = PillButton(symbol: "doc.text", title: "Copy log", accessibility: "Copy transcript path")
+    let exitButton = PillButton(symbol: "xmark.circle", title: "Exit", accessibility: "Exit session")
+    let hideButton = PillButton(symbol: "eye.slash", title: "Hide today", accessibility: "Hide for today")
+
+    private var tracking: NSTrackingArea?
+    private var hovered = false { didSet { updateCardChrome() } }
+    private var isExpanded = false
+    private(set) var rowID = ""
     private var row: AgentSessionRow?
     private var copiedText = ""
+    private var logPath: String?
     private var burn: SessionBurn?
-    let exitButton = NSButton(title: "Exit", target: nil, action: nil)
-    /// Hides a hosted, Gemini Web or added chat for the rest of the day (``AgentSessionRow/shadowKey``).
-    let hideButton = NSButton(title: "×", target: nil, action: nil)
-    var onHide: (@MainActor (String) -> Void)?
-    /// The session whose Exit was clicked once, and until when a second click ends it.
+    private var hasSubtitle = false
+    private var hasAlert = false
     private var armed: (key: String, until: Date)?
     private var exiting: String?
-    /// Replaced by the interaction checks, which must neither signal a process nor take the clipboard.
+
+    var onToggleExpand: (@MainActor (String) -> Void)?
+    var onHide: (@MainActor (String) -> Void)?
     var copyText: @MainActor (String) -> Void = Clipboard.copy
     var endSession: @MainActor (ClaudeSession, @escaping @MainActor @Sendable (ClaudeSessionExit.Outcome) -> Void) -> Void = { session, finished in
         Clipboard.copy(ClaudeSessionExit.resumeCommand(session))
@@ -463,74 +633,167 @@ final class ClaudeSessionRowView: NSView {
         }
     }
 
-    init(horizontalInset: CGFloat = 0) {
-        self.horizontalInset = horizontalInset
-        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: ClaudeSectionModel.sessionRowHeight))
+    init(width: CGFloat = MenuBarController.menuWidth) {
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 64))
 
-        wantsLayer = true
-        layer?.cornerRadius = 5
-        let click = NSClickGestureRecognizer(target: self, action: #selector(copySession))
-        click.delegate = self
-        addGestureRecognizer(click)
-        exitButton.bezelStyle = .inline
-        exitButton.font = NSFont.systemFont(ofSize: 9.5, weight: .bold)
-        exitButton.target = self
-        exitButton.action = #selector(exitClicked)
-        exitButton.toolTip = "Click twice: copies the command that resumes this session, then sends SIGINT"
-        exitButton.isHidden = true
-        hideButton.bezelStyle = .inline
-        hideButton.font = NSFont.systemFont(ofSize: 11, weight: .bold)
-        hideButton.target = self
-        hideButton.action = #selector(hideClicked)
-        hideButton.toolTip = "Hide this chat until tomorrow or until the Mac restarts; + shows an added one again"
-        hideButton.setAccessibilityLabel("Hide for today")
-        hideButton.isHidden = true
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityChildren([exitButton, hideButton])
-        setAccessibilityHelp("Press to copy the session and its details")
+        cardSurface.wantsLayer = true
+        cardSurface.layer?.cornerRadius = Self.cardCornerRadius
+        cardSurface.layer?.borderWidth = 1
 
-        // The messaging name is the row's largest text, in its turn's color.
-        nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        accentBar.wantsLayer = true
+        accentBar.layer?.cornerRadius = 1.5
+
+        nameLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         nameLabel.textColor = Palette.primary
         nameLabel.lineBreakMode = .byTruncatingMiddle
-        turnLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        turnLabel.alignment = .right
 
-        marker.font = NSFont.systemFont(ofSize: 9, weight: .bold)
-        marker.alignment = .center
-        marker.drawsBackground = true
-        marker.wantsLayer = true
-        marker.layer?.cornerRadius = 7
-        marker.layer?.masksToBounds = true
-        marker.isHidden = true
+        subtitleLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        subtitleLabel.textColor = Palette.secondary
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.isHidden = true
 
-        cwdLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-        cwdLabel.lineBreakMode = .byTruncatingMiddle
+        statusPill.font = NSFont.systemFont(ofSize: 9.5, weight: .bold)
+        statusPill.alignment = .center
+        statusPill.drawsBackground = false
+        statusPill.isBordered = false
+        statusPill.wantsLayer = true
+        statusPill.layer?.cornerRadius = 7.5
+        statusPill.layer?.borderWidth = 0.75
+        statusPill.layer?.masksToBounds = true
 
-        burnLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
-        burnLabel.alignment = .right
+        chevronView.imageScaling = .scaleProportionallyDown
+        chevronView.contentTintColor = Palette.secondary
 
-        addSubview(nameLabel)
-        addSubview(turnLabel)
-        addSubview(marker)
-        addSubview(cwdLabel)
-        addSubview(burnLabel)
-        addSubview(exitButton)
-        addSubview(hideButton)
+        harnessPill.font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
+        harnessPill.alignment = .center
+        harnessPill.textColor = Palette.primary.withAlphaComponent(0.86)
+        harnessPill.drawsBackground = false
+        harnessPill.isBordered = false
+        harnessPill.wantsLayer = true
+        harnessPill.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.08).cgColor
+        harnessPill.layer?.cornerRadius = 5
+        harnessPill.layer?.masksToBounds = true
+
+        detachedPill.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
+        detachedPill.alignment = .center
+        detachedPill.drawsBackground = false
+        detachedPill.isBordered = false
+        detachedPill.wantsLayer = true
+        detachedPill.layer?.cornerRadius = 5
+        detachedPill.layer?.borderWidth = 0.75
+        detachedPill.layer?.masksToBounds = true
+        detachedPill.isHidden = true
+
+        workspaceLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .regular)
+        workspaceLabel.textColor = Palette.detail
+        workspaceLabel.lineBreakMode = .byTruncatingMiddle
+
+        contextLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        contextLabel.alignment = .right
+        contextLabel.lineBreakMode = .byClipping
+
+        cacheChipLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        cacheChipLabel.alignment = .right
+        cacheChipLabel.lineBreakMode = .byClipping
+        cacheChipLabel.cell?.wraps = false
+        cacheChipLabel.isHidden = true
+
+        alertLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        alertLabel.lineBreakMode = .byTruncatingTail
+        alertLabel.drawsBackground = false
+        alertLabel.isBordered = false
+        alertLabel.wantsLayer = true
+        alertLabel.layer?.cornerRadius = 6
+        alertLabel.layer?.borderWidth = 0.75
+        alertLabel.layer?.masksToBounds = true
+        alertLabel.isHidden = true
+
+        drawerDivider.wantsLayer = true
+        drawerDivider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
+        drawerDivider.isHidden = true
+
+        copyButton.isSubtle = true
+        copyButton.toolTip = "Copy this agent's full summary and transcript paths"
+        copyButton.onClick = { [weak self] in self?.copySession() }
+
+        drawerCopyButton.onClick = { [weak self] in
+            self?.copySession()
+            self?.drawerCopyButton.flashSuccess("Copied")
+        }
+        copyLogButton.onClick = { [weak self] in
+            guard let self, let path = self.logPath else { return }
+            self.copyText(path)
+            self.copyLogButton.flashSuccess("Copied")
+        }
+        exitButton.onClick = { [weak self] in self?.exitClicked() }
+        hideButton.onClick = { [weak self] in self?.hideClicked() }
+
+        addSubview(cardSurface)
+        cardSurface.addSubview(accentBar)
+        cardSurface.addSubview(nameLabel)
+        cardSurface.addSubview(subtitleLabel)
+        cardSurface.addSubview(copyButton)
+        cardSurface.addSubview(statusPill)
+        cardSurface.addSubview(chevronView)
+        cardSurface.addSubview(harnessPill)
+        cardSurface.addSubview(detachedPill)
+        cardSurface.addSubview(workspaceLabel)
+        cardSurface.addSubview(contextLabel)
+        cardSurface.addSubview(cacheChipLabel)
+        cardSurface.addSubview(alertLabel)
+        cardSurface.addSubview(drawerDivider)
+        cardSurface.addSubview(drawerCopyButton)
+        cardSurface.addSubview(copyLogButton)
+        cardSurface.addSubview(exitButton)
+        cardSurface.addSubview(hideButton)
+
+        let click = NSClickGestureRecognizer(target: self, action: #selector(cardClicked))
+        click.delegate = self
+        addGestureRecognizer(click)
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityHelp("Press to expand or collapse agent details")
+        updateCardChrome()
     }
 
     required init?(coder: NSCoder) {
         return nil
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    private func updateCardChrome() {
+        let highContrast = Palette.increaseContrast
+        let fillAlpha: CGFloat = hovered ? 0.095 : isExpanded ? 0.075 : 0.055
+        let borderAlpha: CGFloat = highContrast ? (hovered ? 0.45 : 0.28) : (hovered || isExpanded ? 0.17 : 0.09)
+        cardSurface.layer?.backgroundColor = NSColor.white.withAlphaComponent(fillAlpha).cgColor
+        cardSurface.layer?.borderColor = NSColor.white.withAlphaComponent(borderAlpha).cgColor
+    }
+
+    @objc private func cardClicked() {
+        guard let row else { return }
+        onToggleExpand?(row.stableID)
+    }
+
     @objc private func copySession() {
         guard row != nil, !copiedText.isEmpty else { return }
         copyText(copiedText)
-        flash(self)
+        copyButton.flashSymbolSuccess()
     }
 
-    @objc private func hideClicked() {
+    private func hideClicked() {
         guard let key = row?.shadowKey else { return }
         onHide?(key)
     }
@@ -547,8 +810,7 @@ final class ClaudeSessionRowView: NSView {
         }
     }
 
-    /// The first click asks, the second within five seconds ends the session.
-    @objc private func exitClicked() {
+    private func exitClicked() {
         guard let row, let key = exitKey else { return }
         guard let armed, armed.key == key, armed.until > Date() else {
             armed = (key, Date().addingTimeInterval(5))
@@ -564,7 +826,8 @@ final class ClaudeSessionRowView: NSView {
                 guard let self, self.exiting == key, self.exitKey == key else { return }
                 self.exiting = nil
                 self.exitButton.isEnabled = true
-                self.exitButton.title = outcome == .stillRunning ? "Still running" : "Exited"
+                self.exitButton.setContent(symbol: nil, title: outcome == .stillRunning ? "Still running" : "Exited")
+                self.exitButton.isActive = false
                 self.needsLayout = true
             }
         case .antigravity(let gemini, _):
@@ -572,7 +835,8 @@ final class ClaudeSessionRowView: NSView {
                 guard let self, self.exiting == key, self.exitKey == key else { return }
                 self.exiting = nil
                 self.exitButton.isEnabled = true
-                self.exitButton.title = outcome == .stillRunning ? "Still running" : "Exited"
+                self.exitButton.setContent(symbol: nil, title: outcome == .stillRunning ? "Still running" : "Exited")
+                self.exitButton.isActive = false
                 self.needsLayout = true
             }
         default:
@@ -584,134 +848,206 @@ final class ClaudeSessionRowView: NSView {
     private func showExitState(key: String) {
         let leaving = exiting == key
         let asking = armed?.key == key && (armed?.until ?? .distantPast) > Date()
-        exitButton.title = leaving ? "Exiting" : asking ? "Exit?" : "Exit"
-        exitButton.contentTintColor = asking ? Palette.amber : Palette.secondary
+        exitButton.setContent(symbol: leaving ? nil : "xmark.circle",
+                              title: leaving ? "Exiting…" : asking ? "Exit?" : "Exit")
+        exitButton.accentTone = asking ? .amber : .coral
+        exitButton.isActive = asking
         exitButton.isEnabled = !leaving
         needsLayout = true
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard row != nil else { return false }
-        copySession()
+        guard let row else { return false }
+        if onToggleExpand != nil {
+            onToggleExpand?(row.stableID)
+        } else {
+            copySession()
+        }
         return true
     }
 
     override func accessibilityValue() -> Any? {
         guard let row else { return nil }
-        let spokenLines = lines.map {
-            $0.plain.replacingOccurrences(of: "●", with: "warm")
-                .replacingOccurrences(of: "○ ", with: "")
-                .replacingOccurrences(of: "[▓░]+ ", with: "", options: .regularExpression)
-        }
-        var summary = [turnLabel.stringValue, row.context].filter { !$0.isEmpty }
+        var parts = [statusPill.stringValue, row.context].filter { !$0.isEmpty }
         switch row.subject {
         case .claude(let session, _):
-            if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { summary.append(reason) }
-            if let burn { summary.append(burn.long) }
+            if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { parts.append(reason) }
+            if let burn { parts.append(burn.long) }
         case .antigravity(let gemini, _):
-            if !gemini.shortBurn.isEmpty { summary.append(gemini.shortBurn) }
+            if !gemini.shortBurn.isEmpty { parts.append(gemini.shortBurn) }
         case .geminiWeb, .webChat, .hosted, .peerOnly:
             break
         }
-        if !marker.isHidden { summary.append(marker.stringValue) }
-        return (summary + spokenLines).joined(separator: "\n")
+        if !alertLabel.isHidden { parts.append(alertLabel.stringValue) }
+        if isExpanded {
+            parts += detailLines.map {
+                $0.plain.replacingOccurrences(of: "●", with: "warm")
+                    .replacingOccurrences(of: "○ ", with: "")
+                    .replacingOccurrences(of: "[▓░]+ ", with: "", options: .regularExpression)
+            }
+        } else if !cacheChipLabel.isHidden {
+            parts.append(cacheChipLabel.stringValue)
+        }
+        return parts.joined(separator: "\n")
     }
 
-    func update(_ row: AgentSessionRow, model: ClaudeSectionModel, lines: [SessionLine]) {
-        let session = row.session
-        let burn = session.flatMap { model.burns[$0.pid] }
+    func update(_ row: AgentSessionRow, model: ClaudeSectionModel, expanded: Bool) {
         self.row = row
-        copiedText = model.copyText(for: row)
-        self.lines = lines
-        self.burn = burn
-        // The turn, not the session's age: working, needs you (a prompt blocks
-        // it), asks you (the turn ended on a question) or done.
+        self.rowID = row.stableID
+        self.isExpanded = expanded
+        self.copiedText = model.copyText(for: row)
+        self.logPath = model.primaryTranscriptPath(for: row)
+        self.burn = row.session.flatMap { model.burns[$0.pid] }
+
         let status = model.status(row)
         let turn = status.turn
-        let color: NSColor
+        let accentColor: NSColor
         switch turn {
-        case .working: color = Palette.blue
-        case .needsYou, .asksYou: color = Palette.amber
-        case .done: color = Palette.mint
-        case .open: color = Palette.secondary
-        case .terminalClosed: color = Palette.coral
-        case .unknown: color = Palette.secondary
+        case .working: accentColor = Palette.blue
+        case .needsYou, .asksYou: accentColor = Palette.amber
+        case .done: accentColor = Palette.mint
+        case .terminalClosed: accentColor = Palette.coral
+        case .open, .unknown: accentColor = Palette.secondary
         }
-        nameLabel.stringValue = row.primary(title: model.title(row))
-        nameLabel.textColor = (turn == .unknown || turn == .open) ? Palette.primary : color
-        cwdLabel.stringValue = row.context
-        cwdLabel.textColor = Palette.detail
-        turnLabel.stringValue = status.turnText
-        turnLabel.textColor = color
-        switch row.subject {
-        case .claude:
-            burnLabel.stringValue = burn?.short ?? ""
-        case .antigravity(let gemini, _):
-            burnLabel.stringValue = gemini.shortBurn
-        case .geminiWeb(let gemini):
-            if gemini.isActiveTab {
-                burnLabel.stringValue = "active"
-            } else if let at = gemini.lastActiveAt {
-                let age = Format.age(since: at, now: model.now)
-                burnLabel.stringValue = age == "just now" ? age : "\(age) ago"
-            } else {
-                burnLabel.stringValue = ""
-            }
-        case .webChat(let link):
-            let age = Format.age(since: link.addedAt, now: model.now)
-            burnLabel.stringValue = age == "just now" ? "added" : "added \(age) ago"
-        case .hosted(let peer):
-            if let at = peer.lastCallAt {
-                let age = Format.age(since: at, now: model.now)
-                burnLabel.stringValue = age == "just now" ? age : "\(age) ago"
-            } else {
-                burnLabel.stringValue = ""
-            }
-        case .peerOnly:
-            burnLabel.stringValue = ""
-        }
-        burnLabel.textColor = Palette.detail
 
-        if let session, let fix = model.autoFix[session.pid], let state = model.autoFixState(session) {
-            let stateColor = Palette.autoFix(state)
-            marker.stringValue = AutoFix.marker(fix.pr)
-            marker.textColor = stateColor
-            marker.backgroundColor = stateColor.withAlphaComponent(Palette.increaseContrast ? 0.32 : 0.15)
-            marker.layer?.borderWidth = Palette.increaseContrast ? 1 : 0
-            marker.layer?.borderColor = stateColor.cgColor
-            marker.toolTip = "Auto-fix: the desktop app wakes this session on CI failures, merge conflicts and review comments. State: \(state.label)"
-            marker.isHidden = false
-            if case .closed = state {
-                alphaValue = Palette.increaseContrast ? 0.75 : 0.55
-            } else {
-                alphaValue = 1
-            }
+        accentBar.layer?.backgroundColor = (turn == .open || turn == .unknown)
+            ? Palette.secondary.withAlphaComponent(0.45).cgColor
+            : accentColor.cgColor
+
+        nameLabel.stringValue = row.primary(title: model.title(row))
+        nameLabel.textColor = Palette.primary
+
+        statusPill.stringValue = turn == .terminalClosed ? "closed" : status.turnText
+        statusPill.textColor = accentColor
+        statusPill.layer?.backgroundColor = accentColor.withAlphaComponent(Palette.increaseContrast ? 0.24 : 0.14).cgColor
+        statusPill.layer?.borderColor = accentColor.withAlphaComponent(Palette.increaseContrast ? 0.55 : 0.30).cgColor
+
+        let chevronName = expanded ? "chevron.down" : "chevron.right"
+        let chevronCfg = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
+        chevronView.image = NSImage(systemSymbolName: chevronName, accessibilityDescription: expanded ? "Collapse" : "Expand")?
+            .withSymbolConfiguration(chevronCfg)
+
+        if let subtitle = model.cardSubtitle(row) {
+            subtitleLabel.stringValue = subtitle
+            subtitleLabel.isHidden = false
+            hasSubtitle = true
         } else {
-            marker.isHidden = true
+            subtitleLabel.stringValue = ""
+            subtitleLabel.isHidden = true
+            hasSubtitle = false
+        }
+
+        harnessPill.stringValue = row.harnessBadge
+        if row.isDetachedSurface {
+            let cold = model.isDetachedCold(row)
+            detachedPill.stringValue = "detached"
+            detachedPill.textColor = cold ? Palette.amber : Palette.secondary
+            detachedPill.layer?.backgroundColor = (cold ? Palette.amber : NSColor.white).withAlphaComponent(cold ? 0.14 : 0.06).cgColor
+            detachedPill.layer?.borderColor = (cold ? Palette.amber : NSColor.white).withAlphaComponent(cold ? 0.32 : 0.12).cgColor
+            detachedPill.isHidden = false
+        } else {
+            detachedPill.isHidden = true
+        }
+
+        workspaceLabel.stringValue = row.shortWorkspace ?? ""
+        workspaceLabel.isHidden = (row.shortWorkspace ?? "").isEmpty
+
+        let ctx = model.compactContext(row)
+        contextLabel.stringValue = ctx.text
+        contextLabel.textColor = ctx.tone == .neutral ? Palette.detail : ctx.tone.color
+        contextLabel.isHidden = ctx.text.isEmpty
+
+        if let chip = model.compactCacheChip(row) {
+            let chipColor = chip.tone.color
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+            let attr = NSMutableAttributedString()
+            switch chip.kind {
+            case .gauge(let fraction):
+                let gauge = SessionLine.gauge(fraction, color: chipColor, font: font)
+                attr.append(NSAttributedString(attachment: gauge))
+                attr.append(NSAttributedString(string: " \(chip.text)", attributes: [.font: font, .foregroundColor: chipColor]))
+            case .dot(let symbol):
+                attr.append(NSAttributedString(string: "\(symbol) \(chip.text)", attributes: [.font: font, .foregroundColor: chipColor]))
+            case .pill:
+                attr.append(NSAttributedString(string: chip.text, attributes: [.font: NSFont.systemFont(ofSize: 9.5, weight: .bold), .foregroundColor: chipColor]))
+            }
+            cacheChipLabel.attributedStringValue = attr
+            cacheChipLabel.isHidden = false
+        } else {
+            cacheChipLabel.stringValue = ""
+            cacheChipLabel.isHidden = true
+        }
+
+        if let alert = model.cardAlert(row) {
+            let alertColor = alert.tone.color
+            alertLabel.stringValue = "  \(alert.text)  "
+            alertLabel.textColor = alertColor
+            alertLabel.layer?.backgroundColor = alertColor.withAlphaComponent(Palette.increaseContrast ? 0.22 : 0.12).cgColor
+            alertLabel.layer?.borderColor = alertColor.withAlphaComponent(Palette.increaseContrast ? 0.50 : 0.28).cgColor
+            alertLabel.isHidden = false
+            hasAlert = true
+        } else {
+            alertLabel.stringValue = ""
+            alertLabel.isHidden = true
+            hasAlert = false
+        }
+
+        if let session = row.session, model.autoFix[session.pid] != nil, let state = model.autoFixState(session),
+           case .closed = state {
+            alphaValue = Palette.increaseContrast ? 0.78 : 0.62
+        } else {
             alphaValue = 1
         }
 
-        while lineLabels.count < lines.count {
+        let innerWidth = max(120, frame.width - Self.outerHorizontalInset * 2 - Self.cardLeftPadding - Self.cardRightPadding)
+        if expanded {
+            var lines: [SessionLine] = []
+            if let ws = row.fullWorkspace {
+                let meta: String
+                switch row.subject {
+                case .claude(let session, _): meta = "\(ws) · pid \(session.pid)"
+                case .antigravity(let gemini, _):
+                    if gemini.isDetached { meta = "\(ws) · detached on shared server" }
+                    else if let pid = gemini.pid { meta = "\(ws) · pid \(pid)" }
+                    else { meta = ws }
+                default: meta = ws
+                }
+                lines.append(SessionLine(meta, Palette.detail))
+            }
+            lines += model.detailLines(row, width: innerWidth)
+            for index in lines.indices {
+                let textWidth = (lines[index].plain as NSString).size(withAttributes: [.font: ClaudeSectionModel.detailFont]).width
+                lines[index].rows = textWidth > innerWidth - 4 ? 2 : 1
+            }
+            detailLines = lines
+        } else {
+            detailLines = []
+        }
+
+        while detailLabels.count < detailLines.count {
             let label = NSTextField(labelWithString: "")
             label.maximumNumberOfLines = 2
             label.cell?.wraps = true
             label.cell?.truncatesLastVisibleLine = true
-            addSubview(label)
-            lineLabels.append(label)
+            cardSurface.addSubview(label)
+            detailLabels.append(label)
         }
-        while lineLabels.count > lines.count {
-            lineLabels.removeLast().removeFromSuperview()
+        while detailLabels.count > detailLines.count {
+            detailLabels.removeLast().removeFromSuperview()
         }
-        for (label, line) in zip(lineLabels, lines) {
+        for (label, line) in zip(detailLabels, detailLines) {
             label.attributedStringValue = line.attributed(ClaudeSectionModel.detailFont)
             label.toolTip = line.plain
-            // A drawn gauge is an attachment character; VoiceOver reads the text it stands for.
             label.setAccessibilityValue(line.plain)
+            label.isHidden = !expanded
         }
 
-        toolTip = (model.tooltipLines(for: row) + ["Click to copy"]).joined(separator: "\n")
-        setAccessibilityLabel(nameLabel.stringValue)
-        if let key = exitKey {
+        drawerDivider.isHidden = !expanded
+        drawerCopyButton.isHidden = !expanded
+        copyLogButton.isHidden = !expanded || logPath == nil
+        copyLogButton.toolTip = logPath.map { "Copy transcript path: \($0)" } ?? nil
+
+        if expanded, let key = exitKey {
             exitButton.isHidden = false
             exitButton.toolTip = key.hasPrefix("agy:")
                 ? "Click twice: copies the command that resumes this agy chat, then sends SIGINT"
@@ -720,65 +1056,405 @@ final class ClaudeSessionRowView: NSView {
         } else {
             exitButton.isHidden = true
         }
-        hideButton.isHidden = row.shadowKey == nil
+        hideButton.isHidden = !expanded || row.shadowKey == nil
+        hideButton.toolTip = "Hide this chat until tomorrow or until the Mac restarts; + shows an added one again"
+
+        toolTip = (model.tooltipLines(for: row) + ["Click to expand · Copy icon copies details"]).joined(separator: "\n")
+        setAccessibilityLabel(nameLabel.stringValue)
+        setAccessibilityExpanded(expanded)
+        var children: [Any] = [copyButton]
+        if expanded {
+            children.append(drawerCopyButton)
+            if !copyLogButton.isHidden { children.append(copyLogButton) }
+            if !exitButton.isHidden { children.append(exitButton) }
+            if !hideButton.isHidden { children.append(hideButton) }
+        }
+        setAccessibilityChildren(children)
+
+        frame.size.height = computedHeight()
+        updateCardChrome()
         needsLayout = true
+    }
+
+    private func computedHeight() -> CGFloat {
+        var h = Self.cardTopPadding + Self.topRowHeight + 4 + Self.telemetryRowHeight + Self.cardBottomPadding
+        if hasSubtitle { h += Self.subtitleHeight + 1 }
+        if hasAlert { h += Self.alertRowHeight + 5 }
+        if isExpanded {
+            h += 6 + 1 + 6 // divider with breathing room
+            h += CGFloat(detailLines.reduce(0) { $0 + $1.rows }) * ClaudeSectionModel.detailLineHeight
+            h += 8 + Self.actionBarHeight
+        }
+        return h + Self.outerVerticalInset * 2
     }
 
     override func layout() {
         super.layout()
-        let content = bounds.insetBy(dx: horizontalInset, dy: 0)
-        let width = content.width
-        let top = bounds.height - ClaudeSectionModel.sessionRowHeight
-        let gap: CGFloat = 8
-        let turnWidth = ceil(turnLabel.intrinsicContentSize.width) + 4
-        var nameEnd = content.maxX - turnWidth
-        if !exitButton.isHidden {
-            let buttonWidth = ceil(exitButton.intrinsicContentSize.width) + 4
-            exitButton.frame = NSRect(x: nameEnd - 4 - buttonWidth, y: top + 15, width: buttonWidth, height: 16)
-            nameEnd = exitButton.frame.minX
-        }
-        if !hideButton.isHidden {
-            let buttonWidth = max(18, ceil(hideButton.intrinsicContentSize.width) + 4)
-            hideButton.frame = NSRect(x: nameEnd - 4 - buttonWidth, y: top + 15, width: buttonWidth, height: 16)
-            nameEnd = hideButton.frame.minX
-        }
-        nameLabel.frame = NSRect(x: content.minX, y: top + 14, width: max(0, nameEnd - content.minX - gap), height: 18)
-        turnLabel.frame = NSRect(x: content.maxX - turnWidth, y: top + 15, width: turnWidth, height: 16)
+        let cardFrame = bounds.insetBy(dx: Self.outerHorizontalInset, dy: Self.outerVerticalInset)
+        cardSurface.frame = cardFrame
+        let cardW = cardFrame.width
+        let cardH = cardFrame.height
+        accentBar.frame = NSRect(x: 4, y: 8, width: 3, height: max(12, cardH - 16))
 
-        var cwdX: CGFloat = 0
-        if !marker.isHidden {
-            let markerWidth = min(ceil(marker.intrinsicContentSize.width) + 8, width / 3)
-            marker.frame = NSRect(x: content.minX, y: top + 1, width: markerWidth, height: 14)
-            cwdX = markerWidth + 4
+        let leftX = Self.cardLeftPadding
+        let rightEdge = cardW - Self.cardRightPadding
+        let innerW = max(0, rightEdge - leftX)
+
+        // Row 1: Name + Copy icon + Status Pill + Chevron
+        var y = cardH - Self.cardTopPadding - Self.topRowHeight
+        let chevronW: CGFloat = 13
+        chevronView.frame = NSRect(x: rightEdge - chevronW, y: y + 3, width: chevronW, height: 14)
+
+        let statusTextW = ceil((statusPill.stringValue as NSString).size(withAttributes: [.font: statusPill.font as Any]).width)
+        let statusW = statusTextW + 16
+        statusPill.frame = NSRect(x: chevronView.frame.minX - 5 - statusW, y: y + 2, width: statusW, height: 16)
+
+        let copyW: CGFloat = 20
+        copyButton.frame = NSRect(x: statusPill.frame.minX - 4 - copyW, y: y + 1, width: copyW, height: 18)
+
+        nameLabel.frame = NSRect(x: leftX, y: y + 1, width: max(40, copyButton.frame.minX - leftX - 6), height: 18)
+
+        // Optional Subtitle row
+        if hasSubtitle {
+            y -= (Self.subtitleHeight + 1)
+            subtitleLabel.frame = NSRect(x: leftX, y: y, width: innerW, height: Self.subtitleHeight)
         }
-        cwdLabel.frame = NSRect(
-            x: content.minX + cwdX,
-            y: top,
-            width: max(0, width - cwdX - burnLabel.intrinsicContentSize.width - 4 - gap),
-            height: 15
-        )
-        let burnWidth = ceil(burnLabel.intrinsicContentSize.width) + 4
-        burnLabel.frame = NSRect(x: content.maxX - burnWidth, y: top, width: burnWidth, height: 15)
-        var y = top
-        for (label, line) in zip(lineLabels, lines) {
-            let height = CGFloat(line.rows) * ClaudeSectionModel.detailLineHeight
-            y -= height
-            let x = line.indent
-            label.frame = NSRect(x: content.minX + x, y: y + 1, width: max(0, width - x), height: height)
+
+        // Telemetry row
+        y -= (4 + Self.telemetryRowHeight)
+        var rightCursor = rightEdge
+        if !cacheChipLabel.isHidden {
+            let measured = ceil(cacheChipLabel.attributedStringValue.size().width) + 6
+            let chipW = max(measured, ceil(cacheChipLabel.intrinsicContentSize.width) + 4)
+            cacheChipLabel.frame = NSRect(x: rightCursor - chipW, y: y + 1, width: chipW, height: 16)
+            rightCursor = cacheChipLabel.frame.minX - 6
+        }
+        if !contextLabel.isHidden {
+            let ctxTextW = ceil((contextLabel.stringValue as NSString).size(withAttributes: [.font: contextLabel.font as Any]).width) + 6
+            contextLabel.frame = NSRect(x: rightCursor - ctxTextW, y: y + 1, width: ctxTextW, height: 16)
+            rightCursor = contextLabel.frame.minX - 6
+        }
+
+        var leftCursor = leftX
+        let harnessTextW = ceil((harnessPill.stringValue as NSString).size(withAttributes: [.font: harnessPill.font as Any]).width)
+        let harnessW = min(harnessTextW + 12, max(36, rightCursor - leftCursor))
+        harnessPill.frame = NSRect(x: leftCursor, y: y + 1, width: harnessW, height: 16)
+        leftCursor = harnessPill.frame.maxX + 5
+
+        if !detachedPill.isHidden {
+            let detTextW = ceil((detachedPill.stringValue as NSString).size(withAttributes: [.font: detachedPill.font as Any]).width)
+            let detW = detTextW + 12
+            if leftCursor + detW <= rightCursor {
+                detachedPill.frame = NSRect(x: leftCursor, y: y + 1, width: detW, height: 16)
+                leftCursor = detachedPill.frame.maxX + 5
+            } else {
+                detachedPill.frame = .zero
+            }
+        }
+        if !workspaceLabel.isHidden {
+            let wsW = max(0, rightCursor - leftCursor)
+            workspaceLabel.frame = NSRect(x: leftCursor, y: y + 1, width: wsW, height: 16)
+        }
+
+        // Optional Alert row
+        if hasAlert {
+            y -= (5 + Self.alertRowHeight)
+            let alertW = min(innerW, ceil(alertLabel.intrinsicContentSize.width) + 6)
+            alertLabel.frame = NSRect(x: leftX, y: y + 1, width: alertW, height: 18)
+        }
+
+        // Expanded Drawer
+        if isExpanded {
+            y -= 7
+            drawerDivider.frame = NSRect(x: leftX, y: y, width: innerW, height: 1)
+            y -= 6
+            for (label, line) in zip(detailLabels, detailLines) {
+                let lineH = CGFloat(line.rows) * ClaudeSectionModel.detailLineHeight
+                y -= lineH
+                label.frame = NSRect(x: leftX + line.indent, y: y, width: max(0, innerW - line.indent), height: lineH)
+            }
+            y -= (8 + Self.actionBarHeight)
+            var actionLeft = leftX
+            let copyBtnW = max(56, drawerCopyButton.fittingWidth)
+            drawerCopyButton.frame = NSRect(x: actionLeft, y: y, width: copyBtnW, height: Self.actionBarHeight)
+            actionLeft = drawerCopyButton.frame.maxX + 6
+
+            if !copyLogButton.isHidden {
+                let logBtnW = max(72, copyLogButton.fittingWidth)
+                copyLogButton.frame = NSRect(x: actionLeft, y: y, width: logBtnW, height: Self.actionBarHeight)
+            }
+            if !exitButton.isHidden {
+                let exitW = max(52, exitButton.fittingWidth)
+                exitButton.frame = NSRect(x: rightEdge - exitW, y: y, width: exitW, height: Self.actionBarHeight)
+            }
+            if !hideButton.isHidden {
+                let hideW = max(74, hideButton.fittingWidth)
+                hideButton.frame = NSRect(x: rightEdge - hideW, y: y, width: hideW, height: Self.actionBarHeight)
+            }
         }
     }
 }
 
-extension ClaudeSessionRowView: NSGestureRecognizerDelegate {
-    /// A click on Exit is the button's alone; elsewhere it copies the row.
+extension AgentCardView: NSGestureRecognizerDelegate {
+    /// Clicks on action buttons belong to those buttons; clicking anywhere else on the card expands/collapses it.
     func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
-        let point = convert(event.locationInWindow, from: nil)
-        return (exitButton.isHidden || !exitButton.frame.contains(point))
-            && (hideButton.isHidden || !hideButton.frame.contains(point))
+        let point = cardSurface.convert(event.locationInWindow, from: nil)
+        let buttons = [copyButton, drawerCopyButton, copyLogButton, exitButton, hideButton]
+        return !buttons.contains { !$0.isHidden && $0.frame.contains(point) }
     }
 }
 
-/// Clickable copy caption in the Claude and MCP sections.
+/// Clean empty-state card when Clean filter hides all agents (for example only active detached workers exist).
+@MainActor
+final class AgentEmptyStateView: NSView {
+    private let cardSurface = NSView()
+    private let label = NSTextField(labelWithString: "")
+    private let showAllButton = PillButton(symbol: nil, title: "Show all", accessibility: "Show all agents")
+
+    init(width: CGFloat, message: String, onShowAll: @escaping @MainActor () -> Void) {
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 48))
+        cardSurface.wantsLayer = true
+        cardSurface.layer?.cornerRadius = 10
+        cardSurface.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.045).cgColor
+        cardSurface.layer?.borderWidth = 1
+        cardSurface.layer?.borderColor = NSColor.white.withAlphaComponent(0.08).cgColor
+
+        label.stringValue = message
+        label.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        label.textColor = Palette.secondary
+        label.lineBreakMode = .byTruncatingTail
+
+        showAllButton.accentTone = .blue
+        showAllButton.isActive = true
+        showAllButton.onClick = onShowAll
+
+        addSubview(cardSurface)
+        cardSurface.addSubview(label)
+        cardSurface.addSubview(showAllButton)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let card = bounds.insetBy(dx: 12, dy: 4)
+        cardSurface.frame = card
+        let btnW = max(58, showAllButton.fittingWidth)
+        showAllButton.frame = NSRect(x: card.width - 10 - btnW, y: (card.height - 20) / 2, width: btnW, height: 20)
+        label.frame = NSRect(x: 12, y: (card.height - 16) / 2, width: max(0, showAllButton.frame.minX - 18), height: 16)
+    }
+}
+
+/// Crisp capsule button with optional SF Symbol, hover state, active highlight, and brief success flash.
+@MainActor
+final class PillButton: NSView {
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private var tracking: NSTrackingArea?
+    private var hovered = false { didSet { updateAppearance() } }
+    private var pressed = false { didSet { updateAppearance() } }
+    private var flashGeneration = 0
+    private var savedSymbol: String?
+    private var savedTitle = ""
+    private var showingSuccess = false
+
+    var onClick: (@MainActor () -> Void)?
+    var isEnabled = true { didSet { updateAppearance() } }
+    var isActive = false { didSet { updateAppearance() } }
+    var isSubtle = false { didSet { updateAppearance() } }
+    var usesSegmentStyle = false { didSet { updateAppearance() } }
+    var accentTone: AgentTone = .neutral { didSet { updateAppearance() } }
+    var currentTitle: String { titleLabel.stringValue }
+
+    init(symbol: String?, title: String, accessibility: String) {
+        self.savedSymbol = symbol
+        self.savedTitle = title
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.masksToBounds = true
+
+        iconView.imageScaling = .scaleProportionallyDown
+        titleLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        titleLabel.alignment = .center
+        titleLabel.lineBreakMode = .byClipping
+        titleLabel.cell?.wraps = false
+
+        addSubview(iconView)
+        addSubview(titleLabel)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(accessibility)
+        setAccessibilityChildren([])
+        applyContent(symbol: symbol, title: title)
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func setContent(symbol: String?, title: String) {
+        savedSymbol = symbol
+        savedTitle = title
+        guard !showingSuccess else { return }
+        applyContent(symbol: symbol, title: title)
+        needsLayout = true
+    }
+
+    private func applyContent(symbol: String?, title: String) {
+        if let symbol, !symbol.isEmpty {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+            iconView.isHidden = false
+        } else {
+            iconView.image = nil
+            iconView.isHidden = true
+        }
+        titleLabel.stringValue = title
+        titleLabel.isHidden = title.isEmpty
+    }
+
+    func flashSuccess(_ text: String) {
+        flashGeneration += 1
+        let gen = flashGeneration
+        showingSuccess = true
+        applyContent(symbol: "checkmark", title: text)
+        updateAppearance()
+        needsLayout = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self, self.flashGeneration == gen else { return }
+            self.showingSuccess = false
+            self.applyContent(symbol: self.savedSymbol, title: self.savedTitle)
+            self.updateAppearance()
+            self.needsLayout = true
+        }
+    }
+
+    func flashSymbolSuccess() {
+        flashGeneration += 1
+        let gen = flashGeneration
+        showingSuccess = true
+        applyContent(symbol: "checkmark", title: "")
+        updateAppearance()
+        needsLayout = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self, self.flashGeneration == gen else { return }
+            self.showingSuccess = false
+            self.applyContent(symbol: self.savedSymbol, title: self.savedTitle)
+            self.updateAppearance()
+            self.needsLayout = true
+        }
+    }
+
+    private var rawTextWidth: CGFloat {
+        guard !titleLabel.isHidden else { return 0 }
+        let font = titleLabel.font ?? NSFont.systemFont(ofSize: 10, weight: .semibold)
+        return ceil((titleLabel.stringValue as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    var fittingWidth: CGFloat {
+        let iconW: CGFloat = iconView.isHidden ? 0 : 11
+        let textW = rawTextWidth
+        let gap: CGFloat = (!iconView.isHidden && !titleLabel.isHidden) ? 4 : 0
+        let sidePad: CGFloat = titleLabel.isHidden ? 10 : 14
+        return iconW + gap + textW + sidePad
+    }
+
+    func press() {
+        guard isEnabled else { return }
+        onClick?()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, onClick != nil else { return false }
+        press()
+        return true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        pressed = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        if inside && isEnabled { press() }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        pressed = false
+    }
+
+    private func updateAppearance() {
+        layer?.cornerRadius = usesSegmentStyle ? 5.5 : 6
+        if showingSuccess {
+            layer?.backgroundColor = Palette.mint.withAlphaComponent(0.20).cgColor
+            iconView.contentTintColor = Palette.mint
+            titleLabel.textColor = Palette.mint
+            return
+        }
+        let tint: NSColor
+        let bg: NSColor
+        if usesSegmentStyle {
+            if isActive {
+                tint = Palette.primary
+                bg = NSColor.white.withAlphaComponent(pressed ? 0.24 : 0.16)
+            } else {
+                tint = hovered ? Palette.primary : Palette.secondary
+                bg = hovered ? NSColor.white.withAlphaComponent(0.06) : .clear
+            }
+        } else if isActive {
+            let accent = accentTone == .neutral ? Palette.primary : accentTone.color
+            tint = accent
+            bg = accent.withAlphaComponent(pressed ? 0.28 : hovered ? 0.22 : 0.16)
+        } else if isSubtle {
+            tint = hovered ? Palette.primary : Palette.secondary
+            bg = pressed ? NSColor.white.withAlphaComponent(0.18)
+                : hovered ? NSColor.white.withAlphaComponent(0.11) : .clear
+        } else {
+            tint = (accentTone == .coral && hovered) ? Palette.coral : (hovered ? Palette.primary : Palette.secondary)
+            bg = pressed ? NSColor.white.withAlphaComponent(0.20)
+                : hovered ? NSColor.white.withAlphaComponent(0.14) : NSColor.white.withAlphaComponent(0.08)
+        }
+        layer?.backgroundColor = bg.cgColor
+        iconView.contentTintColor = isEnabled ? tint : tint.withAlphaComponent(0.45)
+        titleLabel.textColor = isEnabled ? tint : tint.withAlphaComponent(0.45)
+    }
+
+    override func layout() {
+        super.layout()
+        let hasIcon = !iconView.isHidden
+        let hasTitle = !titleLabel.isHidden
+        let iconSize: CGFloat = 11
+        let rawW = rawTextWidth
+        let fieldW = hasTitle ? rawW + 6 : 0
+        let gap: CGFloat = (hasIcon && hasTitle) ? 3 : 0
+        let contentW = (hasIcon ? iconSize : 0) + gap + rawW
+        var x = max(3, floor((bounds.width - contentW) / 2))
+        if hasIcon {
+            iconView.frame = NSRect(x: x, y: floor((bounds.height - iconSize) / 2), width: iconSize, height: iconSize)
+            x += iconSize + gap
+        }
+        if hasTitle {
+            // Offset left by 3pt to absorb NSTextFieldCell's internal horizontal text inset cleanly.
+            titleLabel.frame = NSRect(x: x - 3, y: floor((bounds.height - 14) / 2), width: min(fieldW, bounds.width), height: 14)
+        }
+    }
+}
+
+/// Clickable copy caption in the Claude header and MCP sections.
 @MainActor
 final class FlashLabel: NSView {
     private let label: NSTextField

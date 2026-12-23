@@ -12,7 +12,7 @@ extension AgentMailPeer {
 /// The `Subject` sum type makes illegal combinations unrepresentable: local `agy` rows always carry
 /// a locked `GeminiSession` (stale `agy` leases never appear), `geminiWeb` rows never carry a mail
 /// peer, and hosted relay peers are distinct from local peer-only entries.
-struct AgentSessionRow: Equatable {
+struct AgentSessionRow: Equatable, Identifiable {
     enum Subject: Equatable {
         case claude(ClaudeSession, peer: AgentMailPeer?)
         case antigravity(GeminiSession, peer: AgentMailPeer?)
@@ -24,6 +24,99 @@ struct AgentSessionRow: Equatable {
     }
 
     let subject: Subject
+
+    /// Stable identifier across live refreshes so expanded cards keep their state.
+    var stableID: String {
+        switch subject {
+        case .claude(let session, _):
+            let sid = session.sessionId.isEmpty ? "pid-\(session.pid)" : session.sessionId.lowercased()
+            return "claude:\(sid):\(session.pid)"
+        case .antigravity(let gemini, _):
+            return "agy:\(gemini.sessionId.lowercased())"
+        case .geminiWeb(let gemini):
+            return "gemini-web:\(gemini.sessionId.lowercased())"
+        case .webChat(let link):
+            return "web:\(link.url)"
+        case .hosted(let peer):
+            return "hosted:\(peer.name.lowercased())"
+        case .peerOnly(let peer):
+            return "peer:\(peer.name.lowercased())"
+        }
+    }
+
+    var id: String { stableID }
+
+    /// Compact harness/model badge for card headers (kept short so it never truncates into fragments).
+    var harnessBadge: String {
+        switch subject {
+        case .claude(let session, let peer):
+            if session.kind == "bg" { return "claude bg" }
+            return peer?.harness ?? AgentHarness.claude.rawValue
+        case .antigravity(let gemini, _):
+            return gemini.displayModel ?? gemini.environment.rawValue
+        case .geminiWeb(let gemini):
+            return gemini.browser.map { "gemini · \($0)" } ?? gemini.environment.rawValue
+        case .webChat(let link):
+            return link.site
+        case .hosted(let peer):
+            if GeminiSessionParser.isNeonCloudPeer(peer) { return "gemini · cloud" }
+            if peer.via?.lowercased() == "claude.ai" { return "claude.ai" }
+            return "cloud"
+        case .peerOnly(let peer):
+            return peer.harness
+        }
+    }
+
+    /// True when the card should show a dedicated compact `detached` pill beside the harness badge.
+    var isDetachedSurface: Bool {
+        switch subject {
+        case .antigravity(let gemini, _): gemini.isDetached
+        case .claude(let session, let peer): session.kind == "bg" || (peer == nil && session.isScratchpadWorker)
+        default: false
+        }
+    }
+
+    /// Compact workspace label for the card telemetry strip (full path stays in tooltips, details and copy).
+    var shortWorkspace: String? {
+        let raw: String?
+        switch subject {
+        case .claude(let session, _):
+            raw = session.abbreviatedCwd()
+        case .antigravity(let gemini, let peer):
+            raw = gemini.abbreviatedCwd() ?? (peer?.cwd.isEmpty == false ? peer?.displayFolder : nil)
+        case .peerOnly(let peer):
+            raw = peer.cwd.isEmpty ? nil : peer.displayFolder
+        case .geminiWeb, .webChat, .hosted:
+            raw = nil
+        }
+        guard let raw, !raw.isEmpty else { return nil }
+        if raw == "~" || raw == "/" { return raw }
+        let parts = raw.split(separator: "/").map(String.init)
+        if let idx = parts.firstIndex(of: "RiderProjects"), idx + 1 < parts.count {
+            return parts.dropFirst(idx + 1).joined(separator: "/")
+        }
+        if raw.hasPrefix("/Users/"), parts.count == 3, parts[2] == "RiderProjects" {
+            return "~/RiderProjects"
+        }
+        if parts.count > 2, raw.hasPrefix("/private/tmp/") || raw.hasPrefix("/tmp/") {
+            return "…/" + parts.suffix(2).joined(separator: "/")
+        }
+        return raw
+    }
+
+    /// Full abbreviated workspace string for expanded card details.
+    var fullWorkspace: String? {
+        switch subject {
+        case .claude(let session, _):
+            return session.abbreviatedCwd()
+        case .antigravity(let gemini, let peer):
+            return gemini.abbreviatedCwd() ?? (peer?.cwd.isEmpty == false ? peer?.displayFolder : nil)
+        case .peerOnly(let peer):
+            return peer.cwd.isEmpty ? nil : peer.displayFolder
+        case .geminiWeb, .webChat, .hosted:
+            return nil
+        }
+    }
 
     var peer: AgentMailPeer? {
         switch subject {

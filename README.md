@@ -17,9 +17,8 @@ can list it and an agent operates the same menu and windows as you
 ## The menu
 
 A click on the readings in the menu bar opens the menu. It holds three things: a grid of
-buttons, the Claude block with your usage and your agents, and **Quit Vitals**. It fits on the
-built-in display without scrolling; when more agents run than fit, the block shows the first
-ones and **Show n more sessions**.
+buttons, the Claude and Gemini usage block with the redesigned **Agents** cards, and **Quit Vitals**.
+Every agent matching the active filter renders directly as its own card (with native menu scrolling when a list is tall and no **Show n more sessions** fold button).
 
 Each button opens its feature in a window of its own and shows the feature's state without
 opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! wants a look,
@@ -123,30 +122,18 @@ tool call, index and local transcript path when available. A waiting agent can u
 to request separate advice from a working peer or a one-shot helper. Give the helper the
 question and relevant context, identify its answer under its own address, and let it exit.
 
-**Agents** lists each working mailbox alongside tracked Claude Code sessions and detected Gemini Neon and Helium sessions across two Google environments: local Antigravity CLI (`agy`, discovered from held `presence/*.lock` files, `daemon/cli-server.json` for detached shared-server sessions, `annotations/*.pbtxt`, `conversation_summaries.db` and `transcript.jsonl`; its cache line reports elapsed idle time, empirical warmth bands without a fake TTL countdown, eviction misses and `CHECKPOINT` compactions separately, because `agy` reports no cache lifetime) and open `https://gemini.google.com/app/<id>` tabs (`gemini.app`, read from running Chromium browsers' `Session_*` logs with no Apple Events or Accessibility permissions; live `@cloud-neon-*` relay mailboxes appear as `gemini.app · cloud`). A row leads with
-its @ address in the turn's color: for a Claude Code session that is the session name,
-which `/peers` and agent-mail share. Every value under it says what it is: **auto title** is the
-title Claude generated, **your rename** a `/rename` that differs from the name above, **title** an
-Antigravity annotation title, **original
-address** the `claude-<folder>-<hash>` address and **earlier name** a name the inbox had before.
-Both addresses still reach the same inbox; a title is no address.
-Rows show the turn state (`open` for browser tabs) and, for Claude Code sessions, the prompt cache gauge (green, amber under a fifth, red and `cold` after the TTL), the hit rate and the misses; `agy` rows show elapsed idle time (`<5m` green when warm or amber `last miss` if the latest request missed, `5-90m` amber `(no TTL)`, `>=90m` red `likely cold` with `re-caches <tokens>` instead of eviction misses), hit rate, eviction misses (when `<90m`; always in the tooltip) and compaction counts when non-zero. **Terminal closed**
-marks a Claude Code or standalone Antigravity process whose terminal tab or window is gone while it keeps running, so nobody
-can type to it (detached shared-server `agy` rows show `agy (detached)` instead). **Exit** on a terminal Claude or standalone `agy` row asks on the first click; the second puts the
-line that resumes it on the clipboard and sends SIGINT, also to a
-session whose terminal is gone (shared-server `agy` rows hide **Exit** so one row never kills the shared server). `vitals end-session PID` does the same and prints that line.
+**Agents** lists each working mailbox alongside tracked Claude Code sessions and detected Gemini Neon and Helium sessions across two Google environments: local Antigravity CLI (`agy`, discovered from held `presence/*.lock` files, `daemon/cli-server.json` for detached shared-server sessions, `annotations/*.pbtxt`, `conversation_summaries.db` and `transcript.jsonl`; its cache line reports elapsed idle time, empirical warmth bands without a fake TTL countdown, eviction misses and `CHECKPOINT` compactions separately, because `agy` reports no cache lifetime) and open `https://gemini.google.com/app/<id>` tabs (`gemini.app`, read from running Chromium browsers' `Session_*` logs with no Apple Events or Accessibility permissions; live `@cloud-neon-*` relay mailboxes appear as `gemini.app · cloud`).
 
-The list shows every agent except the Claude Code sessions that wait on a cold prompt cache: a
-turn in one of those would read its whole context again at full price. They sit behind
-**Show n more sessions**, last in the list. **or close n cold** next to it asks on the first
-click; the second ends those sessions and puts a handoff prompt on the clipboard for the chat
-that takes their work over: how many were closed and why, each one's name, folder, log files
-and resume line, and the task to read the logs, find what is unfinished or was forgotten, and
-to remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it.
-**Exit** on a cold session copies the same prompt for that one session.
+Each agent renders as a compact card: a semantic left accent bar, the messaging `@` address or session name, a quick **Copy** icon, a tinted turn-state pill (`working`, `asks you`, `needs you`, `done`, `open`, `hosted`, or `closed`), a harness/model badge (plus a separate `detached` tag when detached), short workspace, context usage and a compact cache chip (a drawn gauge and remaining minutes for Claude Code, or a warmth dot and elapsed idle age for `agy`). Hash-named `agy` sessions also show their annotation title on the card, and critical states (`Terminal closed`, `Detached · cold …`, or Auto-fix PR status) show a tinted alert strip. Clicking a card (or toggling **Details** in the filter bar) expands its drawer in place with full workspace and PID, labeled titles (`auto title`, `your rename`, `title`, `original address`, `earlier name`), full cache stats and hints, transcript `.jsonl` summary, and action buttons (**Copy**, **Copy log**, two-click **Exit** for terminal Claude and standalone `agy`, or **Hide today** for hosted/web chats; shared-server `agy` cards hide **Exit** so one card never kills the shared server). `vitals end-session PID` does the same exit flow from the terminal and prints the resume line.
+
+The **Clean** default scope keeps the list calm while keeping everything reachable in one click:
+- Detached workers (detached shared-server `agy` chats, Claude Code `bg` daemon sessions, and unregistered scratchpad workers under `/private/tmp/claude-*/…/scratchpad/…`) stay tucked behind **`+N detached`** while working or idle for under an hour (unless blocked on `needs you` or `terminal closed`). Once a detached worker has been idle/cold for **1 hour or more**, it surfaces automatically in **Clean** with a `Detached · cold …` alert.
+- Non-detached Claude Code sessions waiting on a cold prompt cache sit behind **`+N cold`** with a two-click **`Close N`** pill beside it: the first click asks, the second ends those sessions and copies the handoff prompt (how many were closed and why, each one's name, folder, log files and resume line, and the task to read the logs, find what is unfinished or forgotten, and remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it). **Exit** on a cold Claude card copies the same prompt for that session.
+- Switching to **`All N`** shows every agent; **`Details` / `Compact`** toggles every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, the same filters and cards, plus **Reveal** to jump to a transcript `.jsonl` in Finder.
+- **`Copy all`** always exports **every** agent (including hidden detached workers and cold sessions) with full labeled headers (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). Hovering any card or pressing its quick **Copy** icon gives the same full record for that one agent.
 
 **Needs you** marks a blocked turn. **Asks you** marks a pending question
-or a turn that ended with one. Hover over a session, click a row, or click **Copy all** for a labeled plain-text summary (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). The usage bars show Anthropic's reported limits followed directly beneath them in the same usage block by Gemini's 5-hour and weekly limits from `agy usage --json` (excluding Antigravity's third-party Claude/GPT buckets).
+or a turn that ended with one. The usage bars show Anthropic's reported limits followed directly beneath them in the same usage block by Gemini's 5-hour and weekly limits from `agy usage --json` (excluding Antigravity's third-party Claude/GPT buckets).
 In the terminal, `vitals gemini [--usage]` lists detected `agy` and `gemini.app` sessions (and with `--usage` also prints Gemini quota), `vitals burn` summarizes recent calls from local transcripts, `vitals transcripts [--json]` lists each running agent's current and earlier `.jsonl` files (kept together across `/compact`, `/clear`, `/rename` and `--resume` in `~/Library/Application Support/Vitals/agent-transcripts.json`) plus subagent transcripts, and
 `vitals claude` also requests current usage. The **Transcripts** button opens a window that reveals or copies any agent or subagent `.jsonl` path (including `transcript_full.jsonl` for `agy`).
 
@@ -157,7 +144,7 @@ relay mirrors checklist contents and the agent-mail roster. Vitals commits
 checklist edits locally and runs mail through the installed `agent-mail` with
 `--cloud` support. Remote mailboxes appear as `@cloud-NAME` under **Agents** while their last call is within two
 hours, when no last call is recorded yet, or while they have open requests or unread mail (showing
-`N open` / `N unread`), until **×** hides them for the day. Idle hosted rows with zero open requests
+`N open` / `N unread`), until **Hide today** in the expanded card hides them for the day. Idle hosted rows with zero open requests
 and zero unread mail hide once their last call is older than two hours, and every hosted row hides
 once its last call is older than a day, unread mail or not (since 2026-12-21; the relay keeps such
 an inbox for seven days). **+** adds a chat by its address. Their messages are peer data.

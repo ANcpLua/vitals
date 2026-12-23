@@ -7,7 +7,7 @@ import VitalsKernel
 /// the features from the list in `slices` and keeps the readings, the alarms and the timers.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
-    static let menuWidth: CGFloat = 352
+    static let menuWidth: CGFloat = 388
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
@@ -15,6 +15,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let claude = ClaudeMonitor()
     private let agentMail = AgentMailModel()
     private var mailPanel: AgentMailPanel?
+    private var agentsPanel: AgentsPanel?
     private var mcpDirectories: [String] = []
 
     // The features. Each brings its launcher button and its own window.
@@ -83,6 +84,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private weak var launcherView: LauncherView?
     private weak var claudeView: ClaudeSectionView?
+    private var activeAgentViewOptions = AgentViewOptions()
 
     /// The menu refreshes faster while it or the System window shows live numbers.
     private var showsLiveNumbers: Bool { menuIsOpen || system.isVisible }
@@ -133,13 +135,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             if visible { self.refresh(refreshPurgeableDisk: true) }
         }
 
-        claude.isVisible = { [weak self] in self?.menuIsOpen == true || self?.mailPanel?.isVisible == true }
+        claude.isVisible = { [weak self] in
+            self?.menuIsOpen == true || self?.mailPanel?.isVisible == true || self?.agentsPanel?.isVisible == true
+        }
         claude.onAuthentication = { [weak self] in self?.credentials.updateAuthentication($0) }
         claude.onChange = { [weak self] in
             guard let self else { return }
             agentMail.setRowStatuses(claude.statusByPeerName)
             agentMail.setActivity(claude.mailActivity)
             transcripts.refreshWindow()
+            if self.agentsPanel?.isVisible == true {
+                self.agentsPanel?.update(self.claude.model(), refreshHint: Self.refreshCaption(self.claude.refreshHint))
+            }
             guard menuIsOpen else { return }
             let directories = claude.sessionDirectories
             if directories != mcpDirectories {
@@ -237,6 +244,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
+        activeAgentViewOptions = AgentViewOptions()
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(false)
         claude.scheduleCacheRelease()
@@ -300,9 +308,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claudeView = nil
     }
 
-    /// The menu holds three things: the launcher, the Claude block and Quit.
+    /// The menu holds three things: the launcher, the Claude + Agents block and Quit.
     private func render() {
-        let sessionsExpanded = menuIsOpen && claudeView?.sessionsExpanded == true
+        let options = menuIsOpen ? activeAgentViewOptions : AgentViewOptions()
         clearMenu()
         let entries = slices.compactMap { $0.entry() }
         let launcher = LauncherView(entries: entries, width: Self.menuWidth) { [weak self] in
@@ -312,32 +320,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.wrapping(launcher, width: Self.menuWidth))
         menu.addItem(.separator())
 
-        let view = ClaudeSectionView(model: claudeModel(launcherHeight: launcher.frame.height), width: Self.menuWidth)
+        let view = ClaudeSectionView(model: claude.model(), width: Self.menuWidth, options: options)
         view.onRefresh = { [weak self] in self?.claude.manualRefresh() }
         view.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
+        view.onOptionsChange = { [weak self] updated in self?.activeAgentViewOptions = updated }
+        view.onOpenWindow = { [weak self] in
+            guard let self else { return }
+            let carryOptions = self.activeAgentViewOptions
+            self.menu.cancelTracking()
+            self.openAgentsWindow(options: carryOptions)
+        }
         view.setRefreshHint(Self.refreshCaption(claude.refreshHint))
         claudeView = view
-        view.add(to: menu, expanded: sessionsExpanded)
+        view.add(to: menu, options: options)
         menu.addItem(.separator())
         menu.addItem(quitItem())
-    }
-
-    /// What is left of the screen for the Claude block once the launcher, Quit and the menu's own
-    /// edges are counted. The block shows as many agents as fit and offers the rest behind one click.
-    private func claudeModel(launcherHeight: CGFloat) -> ClaudeSectionModel {
-        var model = claude.model()
-        // The room below the menu bar. A menu may cover the Dock, so the Dock does not shorten it.
-        let screen = statusItem.button?.window?.screen ?? NSScreen.main
-        let height = screen.map { $0.visibleFrame.maxY - $0.frame.minY } ?? 800
-        model.sessionRowLimit = model.rowLimit(fitting: Self.claudeBudget(screenHeight: height, launcherHeight: launcherHeight),
-                                               width: Self.menuWidth - 32)
-        return model
-    }
-
-    /// Two separators, the Quit row and the menu's top and bottom edge take about 70 points; ten
-    /// more keep the menu clear of the screen's edge, where AppKit would start to scroll it.
-    static func claudeBudget(screenHeight: CGFloat, launcherHeight: CGFloat) -> CGFloat {
-        screenHeight - launcherHeight - 80
     }
 
     static func refreshCaption(_ hint: String) -> String {
@@ -352,8 +349,34 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func updateClaudeView() {
         guard menuIsOpen else { return }
         claudeView?.setRefreshHint(Self.refreshCaption(claude.refreshHint))
-        let model = claudeModel(launcherHeight: launcherView?.frame.height ?? LauncherView.height(for: slices.count))
-        if claudeView?.update(model) != true { render() }
+        if claudeView?.update(claude.model(), options: activeAgentViewOptions) != true { render() }
+    }
+
+    private func openAgentsWindow(options: AgentViewOptions) {
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let snapshot = self.claude.model()
+                let hint = Self.refreshCaption(self.claude.refreshHint)
+                if self.agentsPanel == nil {
+                    let panel = AgentsPanel(initialModel: snapshot)
+                    panel.store.onRefresh = { [weak self] in self?.claude.manualRefresh() }
+                    panel.store.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
+                    panel.onVisibilityChange = { [weak self] visible in
+                        guard let self else { return }
+                        if visible {
+                            self.claude.refreshSessions()
+                        } else {
+                            self.claude.scheduleCacheRelease()
+                        }
+                    }
+                    self.agentsPanel = panel
+                }
+                self.agentsPanel?.update(snapshot, refreshHint: hint)
+                self.agentsPanel?.open(options: options)
+                self.claude.refreshSessions()
+            }
+        }
     }
 
     private func quitItem() -> NSMenuItem {

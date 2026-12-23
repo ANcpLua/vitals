@@ -44,10 +44,18 @@ enum PreviewCommands {
         )
         let liveURL = directory.appendingPathComponent("live.png")
         let samplesURL = directory.appendingPathComponent("samples.png")
+        let samplesAllURL = directory.appendingPathComponent("samples-all.png")
+        let sampleModel = SessionsPreview.samples(now: now, telemetry: telemetry)
         try SessionsPreview.write(live, to: liveURL)
-        try SessionsPreview.write(SessionsPreview.samples(now: now, telemetry: telemetry), to: samplesURL)
+        try SessionsPreview.write(sampleModel, to: samplesURL)
+        var expandedOptions = AgentViewOptions(scope: .all)
+        if let firstID = sampleModel.displayedRows(for: expandedOptions).first?.stableID {
+            expandedOptions.expandedIDs.insert(firstID)
+        }
+        try SessionsPreview.write(sampleModel, options: expandedOptions, to: samplesAllURL)
         Printer.out("wrote \(liveURL.path)")
         Printer.out("wrote \(samplesURL.path)")
+        Printer.out("wrote \(samplesAllURL.path)")
     }
 
     static func placement(_ arguments: [String]) throws {

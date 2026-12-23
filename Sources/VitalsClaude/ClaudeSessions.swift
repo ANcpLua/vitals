@@ -118,6 +118,14 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
         }
         return cwd
     }
+
+    /// True when this session runs inside a temporary Claude Code scratchpad folder
+    /// (for example an automated eval or sub-worker run under `/private/tmp/claude-*/…/scratchpad/…`).
+    public var isScratchpadWorker: Bool {
+        let normalized = cwd.replacingOccurrences(of: "\\", with: "/")
+        let inTempClaude = normalized.hasPrefix("/private/tmp/claude-") || normalized.hasPrefix("/tmp/claude-")
+        return inTempClaude && (normalized.contains("/scratchpad/") || normalized.hasSuffix("/scratchpad"))
+    }
 }
 
 public struct ClaudeSessionsSnapshot: Sendable, Equatable {

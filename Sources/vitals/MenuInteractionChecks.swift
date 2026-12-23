@@ -35,50 +35,99 @@ enum MenuInteractionChecks {
         try checkListWindow()
     }
 
-    /// The Claude block folds away only the Claude Code sessions whose prompt cache is cold, and
-    /// "or close" ends exactly those, after a second click, and leaves the handoff prompt on the clipboard.
+    /// Clean mode tucks away cold interactive Claude sessions and warm/active detached workers (< 1h),
+    /// surfaces detached workers once they reach 1h cold, keeps Copy all complete over every row,
+    /// and offers 2-click "Close N" for cold Claude sessions.
     private static func checkColdSessions() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "SAMPLE", detail: ""),
                                                 usage: .unavailable("usage not read in the check"), capturedAt: now)
         let model = SessionsPreview.samples(now: now, telemetry: telemetry)
-        guard model.coldRows.map({ $0.session?.name }) == ["Review notes"], model.visibleSessions.count == 5,
-              // An agy chat is never folded as cold: its clock is an estimate.
-              model.visibleSessions.last?.gemini?.environment == .antigravity,
-              !model.visibleSessions.contains(where: { model.isCold($0) }), model.hiddenSessionCount == 1,
-              model.foldedSessions.last?.session?.name == "Review notes" else {
-            throw CommandError.failure("The Claude block did not fold away exactly the session with the cold cache.")
+        let cleanRows = model.displayedRows(for: AgentViewOptions())
+        let allRows = model.displayedRows(for: AgentViewOptions(scope: .all))
+        guard model.coldRows.map({ $0.session?.name }) == ["Review notes"],
+              model.hiddenDetachedRows.map({ $0.gemini?.title }) == ["Background skill check"],
+              !cleanRows.contains(where: { $0.session?.name == "Review notes" }),
+              !cleanRows.contains(where: { $0.gemini?.title == "Background skill check" }),
+              cleanRows.contains(where: { $0.gemini?.title == "Stale detached refactor" && model.isDetachedCold($0) }),
+              allRows.count == model.rows.count,
+              allRows.last?.session?.name == "Review notes" else {
+            throw CommandError.failure("Clean/All filtering did not apply cold & 1h-cold detached rules cleanly.")
         }
-        var tight = model
-        tight.sessionRowLimit = 2
-        guard tight.visibleSessions.count == 2, tight.foldedSessions.count == 4,
-              tight.foldedSessions.last?.session?.name == "Review notes" else {
-            throw CommandError.failure("With room for two agents the block did not fold the rest away with the cold session last.")
+        // Copy all always prints every agent, including hidden detached workers and cold sessions.
+        let copyAll = model.copyAllText()
+        guard copyAll.contains("Background skill check"),
+              copyAll.contains("Stale detached refactor"),
+              copyAll.contains("Review notes") else {
+            throw CommandError.failure("Copy all dropped a hidden detached or cold agent.")
         }
+
+        // Detached scratchpad Claude worker (<1h hidden in Clean, >=1h surfaced in Clean, always in Copy all).
+        let scratchWarm = ClaudeSession(
+            pid: 99_001, sessionId: "scratch-warm", name: "h-ls2-1f", status: .busy,
+            cwd: "/private/tmp/claude-501/s/123/scratchpad/wave/projects/h-ls2",
+            startedAt: now.addingTimeInterval(-300), updatedAt: now, version: "2.1.357"
+        )
+        let scratchCold = ClaudeSession(
+            pid: 99_002, sessionId: "scratch-cold", name: "h-sl2-b5", status: .idle,
+            cwd: "/private/tmp/claude-501/s/123/scratchpad/wave/projects/h-sl2",
+            startedAt: now.addingTimeInterval(-7_200), updatedAt: now.addingTimeInterval(-4_000), version: "2.1.357"
+        )
+        let scratchModel = ClaudeSectionModel(
+            telemetry: telemetry,
+            sessions: ClaudeSessionsSnapshot(sessions: [scratchWarm, scratchCold], capturedAt: now),
+            now: now
+        )
+        let scratchClean = scratchModel.displayedRows(for: AgentViewOptions())
+        guard scratchModel.isHiddenDetachedWorker(scratchModel.rows[0]),
+              scratchModel.isDetachedCold(scratchModel.rows[1]),
+              scratchClean.map({ $0.session?.name }) == ["h-sl2-b5"],
+              scratchModel.copyAllText().contains("h-ls2-1f"),
+              scratchModel.copyAllText().contains("h-sl2-b5") else {
+            throw CommandError.failure("Scratchpad detached worker 1h-cold visibility or Copy all failed.")
+        }
+
         ClaudeSectionView.closedNote = nil
         @MainActor final class Log { var copied: [String] = []; var ended: [[Int32]] = [] }
         let log = Log()
-        let view = ClaudeSectionView(model: model, width: 352)
+        let view = ClaudeSectionView(model: model, width: MenuBarController.menuWidth)
         view.copyText = { log.copied.append($0) }
         view.endSessions = { sessions, finished in
             log.ended.append(sessions.map(\.pid))
             finished(sessions)
         }
         let menu = NSMenu()
-        view.add(to: menu, expanded: false)
-        guard let close = view.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.accessibilityLabel() == "Close cold sessions" }),
-              !close.isHidden, close.title == "or close 1 cold" else {
-            throw CommandError.failure("The block did not offer to close its one cold session.")
+        view.add(to: menu)
+        guard menu.items.count == 1 + cleanRows.count else {
+            throw CommandError.failure("Clean mode did not render all \(cleanRows.count) cards directly without a Show more fold.")
         }
-        close.performClick(nil)
-        guard close.title == "close 1 cold session?", log.ended.isEmpty, log.copied.isEmpty else {
-            throw CommandError.failure("One click on \"or close\" already ended sessions, or did not ask.")
+        guard let detachedBtn = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Toggle detached workers" }),
+              !detachedBtn.isHidden, detachedBtn.currentTitle == "+1 det" || detachedBtn.currentTitle == "+1 detached" else {
+            throw CommandError.failure("Clean mode did not expose the +1 detached toggle pill.")
         }
-        close.performClick(nil)
-        guard log.ended == [[41_003]], log.copied.count == 1, close.title == "closed 1 · prompt copied",
+        detachedBtn.press()
+        guard menu.items.count == 1 + cleanRows.count + 1,
+              menu.items.compactMap({ $0.view as? AgentCardView }).contains(where: { $0.accessibilityLabel() == "Background skill check" }) else {
+            throw CommandError.failure("Toggling +1 detached did not reveal the active detached worker in place.")
+        }
+        detachedBtn.press()
+        guard menu.items.count == 1 + cleanRows.count else {
+            throw CommandError.failure("Toggling +1 detached off did not hide the active detached worker again.")
+        }
+
+        guard let close = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Close cold sessions" }),
+              !close.isHidden, close.currentTitle == "Close 1" else {
+            throw CommandError.failure("The filter bar did not offer Close 1 for its one cold session.")
+        }
+        close.press()
+        guard close.currentTitle == "Close 1?", log.ended.isEmpty, log.copied.isEmpty else {
+            throw CommandError.failure("One click on Close 1 already ended sessions, or did not ask.")
+        }
+        close.press()
+        guard log.ended == [[41_003]], log.copied.count == 1, close.currentTitle == "closed 1 · copied",
               log.copied[0].hasPrefix("1 Claude Code session was closed because its prompt cache was cold."),
-              log.copied[0].contains("Review notes · /Users/example/Projects/example"),
-              log.copied[0].contains("resume: cd '/Users/example/Projects/example' && claude --resume 'sample-41003'") else {
+              log.copied[0].contains("Review notes · /Users/example/RiderProjects/example"),
+              log.copied[0].contains("resume: cd '/Users/example/RiderProjects/example' && claude --resume 'sample-41003'") else {
             throw CommandError.failure("The second click did not end the cold session and copy its handoff prompt: \(log.ended), \(log.copied.first?.prefix(200) ?? "nothing copied").")
         }
         ClaudeSectionView.closedNote = nil
@@ -341,25 +390,58 @@ enum MenuInteractionChecks {
             ClaudeSession(pid: Int32(index), sessionId: "sample-\(index)", name: "Worker \(index)", status: .idle,
                           cwd: "/example", startedAt: now, updatedAt: now, version: nil)
         }
-        let section = ClaudeSectionView(model: ClaudeSectionModel(
+        let model = ClaudeSectionModel(
             telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: sessions, capturedAt: now), now: now,
             peers: [AgentMailPeer(name: "reviewer", label: "Review", harness: "other", session: "thread",
-                                  live: true, cwd: "/example")], pendingQuestions: ["reviewer"]))
+                                  live: true, cwd: "/example")], pendingQuestions: ["reviewer"])
+        let section = ClaudeSectionView(model: model, width: MenuBarController.menuWidth)
         let menu = NSMenu()
-        section.add(to: menu, expanded: false)
-        guard let button = section.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "Show 1 more session" }) else {
-            throw CommandError.failure("The seventh session has no expansion button.")
+        section.add(to: menu)
+        // All 7 agents render immediately as card items (no "Show more" fold button).
+        guard menu.items.count == 8,
+              let lastCard = menu.items.last?.view as? AgentCardView,
+              lastCard.accessibilityLabel() == "@reviewer",
+              let collapsedValue = lastCard.accessibilityValue() as? String,
+              collapsedValue.contains("asks you") else {
+            throw CommandError.failure("The redesigned Agents section did not render all seven cards directly: items=\(menu.items.count).")
         }
-        button.performClick(nil)
-        guard section.sessionsExpanded, menu.items.count == 2, button.title == "Show fewer sessions",
-              let row = menu.items.last?.view as? ClaudeSessionRowView, row.accessibilityLabel() == "@reviewer",
-              let value = row.accessibilityValue() as? String, value.contains("asks you"),
-              value.contains("Cache expiry not reported") else {
-            throw CommandError.failure("Clicking Show 1 more session did not reveal the session.")
+        let collapsedHeight = lastCard.frame.height
+        guard lastCard.accessibilityPerformPress(),
+              let expandedCard = menu.items.last?.view as? AgentCardView,
+              expandedCard.frame.height > collapsedHeight,
+              let expandedValue = expandedCard.accessibilityValue() as? String,
+              expandedValue.contains("Cache expiry not reported") else {
+            throw CommandError.failure("Expanding a card in place did not reveal its detail drawer.")
         }
-        button.performClick(nil)
-        guard !section.sessionsExpanded, menu.items.count == 1 else {
-            throw CommandError.failure("Clicking Show fewer sessions did not collapse the session.")
+        // Details toggle expands every card and Compact restores compact cards.
+        guard let density = section.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Toggle detailed agent cards" }) else {
+            throw CommandError.failure("Missing Details density toggle button.")
+        }
+        density.press()
+        guard section.viewOptions.showAllDetails,
+              let firstExpanded = menu.items[1].view as? AgentCardView,
+              firstExpanded.frame.height > collapsedHeight else {
+            throw CommandError.failure("Details toggle did not expand all agent cards.")
+        }
+        density.press()
+        guard !section.viewOptions.showAllDetails else {
+            throw CommandError.failure("Compact toggle did not restore compact cards.")
+        }
+
+        // Verify the standalone SwiftUI AgentsPanel model (search, scope, Copy all).
+        let panelModel = AgentsPanelModel(section: SessionsPreview.samples(now: now, telemetry: telemetry))
+        var panelCopied: String?
+        panelModel.copyText = { panelCopied = $0 }
+        panelModel.options.searchQuery = "Stale detached"
+        guard panelModel.displayedRows.count == 1,
+              panelModel.displayedRows[0].gemini?.title == "Stale detached refactor" else {
+            throw CommandError.failure("AgentsPanel search did not match the detached cold agent.")
+        }
+        panelModel.copyAll()
+        guard let copied = panelCopied,
+              copied.contains("Background skill check"),
+              copied.contains("Review notes") else {
+            throw CommandError.failure("AgentsPanel Copy all did not export every agent regardless of search/filter.")
         }
     }
 
@@ -421,11 +503,11 @@ enum MenuInteractionChecks {
               row.record(title: named.title(row)).hasPrefix("@Onboarding-guide") else {
             throw CommandError.failure("A renamed session does not lead with its messaging name and label the rest.")
         }
-        let renamedView = ClaudeSessionRowView()
+        let renamedView = AgentCardView()
         var renamedCopied: String?
         renamedView.copyText = { renamedCopied = $0 }
-        renamedView.update(row, model: named, lines: named.detailLines(row, width: 320))
-        guard renamedView.accessibilityPerformPress(),
+        renamedView.update(row, model: named, expanded: true)
+        guard renamedView.copyButton.accessibilityPerformPress(),
               let claudeCopied = renamedCopied,
               claudeCopied.contains("Address & harness: @Onboarding-guide · claude ("),
               claudeCopied.contains("Original address: @claude-example-0123456789"),
@@ -438,8 +520,8 @@ enum MenuInteractionChecks {
               let claudeTip = renamedView.toolTip,
               claudeTip.contains("Address & harness: @Onboarding-guide · claude ("),
               claudeTip.contains("prompt cache: TTL "),
-              claudeTip.hasSuffix("\nClick to copy") else {
-            throw CommandError.failure("Renamed Claude row copy or tooltip lost labeled headers: \(renamedCopied ?? "nil")")
+              claudeTip.hasSuffix("\nClick to expand · Copy icon copies details") else {
+            throw CommandError.failure("Renamed Claude card copy or tooltip lost labeled headers: \(renamedCopied ?? "nil")")
         }
 
         let orphan = ClaudeSession(pid: 9, sessionId: "orphan", name: "closed-tab", status: .waiting, cwd: "/example",
@@ -454,19 +536,19 @@ enum MenuInteractionChecks {
             throw CommandError.failure("A session whose terminal is gone still asks for an answer.")
         }
 
-        let rowView = ClaudeSessionRowView()
+        let rowView = AgentCardView()
         var ended: [Int32] = []
         rowView.endSession = { session, _ in ended.append(session.pid) }
-        rowView.update(lost, model: closed, lines: [])
-        guard !rowView.exitButton.isHidden, rowView.exitButton.title == "Exit" else {
-            throw CommandError.failure("A terminal session has no Exit button.")
+        rowView.update(lost, model: closed, expanded: true)
+        guard !rowView.exitButton.isHidden, rowView.exitButton.currentTitle == "Exit" else {
+            throw CommandError.failure("An expanded terminal session card has no Exit button.")
         }
-        rowView.exitButton.performClick(nil)
-        guard ended.isEmpty, rowView.exitButton.title == "Exit?" else {
+        rowView.exitButton.press()
+        guard ended.isEmpty, rowView.exitButton.currentTitle == "Exit?" else {
             throw CommandError.failure("One click on Exit must only ask.")
         }
-        rowView.exitButton.performClick(nil)
-        guard ended == [9], rowView.exitButton.title == "Exiting", !rowView.exitButton.isEnabled else {
+        rowView.exitButton.press()
+        guard ended == [9], rowView.exitButton.currentTitle == "Exiting…", !rowView.exitButton.isEnabled else {
             throw CommandError.failure("The second click on Exit did not end the session once.")
         }
 
@@ -683,21 +765,21 @@ enum MenuInteractionChecks {
               shadowModel.copyText(for: addedRow).contains("URL: \(addedURL)") else {
             throw CommandError.failure("× or + did not change Active Sessions: \(shadowModel.rows.map { $0.shadowKey ?? "" })")
         }
-        let hostedView = ClaudeSessionRowView()
+        let hostedView = AgentCardView()
         var hidden: String?
         hostedView.onHide = { hidden = $0 }
-        hostedView.update(claudeHostedRow, model: hostedModel, lines: hostedModel.detailLines(claudeHostedRow, width: 320))
+        hostedView.update(claudeHostedRow, model: hostedModel, expanded: true)
         guard !hostedView.hideButton.isHidden, hostedView.exitButton.isHidden,
               hostedView.hideButton.accessibilityLabel() == "Hide for today",
               (hostedView.accessibilityChildren() ?? []).contains(where: { ($0 as AnyObject) === hostedView.hideButton }) else {
-            throw CommandError.failure("A hosted row did not offer × as a reachable button.")
+            throw CommandError.failure("An expanded hosted card did not offer Hide today as a reachable button.")
         }
-        hostedView.hideButton.performClick(nil)
+        hostedView.hideButton.press()
         guard hidden == "cloud:cloud-opus-check-1a2b" else {
-            throw CommandError.failure("× on a hosted row did not name its inbox: \(String(describing: hidden))")
+            throw CommandError.failure("Hide today on a hosted card did not name its inbox: \(String(describing: hidden))")
         }
 
-        let rowView = ClaudeSessionRowView()
+        let rowView = AgentCardView()
         var agyCopied: String?
         var endedAgy: [String] = []
         rowView.copyText = { agyCopied = $0 }
@@ -705,22 +787,21 @@ enum MenuInteractionChecks {
             endedAgy.append(session.sessionId)
             finished(.exited)
         }
-        rowView.update(agyRow, model: model, lines: model.detailLines(agyRow, width: 320))
-        let agyTexts = rowView.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue)
-        guard !rowView.exitButton.isHidden, rowView.exitButton.title == "Exit", rowView.hideButton.isHidden,
-              agyTexts.contains("×6 · 180k (18%) ctx"),
+        rowView.update(agyRow, model: model, expanded: true)
+        guard !rowView.exitButton.isHidden, rowView.exitButton.currentTitle == "Exit", rowView.hideButton.isHidden,
+              model.compactContext(agyRow).text == "×6 · 18%",
               (rowView.accessibilityValue() as? String)?.contains("×6 · 180k (18%) ctx") == true,
-              rowView.accessibilityPerformPress(),
+              rowView.copyButton.accessibilityPerformPress(),
               agyCopied == model.copyText(for: agyRow),
               rowView.toolTip?.contains("Model & effort: neon xhigh") == true else {
-            throw CommandError.failure("Standalone agy rows must offer Exit, show token usage with 1M-base percentage, and copy labeled headers.")
+            throw CommandError.failure("Standalone agy cards must offer Exit when expanded, show 1M-base percentage, and copy labeled headers.")
         }
-        rowView.exitButton.performClick(nil)
-        guard endedAgy.isEmpty, rowView.exitButton.title == "Exit?" else {
+        rowView.exitButton.press()
+        guard endedAgy.isEmpty, rowView.exitButton.currentTitle == "Exit?" else {
             throw CommandError.failure("One click on agy Exit must only ask.")
         }
-        rowView.exitButton.performClick(nil)
-        guard endedAgy == [agySession.sessionId], rowView.exitButton.title == "Exited" else {
+        rowView.exitButton.press()
+        guard endedAgy == [agySession.sessionId], rowView.exitButton.currentTitle == "Exited" else {
             throw CommandError.failure("The second click on agy Exit did not end the session once: \(endedAgy)")
         }
 
@@ -749,12 +830,12 @@ enum MenuInteractionChecks {
               detachedModel.usageBars.map(\.label) == ["Gemini · 5-hour", "Gemini · Weekly"] else {
             throw CommandError.failure("Detached shared-server agy row or compact Gemini usage bars did not match.")
         }
-        let detachedView = ClaudeSessionRowView()
-        detachedView.update(detachedRow, model: detachedModel, lines: detachedModel.detailLines(detachedRow, width: 320))
+        let detachedView = AgentCardView()
+        detachedView.update(detachedRow, model: detachedModel, expanded: true)
         guard detachedView.exitButton.isHidden else {
-            throw CommandError.failure("Shared-server agy rows must hide Exit so one row never kills the shared server.")
+            throw CommandError.failure("Shared-server agy cards must hide Exit so one card never kills the shared server.")
         }
-        let usageSection = ClaudeSectionView(model: detachedModel, width: 352)
+        let usageSection = ClaudeSectionView(model: detachedModel, width: MenuBarController.menuWidth)
         usageSection.layoutSubtreeIfNeeded()
         let metricBars = usageSection.subviews.compactMap { $0 as? MetricBarView }
         guard metricBars.count == 2,
@@ -777,11 +858,10 @@ enum MenuInteractionChecks {
             burns: [claudeSession.pid: claudeBurn]
         )
         let claudeRow = claudeModel.rows[0]
-        rowView.update(claudeRow, model: claudeModel, lines: claudeModel.detailLines(claudeRow, width: 320))
-        let claudeTexts = rowView.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue)
-        guard claudeTexts.contains("1.0M (100%) ctx"),
+        rowView.update(claudeRow, model: claudeModel, expanded: false)
+        guard claudeModel.compactContext(claudeRow).text == "100%",
               (rowView.accessibilityValue() as? String)?.contains("last context 1.0M (100%)") == true else {
-            throw CommandError.failure("Claude rows must show token usage with 1M-base percentage.")
+            throw CommandError.failure("Claude cards must show token usage with 1M-base percentage.")
         }
     }
 
@@ -822,8 +902,8 @@ enum MenuInteractionChecks {
         guard lines.contains("jsonl: 22222222….jsonl · +1 earlier · 1 subagent") else {
             throw CommandError.failure("Compact transcript line missing on agent row: \(lines)")
         }
-        let rowView = ClaudeSessionRowView()
-        rowView.update(row, model: model, lines: model.detailLines(row, width: 320))
+        let rowView = AgentCardView()
+        rowView.update(row, model: model, expanded: true)
         guard let tip = rowView.toolTip,
               tip.contains("22222222-2222-4222-8222-222222222222.jsonl"),
               tip.contains("earlier jsonl: /example/11111111-1111-4111-8111-111111111111.jsonl"),
