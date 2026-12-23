@@ -20,6 +20,10 @@ enum Notifier {
         deliver(message: alert.message, title: alert.title)
     }
 
+    static func deliver(_ alert: GeminiUsageAlert) {
+        deliver(message: alert.message, title: alert.title)
+    }
+
     /// In the menu app the banner is Vitals' own and a click opens the menu. The command line has
     /// no menu to open and ends too soon, so it sends the banner through osascript.
     private static func deliver(message: String, title: String) {

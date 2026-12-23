@@ -34,6 +34,8 @@ public struct GeminiHome: Sendable, Equatable {
     }
 
     public var presenceDirectory: URL { root.appendingPathComponent("presence", isDirectory: true) }
+    public var daemonDirectory: URL { root.appendingPathComponent("daemon", isDirectory: true) }
+    public var sharedServerURL: URL { daemonDirectory.appendingPathComponent("cli-server.json") }
     public var annotationsDirectory: URL { root.appendingPathComponent("annotations", isDirectory: true) }
     public var brainDirectory: URL { root.appendingPathComponent("brain", isDirectory: true) }
     public var summariesDatabaseURL: URL { root.appendingPathComponent("conversation_summaries.db") }
@@ -259,11 +261,67 @@ public enum GeminiSessionStore {
         return parsed
     }
 
+    /// Live metadata for the shared local CLI server (`~/.gemini/antigravity-cli/daemon/cli-server.json`).
+    public struct SharedServerInfo: Equatable, Sendable {
+        public let pid: Int32
+        public let port: Int
+        public let startedAt: Date
+        public let version: String?
+
+        public init(pid: Int32, port: Int, startedAt: Date, version: String? = nil) {
+            self.pid = pid
+            self.port = port
+            self.startedAt = startedAt
+            self.version = version
+        }
+    }
+
+    /// Reads `daemon/cli-server.json` and verifies its PID belongs to a live `agy` process.
+    public static func liveSharedServer(
+        home: GeminiHome = GeminiHome(),
+        agyPIDs: [Int32]? = nil
+    ) -> SharedServerInfo? {
+        guard let data = try? Data(contentsOf: home.sharedServerURL),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawPID = object["pid"] as? NSNumber,
+              let rawPort = object["port"] as? NSNumber else {
+            return nil
+        }
+        let pid = rawPID.int32Value
+        let port = rawPort.intValue
+        guard pid > 1, port > 0 else { return nil }
+        if let agyPIDs {
+            guard agyPIDs.contains(pid) else { return nil }
+        } else {
+            guard isLiveAgyProcess(pid) else { return nil }
+        }
+        let startedEpoch = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
+        let startedAt = startedEpoch > 0 ? Date(timeIntervalSince1970: startedEpoch) : .distantPast
+        let version = (object["version"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return SharedServerInfo(pid: pid, port: port, startedAt: startedAt, version: version)
+    }
+
+    public static func isLiveAgyProcess(_ pid: Int32) -> Bool {
+        guard pid > 1 else { return false }
+        if kill(pid, 0) != 0 && errno != EPERM { return false }
+        var nameBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let len = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
+        if len > 0 {
+            let raw = nameBuf.prefix(Int(len)).map { UInt8(bitPattern: $0) }
+            if String(decoding: raw, as: UTF8.self) == "agy" { return true }
+        }
+        if let exe = Sampler.executablePath(pid) {
+            return URL(fileURLWithPath: exe).lastPathComponent == "agy"
+        }
+        return false
+    }
+
     public static func load(
         home: GeminiHome = GeminiHome(),
         browsers: [ChromiumBrowser] = ChromiumBrowser.defaults(),
         agyPIDs: [Int32]? = nil,
         runningProcessNames: Set<String>? = nil,
+        detachedSharedIDs: Set<String> = [],
         now: Date = Date(),
         isLockHeld: (URL) -> Bool = fileIsFlocked,
         pidsByLockPath: ([Int32], URL) -> [String: Int32] = openLockPIDs,
@@ -279,6 +337,7 @@ public enum GeminiSessionStore {
         let agy = loadAntigravity(
             home: home,
             agyPIDs: resolvedProcesses.agy,
+            detachedSharedIDs: detachedSharedIDs,
             now: now,
             isLockHeld: isLockHeld,
             pidsByLockPath: pidsByLockPath,
@@ -351,42 +410,79 @@ public enum GeminiSessionStore {
         return directories
     }
 
-    /// Reads currently open Antigravity CLI conversations via `presence/<uuid>.lock` `flock` state.
+    /// Reads currently open Antigravity CLI conversations via `presence/<uuid>.lock` `flock` state,
+    /// plus active or agent-mail-tracked detached conversations hosted by a live shared local CLI server.
     public static func loadAntigravity(
         home: GeminiHome = GeminiHome(),
         agyPIDs: [Int32],
+        detachedSharedIDs: Set<String> = [],
         now: Date = Date(),
         isLockHeld: (URL) -> Bool = fileIsFlocked,
         pidsByLockPath: ([Int32], URL) -> [String: Int32] = openLockPIDs,
         lostTerminal: (Int32) -> Bool = hasLostTerminal
     ) -> [GeminiSession] {
         let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(
+        let sharedServer = liveSharedServer(home: home, agyPIDs: agyPIDs)
+        let entries = (try? fm.contentsOfDirectory(
             at: home.presenceDirectory,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
-        ) else { return [] }
+        )) ?? []
 
         let lockFiles = entries.filter { $0.pathExtension == "lock" }
-        guard !lockFiles.isEmpty else { return [] }
-
         var activeIDs: [String] = []
+        var lockedLower = Set<String>()
         var lockDates: [String: Date] = [:]
         var lockPaths: [String: String] = [:]
         for file in lockFiles {
             let id = file.deletingPathExtension().lastPathComponent
             guard !id.isEmpty, isLockHeld(file) else { continue }
             activeIDs.append(id)
+            lockedLower.insert(id.lowercased())
             lockPaths[id] = canonicalPath(file)
             if let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
                 lockDates[id] = mtime
             }
         }
-        guard !activeIDs.isEmpty else { return [] }
+
+        var detachedIDs: [String] = []
+        var detachedLower = Set<String>()
+        var preloadedSummaries: [String: SummaryRow] = [:]
+        if let server = sharedServer {
+            let cutoff = server.startedAt.addingTimeInterval(-5)
+            let running = readRunningTopLevelSummaries(databaseURL: home.summariesDatabaseURL)
+            for (id, row) in running {
+                let lower = id.lowercased()
+                guard !lockedLower.contains(lower) else { continue }
+                if let modified = row.lastModifiedAt, modified >= cutoff {
+                    if detachedLower.insert(lower).inserted {
+                        detachedIDs.append(id)
+                        preloadedSummaries[id] = row
+                    }
+                }
+            }
+            for rawID in detachedSharedIDs.sorted() {
+                let lower = rawID.lowercased()
+                guard !lower.isEmpty, !lockedLower.contains(lower), !detachedLower.contains(lower) else { continue }
+                // Only surface detached IDs that actually correspond to a conversation on disk.
+                let hasArtifact = fm.fileExists(atPath: home.transcriptURL(for: lower).path)
+                    || fm.fileExists(atPath: home.presenceDirectory.appendingPathComponent("\(lower).lock").path)
+                    || fm.fileExists(atPath: home.annotationURL(for: lower).path)
+                guard hasArtifact else { continue }
+                detachedLower.insert(lower)
+                detachedIDs.append(lower)
+            }
+        }
+
+        let allIDs = activeIDs + detachedIDs
+        guard !allIDs.isEmpty else { return [] }
 
         let owners = agyPIDs.isEmpty ? [:] : pidsByLockPath(agyPIDs, home.presenceDirectory)
-        let summaries = readSummaries(databaseURL: home.summariesDatabaseURL, ids: Set(activeIDs))
-        let topLevelIDs = activeIDs.filter { id in
+        var summaries = readSummaries(databaseURL: home.summariesDatabaseURL, ids: Set(allIDs))
+        for (id, row) in preloadedSummaries where summaries[id] == nil {
+            summaries[id] = row
+        }
+        let topLevelIDs = allIDs.filter { id in
             guard let summary = summaries[id] else { return true }
             return !summary.killed && summary.nestingDepth == 0 && summary.parentId.isEmpty
         }
@@ -397,6 +493,7 @@ public enum GeminiSessionStore {
         var liveTranscriptPaths: Set<String> = []
         var liveAnnotationPaths: Set<String> = []
         for id in topLevelIDs {
+            let isDetached = detachedLower.contains(id.lowercased())
             let summary = summaries[id]
             let annotationURL = home.annotationURL(for: id)
             let transcriptURL = home.transcriptURL(for: id)
@@ -410,11 +507,13 @@ public enum GeminiSessionStore {
                 summaryStatus: summary?.status,
                 summaryUpdatedAt: summary?.lastModifiedAt
             )
-            let pid = lockPaths[id].flatMap { owners[$0] }
+            let pid: Int32? = isDetached ? sharedServer?.pid : lockPaths[id].flatMap { owners[$0] }
+            let isShared = isDetached || (sharedServer != nil && pid == sharedServer?.pid)
             let procStart = pid.flatMap(processStartedAt)
-            let closed = pid.map(lostTerminal) ?? false
+            // A shared-server process intentionally runs headless in the background without a tty.
+            let closed = isShared ? false : (pid.map(lostTerminal) ?? false)
             let cwd = summary.flatMap { GeminiSessionParser.parseWorkspacePath($0.workspaceURIs) }
-                ?? pid.flatMap(processWorkingDirectory)
+                ?? (isShared ? nil : pid.flatMap(processWorkingDirectory))
             let transcriptExists = fm.fileExists(atPath: transcriptURL.path)
             let fullExists = fm.fileExists(atPath: fullTranscriptURL.path)
             let subagents: [SubagentTranscript] = (childrenByRoot[id] ?? []).map { child in
@@ -463,7 +562,9 @@ public enum GeminiSessionStore {
                 processStartedAt: procStart,
                 transcriptPath: (transcriptExists || fullExists) ? transcriptURL.path : nil,
                 fullTranscriptPath: fullExists ? fullTranscriptURL.path : nil,
-                subagents: subagents
+                subagents: subagents,
+                isSharedServer: isShared,
+                isDetached: isDetached
             ))
         }
         let keptTranscripts = liveTranscriptPaths
@@ -551,21 +652,26 @@ public enum GeminiSessionStore {
         return map
     }
 
-    /// Mirrors `ClaudeSessionStore.hasLostTerminal`: stdin is a `/dev/ttys*` while `e_tdev` is detached.
-    public static func hasLostTerminal(_ pid: Int32) -> Bool {
+    /// Path of the detached `/dev/ttys*` held on stdin when `e_tdev` is detached, or nil.
+    public static func lostTerminalPath(_ pid: Int32) -> String? {
         var info = proc_bsdinfo()
         let infoSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
         guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, infoSize) == infoSize,
-              info.e_tdev == UInt32.max else { return false }
+              info.e_tdev == UInt32.max else { return nil }
         var input = vnode_fdinfowithpath()
         let inputSize = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
         guard proc_pidfdinfo(pid, STDIN_FILENO, PROC_PIDFDVNODEPATHINFO, &input, inputSize) == inputSize else {
-            return false
+            return nil
         }
         let path = withUnsafeBytes(of: input.pvip.vip_path) {
             String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
         }
-        return path.hasPrefix("/dev/ttys")
+        return path.hasPrefix("/dev/ttys") ? path : nil
+    }
+
+    /// Mirrors `ClaudeSessionStore.hasLostTerminal`: stdin is a `/dev/ttys*` while `e_tdev` is detached.
+    public static func hasLostTerminal(_ pid: Int32) -> Bool {
+        lostTerminalPath(pid) != nil
     }
 
     /// Kernel start time of `pid`, or nil if unavailable.
@@ -650,6 +756,25 @@ public enum GeminiSessionStore {
             return "idle"
         }
         return nil
+    }
+
+    private static func readRunningTopLevelSummaries(databaseURL: URL) -> [String: SummaryRow] {
+        guard FileManager.default.fileExists(atPath: databaseURL.path) else { return [:] }
+        return openSummariesDB(databaseURL: databaseURL) { db in
+            let hasNotFullyIdle = tableHasColumn(db: db, table: "conversation_summaries", column: "not_fully_idle") ?? false
+            let runningClause = hasNotFullyIdle
+                ? "(status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle != 0)"
+                : "status = 'CASCADE_RUN_STATUS_RUNNING'"
+            let sql = """
+                SELECT conversation_id, title, status, workspace_uris, last_modified_time,
+                       parent_conversation_id, nesting_depth, killed
+                FROM conversation_summaries
+                WHERE killed = 0 AND nesting_depth = 0
+                  AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
+                  AND \(runningClause)
+                """
+            return querySummaries(db: db, sql: sql, bindings: [])
+        } ?? [:]
     }
 
     private static func readSummaries(databaseURL: URL, ids: Set<String>) -> [String: SummaryRow] {
@@ -867,7 +992,7 @@ public enum GeminiSessionStore {
         }
     }
 
-    private static func canonicalPath(_ url: URL) -> String {
+    public static func canonicalPath(_ url: URL) -> String {
         if let resolved = realpath(url.path, nil) {
             defer { free(resolved) }
             return String(cString: resolved)

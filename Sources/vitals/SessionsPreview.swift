@@ -55,11 +55,20 @@ enum SessionsPreview {
             title: "Review today's commits", model: "gemini-4-neon-xhigh", status: .idle, cwd: home + "/Projects/example",
             lastActiveAt: now.addingTimeInterval(-34 * 60), lastContext: 392_000,
             cache: ImplicitCache(lastRequestAt: now.addingTimeInterval(-34 * 60), requests: 185, misses: 3,
-                                 missRepaidTokens: 1_100_000, hitRatio: 0.96, recacheTokens: 392_000)
+                                 missRepaidTokens: 1_100_000, hitRatio: 0.96, recacheTokens: 392_000,
+                                 compactions: 1, lastHitRatio: 0.98)
         )
         let pr = BoundPullRequest(number: 700, repo: "example-org/example", branch: "bugfix/example-branch", baseRef: "develop")
+        let sampleGeminiUsage = GeminiUsageSnapshot(
+            usage: .available([
+                GeminiUsageRow(id: "gemini-5h", label: "Gemini · 5-hour", fraction: 0.06, detail: "6% · resets 4h", utilization: 6),
+                GeminiUsageRow(id: "gemini-weekly", label: "Gemini · Weekly", fraction: 0.76, detail: "76% · resets 3d", utilization: 76)
+            ]),
+            capturedAt: now
+        )
         return ClaudeSectionModel(
             telemetry: telemetry,
+            geminiUsage: sampleGeminiUsage,
             sessions: ClaudeSessionsSnapshot(sessions: [warm, waiting, expiring, cold, failing], capturedAt: now),
             now: now,
             burns: [

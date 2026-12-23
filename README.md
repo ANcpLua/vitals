@@ -123,18 +123,18 @@ tool call, index and local transcript path when available. A waiting agent can u
 to request separate advice from a working peer or a one-shot helper. Give the helper the
 question and relevant context, identify its answer under its own address, and let it exit.
 
-**Agents** lists each working mailbox alongside tracked Claude Code sessions and detected Gemini Neon sessions across two Google environments: local Antigravity CLI (`agy`, discovered from held `presence/*.lock` files, `annotations/*.pbtxt`, `conversation_summaries.db` and `transcript.jsonl`; its cache line counts the misses the transcript shows and runs an estimated one-hour clock, marked `~`, because `agy` reports no lifetime) and open `https://gemini.google.com/app/<id>` tabs (`gemini.app`, read from running Chromium browsers' `Session_*` logs with no Apple Events or Accessibility permissions; live `@cloud-neon-*` relay mailboxes appear as `gemini.app · cloud`). A row leads with
+**Agents** lists each working mailbox alongside tracked Claude Code sessions and detected Gemini Neon and Helium sessions across two Google environments: local Antigravity CLI (`agy`, discovered from held `presence/*.lock` files, `daemon/cli-server.json` for detached shared-server sessions, `annotations/*.pbtxt`, `conversation_summaries.db` and `transcript.jsonl`; its cache line reports elapsed idle time, empirical warmth bands without a fake TTL countdown, eviction misses and `CHECKPOINT` compactions separately, because `agy` reports no cache lifetime) and open `https://gemini.google.com/app/<id>` tabs (`gemini.app`, read from running Chromium browsers' `Session_*` logs with no Apple Events or Accessibility permissions; live `@cloud-neon-*` relay mailboxes appear as `gemini.app · cloud`). A row leads with
 its @ address in the turn's color: for a Claude Code session that is the session name,
 which `/peers` and agent-mail share. Every value under it says what it is: **auto title** is the
 title Claude generated, **your rename** a `/rename` that differs from the name above, **title** an
 Antigravity annotation title, **original
 address** the `claude-<folder>-<hash>` address and **earlier name** a name the inbox had before.
 Both addresses still reach the same inbox; a title is no address.
-Rows show the turn state (`open` for browser tabs) and, for Claude Code sessions and `agy` chats, the prompt cache: a gauge that empties as the time left runs out (green, amber under a fifth, red and `cold` after it), the hit rate and the misses. **Terminal closed**
-marks a Claude Code or Antigravity process whose terminal tab or window is gone while it keeps running, so nobody
-can type to it. **Exit** on a terminal Claude session's row asks on the first click; the second puts the
-line that resumes it (its folder, session ID and name) on the clipboard and sends SIGINT, also to a
-session whose terminal is gone. `vitals end-session PID` does the same and prints that line.
+Rows show the turn state (`open` for browser tabs) and, for Claude Code sessions, the prompt cache gauge (green, amber under a fifth, red and `cold` after the TTL), the hit rate and the misses; `agy` rows show elapsed idle time (`<5m` green when warm or amber `last miss` if the latest request missed, `5-90m` amber `(no TTL)`, `>=90m` red `likely cold` with `re-caches <tokens>` instead of eviction misses), hit rate, eviction misses (when `<90m`; always in the tooltip) and compaction counts when non-zero. **Terminal closed**
+marks a Claude Code or standalone Antigravity process whose terminal tab or window is gone while it keeps running, so nobody
+can type to it (detached shared-server `agy` rows show `agy (detached)` instead). **Exit** on a terminal Claude or standalone `agy` row asks on the first click; the second puts the
+line that resumes it on the clipboard and sends SIGINT, also to a
+session whose terminal is gone (shared-server `agy` rows hide **Exit** so one row never kills the shared server). `vitals end-session PID` does the same and prints that line.
 
 The list shows every agent except the Claude Code sessions that wait on a cold prompt cache: a
 turn in one of those would read its whole context again at full price. They sit behind
@@ -146,8 +146,8 @@ to remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> desc
 **Exit** on a cold session copies the same prompt for that one session.
 
 **Needs you** marks a blocked turn. **Asks you** marks a pending question
-or a turn that ended with one. Hover over a session, click a row, or click **Copy all** for a labeled plain-text summary (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). The usage bars show Anthropic's reported limits.
-In the terminal, `vitals gemini` lists detected `agy` and `gemini.app` sessions, `vitals burn` summarizes recent calls from local transcripts, `vitals transcripts [--json]` lists each running agent's current and earlier `.jsonl` files (kept together across `/compact`, `/clear`, `/rename` and `--resume` in `~/Library/Application Support/Vitals/agent-transcripts.json`) plus subagent transcripts, and
+or a turn that ended with one. Hover over a session, click a row, or click **Copy all** for a labeled plain-text summary (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). The usage bars show Anthropic's reported limits followed directly beneath them in the same usage block by Gemini's 5-hour and weekly limits from `agy usage --json` (excluding Antigravity's third-party Claude/GPT buckets).
+In the terminal, `vitals gemini [--usage]` lists detected `agy` and `gemini.app` sessions (and with `--usage` also prints Gemini quota), `vitals burn` summarizes recent calls from local transcripts, `vitals transcripts [--json]` lists each running agent's current and earlier `.jsonl` files (kept together across `/compact`, `/clear`, `/rename` and `--resume` in `~/Library/Application Support/Vitals/agent-transcripts.json`) plus subagent transcripts, and
 `vitals claude` also requests current usage. The **Transcripts** button opens a window that reveals or copies any agent or subagent `.jsonl` path (including `transcript_full.jsonl` for `agy`).
 
 ## Hosted agents

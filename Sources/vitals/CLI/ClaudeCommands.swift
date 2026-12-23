@@ -41,19 +41,50 @@ enum ClaudeCommands {
     /// What the Exit button does: print the way back, then send SIGINT.
     static func endSession(_ arguments: [String]) throws {
         guard arguments.count == 1, let pid = Int32(arguments[0]) else { throw CommandError.usage("end-session PID") }
-        guard let session = ClaudeSessionStore.load(home: ClaudeHome()).sessions.first(where: { $0.pid == pid }) else {
-            throw CommandError.failure("No running Claude session has pid \(pid).")
+        if let session = ClaudeSessionStore.load(home: ClaudeHome()).sessions.first(where: { $0.pid == pid }) {
+            Printer.out("resume    \(ClaudeSessionExit.resumeCommand(session))")
+            let outcome = ClaudeSessionExit.end(session)
+            Printer.out("session   \(session.name) pid \(pid)  \(outcome.rawValue)")
+            if outcome == .stillRunning { throw CommandError.failure("The session did not exit on SIGINT.") }
+            return
         }
-        Printer.out("resume    \(ClaudeSessionExit.resumeCommand(session))")
-        let outcome = ClaudeSessionExit.end(session)
-        Printer.out("session   \(session.name) pid \(pid)  \(outcome.rawValue)")
-        if outcome == .stillRunning { throw CommandError.failure("The session did not exit on SIGINT.") }
+        let agySessions = GeminiSessionStore.load(home: GeminiHome()).sessions
+            .filter { $0.environment == .antigravity && $0.pid == pid }
+        if let agy = agySessions.first {
+            guard !agy.isSharedServer else {
+                throw CommandError.failure("PID \(pid) is the shared agy CLI server; use `agy server stop` instead.")
+            }
+            Printer.out("resume    \(AgySessionExit.resumeCommand(agy))")
+            let outcome = AgySessionExit.end(agy)
+            Printer.out("session   \(agy.fallbackName) pid \(pid)  \(outcome.rawValue)")
+            if outcome == .stillRunning { throw CommandError.failure("The agy session did not exit on SIGINT.") }
+            return
+        }
+        throw CommandError.failure("No running Claude or standalone agy session has pid \(pid).")
     }
 
-    static func gemini() {
+    static func gemini(_ arguments: [String] = []) throws {
+        let includeUsage: Bool
+        switch arguments {
+        case []: includeUsage = false
+        case ["--usage"]: includeUsage = true
+        default: throw CommandError.usage("gemini [--usage]")
+        }
+        if includeUsage {
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                let quota = await GeminiUsageClient().fetch()
+                if let message = quota.usage.unavailableMessage { Printer.out("usage     \(message)") }
+                for row in quota.usage.rows {
+                    Printer.out("usage     \(column(row.label, 22))\(row.detail)")
+                }
+                done.signal()
+            }
+            done.wait()
+        }
         let now = Date()
-        let snapshot = GeminiSessionStore.load(now: now)
         let peers = RegisteredRoster.snapshot()
+        let snapshot = GeminiSessionStore.load(detachedSharedIDs: AgentSessionRow.liveAgySessionIDs(from: peers), now: now)
         let rows = AgentSessionRow.merge([], gemini: snapshot.sessions, peers: peers, hiddenSessions: [])
             .filter { $0.gemini != nil || ($0.peer.map(GeminiSessionParser.isNeonCloudPeer) == true) }
         if rows.isEmpty {

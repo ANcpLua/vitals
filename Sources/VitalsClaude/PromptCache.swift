@@ -46,11 +46,18 @@ public struct PromptCache: Codable, Equatable, Sendable {
     public let recacheTokens: Int
     /// Claude Code version that sent the last request.
     public let version: String?
+    /// Auto-compaction checkpoints (`CHECKPOINT`) for `agy` transcripts, separate from eviction misses.
+    public let compactions: Int
+    /// Cache read share of the most recent model step (for `agy`), 0...1.
+    public let lastHitRatio: Double?
+    /// True when the most recent model step itself missed the implicit cache (for `agy`).
+    public let lastRequestMissed: Bool
 
     public init(
         ttl: TimeInterval, ttlSource: TTLSource = .observed, lastRequestAt: Date, requests: Int, misses: Int = 0,
         missRecacheTokens: Int = 0, lastMissAt: Date? = nil, lastMissCause: MissCause? = nil,
-        hitRatio: Double, recacheTokens: Int, version: String? = nil
+        hitRatio: Double, recacheTokens: Int, version: String? = nil,
+        compactions: Int = 0, lastHitRatio: Double? = nil, lastRequestMissed: Bool = false
     ) {
         self.ttl = ttl
         self.ttlSource = ttlSource
@@ -63,6 +70,9 @@ public struct PromptCache: Codable, Equatable, Sendable {
         self.hitRatio = hitRatio
         self.recacheTokens = recacheTokens
         self.version = version
+        self.compactions = compactions
+        self.lastHitRatio = lastHitRatio
+        self.lastRequestMissed = lastRequestMissed
     }
 
     public var expiresAt: Date { lastRequestAt.addingTimeInterval(ttl) }
@@ -79,21 +89,27 @@ public struct PromptCache: Codable, Equatable, Sendable {
 }
 
 extension PromptCache {
-    /// How long Gemini's implicit cache is taken to last for an `agy` conversation. `agy` and its
-    /// transcript name no lifetime, so this is an estimate from this Mac's transcripts, measured
-    /// on 2026-12-14 over the Neon requests since 2026-12-09 whose prompt was 20k tokens or more
-    /// (a miss read less than half of the previous prompt): after a pause of 5 to 20 minutes 7 of
-    /// 66 missed, after 20 to 60 minutes 15 of 48 (9 of them in nine sessions within three
-    /// seconds on 2026-12-11), after 60 to 90 minutes 4 of 8 and after 90 minutes or more 15 of
-    /// 15. So the clock is drawn with "~" and its end says "likely cold". Measure again before
-    /// changing it.
-    public static let implicitWindow: TimeInterval = 3_600
+    /// Empirical likely-cold threshold for Gemini's implicit prefix cache on this Mac (`90m`,
+    /// measured 2026-12-23 across 361 local `agy` transcripts / 16,558 clean Neon requests with
+    /// prompt >= 20k: <5m 1% miss, 5-30m 17%, 30-60m 29%, 60-90m 44% (56% still warm), 90m+ 97%
+    /// miss (38/39), 120m+ 100%). Gemini names no fixed TTL, so `PromptCacheText.line` renders
+    /// elapsed idle time and empirical warmth bands instead of a fake countdown bar.
+    public static let implicitWindow: TimeInterval = ImplicitCache.coldThreshold
+
+    public func implicitWarmth(now: Date) -> ImplicitCache.Warmth {
+        let elapsed = max(0, now.timeIntervalSince(lastRequestAt))
+        if elapsed < ImplicitCache.freshWindow { return .fresh }
+        if elapsed < ImplicitCache.coldThreshold { return .variable }
+        return .likelyCold
+    }
 
     public init(implicit cache: ImplicitCache) {
         self.init(
             ttl: Self.implicitWindow, ttlSource: .estimated, lastRequestAt: cache.lastRequestAt,
             requests: cache.requests, misses: cache.misses, missRecacheTokens: cache.missRepaidTokens,
-            lastMissAt: cache.lastMissAt, hitRatio: cache.hitRatio, recacheTokens: cache.recacheTokens
+            lastMissAt: cache.lastMissAt, hitRatio: cache.hitRatio, recacheTokens: cache.recacheTokens,
+            compactions: cache.compactions, lastHitRatio: cache.lastHitRatio,
+            lastRequestMissed: cache.lastRequestMissed
         )
     }
 }
@@ -352,16 +368,43 @@ public enum PromptCacheText {
             + (seconds >= 60 ? "\(seconds / 60)m left" : "\(seconds)s left")
     }
 
-    /// "cache ● ▓▓▓▓░ 38m left · hit 91% · misses 0" or
-    /// "cache ○ cold · next message re-caches 912k tokens · last miss: expired".
-    /// The line does not name the TTL: "1h ▓▓▓▓▓ 59m left" read as a lifetime of 1h 59m
-    /// (2026-12-14). The time left and the bar say it, the tooltip names it.
+    /// Compact elapsed idle duration since the last request, e.g. `"<1m"`, `"34m"`, `"1h 35m"`.
+    public static func idle(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        if total < 60 { return "<1m" }
+        let minutes = total / 60
+        if minutes < 60 { return "\(minutes)m" }
+        let hours = minutes / 60
+        let rem = minutes % 60
+        return rem == 0 ? "\(hours)h" : "\(hours)h \(rem)m"
+    }
+
+    /// "cache ● ▓▓▓▓░ 38m left · hit 91% · misses 0" for explicit-TTL Claude caches,
+    /// or honest idle age + empirical warmth (no fake countdown bar) for `agy`'s implicit cache.
     public static func line(_ cache: PromptCache, now: Date) -> String {
+        if cache.ttlSource == .estimated {
+            let elapsed = idle(now.timeIntervalSince(cache.lastRequestAt))
+            let hitPct = Int((cache.hitRatio * 100).rounded())
+            let compacts = cache.compactions == 0
+                ? ""
+                : " · \(cache.compactions) \(cache.compactions == 1 ? "compact" : "compacts")"
+            switch cache.implicitWarmth(now: now) {
+            case .fresh:
+                if cache.lastRequestMissed {
+                    return "cache ◐ \(elapsed) idle · last miss · hit \(hitPct)% · misses \(cache.misses)\(compacts)"
+                }
+                return "cache ● \(elapsed) idle · hit \(hitPct)% · misses \(cache.misses)\(compacts)"
+            case .variable:
+                return "cache ◐ \(elapsed) idle (no TTL) · hit \(hitPct)% · misses \(cache.misses)\(compacts)"
+            case .likelyCold:
+                return "cache ○ likely cold (\(elapsed) idle) · re-caches \(kilo(cache.recacheTokens)) · hit \(hitPct)%\(compacts)"
+            }
+        }
         if cache.isWarm(now: now) {
             return "cache ● \(bar(cache, now: now)) \(left(cache, now: now))"
                 + " · hit \(Int((cache.hitRatio * 100).rounded()))% · misses \(cache.misses)"
         }
-        return "cache ○ \(cache.ttlSource == .estimated ? "likely cold" : "cold")"
+        return "cache ○ cold"
             + " · next message re-caches \(kilo(cache.recacheTokens)) tokens"
             + (cache.lastMissCause.map { " · last miss: \($0.rawValue)" } ?? "")
     }

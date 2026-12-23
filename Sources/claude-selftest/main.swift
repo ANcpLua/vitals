@@ -605,14 +605,26 @@ do {
     expect(PromptCacheText.line(warm, now: now) == "cache ● ▓▓▓▓░ 38m left · hit 91% · misses 0", "warm line: \(PromptCacheText.line(warm, now: now))")
     expect(abs(warm.fractionLeft(now: now) - 38.0 / 60.0) < 0.0001 && warm.fractionLeft(now: now.addingTimeInterval(7_200)) == 0
            && warm.fractionLeft(now: now.addingTimeInterval(-3_600)) == 1, "the gauge's share runs from 1 to 0")
-    // agy names no lifetime: the hour is an estimate, so the clock says "~" and its end "likely cold".
+    // agy names no fixed TTL: show elapsed idle time + empirical warmth bands (fresh <5m, variable 5-90m,
+    // likely cold >=90m) without a misleading countdown bar, keeping compactions separate from evictions.
+    let implicitFresh = PromptCache(implicit: ImplicitCache(lastRequestAt: now.addingTimeInterval(-2 * 60), requests: 10, misses: 2,
+                                                            missRepaidTokens: 400_000, hitRatio: 0.96, recacheTokens: 392_000))
+    let implicitFreshMiss = PromptCache(implicit: ImplicitCache(lastRequestAt: now.addingTimeInterval(-30), requests: 10, misses: 3,
+                                                                missRepaidTokens: 500_000, hitRatio: 0.89, recacheTokens: 392_000,
+                                                                compactions: 1, lastHitRatio: 0.08, lastRequestMissed: true))
     let implicit = PromptCache(implicit: ImplicitCache(lastRequestAt: now.addingTimeInterval(-22 * 60), requests: 10, misses: 2,
-                                                       missRepaidTokens: 400_000, hitRatio: 0.96, recacheTokens: 392_000))
+                                                       missRepaidTokens: 400_000, hitRatio: 0.96, recacheTokens: 392_000,
+                                                       compactions: 1, lastHitRatio: 0.98))
     expect(implicit.ttl == PromptCache.implicitWindow && implicit.ttlSource == .estimated && implicit.missRecacheTokens == 400_000,
            "implicit cache window: \(implicit)")
-    expect(PromptCacheText.line(implicit, now: now) == "cache ● ▓▓▓▓░ ~38m left · hit 96% · misses 2", "implicit warm line: \(PromptCacheText.line(implicit, now: now))")
-    expect(PromptCacheText.line(implicit, now: now.addingTimeInterval(3_600)) == "cache ○ likely cold · next message re-caches 392k tokens",
-           "implicit cold line: \(PromptCacheText.line(implicit, now: now.addingTimeInterval(3_600)))")
+    expect(PromptCacheText.line(implicitFresh, now: now) == "cache ● 2m idle · hit 96% · misses 2",
+           "implicit fresh line: \(PromptCacheText.line(implicitFresh, now: now))")
+    expect(PromptCacheText.line(implicitFreshMiss, now: now) == "cache ◐ <1m idle · last miss · hit 89% · misses 3 · 1 compact",
+           "implicit fresh-miss line: \(PromptCacheText.line(implicitFreshMiss, now: now))")
+    expect(PromptCacheText.line(implicit, now: now) == "cache ◐ 22m idle (no TTL) · hit 96% · misses 2 · 1 compact",
+           "implicit variable line: \(PromptCacheText.line(implicit, now: now))")
+    expect(PromptCacheText.line(implicit, now: now.addingTimeInterval(68 * 60)) == "cache ○ likely cold (1h 30m idle) · re-caches 392k · hit 96% · 1 compact",
+           "implicit cold line at 90m: \(PromptCacheText.line(implicit, now: now.addingTimeInterval(68 * 60)))")
     expect(!warm.isExpiring(now: now) && warm.isExpiring(now: now.addingTimeInterval(27 * 60)), "expiring under a fifth of the TTL")
     let cold = PromptCache(ttl: 3_600, lastRequestAt: now.addingTimeInterval(-7_200), requests: 10, misses: 1, lastMissCause: .expired, hitRatio: 0.9, recacheTokens: 912_400, version: "2.1.292")
     expect(PromptCacheText.line(cold, now: now) == "cache ○ cold · next message re-caches 912k tokens · last miss: expired", "cold line: \(PromptCacheText.line(cold, now: now))")

@@ -7,14 +7,105 @@ import VitalsKernel
 func runGeminiSessionChecks() {
     checkGeminiURLsAndTitles()
     checkGeminiModelsAndAnnotations()
+    checkGeminiUsageParsing()
     checkAgyTranscriptParsing()
+    checkAgySessionExit()
     checkChromiumSNSSParsing()
     checkGeminiSessionStoreEndToEnd()
     // With the record that drops the oldest pages of a tab, which the fixture has no use for.
     let pruned = snssRecord(command: 7, payload: u32(10) + i32(0)) + snssRecord(command: 11, payload: u32(10) + i32(1))
     runParserFuzzChecks(sessionFile: buildSyntheticSNSS(unixActiveTime: 1_796_378_400).prefix(8) + Data(navCommand(tabID: 10, index: 1, url: "https://gemini.google.com/app/a", title: "A") + pruned)
         + buildSyntheticSNSS(unixActiveTime: 1_796_378_400).dropFirst(8))
-    print("ok    gemini sessions: agy locks/sqlite/transcripts and gemini.app SNSS tabs verified")
+    print("ok    gemini sessions: quota, agy exit, locks/shared-server/sqlite/transcripts and gemini.app SNSS tabs verified")
+}
+
+private func checkGeminiUsageParsing() {
+    let now = GeminiSessionParser.parseTimestamp("2026-12-23T15:25:00Z")!
+    let json = """
+    {
+      "status": "SUCCESS",
+      "command": {
+        "name": "usage",
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {"id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.2429, "reset_time": "2026-12-27T00:00:24Z"},
+                {"id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0.9441, "reset_time": "2026-12-23T19:59:16Z"}
+              ]
+            },
+            {
+              "name": "Claude and GPT models",
+              "buckets": [
+                {"id": "3p-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.24, "reset_time": "2026-12-23T22:02:25Z"},
+                {"id": "3p-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 1.0}
+              ]
+            }
+          ]
+        }
+      }
+    }
+    """
+    do {
+        let rows = try GeminiUsageParser.parse(Data(json.utf8), now: now)
+        guard rows.count == 2,
+              rows[0].id == "gemini-5h", rows[0].label == "Gemini · 5-hour",
+              rows[0].detail == "6% · resets 5h",
+              abs(rows[0].fraction - (1.0 - 0.9441)) < 0.0001,
+              rows[1].id == "gemini-weekly", rows[1].label == "Gemini · Weekly",
+              rows[1].detail == "76% · resets 4d",
+              abs(rows[1].fraction - (1.0 - 0.2429)) < 0.0001 else {
+            fail("GeminiUsageParser mismatch (must include only Gemini 5h then Weekly, never 3p/Claude+GPT): \(rows)")
+        }
+        let good = GeminiUsageSnapshot(usage: .available(rows), capturedAt: now)
+        let failed = GeminiUsageSnapshot(usage: .unavailable("timeout"), capturedAt: now.addingTimeInterval(60))
+        guard failed.keepingUsage(from: good) == good else {
+            fail("GeminiUsageSnapshot.keepingUsage must keep prior rows on transient errors")
+        }
+        let initDecision = GeminiUsageAlerts.evaluate(snapshot: good, previous: GeminiUsageAlertState())
+        guard initDecision.triggered.isEmpty, initDecision.state.initialized else {
+            fail("GeminiUsageAlerts must not fire on initial sample")
+        }
+        let spiked = GeminiUsageSnapshot(
+            usage: .available([GeminiUsageRow(id: "gemini-weekly", label: "Gemini · Weekly", fraction: 0.92, detail: "92%", utilization: 92)]),
+            capturedAt: now.addingTimeInterval(300)
+        )
+        let fired = GeminiUsageAlerts.evaluate(snapshot: spiked, previous: initDecision.state)
+        guard fired.triggered == [GeminiUsageAlert(title: "Vitals · Gemini usage", message: "Gemini · Weekly reached 90%")] else {
+            fail("GeminiUsageAlerts did not trigger at 90%: \(fired.triggered)")
+        }
+    } catch {
+        fail("GeminiUsageParser threw on valid agy usage JSON: \(error)")
+    }
+}
+
+private func checkAgySessionExit() {
+    let standalone = GeminiSession(
+        environment: .antigravity, sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        pid: 99_999, status: .idle, cwd: "/Users/example/it's here"
+    )
+    let shared = GeminiSession(
+        environment: .antigravity, sessionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        pid: getpid(), status: .working, cwd: "/Users/example/repo", isSharedServer: true, isDetached: true
+    )
+    let noCwd = GeminiSession(
+        environment: .antigravity, sessionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        pid: 99_998, status: .idle
+    )
+    guard AgySessionExit.resumeCommand(standalone) == #"cd '/Users/example/it'\''s here' && agy --resume 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'"#,
+          AgySessionExit.resumeCommand(shared) == #"cd '/Users/example/repo' && agy --server --resume 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'"#,
+          AgySessionExit.resumeCommand(noCwd) == #"agy --resume 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'"# else {
+        fail("AgySessionExit.resumeCommand mismatch: \(AgySessionExit.resumeCommand(standalone))")
+    }
+    guard AgySessionExit.end(shared) == .sharedServer else {
+        fail("AgySessionExit.end must refuse shared-server sessions without signalling")
+    }
+    let emptyRoot = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-agy-exit-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: emptyRoot) }
+    guard AgySessionExit.end(standalone, home: GeminiHome(root: emptyRoot)) == .notRunning else {
+        fail("AgySessionExit.end must return .notRunning when PID does not hold the conversation lock")
+    }
 }
 
 private func checkGeminiURLsAndTitles() {
@@ -195,10 +286,26 @@ private func checkAgyTranscriptParsing() {
     """
     guard let missed = GeminiSessionParser.parseAgyTranscript(missLog, now: now).cache,
           missed.requests == 5, missed.misses == 1, missed.missRepaidTokens == 101_000,
+          missed.compactions == 0, !missed.lastRequestMissed,
           missed.lastMissAt == GeminiSessionParser.parseTimestamp("2026-12-04T09:58:30Z"),
           missed.lastRequestAt == GeminiSessionParser.parseTimestamp("2026-12-04T09:59:30Z"),
           missed.recacheTokens == 20_900 else {
         fail("agy cache misses mismatch: \(String(describing: GeminiSessionParser.parseAgyTranscript(missLog, now: now).cache))")
+    }
+
+    // Auto-compaction (`CHECKPOINT`) and model switches reset the prompt by design and must not
+    // be counted as implicit-cache eviction misses.
+    let compactLog = """
+    {"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:50:00Z","model":"gemini-4-neon-xhigh","input_tokens":5000,"cache_read_tokens":445000}
+    {"step_index":2,"type":"CHECKPOINT","status":"DONE","created_at":"2026-12-04T09:51:00Z","input_tokens":20000,"cache_read_tokens":450000}
+    {"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:51:30Z","model":"gemini-4-neon-xhigh","input_tokens":28000,"cache_read_tokens":0}
+    {"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:52:00Z","model":"gemini-helium-low","input_tokens":30000,"cache_read_tokens":0}
+    {"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:53:00Z","model":"gemini-helium-low","input_tokens":32000,"cache_read_tokens":0}
+    """
+    guard let compacted = GeminiSessionParser.parseAgyTranscript(compactLog, now: now).cache,
+          compacted.compactions == 1, compacted.misses == 1, compacted.lastRequestMissed,
+          compacted.missRepaidTokens == 32_000, compacted.lastHitRatio == 0.0 else {
+        fail("CHECKPOINT / model-switch / eviction miss separation failed: \(String(describing: GeminiSessionParser.parseAgyTranscript(compactLog, now: now).cache))")
     }
     let undatedLog = #"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":2000,"cache_read_tokens":18000}"#
     guard GeminiSessionParser.parseAgyTranscript(undatedLog, now: now).cache == nil,
@@ -482,6 +589,68 @@ private func checkGeminiSessionStoreEndToEnd() {
               updated.recentCalls == 2,
               updated.cache?.requests == 2 else {
             fail("incremental agy transcript read mismatch: count \(beforeIncremental)->\(afterIncremental), inc=\(incremental.sessions), cold=\(cold.sessions)")
+        }
+
+        // Shared local CLI server: locked sessions owned by the server PID are tagged isSharedServer,
+        // and detached running or agent-mail-tracked conversations stay visible without a presence flock.
+        let detachedRunID = "44444444-4444-4444-8444-444444444444"
+        let detachedIdleID = "55555555-5555-4555-8555-555555555555"
+        let ancientStuckID = "66666666-6666-4666-8666-666666666666"
+        try fm.createDirectory(at: gHome.daemonDirectory, withIntermediateDirectories: true)
+        let serverStarted = now.addingTimeInterval(-600)
+        let serverJSON = """
+        {"schemaVersion":1,"protocolVersion":1,"pid":\(pid),"port":50555,"csrfToken":"tok","startedAt":\(Int(serverStarted.timeIntervalSince1970)),"version":"1.6.3","mode":"local"}
+        """
+        try Data(serverJSON.utf8).write(to: gHome.sharedServerURL)
+        try Data().write(to: gHome.presenceDirectory.appendingPathComponent("\(detachedIdleID).lock"))
+        let detRunDir = gHome.transcriptURL(for: detachedRunID).deletingLastPathComponent()
+        try fm.createDirectory(at: detRunDir, withIntermediateDirectories: true)
+        try (#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:59:00Z","model":"gemini-4-neon-xhigh","input_tokens":5000,"cache_read_tokens":45000,"tool_calls":[{"name":"read_file"}]}"# + "\n")
+            .write(to: gHome.transcriptURL(for: detachedRunID), atomically: true, encoding: .utf8)
+        let detIdleDir = gHome.transcriptURL(for: detachedIdleID).deletingLastPathComponent()
+        try fm.createDirectory(at: detIdleDir, withIntermediateDirectories: true)
+        try (#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:55:00Z","model":"gemini-4-neon-xhigh","input_tokens":2000,"cache_read_tokens":18000,"content":"Finished."}"# + "\n")
+            .write(to: gHome.transcriptURL(for: detachedIdleID), atomically: true, encoding: .utf8)
+
+        var db2: OpaquePointer?
+        guard sqlite3_open(gHome.summariesDatabaseURL.path, &db2) == SQLITE_OK, let db2 else {
+            fail("could not reopen fixture conversation_summaries.db")
+        }
+        let sharedRows = """
+            INSERT INTO conversation_summaries VALUES
+                ('\(detachedRunID)', 'Detached working', 'CASCADE_RUN_STATUS_RUNNING', '["file:///Users/example/repo"]', '2026-12-04 09:59:00+00:00', '', 0, 0),
+                ('\(detachedIdleID)', 'Detached idle', 'CASCADE_RUN_STATUS_IDLE', '["file:///Users/example/repo"]', '2026-12-04 09:55:00+00:00', '', 0, 0),
+                ('\(ancientStuckID)', 'Ancient stuck', 'CASCADE_RUN_STATUS_RUNNING', '["file:///Users/example/repo"]', '2026-12-01 00:00:00+00:00', '', 0, 0);
+            PRAGMA wal_checkpoint(TRUNCATE);
+            """
+        guard sqlite3_exec(db2, sharedRows, nil, nil, nil) == SQLITE_OK else {
+            sqlite3_close(db2)
+            fail("could not insert shared-server rows into fixture DB")
+        }
+        sqlite3_close(db2)
+
+        let sharedSnap = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"],
+            detachedSharedIDs: [detachedIdleID], now: now, lostTerminal: { _ in true }
+        )
+        let byID = Dictionary(uniqueKeysWithValues: sharedSnap.sessions.map { ($0.sessionId, $0) })
+        guard byID.count == 3,
+              byID[ancientStuckID] == nil,
+              let attached = byID[liveID], attached.isSharedServer, !attached.isDetached, !attached.terminalClosed,
+              let detRun = byID[detachedRunID], detRun.isSharedServer, detRun.isDetached, detRun.status == .working, !detRun.terminalClosed,
+              let detIdle = byID[detachedIdleID], detIdle.isSharedServer, detIdle.isDetached, detIdle.status == .idle, !detIdle.terminalClosed else {
+            fail("shared-server discovery mismatch: \(sharedSnap.sessions)")
+        }
+
+        // Stopping the shared server drops detached conversations immediately.
+        try fm.removeItem(at: gHome.sharedServerURL)
+        let afterStop = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"],
+            detachedSharedIDs: [detachedIdleID], now: now, lostTerminal: { _ in false }
+        )
+        guard afterStop.sessions.map(\.sessionId) == [liveID],
+              afterStop.sessions.first?.isSharedServer == false else {
+            fail("stopping shared server did not clear detached sessions: \(afterStop.sessions)")
         }
         GeminiSessionStore.clearCaches()
     } catch {

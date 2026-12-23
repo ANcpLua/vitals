@@ -48,11 +48,16 @@ final class ClaudeMonitor {
     private let home = ClaudeHome()
     private let geminiHome = GeminiHome()
     private let client = ClaudeTelemetryClient()
+    private let geminiUsageClient = GeminiUsageClient()
     private let transcriptScanner = SessionTranscriptScanner()
     private let transcriptLedger = TranscriptLedgerStore()
     private var pollTask: Task<Void, Never>?
     private var telemetry: ClaudeTelemetrySnapshot?
+    private var geminiUsage: GeminiUsageSnapshot?
+    private var geminiUsageFetchedAt = Date.distantPast
+    private var geminiUsageInFlight = false
     private var alertState = ClaudeAlertState()
+    private var geminiAlertState = GeminiUsageAlertState()
     private var refreshInFlight = false
     private var usageSuspended = false
 
@@ -74,7 +79,11 @@ final class ClaudeMonitor {
 
     func setRoster(_ peers: [AgentMailPeer]) {
         guard self.peers != peers else { return }
+        let oldAgyIDs = AgentSessionRow.liveAgySessionIDs(from: self.peers)
         self.peers = peers
+        if AgentSessionRow.liveAgySessionIDs(from: peers) != oldAgyIDs {
+            invalidate(discovery: true)
+        }
         onChange?()
     }
 
@@ -95,11 +104,13 @@ final class ClaudeMonitor {
     func start() {
         guard pollTask == nil else { return }
         refreshTelemetry()
+        refreshGeminiUsage(force: true)
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(5)) } catch { return }
                 guard let self else { return }
                 self.refreshTelemetry()
+                self.refreshGeminiUsage(force: false)
                 if self.isVisible() { self.refreshPullRequests() }
             }
         }
@@ -120,7 +131,27 @@ final class ClaudeMonitor {
     func manualRefresh() {
         usageSuspended = false
         refreshTelemetry(forceCredentialReload: true)
+        refreshGeminiUsage(force: true)
         onChange?()
+    }
+
+    private func refreshGeminiUsage(force: Bool) {
+        let now = Date()
+        guard !geminiUsageInFlight,
+              force || now.timeIntervalSince(geminiUsageFetchedAt) >= GeminiUsageClient.pollInterval else { return }
+        geminiUsageInFlight = true
+        geminiUsageFetchedAt = now
+        Task { [weak self, geminiUsageClient] in
+            let result = await geminiUsageClient.fetch()
+            guard let self else { return }
+            geminiUsageInFlight = false
+            let snapshot = result.keepingUsage(from: geminiUsage)
+            geminiUsage = snapshot
+            let decision = GeminiUsageAlerts.evaluate(snapshot: snapshot, previous: geminiAlertState)
+            geminiAlertState = decision.state
+            for alert in decision.triggered { Notifier.deliver(alert) }
+            onChange?()
+        }
     }
 
     private func refreshTelemetry(forceCredentialReload: Bool = false) {
@@ -166,7 +197,8 @@ final class ClaudeMonitor {
                 stickyTitles[session.pid] = title
             }
         }
-        return ClaudeSectionModel(telemetry: telemetry, sessions: lastScan?.discovery.sessions ?? .empty, now: Date(),
+        return ClaudeSectionModel(telemetry: telemetry, geminiUsage: geminiUsage ?? .empty,
+                                  sessions: lastScan?.discovery.sessions ?? .empty, now: Date(),
                                   burns: lastScan?.transcripts.burns(at: Date(), stickyCustomTitles: stickyTitles) ?? [:],
                                   caches: lastScan?.transcripts.caches ?? [:],
                                   autoFix: autoFix, processes: usage,
@@ -232,10 +264,12 @@ final class ClaudeMonitor {
         let candidates = Array(claudePIDs)
         let agyCandidates = Array(agyPIDs)
         let browsers = runningBrowsers
+        let detachedSharedIDs = AgentSessionRow.liveAgySessionIDs(from: peers)
         // Replay events from before the read when new roots are installed.
         let since = FSEventsGetCurrentEventId()
         let task = Task.detached(priority: .utility) { [home, geminiHome, transcriptScanner, transcriptLedger] in
             Self.scanSessions(candidates: candidates, agyPIDs: agyCandidates, runningBrowsers: browsers,
+                              detachedSharedIDs: detachedSharedIDs,
                               root: home.root, geminiRoot: geminiHome.root, now: Date(),
                               scanner: transcriptScanner, ledgerStore: transcriptLedger, discovery: prior)
         }
@@ -278,6 +312,7 @@ final class ClaudeMonitor {
         candidates: [Int32],
         agyPIDs: [Int32]? = nil,
         runningBrowsers: Set<String>? = nil,
+        detachedSharedIDs: Set<String> = [],
         root: URL,
         geminiRoot: URL = GeminiHome().root,
         now: Date,
@@ -289,7 +324,13 @@ final class ClaudeMonitor {
         let gHome = GeminiHome(root: geminiRoot)
         let agents = discovery ?? discover(home: home, candidates: candidates, now: now)
         let sessions = agents.sessions.sessions
-        let gemini = GeminiSessionStore.load(home: gHome, agyPIDs: agyPIDs, runningProcessNames: runningBrowsers, now: now)
+        let gemini = GeminiSessionStore.load(
+            home: gHome,
+            agyPIDs: agyPIDs,
+            runningProcessNames: runningBrowsers,
+            detachedSharedIDs: detachedSharedIDs,
+            now: now
+        )
         let browserDirs = GeminiSessionStore.activeBrowserSessionDirectories(
             runningProcessNames: runningBrowsers ?? GeminiSessionStore.watchedBrowserProcessNames
         )

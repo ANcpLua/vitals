@@ -78,18 +78,32 @@ struct AgentSessionRow: Equatable {
             .map { $0.sessionId.lowercased() })
     }
 
+    /// Live reachable local `agy` conversation IDs from the `agent-mail` roster, used to keep
+    /// detached shared-server conversations visible in Vitals while `agy server` is running.
+    static func liveAgySessionIDs(from peers: [AgentMailPeer]) -> Set<String> {
+        Set(peers.filter {
+            $0.harnessKind == .agy && $0.reachable && $0.signedOut == nil && !$0.session.isEmpty
+        }.map { $0.session.lowercased() })
+    }
+
     /// CLI session listings only inspect argv in the worker directory.
     static func localRows(home: ClaudeHome, geminiHome: GeminiHome = GeminiHome(),
                           browsers: [ChromiumBrowser] = ChromiumBrowser.defaults(), now: Date) -> [Self] {
+        let peers = RegisteredRoster.snapshot()
         let sessions = ClaudeSessionStore.load(home: home, now: now).sessions
-        let gemini = GeminiSessionStore.load(home: geminiHome, browsers: browsers, now: now).sessions
+        let gemini = GeminiSessionStore.load(
+            home: geminiHome,
+            browsers: browsers,
+            detachedSharedIDs: liveAgySessionIDs(from: peers),
+            now: now
+        ).sessions
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/agent-mail")
         var arguments: [Int32: [String]] = [:]
         for session in sessions where URL(fileURLWithPath: session.cwd).standardizedFileURL.path == directory.path {
             arguments[session.pid] = ProcessArguments.read(session.pid)
         }
         let hidden = relayIDs(sessions, arguments: arguments, directory: directory)
-        return merge(sessions, gemini: gemini, peers: RegisteredRoster.snapshot(), hiddenSessions: hidden, now: now)
+        return merge(sessions, gemini: gemini, peers: peers, hiddenSessions: hidden, now: now)
             .filter {
                 switch $0.subject {
                 case .claude, .antigravity, .geminiWeb, .webChat, .hosted: true
@@ -259,7 +273,8 @@ struct AgentSessionRow: Equatable {
             return [harness, folder].filter { !$0.isEmpty }.joined(separator: " · ")
         case .antigravity(let gemini, let peer):
             let folder = gemini.abbreviatedCwd() ?? peer?.displayFolder ?? ""
-            return [gemini.environment.rawValue, gemini.displayModel ?? "", folder]
+            let envLabel = gemini.isDetached ? "\(gemini.environment.rawValue) (detached)" : gemini.environment.rawValue
+            return [envLabel, gemini.displayModel ?? "", folder]
                 .filter { !$0.isEmpty }
                 .joined(separator: " · ")
         case .geminiWeb(let gemini):

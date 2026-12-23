@@ -23,6 +23,7 @@ struct SessionEventPaths: Equatable, Sendable {
         var instructions: [URL] = []
         if let geminiHome {
             discovery.append(geminiHome.presenceDirectory)
+            discovery.append(geminiHome.daemonDirectory)
             discovery.append(geminiHome.annotationsDirectory)
             inputs.append(geminiHome.settingsURL)
             inputs.append(geminiHome.summariesDatabaseURL)

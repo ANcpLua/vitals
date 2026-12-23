@@ -2,8 +2,16 @@ import AppKit
 import VitalsClaude
 import VitalsCore
 
+struct UsageBarItem: Equatable {
+    let id: String
+    let label: String
+    let detail: String
+    let fraction: Double
+}
+
 struct ClaudeSectionModel: Equatable {
     let telemetry: ClaudeTelemetrySnapshot
+    let geminiUsage: GeminiUsageSnapshot
     let rows: [AgentSessionRow]
     let now: Date
     /// By pid; tokens the session's transcript shows for the last 15 minutes
@@ -22,13 +30,15 @@ struct ClaudeSectionModel: Equatable {
     /// 60-min quiet filter even after a hosted chat leaves Active Sessions.
     private let hostedPeers: [AgentMailPeer]
 
-    init(telemetry: ClaudeTelemetrySnapshot, sessions: ClaudeSessionsSnapshot, now: Date,
+    init(telemetry: ClaudeTelemetrySnapshot, geminiUsage: GeminiUsageSnapshot = .empty,
+         sessions: ClaudeSessionsSnapshot, now: Date,
          burns: [Int32: SessionBurn] = [:], caches: [Int32: SessionCache] = [:],
          autoFix: [Int32: AutoFixSession] = [:], processes: [Int32: ProcessUsage] = [:],
          gemini: [GeminiSession] = [],
          peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = [],
          shadow: WebChatShadow? = nil, transcripts: [String: AgentTranscriptGroup] = [:]) {
         self.telemetry = telemetry
+        self.geminiUsage = geminiUsage
         self.rows = AgentSessionRow.merge(sessions.sessions, gemini: gemini, peers: peers, hiddenSessions: hiddenSessions,
                                           shadow: shadow, now: now)
         self.now = now
@@ -99,13 +109,27 @@ struct ClaudeSectionModel: Equatable {
         })
     }
 
+    /// Compact combined quota bars: Claude limits followed directly by Gemini limits.
+    var usageBars: [UsageBarItem] {
+        let claude = telemetry.usage.rows.map {
+            UsageBarItem(id: "claude:\($0.id)", label: $0.label, detail: $0.detail, fraction: $0.fraction)
+        }
+        let gemini = geminiUsage.usage.rows.map {
+            UsageBarItem(id: "gemini:\($0.id)", label: $0.label, detail: $0.detail, fraction: $0.fraction)
+        }
+        return claude + gemini
+    }
+
+    private var usageBlockHeight: CGFloat {
+        let messageHeight: CGFloat = telemetry.usage.unavailableMessage != nil ? Self.messageHeight : 0
+        return messageHeight + CGFloat(usageBars.count) * Self.usageRowHeight
+    }
+
     /// The largest number of agents, up to `maxSessionRows`, whose rows fit into `available` points
     /// together with the block's fixed parts. At least one agent is shown.
     @MainActor
     func rowLimit(fitting available: CGFloat, width: CGFloat) -> Int {
-        let usageCount = telemetry.usage.rows.count
-        let fixed = Self.headerHeight + (usageCount == 0 ? Self.messageHeight : CGFloat(usageCount) * Self.usageRowHeight)
-            + Self.sessionsHeaderHeight + Self.bottomPadding
+        let fixed = Self.headerHeight + usageBlockHeight + Self.sessionsHeaderHeight + Self.bottomPadding
         var used = fixed
         var limit = 0
         let open = openRows
@@ -233,9 +257,7 @@ struct ClaudeSectionModel: Equatable {
     }
 
     func height(with details: [[SessionLine]]) -> CGFloat {
-        let usageCount = telemetry.usage.rows.count
-        let usageHeight = usageCount == 0 ? Self.messageHeight : CGFloat(usageCount) * Self.usageRowHeight
-        return Self.headerHeight + usageHeight + Self.sessionsHeaderHeight
+        Self.headerHeight + usageBlockHeight + Self.sessionsHeaderHeight
             + details.reduce(0) { $0 + Self.rowHeight($1) }
             + (hiddenSessionCount > 0 ? Self.moreHeight : 0) + Self.bottomPadding
     }
@@ -344,7 +366,16 @@ struct ClaudeSectionModel: Equatable {
     private func cacheLine(_ text: String, _ cache: PromptCache) -> SessionLine {
         let color: NSColor
         var text = text
-        if !cache.isWarm(now: now) {
+        if cache.ttlSource == .estimated {
+            switch cache.implicitWarmth(now: now) {
+            case .fresh:
+                color = cache.lastRequestMissed ? Palette.amber : Palette.mint
+            case .variable:
+                color = Palette.amber
+            case .likelyCold:
+                color = Palette.coral
+            }
+        } else if !cache.isWarm(now: now) {
             color = Palette.coral
         } else if cache.isExpiring(now: now) {
             color = Palette.amber
@@ -353,7 +384,7 @@ struct ClaudeSectionModel: Equatable {
             color = Palette.mint
         }
         // Tint just the state and its clock. Keep historical counts legible.
-        guard let mark = text.lastIndex(where: { $0 == "●" || $0 == "○" }) else {
+        guard let mark = text.lastIndex(where: { $0 == "●" || $0 == "◐" || $0 == "○" }) else {
             return SessionLine(text, Palette.detail)
         }
         let state = text[mark...]
@@ -361,7 +392,7 @@ struct ClaudeSectionModel: Equatable {
         var segments: [SessionLine.Segment] = [.init(String(text[..<mark]), Palette.detail)]
         let clock = state[..<end]
         let isCell: (Character) -> Bool = { $0 == "▓" || $0 == "░" }
-        if let first = clock.firstIndex(where: isCell), let last = clock.lastIndex(where: isCell) {
+        if cache.ttlSource != .estimated, let first = clock.firstIndex(where: isCell), let last = clock.lastIndex(where: isCell) {
             let cells = first..<clock.index(after: last)
             segments.append(.init(String(state[..<cells.lowerBound]), color))
             segments.append(.init(String(state[cells]), color, gauge: cache.fractionLeft(now: now)))
@@ -385,8 +416,18 @@ struct ClaudeSectionModel: Equatable {
         var text: String
         switch main.ttlSource {
         case .estimated:
-            text = "implicit cache: agy reports no lifetime, \(lifetime) is an estimate from this Mac's transcripts; "
-                + (main.isWarm(now: now) ? "likely warm until \(clock)" : "likely cold since \(clock)")
+            let elapsed = PromptCacheText.idle(now.timeIntervalSince(main.lastRequestAt))
+            text = "implicit cache (no fixed TTL): last call \(elapsed) ago"
+            if let lastHit = main.lastHitRatio {
+                text += " (last hit \(Int((lastHit * 100).rounded()))%)"
+            }
+            text += "; overall hit \(Int((main.hitRatio * 100).rounded()))% across \(main.requests) requests, \(main.misses) evictions"
+            if main.missRecacheTokens > 0 { text += " (re-paid \(PromptCacheText.kilo(main.missRecacheTokens)))" }
+            if main.compactions > 0 {
+                text += ", \(main.compactions) \(main.compactions == 1 ? "compaction" : "compactions")"
+            }
+            text += "; measured Neon eviction risk: <5m ~1%, 5-30m ~17%, 30-60m ~29%, 60-90m ~44%, 90m+ ~97%"
+            return text
         case .observed, .setting, .standard:
             let source: String
             switch main.ttlSource {
@@ -473,13 +514,15 @@ struct ClaudeSectionModel: Equatable {
                 hasEffort = AgentSessionCopy.hasEffort(forDisplayModel: displayModel)
             }
             pid = gemini.pid
+            let baseState: String
             if gemini.terminalClosed {
-                state = gemini.statusText
+                baseState = gemini.statusText
             } else if rowStatus.turn == .asksYou && gemini.status == .idle {
-                state = "asks you"
+                baseState = "asks you"
             } else {
-                state = gemini.statusText
+                baseState = gemini.statusText
             }
+            state = gemini.isDetached ? "\(baseState) (detached)" : baseState
             workspace = gemini.cwd ?? (peer?.cwd.isEmpty == false ? peer?.cwd : nil)
             conversationId = gemini.sessionId
             if !gemini.shortBurn.isEmpty { contextBurn = gemini.shortBurn }

@@ -27,9 +27,28 @@ public struct ImplicitCache: Equatable, Sendable {
     public let hitRatio: Double
     /// Prompt size of the last request: what the next one pays once the cache is cold.
     public let recacheTokens: Int
+    /// Auto-compaction checkpoints (`CHECKPOINT`) observed in the transcript, kept separate from eviction misses.
+    public let compactions: Int
+    /// Cache read share of the most recent model step, 0...1.
+    public let lastHitRatio: Double?
+    /// True when the most recent model step itself was an eviction miss.
+    public let lastRequestMissed: Bool
+
+    /// Empirical warmth bands for Gemini's implicit prefix cache on this Mac (measured 2026-12-23
+    /// across 361 local `agy` transcripts, 16,558 clean Neon requests with prompt >= 20k):
+    /// < 5m: ~1% miss (fresh); 5-90m: 17% -> 44% miss (variable, no fixed TTL); >= 90m: 97% miss (likely cold).
+    public enum Warmth: String, Equatable, Sendable {
+        case fresh
+        case variable
+        case likelyCold
+    }
+
+    public static let freshWindow: TimeInterval = 5 * 60
+    public static let coldThreshold: TimeInterval = 90 * 60
 
     public init(lastRequestAt: Date, requests: Int, misses: Int = 0, missRepaidTokens: Int = 0,
-                lastMissAt: Date? = nil, hitRatio: Double, recacheTokens: Int) {
+                lastMissAt: Date? = nil, hitRatio: Double, recacheTokens: Int,
+                compactions: Int = 0, lastHitRatio: Double? = nil, lastRequestMissed: Bool = false) {
         self.lastRequestAt = lastRequestAt
         self.requests = requests
         self.misses = misses
@@ -37,6 +56,20 @@ public struct ImplicitCache: Equatable, Sendable {
         self.lastMissAt = lastMissAt
         self.hitRatio = hitRatio
         self.recacheTokens = recacheTokens
+        self.compactions = compactions
+        self.lastHitRatio = lastHitRatio
+        self.lastRequestMissed = lastRequestMissed
+    }
+
+    public func idle(now: Date) -> TimeInterval {
+        max(0, now.timeIntervalSince(lastRequestAt))
+    }
+
+    public func warmth(now: Date) -> Warmth {
+        let elapsed = idle(now: now)
+        if elapsed < Self.freshWindow { return .fresh }
+        if elapsed < Self.coldThreshold { return .variable }
+        return .likelyCold
     }
 }
 
@@ -82,6 +115,10 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
     public let fullTranscriptPath: String?
     /// Child subagent transcripts owned by this `agy` conversation.
     public let subagents: [SubagentTranscript]
+    /// True when this conversation is hosted by the shared local CLI server (`agy server`).
+    public let isSharedServer: Bool
+    /// True when hosted by the shared local CLI server with no terminal currently attached.
+    public let isDetached: Bool
 
     public var id: String { "\(environment.rawValue):\(sessionId.lowercased())" }
 
@@ -118,7 +155,9 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         processStartedAt: Date? = nil,
         transcriptPath: String? = nil,
         fullTranscriptPath: String? = nil,
-        subagents: [SubagentTranscript] = []
+        subagents: [SubagentTranscript] = [],
+        isSharedServer: Bool = false,
+        isDetached: Bool = false
     ) {
         self.environment = environment
         self.sessionId = sessionId
@@ -147,6 +186,8 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         self.transcriptPath = transcriptPath.flatMap { $0.isEmpty ? nil : $0 }
         self.fullTranscriptPath = fullTranscriptPath.flatMap { $0.isEmpty ? nil : $0 }
         self.subagents = subagents
+        self.isSharedServer = environment == .antigravity && isSharedServer
+        self.isDetached = environment == .antigravity && isSharedServer && isDetached
     }
 
     /// Compact model label such as `neon xhigh` for `gemini-4-neon-xhigh` or `Gemini 4 Neon (XHigh)`.
@@ -207,6 +248,8 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         var parts = [primary, environment.rawValue]
         switch environment {
         case .antigravity:
+            if isDetached { parts.append("detached") }
+            else if isSharedServer { parts.append("server") }
             if let displayModel { parts.append(displayModel) }
             parts.append(statusText)
             if let pid { parts.append("pid \(pid)") }

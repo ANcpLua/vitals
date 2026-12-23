@@ -9,6 +9,7 @@ extension GeminiSessionParser {
             case userInput = "USER_INPUT"
             case generic = "GENERIC"
             case systemMessage = "SYSTEM_MESSAGE"
+            case checkpoint = "CHECKPOINT"
         }
 
         private enum StepStatus: String, Sendable {
@@ -51,6 +52,11 @@ extension GeminiSessionParser {
         private var cacheMisses: Int
         private var missRepaidTokens: Int
         private var lastMissAt: Date?
+        private var compactions: Int
+        private var pendingCompaction: Bool
+        private var previousUsageModel: String?
+        private var lastHitRatio: Double?
+        private var lastRequestMissed: Bool
         private var plannerCalls: [PlannerCall]
 
         public static let empty = ParsedAgyTranscript(
@@ -70,6 +76,11 @@ extension GeminiSessionParser {
             cacheMisses: 0,
             missRepaidTokens: 0,
             lastMissAt: nil,
+            compactions: 0,
+            pendingCompaction: false,
+            previousUsageModel: nil,
+            lastHitRatio: nil,
+            lastRequestMissed: false,
             plannerCalls: []
         )
 
@@ -91,7 +102,7 @@ extension GeminiSessionParser {
                     lastActivityAt = max(lastActivityAt ?? createdAt, createdAt)
                 }
 
-                if stepType != .systemMessage {
+                if stepType != .systemMessage && stepType != .checkpoint {
                     lastStepType = stepType
                     lastStepStatus = stepStatus
                     lastStepToolCalls = toolCalls
@@ -100,8 +111,9 @@ extension GeminiSessionParser {
 
                 switch stepType {
                 case .plannerResponse:
-                    if let model = object["model"] as? String, !model.isEmpty {
-                        lastModel = model
+                    let stepModel = (object["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                    if let stepModel {
+                        lastModel = stepModel
                     }
                     lastPlannerStatus = stepStatus
                     if toolCalls > 0 {
@@ -114,8 +126,12 @@ extension GeminiSessionParser {
                     recordPromptUsage(
                         input: TokenFormat.read(object["input_tokens"]),
                         cacheRead: TokenFormat.read(object["cache_read_tokens"]),
+                        model: stepModel,
                         createdAt: createdAt
                     )
+                case .checkpoint:
+                    compactions += 1
+                    pendingCompaction = true
                 case .userInput:
                     pendingPlannerText = nil
                     plannerTextUpdated = true
@@ -128,18 +144,30 @@ extension GeminiSessionParser {
             }
         }
 
-        private mutating func recordPromptUsage(input: Int, cacheRead: Int, createdAt: Date?) {
+        private mutating func recordPromptUsage(input: Int, cacheRead: Int, model: String?, createdAt: Date?) {
             let promptTokens = input + cacheRead
             if promptTokens > 0 {
-                // Same miss rule as Claude Code: reading less than half the prior context
-                // while paying at least `ImplicitCache.missFloor` new tokens indicates a cache miss.
-                if let before = lastContext, cacheRead < before / 2, input >= ImplicitCache.missFloor {
+                let modelSwitched = model != nil && previousUsageModel != nil && model != previousUsageModel
+                if pendingCompaction {
+                    // Auto-compaction (`CHECKPOINT`) rewrites the prompt by design, not a cache eviction.
+                    pendingCompaction = false
+                    lastRequestMissed = false
+                } else if modelSwitched {
+                    lastRequestMissed = false
+                } else if let before = lastContext, cacheRead < before / 2, input >= ImplicitCache.missFloor {
+                    // Reading less than half the prior context while paying at least `ImplicitCache.missFloor`
+                    // fresh tokens indicates an implicit-cache eviction or prefix miss.
                     cacheMisses += 1
                     missRepaidTokens += input
                     lastMissAt = createdAt ?? lastMissAt
+                    lastRequestMissed = true
+                } else {
+                    lastRequestMissed = false
                 }
                 if let createdAt { lastRequestAt = max(lastRequestAt ?? createdAt, createdAt) }
                 lastContext = promptTokens
+                lastHitRatio = Double(cacheRead) / Double(promptTokens)
+                if let model { previousUsageModel = model }
                 cacheRequests += 1
                 totalInput += input
                 totalCacheRead += cacheRead
@@ -183,7 +211,8 @@ extension GeminiSessionParser {
                 return ImplicitCache(
                     lastRequestAt: at, requests: cacheRequests, misses: cacheMisses,
                     missRepaidTokens: missRepaidTokens, lastMissAt: lastMissAt,
-                    hitRatio: Double(totalCacheRead) / Double(denominator), recacheTokens: lastContext
+                    hitRatio: Double(totalCacheRead) / Double(denominator), recacheTokens: lastContext,
+                    compactions: compactions, lastHitRatio: lastHitRatio, lastRequestMissed: lastRequestMissed
                 )
             }
             let activity: Date?
@@ -223,7 +252,7 @@ extension GeminiSessionParser {
                 let staleUserInput = lastStepAt.map { now.timeIntervalSince($0) > 600 } ?? false
                 if summary == .idle && (summaryNewer || staleUserInput) { return .idle }
                 return staleUserInput ? .unknown : .working
-            case .systemMessage, nil:
+            case .systemMessage, .checkpoint, nil:
                 return summary == .running ? .working : .idle
             }
         }

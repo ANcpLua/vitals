@@ -584,16 +584,28 @@ private struct RecipientLabel: View {
                     Text(status?.turnText ?? "no question seen")
                     Text("·")
                     if let cache = status?.cache {
-                        TimelineView(.explicit([Date.now, cache.expiresAt])) { clock in
-                            // An agy chat's lifetime is an estimate (`PromptCache.implicitWindow`).
-                            let estimated = cache.ttlSource == .estimated
-                            if cache.isWarm(now: clock.date) {
-                                HStack(spacing: 3) {
-                                    Text(estimated ? "Cache ~" : "Cache")
-                                    Text(timerInterval: cache.lastRequestAt...cache.expiresAt, countsDown: true)
-                                        .monospacedDigit()
+                        if cache.ttlSource == .estimated {
+                            TimelineView(.periodic(from: .now, by: 30)) { clock in
+                                let idle = PromptCacheText.idle(clock.date.timeIntervalSince(cache.lastRequestAt))
+                                switch cache.implicitWarmth(now: clock.date) {
+                                case .fresh:
+                                    Text("Cache · \(idle) idle")
+                                case .variable:
+                                    Text("Cache · \(idle) idle (no TTL)")
+                                case .likelyCold:
+                                    Text("Cache likely cold (\(idle) idle)")
                                 }
-                            } else { Text(estimated ? "Cache likely cold" : "Cache expired") }
+                            }
+                        } else {
+                            TimelineView(.explicit([Date.now, cache.expiresAt])) { clock in
+                                if cache.isWarm(now: clock.date) {
+                                    HStack(spacing: 3) {
+                                        Text("Cache")
+                                        Text(timerInterval: cache.lastRequestAt...cache.expiresAt, countsDown: true)
+                                            .monospacedDigit()
+                                    }
+                                } else { Text("Cache expired") }
+                            }
                         }
                     } else { Text("Cache expiry not reported") }
                 }

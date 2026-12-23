@@ -43,6 +43,13 @@ final class ClaudeSectionView: NSView {
             DispatchQueue.main.async { finished(ended) }
         }
     }
+    /// Ends a standalone `agy` session. Replaced by interaction checks so tests never signal a process.
+    var endAgySession: @MainActor (GeminiSession, @escaping @MainActor @Sendable (AgySessionExit.Outcome) -> Void) -> Void = { session, finished in
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = AgySessionExit.end(session)
+            DispatchQueue.main.async { finished(outcome) }
+        }
+    }
     private var usageRows: [MetricBarView] = []
     private var sessionRows: [ClaudeSessionRowView] = []
     private weak var sectionItem: NSMenuItem?
@@ -107,7 +114,7 @@ final class ClaudeSectionView: NSView {
         addSubview(messageLabel)
         addSubview(sessionsLabel)
         addSubview(sessionsDetail)
-        refreshLabel.setAccessibilityLabel("Refresh Claude")
+        refreshLabel.setAccessibilityLabel("Refresh usage")
         refreshLabel.onClick = { [weak self] in self?.onRefresh?() }
         addSubview(copyAllLabel)
         addSubview(addLabel)
@@ -214,6 +221,11 @@ final class ClaudeSectionView: NSView {
                     finished(ended.isEmpty ? .stillRunning : .exited)
                 }
             }
+            row.endAgySession = { [weak self] gemini, finished in
+                guard let self else { return }
+                self.copyText(AgySessionExit.resumeCommand(gemini))
+                self.endAgySession(gemini, finished)
+            }
             row.frame.size.height = height
             row.update(session, model: model, lines: lines)
             let item = NSMenuItem.wrapping(row, width: frame.width)
@@ -282,7 +294,7 @@ final class ClaudeSectionView: NSView {
     @discardableResult
     func update(_ model: ClaudeSectionModel) -> Bool {
         let details = model.visibleSessions.map { model.detailLines($0, width: contentWidth) }
-        guard model.telemetry.usage.rows.count == usageRows.count,
+        guard model.usageBars.count == usageRows.count,
               details.count == sessionRows.count,
               model.height(with: details) == frame.height else { return false }
         self.model = model
@@ -294,11 +306,16 @@ final class ClaudeSectionView: NSView {
     private func rebuildRows() {
         usageRows.forEach { $0.removeFromSuperview() }
         sessionRows.forEach { $0.removeFromSuperview() }
-        usageRows = model.telemetry.usage.rows.map { _ in MetricBarView() }
+        usageRows = model.usageBars.map { _ in MetricBarView() }
         sessionRows = model.visibleSessions.map { _ in
             let row = ClaudeSessionRowView()
             row.copyText = { [weak self] text in self?.copyText(text) }
             row.onHide = { [weak self] key in self?.hideRow(key) }
+            row.endAgySession = { [weak self] gemini, finished in
+                guard let self else { return }
+                self.copyText(AgySessionExit.resumeCommand(gemini))
+                self.endAgySession(gemini, finished)
+            }
             return row
         }
         usageRows.forEach(addSubview)
@@ -322,7 +339,7 @@ final class ClaudeSectionView: NSView {
         statusBadge.setAccessibilityValue(health.label)
         statusBadge.setAccessibilityHelp(health.hoverText)
 
-        for (view, row) in zip(usageRows, model.telemetry.usage.rows) {
+        for (view, row) in zip(usageRows, model.usageBars) {
             view.update(
                 title: row.label,
                 detail: row.detail,
@@ -377,14 +394,13 @@ final class ClaudeSectionView: NSView {
         let refreshWidth = min(refreshLabel.fittingWidth, max(0, statusBadge.frame.minX - inset - 70))
         refreshLabel.frame = NSRect(x: statusBadge.frame.minX - 8 - refreshWidth, y: y + 5, width: refreshWidth, height: 18)
 
-        if usageRows.isEmpty {
+        if !messageLabel.isHidden {
             y -= ClaudeSectionModel.messageHeight
             messageLabel.frame = NSRect(x: inset, y: y + 5, width: contentWidth, height: 16)
-        } else {
-            for row in usageRows {
-                y -= ClaudeSectionModel.usageRowHeight
-                row.frame = NSRect(x: inset, y: y, width: contentWidth, height: ClaudeSectionModel.usageRowHeight)
-            }
+        }
+        for row in usageRows {
+            y -= ClaudeSectionModel.usageRowHeight
+            row.frame = NSRect(x: inset, y: y, width: contentWidth, height: ClaudeSectionModel.usageRowHeight)
         }
 
         y -= ClaudeSectionModel.sessionsHeaderHeight
@@ -428,7 +444,7 @@ final class ClaudeSessionRowView: NSView {
     let hideButton = NSButton(title: "×", target: nil, action: nil)
     var onHide: (@MainActor (String) -> Void)?
     /// The session whose Exit was clicked once, and until when a second click ends it.
-    private var armed: (sessionId: String, until: Date)?
+    private var armed: (key: String, until: Date)?
     private var exiting: String?
     /// Replaced by the interaction checks, which must neither signal a process nor take the clipboard.
     var copyText: @MainActor (String) -> Void = Clipboard.copy
@@ -436,6 +452,13 @@ final class ClaudeSessionRowView: NSView {
         Clipboard.copy(ClaudeSessionExit.resumeCommand(session))
         DispatchQueue.global(qos: .userInitiated).async {
             let outcome = ClaudeSessionExit.end(session)
+            DispatchQueue.main.async { finished(outcome) }
+        }
+    }
+    var endAgySession: @MainActor (GeminiSession, @escaping @MainActor @Sendable (AgySessionExit.Outcome) -> Void) -> Void = { session, finished in
+        Clipboard.copy(AgySessionExit.resumeCommand(session))
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = AgySessionExit.end(session)
             DispatchQueue.main.async { finished(outcome) }
         }
     }
@@ -512,29 +535,55 @@ final class ClaudeSessionRowView: NSView {
         onHide?(key)
     }
 
-    /// The first click asks, the second within five seconds ends the session.
-    @objc private func exitClicked() {
-        guard let session = row?.session else { return }
-        guard let armed, armed.sessionId == session.sessionId, armed.until > Date() else {
-            armed = (session.sessionId, Date().addingTimeInterval(5))
-            showExitState(session)
-            return
-        }
-        self.armed = nil
-        exiting = session.sessionId
-        showExitState(session)
-        endSession(session) { [weak self] outcome in
-            guard let self, self.exiting == session.sessionId, self.row?.session?.sessionId == session.sessionId else { return }
-            self.exiting = nil
-            self.exitButton.isEnabled = true
-            self.exitButton.title = outcome == .stillRunning ? "Still running" : "Exited"
-            self.needsLayout = true
+    private var exitKey: String? {
+        guard let row else { return nil }
+        switch row.subject {
+        case .claude(let session, _) where session.kind == "interactive":
+            return "claude:\(session.sessionId)"
+        case .antigravity(let gemini, _) where gemini.pid != nil && !gemini.isSharedServer:
+            return "agy:\(gemini.sessionId)"
+        default:
+            return nil
         }
     }
 
-    private func showExitState(_ session: ClaudeSession) {
-        let leaving = exiting == session.sessionId
-        let asking = armed?.sessionId == session.sessionId && (armed?.until ?? .distantPast) > Date()
+    /// The first click asks, the second within five seconds ends the session.
+    @objc private func exitClicked() {
+        guard let row, let key = exitKey else { return }
+        guard let armed, armed.key == key, armed.until > Date() else {
+            armed = (key, Date().addingTimeInterval(5))
+            showExitState(key: key)
+            return
+        }
+        self.armed = nil
+        exiting = key
+        showExitState(key: key)
+        switch row.subject {
+        case .claude(let session, _):
+            endSession(session) { [weak self] outcome in
+                guard let self, self.exiting == key, self.exitKey == key else { return }
+                self.exiting = nil
+                self.exitButton.isEnabled = true
+                self.exitButton.title = outcome == .stillRunning ? "Still running" : "Exited"
+                self.needsLayout = true
+            }
+        case .antigravity(let gemini, _):
+            endAgySession(gemini) { [weak self] outcome in
+                guard let self, self.exiting == key, self.exitKey == key else { return }
+                self.exiting = nil
+                self.exitButton.isEnabled = true
+                self.exitButton.title = outcome == .stillRunning ? "Still running" : "Exited"
+                self.needsLayout = true
+            }
+        default:
+            exiting = nil
+            exitButton.isEnabled = true
+        }
+    }
+
+    private func showExitState(key: String) {
+        let leaving = exiting == key
+        let asking = armed?.key == key && (armed?.until ?? .distantPast) > Date()
         exitButton.title = leaving ? "Exiting" : asking ? "Exit?" : "Exit"
         exitButton.contentTintColor = asking ? Palette.amber : Palette.secondary
         exitButton.isEnabled = !leaving
@@ -662,9 +711,12 @@ final class ClaudeSessionRowView: NSView {
 
         toolTip = (model.tooltipLines(for: row) + ["Click to copy"]).joined(separator: "\n")
         setAccessibilityLabel(nameLabel.stringValue)
-        if let session, session.kind == "interactive" {
+        if let key = exitKey {
             exitButton.isHidden = false
-            showExitState(session)
+            exitButton.toolTip = key.hasPrefix("agy:")
+                ? "Click twice: copies the command that resumes this agy chat, then sends SIGINT"
+                : "Click twice: copies the command that resumes this session, then sends SIGINT"
+            showExitState(key: key)
         } else {
             exitButton.isHidden = true
         }

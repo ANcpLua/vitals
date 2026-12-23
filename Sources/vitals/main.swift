@@ -53,7 +53,7 @@ do {
     case "watch": try SystemCommands.watch(arguments)
     case "awake": SystemCommands.awake()
     case "claude": ClaudeCommands.telemetry()
-    case "gemini": ClaudeCommands.gemini()
+    case "gemini": try ClaudeCommands.gemini(arguments)
     case "burn": ClaudeCommands.burn()
     case "transcripts": try ClaudeCommands.transcripts(arguments)
     case "end-session": try ClaudeCommands.endSession(arguments)

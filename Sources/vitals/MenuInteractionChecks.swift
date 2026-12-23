@@ -570,15 +570,15 @@ enum MenuInteractionChecks {
               model.status(agyRow).turn == .working,
               model.detailLines(agyRow, width: 320).map(\.plain) == [
                   "title: agy-neon-sample",
-                  "cache ● ▓▓▓▓░ ~38m left · hit 91% · misses 1",
+                  "cache ◐ 22m idle (no TTL) · hit 91% · misses 1",
                   "jsonl: transcript.jsonl (+full)"
               ],
-              // The agy chat's clock is drawn like a Claude Code session's: a gauge at the share that is
-              // left, in the warm colour, and a tooltip that says the hour is an estimate.
+              // An agy chat draws no fake countdown gauge bar: the variable band (5-90m) is amber
+              // and the tooltip explains that Gemini has no fixed TTL.
               model.detailLines(agyRow, width: 320)[1].segments.contains(where: {
-                  $0.color == Palette.mint && $0.text == "▓▓▓▓░" && abs(($0.gauge ?? 0) - 38.0 / 60.0) < 0.0001
+                  $0.color == Palette.amber && $0.text == "◐ 22m idle (no TTL)" && $0.gauge == nil
               }),
-              model.tooltipLines(for: agyRow).contains(where: { $0.contains("agy reports no lifetime, 1h is an estimate") }),
+              model.tooltipLines(for: agyRow).contains(where: { $0.contains("implicit cache (no fixed TTL)") }),
               let webRow = model.rows.first(where: { $0.gemini?.environment == .geminiApp }),
               webRow.primary(title: model.title(webRow)) == "Fixture Web Chat",
               webRow.context == "gemini.app · Chrome",
@@ -599,7 +599,7 @@ enum MenuInteractionChecks {
               copyAllButton.accessibilityPerformPress(),
               let allText = copiedAll,
               allText.contains("Address & harness: @neon-example-0123456789 · agy\nModel & effort: neon xhigh\nState & PID: working · pid 55001\n"),
-              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (18%) ctx\nCache stats: cache ● ▓▓▓▓░ ~38m left · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
+              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (18%) ctx\nCache stats: cache ◐ 22m idle (no TTL) · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
               allText.contains("\n\nName & harness: Fixture Web Chat · gemini.app · Chrome\nState: active tab\nURL: https://gemini.google.com/app/deadbeef12345678"),
               allText.contains("Address & harness: @cloud-neon-web-1a2b · gemini.app · cloud\nState: hosted · hosted relay inbox") else {
             throw CommandError.failure("Copy all did not emit labeled multi-block headers: \(copiedAll ?? "nil")")
@@ -699,16 +699,67 @@ enum MenuInteractionChecks {
 
         let rowView = ClaudeSessionRowView()
         var agyCopied: String?
+        var endedAgy: [String] = []
         rowView.copyText = { agyCopied = $0 }
+        rowView.endAgySession = { session, finished in
+            endedAgy.append(session.sessionId)
+            finished(.exited)
+        }
         rowView.update(agyRow, model: model, lines: model.detailLines(agyRow, width: 320))
         let agyTexts = rowView.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue)
-        guard rowView.exitButton.isHidden, rowView.hideButton.isHidden,
+        guard !rowView.exitButton.isHidden, rowView.exitButton.title == "Exit", rowView.hideButton.isHidden,
               agyTexts.contains("×6 · 180k (18%) ctx"),
               (rowView.accessibilityValue() as? String)?.contains("×6 · 180k (18%) ctx") == true,
               rowView.accessibilityPerformPress(),
               agyCopied == model.copyText(for: agyRow),
               rowView.toolTip?.contains("Model & effort: neon xhigh") == true else {
-            throw CommandError.failure("Gemini rows must hide Exit, show token usage with 1M-base percentage, and copy labeled headers.")
+            throw CommandError.failure("Standalone agy rows must offer Exit, show token usage with 1M-base percentage, and copy labeled headers.")
+        }
+        rowView.exitButton.performClick(nil)
+        guard endedAgy.isEmpty, rowView.exitButton.title == "Exit?" else {
+            throw CommandError.failure("One click on agy Exit must only ask.")
+        }
+        rowView.exitButton.performClick(nil)
+        guard endedAgy == [agySession.sessionId], rowView.exitButton.title == "Exited" else {
+            throw CommandError.failure("The second click on agy Exit did not end the session once: \(endedAgy)")
+        }
+
+        // Shared-server agy rows never expose Exit (would signal the shared server process) and show detached context.
+        let detachedSession = GeminiSession(
+            environment: .antigravity, sessionId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            pid: 55_099, title: "detached-chat", model: "gemini-4-neon-xhigh", status: .working,
+            cwd: "/example", lastActiveAt: now, isSharedServer: true, isDetached: true
+        )
+        let detachedModel = ClaudeSectionModel(
+            telemetry: telemetry,
+            geminiUsage: GeminiUsageSnapshot(
+                usage: .available([
+                    GeminiUsageRow(id: "gemini-5h", label: "Gemini · 5-hour", fraction: 0.06, detail: "6% · resets 4h", utilization: 6),
+                    GeminiUsageRow(id: "gemini-weekly", label: "Gemini · Weekly", fraction: 0.76, detail: "76% · resets 3d", utilization: 76)
+                ]),
+                capturedAt: now
+            ),
+            sessions: .empty,
+            now: now,
+            gemini: [detachedSession]
+        )
+        guard let detachedRow = detachedModel.rows.first,
+              detachedRow.context == "agy (detached) · neon xhigh · /example",
+              detachedModel.copyText(for: detachedRow).contains("State & PID: working (detached) · pid 55099"),
+              detachedModel.usageBars.map(\.label) == ["Gemini · 5-hour", "Gemini · Weekly"] else {
+            throw CommandError.failure("Detached shared-server agy row or compact Gemini usage bars did not match.")
+        }
+        let detachedView = ClaudeSessionRowView()
+        detachedView.update(detachedRow, model: detachedModel, lines: detachedModel.detailLines(detachedRow, width: 320))
+        guard detachedView.exitButton.isHidden else {
+            throw CommandError.failure("Shared-server agy rows must hide Exit so one row never kills the shared server.")
+        }
+        let usageSection = ClaudeSectionView(model: detachedModel, width: 352)
+        usageSection.layoutSubtreeIfNeeded()
+        let metricBars = usageSection.subviews.compactMap { $0 as? MetricBarView }
+        guard metricBars.count == 2,
+              metricBars.map({ $0.accessibilityLabel() }) == ["Gemini · 5-hour", "Gemini · Weekly"] else {
+            throw CommandError.failure("Compact Gemini quota bars did not render in ClaudeSectionView: \(metricBars.count)")
         }
 
         let claudeSession = ClaudeSession(
