@@ -321,10 +321,14 @@ enum AgentMailPanelChecks {
             guard sqlite3_open(db.path, &connection) == SQLITE_OK else { throw CommandError.failure("Bridge fixture open failed.") }
             sqlite3_busy_timeout(connection, 3000)
             guard sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK else {
-                throw CommandError.failure("Bridge fixture SQL failed: " + String(cString: sqlite3_errmsg(connection)))
+                throw CommandError.failure("Bridge fixture SQL failed: " + String(cString: sqlite3_errmsg(connection))
+                                           + " (\(sqlite3_extended_errcode(connection)))")
             }
         }
+        // agent-mail keeps its store in WAL mode. With the default journal, which every write creates and deletes
+        // beside the reader, GitHub's runner answered "disk I/O error" in two runs on 2026-12-23.
         try execute("""
+            PRAGMA journal_mode=WAL;
             CREATE TABLE peers(id TEXT PRIMARY KEY, name TEXT, label TEXT, cwd TEXT, active INTEGER, until REAL);
             CREATE TABLE mail(n INTEGER PRIMARY KEY, recipient TEXT, state TEXT, msg_id TEXT, tag TEXT);
             CREATE TABLE notices(id TEXT PRIMARY KEY, synced INTEGER NOT NULL DEFAULT 0);
