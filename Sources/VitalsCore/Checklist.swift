@@ -144,9 +144,11 @@ extension ChecklistItem {
         done = try values.decode(Bool.self, forKey: .done)
         // A list written before the field existed marks the person's items only in their text.
         forHuman = try values.decodeIfPresent(Bool.self, forKey: .forHuman) ?? Self.addressesHuman(text)
-        addedAt = try values.decodeIfPresent(Date.self, forKey: .addedAt)
-        addedBy = try values.decodeIfPresent(ChecklistActor.self, forKey: .addedBy)
-        changedAt = try values.decodeIfPresent(Date.self, forKey: .changedAt)
+        // These three are only shown. A value in another form counts as unknown, because one list that
+        // cannot be read keeps the window and the relay from all of them.
+        addedAt = try? values.decodeIfPresent(Date.self, forKey: .addedAt)
+        addedBy = try? values.decodeIfPresent(ChecklistActor.self, forKey: .addedBy)
+        changedAt = try? values.decodeIfPresent(Date.self, forKey: .changedAt)
     }
 
     /// Keeps what an event of the list's activity says about this item.
@@ -625,7 +627,7 @@ public struct WorkChecklist: Codable, Sendable {
                                    itemID: itemID, text: text)
         audit.append(event)
         if audit.count > Self.auditLimit { audit.removeFirst(audit.count - Self.auditLimit) }
-        if let index = items.lastIndex(where: { $0.id == itemID }) { items[index].note(event) }
+        if let index = items.firstIndex(where: { $0.id == itemID }) { items[index].note(event) }
     }
 }
 

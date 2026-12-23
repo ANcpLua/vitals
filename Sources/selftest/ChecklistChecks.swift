@@ -535,6 +535,13 @@ func runChecklistItemHistoryChecks() {
                && older[1].history(adder: nil).isEmpty, "an item nobody knows a date of got one: \(older[1])")
         expect(older[0].addedAt == nil && older[0].addedBy == nil && older[0].changedAt == at(99 + WorkChecklist.auditLimit),
                "an item whose last change is known, and its beginning not, says something else: \(older[0])")
+        // Another program's own form of a date or a name counts as unknown and leaves the list readable.
+        let foreign = try read(file(list) { json in
+            guard var items = json["items"] as? [[String: Any]] else { return }
+            items[1].merge(["addedAt": "2026-12-23T12:48:40Z", "addedBy": "some-agent", "changedAt": ["at": 1]]) { $1 }
+            json["items"] = items
+        }).items
+        expect(foreign[1] == older[1] && foreign[0] == list.items[0], "a badly written date is not simply unknown: \(foreign[1])")
         try list.add("Write the notes", actor: web, date: at(400))
         try list.edit(item: list.items[2].id, text: "Write the release notes", actor: agent, date: at(401))
         expect(try read(file(list, older: true)).items[2] == list.items[2], "the activity did not fill in a whole item")

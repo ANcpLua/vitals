@@ -513,7 +513,7 @@ private struct ItemHistoryCaption: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isStaticText)
             .accessibilityLabel((parts + [origin?.caption].compactMap(\.self)).joined(separator: ", "))
-            .help(origin?.caption ?? "Added before Vitals kept the date and the name on the item")
+            .help(origin?.caption ?? "The list's activity no longer tells when and by whom this was added")
         }
     }
 }
