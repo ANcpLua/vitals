@@ -632,6 +632,7 @@ runTranscriptLedgerChecks()
 
 do {
     try await runAgentMailChecks()
+    await runHumanSignatureChecks()
     try await runXClipChecks()
 }
 catch { fail("async checks: \(error.localizedDescription)") }

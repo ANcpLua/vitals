@@ -89,15 +89,23 @@ as another chat's subagent, and **Ignore agents without a response for 60 min or
 out agents whose last activity (a Claude Code session's last API request, an agy chat's last
 transcript step) is an hour old or older, and agents without visible activity unless agent-mail
 reports them live. An agent that refuses the mail, for example because its prompt cache is cold,
-is named under "Not sent" and the others still get it. **Peer mail** uses the local agent-mail
-installation.
+is named under "Not sent" and the others still get it.
+
+**Send as** decides what the agents make of it:
+
+- **Me**, chosen when Vitals starts, asks for Touch ID or your login password when you press **Send**. macOS shows that
+  prompt; it shows how your message begins and the recipient, or how many there are. Your confirmation lets the Mac's Secure Enclave sign the text,
+  the recipients and the time, once for all recipients. agent-mail checks the signature when an agent reads the
+  mail and then tells it that this is your own word, as if you had typed it in its chat. An agent can press the
+  button, but not confirm the prompt: refuse one you did not start. If you cancel, nothing is sent and the draft stays.
+- **Peer mail** asks for nothing, and agents take it as coordination data any local tool could have sent.
+
+A hosted `@cloud-` chat gets both as peer mail, because the relay carries no signature; after a message sent as **Me**
+Vitals names those chats. `vitals human-key` prints the public key that agent-mail checks against and makes the key on its first
+run ([setup](docs/agent-setup.md)).
+
 **Request a reply** tracks the request until the recipient answers or it expires.
 Incoming messages appear in **Inbox**. **Keep on top** pins the window above other apps.
-
-Choose **Human instruction** when an agent should hear from you in its own chat rather
-than as peer mail. **Show chat routes** names the chat of each selected agent: for
-Claude Code it opens the Remote Control session list, and for Claude.app or a hosted
-chat it names the chat to type in.
 
 **Questions** shows the options a working Claude Code session has
 presented. **Poll other agents** requests their votes through agent-mail. Each

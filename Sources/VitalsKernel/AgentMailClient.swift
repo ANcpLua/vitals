@@ -40,8 +40,9 @@ public struct AgentMailClient: Sendable {
     }
 
     public func send(to address: String, text: String, requestReply: Bool = false,
-                     deliveryKey: UUID? = nil) async throws -> AgentMailReceipt {
+                     deliveryKey: UUID? = nil, proof: String? = nil) async throws -> AgentMailReceipt {
         var arguments = ["--human", "send"]
+        if let proof { arguments += ["--proof", proof] }
         if requestReply { arguments.append("--request-reply") }
         if let deliveryKey { arguments += ["--delivery-key", deliveryKey.uuidString.lowercased()] }
         arguments += ["--", address.hasPrefix("@") ? address : "@\(address)"]
@@ -54,8 +55,8 @@ public struct AgentMailClient: Sendable {
         return try await call(arguments, body: text)
     }
 
-    public func reply(to replyID: String, text: String) async throws -> AgentMailReceipt {
-        try await call(["--human", "reply", "--", replyID], body: text)
+    public func reply(to replyID: String, text: String, proof: String? = nil) async throws -> AgentMailReceipt {
+        try await call(["--human", "reply"] + (proof.map { ["--proof", $0] } ?? []) + ["--", replyID], body: text)
     }
 
     public enum CloudMail: Sendable {

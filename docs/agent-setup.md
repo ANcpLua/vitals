@@ -23,6 +23,8 @@ launchctl print "gui/$(id -u)/dev.ancplua.vitals"
 
 The snapshot should exit successfully and launchd should report `state = running`. The commands below assume `~/.local/bin` is on `PATH`.
 
+To let **Message agents…** prove that a message is yours, run `vitals human-key` once. It makes a signing key in this Mac's Secure Enclave and prints the public half. Put that text into `src/skills/agent-messaging/human_key.pem` of the dotfiles, commit it and run `chezmoi apply`. The key can't leave the Mac, so a new Mac needs its own, and so does this one if `~/Library/Application Support/Vitals/human-key` is lost: the next `vitals human-key` then makes a new key. Until the file matches, agents read signed mail as unconfirmed.
+
 ## Recover the registry
 
 `~/.config/vitals/keys.json` records credential locations and check configuration. Vitals saves a validated, owner-only recovery copy alongside it as `keys.last-good.json`. Keep both on the Mac and include the directory and credential sources in your backups. A Git checkout restores the code and schema.

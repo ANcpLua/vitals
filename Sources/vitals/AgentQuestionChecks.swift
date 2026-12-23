@@ -8,12 +8,11 @@ enum AgentQuestionChecks {
     private typealias Object = [String: Any]
 
     static func model(client: AgentMailClient, directory: URL, database: MailDatabase? = nil,
-                      claudeHome: ClaudeHome? = nil) -> AgentMailModel {
+                      sign: @escaping AgentMailModel.Sign = { _, _ in throw HumanKeyError.cancelled }) -> AgentMailModel {
         let questions = AgentQuestionsModel(client: client, storage: directory.appendingPathComponent("polls.json"),
                                            projects: directory.appendingPathComponent("projects"))
         return AgentMailModel(client: client, database: database ?? MailDatabase(url: directory.appendingPathComponent("mail.sqlite")),
-                              claudeHome: claudeHome ?? ClaudeHome(root: directory.appendingPathComponent("claude")),
-                              questions: questions)
+                              questions: questions, sign: sign)
     }
 
     private static func row(_ value: Object) throws -> Data {
@@ -188,13 +187,13 @@ enum AgentQuestionChecks {
         try FileManager.default.removeItem(at: directory.appendingPathComponent("expired-asker"))
         reopened.refreshRoster()
         try wait("asker working again") { reopened.working.contains { $0.name == "source" } }
-        reopened.mode = .instruction
+        reopened.mode = .signed
         reopened.draft = "private draft"
         reopened.chat(about: q)
         reopened.discussionDraft = "Discuss the tradeoff."
         reopened.sendDiscussion()
         try wait("chat broadcast") { !reopened.sending }
-        guard reopened.discussionDelivery?.contains("@source") == true, reopened.draft == "private draft", reopened.mode == .instruction else { throw CommandError.failure("Chat omitted asker.") }
+        guard reopened.discussionDelivery?.contains("@source") == true, reopened.draft == "private draft", reopened.mode == .signed else { throw CommandError.failure("Chat omitted asker.") }
         try answer.write(to: claude, options: .atomic)
         try wait("rotated and resolved") { reopened.questions.pending.isEmpty }
         reopened.questions.onReply(AgentMailMessage(from: "worker", text: "Small", inReplyTo: "ticket-worker"))

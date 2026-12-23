@@ -1,5 +1,6 @@
 import AppKit
 import VitalsCore
+import VitalsKernel
 
 enum CommandError: Error {
     case usage(String)
@@ -59,6 +60,9 @@ do {
     case "mcp": ClaudeCommands.mcp(refresh: arguments.first == "refresh")
     case "keys": try KeysCommand.run(arguments)
     case "checklist": exit(ChecklistCommand.run(arguments))
+    case "human-key":
+        do { Printer.out(try HumanKey().publicKey()) }
+        catch { throw CommandError.failure(error.localizedDescription) }
     case "agy-is-neon": exit(AgyNeonCommand.run(arguments))
     case "poll-status":
         Task { @MainActor in
@@ -120,7 +124,7 @@ do {
         controller.start()
         withExtendedLifetime(controller) { application.run() }
     default:
-        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | agy-is-neon <uuid> | poll-status REQUEST_ID | dotfiles | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
+        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
     }
 } catch let CommandError.usage(syntax) {
     Printer.err("usage: vitals \(syntax)")

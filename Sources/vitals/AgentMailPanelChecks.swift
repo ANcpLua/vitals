@@ -19,11 +19,8 @@ enum AgentMailPanelChecks {
         if args == ["list", "--json", "--snapshot"]:
             out = [dict(name=n, label=n.upper(), harness="claude", session=n, cwd="/work", live=n!="idle")
                    for n in ("first","second","idle","human")]
-            if (root/"instruction-mode").exists():
-                for name, kind, session in [
-                    ("claude-code","claude","10000000-0000-0000-0000-000000000001"),
-                    ("desktop","app","sample-chat")]:
-                    out.append(dict(name=name, label=name, harness=kind, session=session, cwd="/work", live=True))
+            if (root/"hosted").exists():
+                out.append(dict(name="cloud-chat", label="chat", harness="cloud", session="chat", cwd="", live=True))
         elif args == ["--human", "read", "--retain-replies"]:
             out = [{"from":"first","text":"Verify this result","reply_id":"request"}]
         elif args[:2] in (["--human","all"],["--human","send"],["--human","reply"]):
@@ -40,16 +37,18 @@ enum AgentMailPanelChecks {
         print(json.dumps(out))
         """#.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let home = ClaudeHome(root: directory.appendingPathComponent("claude"))
+        let signer = Signer()
         let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory,
                                    database: MailDatabase(url: directory.appendingPathComponent("mail.sqlite")),
-                                   claudeHome: home)
+                                   sign: signer.sign)
         let panel = AgentMailPanel(model: model)
         guard panel.canBecomeKey, panel.contentView != nil else { throw CommandError.failure("Mail panel cannot accept input.") }
         model.refreshRoster()
         try wait { !model.listing }
         guard model.working.map(\.name) == ["first", "second"] else { throw CommandError.failure("Unexpected selectable addresses.") }
         try checkRecipientFilters(model)
+        guard model.mode == .signed else { throw CommandError.failure("Send does not start as Alexander's own word.") }
+        model.mode = .mail
         model.draft = "Test body"
         model.selection = ["first", "second"]
         model.requestReply = true
@@ -87,41 +86,75 @@ enum AgentMailPanelChecks {
         ], model.inbox[0].answered, model.replyingTo == nil, model.draft.isEmpty else {
             throw CommandError.failure("Unexpected send, broadcast or reply behavior.")
         }
-        // A live pid paired with synthetic registry data verifies the exact
-        // session link. No real session metadata or executable is consulted.
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let record: [String: Any] = ["sessionId": "10000000-0000-0000-0000-000000000001",
-                                     "pid": pid, "cwd": "/work", "startedAt": Date().timeIntervalSince1970.rounded() * 1000,
-                                     "remoteControlUrl": "https://claude.ai/code/session_fixture"]
-        try FileManager.default.createDirectory(at: home.sessionsDirectory, withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: record).write(to: home.sessionsDirectory.appendingPathComponent("\(pid).json"))
-        try Data().write(to: directory.appendingPathComponent("instruction-mode"))
-        model.refreshRoster()
-        try wait { !model.listing }
-        model.mode = .instruction
-        model.toAll = true
-        model.showChatRoutes()
-        guard model.routes.count == 4, model.draft.isEmpty, !model.canSend else {
-            throw CommandError.failure("Looking up chats required a draft.")
-        }
-        let text = "-option 'quoted' $(fixture) 📡\nsecond line"
-        model.draft = text
-        model.send()
-        try wait { !model.sending }
-        guard !model.canSend, model.delivery == nil, model.draft == text, model.routes.count == 4,
-              model.routes.first(where: { $0.name == "claude-code" })?.url?.absoluteString == "https://claude.ai/code/session_fixture",
-              model.routes.first(where: { $0.name == "first" })?.url?.absoluteString == "https://claude.ai/code",
-              model.routes.first(where: { $0.name == "first" })?.guidance.contains("/remote-control") == true,
-              model.routes.first(where: { $0.name == "desktop" })?.guidance.contains("Claude.app") == true,
-              AgentInstructionRoute.remoteURL("https://claude.ai.evil.test/code/session_x") == nil,
-              try String(contentsOf: directory.appendingPathComponent("sends"), encoding: .utf8).split(separator: "\n").count == lines.count
-        else { throw CommandError.failure("A human instruction was sent as mail or its chat routes changed.") }
-        model.beginReply(model.inbox[0])
-        guard model.mode == .mail, model.draft.isEmpty else { throw CommandError.failure("Peer reply entered instruction mode.") }
+        guard signer.calls.isEmpty else { throw CommandError.failure("Peer mail asked for a signature.") }
+        try checkSignedMail(model, signer: signer, directory: directory, sent: lines.count)
         panel.close()
         try checkObservation(in: directory)
         try checkBridgeObservation(in: directory)
         try AgentQuestionChecks.run(directory: directory)
+    }
+
+    /// Stands in for the Secure Enclave, whose prompt only Alexander can answer.
+    final class Signer: @unchecked Sendable {
+        var calls: [(text: String, recipients: [String])] = []
+        var refuses = false
+        func sign(text: String, recipients: [String]) async throws -> String {
+            calls.append((text, recipients))
+            if refuses { throw HumanKeyError.cancelled }
+            return "PROOF\(calls.count)"
+        }
+    }
+
+    /// "Me" signs once for all recipients before anything is sent, and sends nothing without the signature.
+    private static func checkSignedMail(_ model: AgentMailModel, signer: Signer, directory: URL, sent: Int) throws {
+        func lines() throws -> [[String]] {
+            try String(contentsOf: directory.appendingPathComponent("sends"), encoding: .utf8)
+                .split(separator: "\n").map { try JSONDecoder().decode([String].self, from: Data($0.utf8)) }
+        }
+        model.mode = .signed
+        model.toAll = false
+        model.requestReply = false
+        model.selection = ["first", "second"]
+        model.draft = "Test body"
+        signer.refuses = true
+        model.send()
+        try wait { !model.sending }
+        guard try lines().count == sent, model.draft == "Test body", model.selection == ["first", "second"],
+              model.delivery == HumanKeyError.cancelled.localizedDescription else {
+            throw CommandError.failure("Without a signature a message went out or the draft was lost.")
+        }
+        signer.refuses = false
+        model.send()
+        try wait { !model.sending }
+        try Data().write(to: directory.appendingPathComponent("hosted"))
+        model.refreshRoster()
+        try wait { !model.listing }
+        model.toAll = true
+        model.requestReply = true
+        model.draft = "Test body"
+        model.send()
+        try wait { !model.sending }
+        guard model.delivery?.hasSuffix("As peer mail only: @cloud-chat.") == true else {
+            throw CommandError.failure("A hosted chat, which gets no proof, was not named: \(model.delivery ?? "nothing")")
+        }
+        model.beginReply(model.inbox[0])
+        model.draft = "Test body"
+        model.send()
+        try wait { !model.sending }
+        let all = model.recipients.map(\.name)
+        var expected = ["@first", "@second"].map { ["--human", "send", "--proof", "PROOF2", "--", $0] }
+        expected += all.map { ["--human", "send", "--proof", "PROOF3", "--request-reply", "--", "@" + $0] }
+        expected.append(["--human", "reply", "--proof", "PROOF4", "--", "request"])
+        guard signer.calls.map(\.recipients) == [["first", "second"], ["first", "second"], all, ["first"]],
+              signer.calls.allSatisfy({ $0.text == "Test body" }), all.contains("cloud-chat"),
+              try Array(lines().dropFirst(sent)) == expected else {
+            throw CommandError.failure("The signature did not cover exactly what was sent.")
+        }
+        let long = AgentMailModel.signReason(text: "Bitte pushen,\ndanke " + String(repeating: "x", count: 90), recipients: ["a", "b"])
+        guard long == "send “Bitte pushen, danke " + String(repeating: "x", count: 40) + "…” to 2 agents as you",
+              AgentMailModel.signReason(text: "Ja", recipients: ["a"]) == "send “Ja” to @a as you" else {
+            throw CommandError.failure("The prompt does not say what is signed: \(long)")
+        }
     }
 
     /// "All agents" lists every inbox but @human; "Ignore subagents" drops agy child
@@ -187,8 +220,7 @@ enum AgentMailPanelChecks {
         print(json.dumps(out))
         """#.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory, database: MailDatabase(url: db),
-                                   claudeHome: ClaudeHome(root: directory))
+        let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory, database: MailDatabase(url: db))
         let log = directory.appendingPathComponent("calls")
         func calls() -> Int { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").count }
         func settle() throws {

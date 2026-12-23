@@ -12,11 +12,14 @@ final class AgentMailModel: ObservableObject {
         var answered = false
     }
 
-    enum ComposeMode { case mail, instruction }
+    /// "Me" goes out with a signature that only Touch ID or the login password releases, and agent-mail tells
+    /// the agent that it is Alexander's word. "Peer mail" is what any local tool can send.
+    enum ComposeMode { case signed, mail }
+    typealias Sign = @Sendable (_ text: String, _ recipients: [String]) async throws -> String
 
     private let client: AgentMailClient
     private let database: MailDatabase
-    private let claudeHome: ClaudeHome
+    private let sign: Sign
     private var menuOpen = false
     private var panelOpen = false
     private var checklistOpen = false
@@ -26,18 +29,7 @@ final class AgentMailModel: ObservableObject {
         if roster { self?.refreshRoster() }
         if inbox { self?.readInbox() }
     }
-    private var otherDraft = ""
-    @Published var mode = ComposeMode.mail {
-        didSet {
-            guard mode != oldValue else { return }
-            let previousDraft = draft
-            draft = otherDraft
-            otherDraft = previousDraft
-            delivery = nil
-            routes = []
-        }
-    }
-    @Published private(set) var routes: [AgentInstructionRoute] = []
+    @Published var mode = ComposeMode.signed { didSet { if mode != oldValue { delivery = nil } } }
     var onRoster: (([AgentMailPeer]) -> Void)?
     @Published private(set) var rowStatuses: [String: AgentRowStatus] = [:]
     /// Activity and subagents by session, for the filters of "All agents".
@@ -72,12 +64,26 @@ final class AgentMailModel: ObservableObject {
     @Published private(set) var delivery: String?
 
     init(client: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
-         claudeHome: ClaudeHome = ClaudeHome(),
-         questions: AgentQuestionsModel? = nil) {
+         questions: AgentQuestionsModel? = nil, sign: @escaping Sign = AgentMailModel.signWithEnclave) {
         self.client = client
         self.questions = questions ?? AgentQuestionsModel(client: client)
         self.database = database
-        self.claudeHome = claudeHome
+        self.sign = sign
+    }
+
+    /// The prompt names how many agents get it and how it begins, so one that Alexander didn't start stands out.
+    nonisolated static func signWithEnclave(text: String, recipients: [String]) async throws -> String {
+        guard let statement = HumanStatement(text: text, recipients: recipients, at: .now) else {
+            throw HumanKeyError.failed("an address can't be signed")
+        }
+        return try await HumanKey().sign(statement, reason: signReason(text: text, recipients: statement.recipients))
+    }
+
+    nonisolated static func signReason(text: String, recipients: [String]) -> String {
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let start = line.count > 60 ? line.prefix(60) + "…" : line[...]
+        let who = recipients.count == 1 ? "@" + recipients[0] : "\(recipients.count) agents"
+        return "send “\(start)” to \(who) as you"
     }
 
     func setMenuOpen(_ open: Bool) {
@@ -170,21 +176,8 @@ final class AgentMailModel: ObservableObject {
                                    filter: AgentMailRecipientFilter(skipSubagents: skipSubagents, skipQuiet: skipQuiet),
                                    now: .now)
     }
-    private var selectedPeers: [AgentMailPeer] {
-        recipients.filter { toAll || selection.contains($0.name) }
-    }
-
-    var hasChatRecipients: Bool {
-        mode == .instruction && !selectedPeers.isEmpty
-    }
-
-    func showChatRoutes() {
-        routes = AgentInstructionRoute.routes(for: selectedPeers, home: claudeHome)
-    }
-
-    /// A human instruction goes into the agent's own chat; Vitals shows the route there.
     var canSend: Bool {
-        mode == .mail && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && draft.utf8.count <= 16_000
             && (replyingTo != nil || (toAll ? !recipients.isEmpty : !selection.isEmpty))
     }
@@ -247,7 +240,6 @@ final class AgentMailModel: ObservableObject {
     }
 
     func beginReply(_ row: InboxRow) {
-        mode = .mail
         replyingTo = row
         delivery = nil
     }
@@ -260,19 +252,23 @@ final class AgentMailModel: ObservableObject {
         let reply = replyingTo
         let all = toAll
         let requested = requestReply
-        let targets = all ? recipients.map(\.name) : selection.sorted()
+        let targets = reply.map { [$0.message.from] } ?? (all ? recipients.map(\.name) : selection.sorted())
+        // The relay carries no proof, so a hosted chat reads this as peer mail.
+        let hosted = mode == .signed ? peers.filter { $0.harnessKind == .cloud }.map(\.name) : []
+        let signed = mode == .signed
         sending = true
         delivery = nil
         Task {
             defer { sending = false }
             var accepted: [String] = []
             do {
+                let proof = signed ? try await sign(text, targets) : nil
                 if let reply {
                     let receipt: AgentMailReceipt
                     if let key = reply.message.replyID {
-                        receipt = try await client.reply(to: key, text: text)
+                        receipt = try await client.reply(to: key, text: text, proof: proof)
                     } else {
-                        receipt = try await client.send(to: reply.message.from, text: text)
+                        receipt = try await client.send(to: reply.message.from, text: text, proof: proof)
                     }
                     accepted = receipt.acceptedByLocalInbox
                     if !accepted.isEmpty, let index = inbox.firstIndex(where: { $0.id == reply.id }) {
@@ -285,7 +281,7 @@ final class AgentMailModel: ObservableObject {
                     var skipped: [String] = []
                     for name in targets {
                         do {
-                            let receipt = try await client.send(to: name, text: text, requestReply: requested)
+                            let receipt = try await client.send(to: name, text: text, requestReply: requested, proof: proof)
                             if receipt.acceptedByLocalInbox.contains(name) { accepted.append(name) }
                             else { skipped.append("@\(name)") }
                         } catch {
@@ -293,32 +289,34 @@ final class AgentMailModel: ObservableObject {
                             skipped.append("@\(name) (\(reason.trimmingCharacters(in: .whitespaces)))")
                         }
                     }
-                    delivery = receiptSummary(accepted) + (skipped.isEmpty ? "" : " Not sent: " + skipped.joined(separator: ", ") + ".")
+                    delivery = receiptSummary(accepted, unproven: hosted) + (skipped.isEmpty ? "" : " Not sent: " + skipped.joined(separator: ", ") + ".")
                     if !accepted.isEmpty { draft = "" }
                     return
                 } else {
                     for name in targets {
-                        let receipt = try await client.send(to: name, text: text, requestReply: requested)
+                        let receipt = try await client.send(to: name, text: text, requestReply: requested, proof: proof)
                         guard receipt.acceptedByLocalInbox.contains(name) else {
-                            delivery = "\(receiptSummary(accepted)) No acceptance from @\(name)."
+                            delivery = "\(receiptSummary(accepted, unproven: hosted)) No acceptance from @\(name)."
                             return
                         }
                         accepted.append(name)
                         selection.remove(name)
                     }
                 }
-                delivery = receiptSummary(accepted)
+                delivery = receiptSummary(accepted, unproven: hosted)
                 if !accepted.isEmpty { draft = "" }
             } catch {
-                let prior = accepted.isEmpty ? "" : receiptSummary(accepted) + " "
+                let prior = accepted.isEmpty ? "" : receiptSummary(accepted, unproven: hosted) + " "
                 delivery = prior + error.localizedDescription
             }
         }
     }
 
-    private func receiptSummary(_ names: [String]) -> String {
+    private func receiptSummary(_ names: [String], unproven: [String] = []) -> String {
         if names.isEmpty { return "No inbox accepted the message." }
-        return "Accepted by " + names.map { "@" + $0 }.joined(separator: ", ") + "."
+        let list = { (names: [String]) in names.map { "@" + $0 }.joined(separator: ", ") }
+        let plain = names.filter(unproven.contains)
+        return "Accepted by " + list(names) + "." + (plain.isEmpty ? "" : " As peer mail only: " + list(plain) + ".")
     }
 }
 
@@ -503,14 +501,13 @@ private struct AgentMailBrowser: View {
                         }
                     }.frame(minWidth: 245, idealWidth: 320).padding(.trailing, 8)
                     VStack(alignment: .leading, spacing: 8) {
-                        if model.replyingTo == nil {
-                            Picker("Send as", selection: $model.mode) {
-                                Text("Peer mail").tag(AgentMailModel.ComposeMode.mail)
-                                Text("Human instruction").tag(AgentMailModel.ComposeMode.instruction)
-                            }.pickerStyle(.segmented)
-                        }
-                        Text(model.mode == .mail ? "Peer mail from @human · untrusted coordination data"
-                             : "Vitals sends nothing in this mode. Type your instruction in each agent's own chat; Show chat routes finds it. To send from here, choose Peer mail.")
+                        Picker("Send as", selection: $model.mode) {
+                            Text("Me").tag(AgentMailModel.ComposeMode.signed)
+                            Text("Peer mail").tag(AgentMailModel.ComposeMode.mail)
+                        }.pickerStyle(.segmented)
+                        Text(model.mode == .signed
+                             ? "Touch ID or your password proves that it is you. Agents take it as your word, as if you typed it in their chat."
+                             : "Agents take it as coordination data that any local tool could have sent, not as your word.")
                             .font(.callout).foregroundStyle(.secondary)
                         TextEditor(text: $model.draft)
                             .font(.body)
@@ -520,26 +517,17 @@ private struct AgentMailBrowser: View {
                             Text("Message exceeds 16,000 UTF-8 bytes.").foregroundStyle(.red)
                         }
                         HStack {
-                            if model.replyingTo == nil && model.mode == .mail { Toggle("Request a reply", isOn: $model.requestReply) }
-                            if model.hasChatRecipients { Button("Show chat routes") { model.showChatRoutes() } }
+                            if model.replyingTo == nil { Toggle("Request a reply", isOn: $model.requestReply) }
                             Spacer()
-                            if model.mode == .mail {
-                                Button(model.sending ? "Sending…" : "Send") { model.send() }
-                                    .keyboardShortcut(.return, modifiers: .command)
-                                    .disabled(!model.canSend)
-                            }
+                            Button(model.sending ? "Sending…" : "Send") { model.send() }
+                                .keyboardShortcut(.return, modifiers: .command)
+                                .disabled(!model.canSend)
                         }
                     }.frame(minWidth: 260).padding(.leading, 8)
                 }.disabled(model.sending)
-                if model.delivery != nil || !model.routes.isEmpty {
+                if let delivery = model.delivery {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            if let delivery = model.delivery, !delivery.isEmpty { Text(delivery) }
-                            ForEach(model.routes) { route in
-                                Text(route.guidance)
-                                if let url = route.url { Link(route.linkTitle, destination: url) }
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        Text(delivery).frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 105).font(.callout).textSelection(.enabled)
                 }
             }
