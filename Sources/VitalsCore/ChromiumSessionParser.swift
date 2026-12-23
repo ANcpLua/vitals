@@ -111,7 +111,7 @@ public enum ChromiumSessionParser {
                     }
                     tabNavigations[tabID] = shifted
                     if let selected = tabSelectedNavigation[tabID] {
-                        tabSelectedNavigation[tabID] = max(0, selected - count)
+                        tabSelectedNavigation[tabID] = selected > count ? selected - count : 0
                     }
                 }
 

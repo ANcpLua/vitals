@@ -10,6 +10,10 @@ func runGeminiSessionChecks() {
     checkAgyTranscriptParsing()
     checkChromiumSNSSParsing()
     checkGeminiSessionStoreEndToEnd()
+    // With the record that drops the oldest pages of a tab, which the fixture has no use for.
+    let pruned = snssRecord(command: 7, payload: u32(10) + i32(0)) + snssRecord(command: 11, payload: u32(10) + i32(1))
+    runParserFuzzChecks(sessionFile: buildSyntheticSNSS(unixActiveTime: 1_796_378_400).prefix(8) + Data(navCommand(tabID: 10, index: 1, url: "https://gemini.google.com/app/a", title: "A") + pruned)
+        + buildSyntheticSNSS(unixActiveTime: 1_796_378_400).dropFirst(8))
     print("ok    gemini sessions: agy locks/sqlite/transcripts and gemini.app SNSS tabs verified")
 }
 

@@ -112,8 +112,8 @@ extension GeminiSessionParser {
                         plannerTextUpdated = true
                     }
                     recordPromptUsage(
-                        input: (object["input_tokens"] as? NSNumber)?.intValue ?? 0,
-                        cacheRead: (object["cache_read_tokens"] as? NSNumber)?.intValue ?? 0,
+                        input: TokenFormat.read(object["input_tokens"]),
+                        cacheRead: TokenFormat.read(object["cache_read_tokens"]),
                         createdAt: createdAt
                     )
                 case .userInput:
@@ -129,7 +129,7 @@ extension GeminiSessionParser {
         }
 
         private mutating func recordPromptUsage(input: Int, cacheRead: Int, createdAt: Date?) {
-            let promptTokens = max(0, input) + max(0, cacheRead)
+            let promptTokens = input + cacheRead
             if promptTokens > 0 {
                 // Same miss rule as Claude Code: reading less than half the prior context
                 // while paying at least `ImplicitCache.missFloor` new tokens indicates a cache miss.
@@ -141,8 +141,8 @@ extension GeminiSessionParser {
                 if let createdAt { lastRequestAt = max(lastRequestAt ?? createdAt, createdAt) }
                 lastContext = promptTokens
                 cacheRequests += 1
-                totalInput += max(0, input)
-                totalCacheRead += max(0, cacheRead)
+                totalInput += input
+                totalCacheRead += cacheRead
             }
             if let createdAt {
                 plannerCalls.append(PlannerCall(createdAt: createdAt, promptTokens: promptTokens))

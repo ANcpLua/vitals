@@ -1,4 +1,5 @@
 import Foundation
+import VitalsCore
 
 /// Compact facts retained between scans. Message text and tool payloads are discarded after parsing.
 struct TranscriptTail: Sendable {
@@ -25,8 +26,8 @@ struct TranscriptTail: Sendable {
             let message = object["message"] as? [String: Any]
             let usage = message?["usage"] as? [String: Any]
             let counts = usage.map {
-                TokenCounts(calls: 1, input: $0["input_tokens"] as? Int ?? 0, output: $0["output_tokens"] as? Int ?? 0,
-                            cacheWrite: $0["cache_creation_input_tokens"] as? Int ?? 0, cacheRead: $0["cache_read_input_tokens"] as? Int ?? 0)
+                TokenCounts(calls: 1, input: TokenFormat.read($0["input_tokens"]), output: TokenFormat.read($0["output_tokens"]),
+                            cacheWrite: TokenFormat.read($0["cache_creation_input_tokens"]), cacheRead: TokenFormat.read($0["cache_read_input_tokens"]))
             }
 
             if includesFacts && !sidechain {
@@ -64,8 +65,8 @@ struct TranscriptTail: Sendable {
                     at: at, burnKey: id ?? (object["uuid"] as? String) ?? stamp, cacheKey: id ?? stamp,
                     sidechain: sidechain, model: message?["model"] as? String, effort: object["effort"] as? String,
                     speed: usage["speed"] as? String, version: object["version"] as? String, counts: counts,
-                    write1h: creation?["ephemeral_1h_input_tokens"] as? Int ?? 0,
-                    write5m: creation?["ephemeral_5m_input_tokens"] as? Int ?? 0
+                    write1h: TokenFormat.read(creation?["ephemeral_1h_input_tokens"]),
+                    write5m: TokenFormat.read(creation?["ephemeral_5m_input_tokens"])
                 )))
             }
         }

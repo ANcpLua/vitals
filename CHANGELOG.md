@@ -1,5 +1,10 @@
 # Vitals changes
 
+## 2026-12-23
+
+- **A broken number in a session file no longer ends the app.** Swift ends the process when a sum overflows, and launchd would have started Vitals into the same file again. Nobody has seen it happen; the new check below did. `TokenFormat.read` holds a token count of a Claude Code or agy transcript between 0 and 10^12, and `ChromiumSessionParser` no longer subtracts from the smallest page number a session file can hold.
+  - **Checks.** `selftest` (`Sources/selftest/ParserFuzzChecks.swift`) changes 10,000 browser session files, 2,000 agy transcripts and 2,000 timestamps at random with a fixed seed. No input may end the process, a transcript read in two pieces gives what it gives read whole, and the timestamps agree with Foundation. `claude-selftest` adds up usage rows with the largest number there is. Both stopped with exit 133 before the change. No click, key or control changed.
+
 ## 2026-12-22
 
 - **Heizöl is gone.** The oil is found, so the **Heizöl** button, its check of `127.0.0.1:8000`, the unused submenu with its client and checks, `menu-overflow-selftest --local-heating-oil` and the setting `HeatingOilMonitorEnabled` are removed. It was the only button that opened nothing, so `LauncherEntry.open` is no longer optional and every launcher button acts on a press. `defaults delete dev.ancplua.vitals HeatingOilMonitorEnabled` clears a leftover setting. No other click, key or control changed.

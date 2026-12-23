@@ -472,6 +472,12 @@ expect(counted.calls == 2 && counted.input == 110 && counted.output == 2 && coun
        "transcript counts must dedupe by message id and honor the window, got \(counted)")
 expect(counted.total == 122 && counted.context == 60 && abs(counted.weighted - (110 + 5 + 0.6 + 10)) < 0.01, "totals, context and price weighting")
 
+// A number no usage row has must not end the app: launchd would start it into the same line again.
+let absurd = (1...3).map { line("assistant", id: "x\($0)", at: budgetNow.addingTimeInterval(-60), tokens: Int.max) }.joined(separator: "\n")
+let held = ClaudeTranscripts.counts(in: absurd, since: budgetNow.addingTimeInterval(-900))
+expect(held.calls == 3 && held.context > 0 && TranscriptFacts.read(absurd).lastContext != nil && PromptCacheParser.parse(absurd, subagent: false) != nil,
+       "absurd token counts, got \(held)")
+
 // Burn presentation.
 let burn = SessionBurn(pid: 4242, name: "ancplua-a4", cwd: "/Users/ancplua/x", counts: TokenCounts(calls: 10, input: 320, output: 16_976, cacheWrite: 20_621, cacheRead: 3_542_066), minutes: 15)
 expect(burn.short == "×10 · 356k (36%) ctx" && burn.long.contains("356k (36%) context each")

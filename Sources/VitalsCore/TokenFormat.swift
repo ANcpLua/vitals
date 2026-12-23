@@ -5,6 +5,13 @@ public enum TokenFormat {
     /// Decimal 1M-token context window used for Claude and Gemini percentage indicators.
     public static let defaultContextWindow = 1_000_000
 
+    /// A token count as a transcript gives it, held to what a count can be. Other programs write those files, and
+    /// Swift ends the app when a sum overflows; launchd would then start it into the same line again.
+    public static func read(_ value: Any?) -> Int {
+        guard let number = value as? NSNumber else { return 0 }
+        return min(max(0, number.intValue), 1_000_000_000_000)
+    }
+
     /// Compact decimal token count. Each threshold is where the smaller unit would print
     /// as the next one ("1000k", "10.0k", "1000").
     public static func count(_ value: Double) -> String {
