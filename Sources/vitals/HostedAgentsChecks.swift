@@ -70,6 +70,14 @@ enum HostedAgentsChecks {
               response.contains("\"status\":\"ok\""), response.contains(id.uuidString.lowercased()) else {
             throw CommandError.failure("The relay result or saved actor did not match the cloud call.")
         }
+        // The relay hands every item field on to web chats, so the dates on the items stay on the Mac.
+        let sent = try JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any]
+        for copy in [sent?["checklist"], (sent?["result"] as? [String: Any])?["data"]].map({ $0 as? [String: Any] }) {
+            guard (copy?["items"] as? [[String: Any]])?.map({ Set($0.keys) }) == [["id", "text", "done", "forHuman"]],
+                  (copy?["audit"] as? [Any])?.count == updated.audit.count, updated.items[0].addedAt != nil else {
+                throw CommandError.failure("A list for the relay has other item fields or lacks its activity.")
+            }
+        }
         // A hosted chat hands an item to the person and back; text in place of an item ID is refused.
         let marker = updated.items[0].id
         func assign(_ action: String, item: String) async throws -> WorkChecklist {

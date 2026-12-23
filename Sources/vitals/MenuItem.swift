@@ -35,6 +35,10 @@ enum Palette {
     static let amber = NSColor(srgbRed: 1.00, green: 0.67, blue: 0.08, alpha: 1)
     static let mint = NSColor(srgbRed: 0.20, green: 0.82, blue: 0.62, alpha: 1)
     static let coral = NSColor(srgbRed: 1.00, green: 0.35, blue: 0.38, alpha: 1)
+    /// When and by whom a checklist item was added. Violet stands for no state and for no link. The
+    /// checklist window follows the system's appearance, so each has its own shade.
+    static let historyOnDark = NSColor(srgbRed: 0.77, green: 0.65, blue: 1.00, alpha: 1)
+    static let historyOnLight = NSColor(srgbRed: 0.42, green: 0.22, blue: 0.69, alpha: 1)
 
     static func usage(_ fraction: Double) -> NSColor {
         if fraction >= 0.90 { return coral }

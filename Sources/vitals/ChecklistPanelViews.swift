@@ -329,7 +329,7 @@ private struct ChecklistDetail: View {
                         ChecklistRemoveButton(item: item) { model.remove(item: item, from: list) }
                     }
                 }
-                ItemAdderCaption(item: item, list: list, peers: model.peers)
+                ItemHistoryCaption(item: item, peers: model.peers)
             }
             .contextMenu {
                 Button("Copy") { Clipboard.copy(item.text) }
@@ -418,7 +418,7 @@ private struct ForYouDetail: View {
                                         ChecklistRemoveButton(item: item) { model.remove(item: item, from: group.list) }
                                     }
                                 }
-                                ItemAdderCaption(item: item, list: group.list, peers: model.peers)
+                                ItemHistoryCaption(item: item, peers: model.peers)
                                 if model.handingBack == item.id {
                                     HStack(spacing: 8) {
                                         TextField("What did not work?", text: $reason)
@@ -490,21 +490,30 @@ private struct ChecklistRemoveButton: View {
     }
 }
 
-private struct ItemAdderCaption: View {
+/// When and by whom an item was added and when it last changed, so that no agent has to write it
+/// into the text. It stands on every row, in a colour of its own.
+private struct ItemHistoryCaption: View {
     let item: ChecklistItem
-    let list: WorkChecklist
     let peers: [AgentMailPeer]
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if let adder = list.itemAdder(for: item.id), adder != list.creator {
-            let shown = WorkChecklist.displayCreator(adder, peers: peers)
-            // The name is the author's own choice, so the icon and the words say what they are.
-            Label("Added by \(shown.label)", systemImage: adder.origin.symbol)
-                .help(adder.origin.caption)
-                .accessibilityLabel("Added by \(shown.label), \(adder.origin.caption)")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .padding(.leading, 22)
+        let parts = item.history(adder: item.addedBy.map { WorkChecklist.displayCreator($0, peers: peers).label })
+        if !parts.isEmpty {
+            // The name is the author's own choice, so the icon and the help say what they are.
+            let origin = item.addedBy?.origin
+            let symbol = origin?.symbol ?? "clock"
+            ViewThatFits(in: .horizontal) {
+                Label(parts.joined(separator: " · "), systemImage: symbol)
+                Label(parts.joined(separator: "\n"), systemImage: symbol)
+            }
+            .font(.caption2)
+            .foregroundStyle(Color(nsColor: scheme == .dark ? Palette.historyOnDark : Palette.historyOnLight))
+            .padding(.leading, 22)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel((parts + [origin?.caption].compactMap(\.self)).joined(separator: ", "))
+            .help(origin?.caption ?? "Added before Vitals kept the date and the name on the item")
         }
     }
 }

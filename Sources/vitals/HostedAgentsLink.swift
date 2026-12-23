@@ -404,7 +404,7 @@ private final class HostedAgentsConnection {
             rulesSignature = HostedRules.signature()
             let rules = HostedRules.read()
             try await send(Wire.snapshotFrame(
-                checklists: try Wire.json(lists), roster: try Wire.json(peers), rules: rules.frame
+                checklists: try Wire.json(lists.map(Wire.mirror)), roster: try Wire.json(peers), rules: rules.frame
             ))
             sentRevisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
             lastRoster = peers
@@ -432,7 +432,7 @@ private final class HostedAgentsConnection {
                     let refreshed = (try? await loadChecklists()) ?? lists
                     let revisions = Dictionary(uniqueKeysWithValues: refreshed.map { ($0.id, $0.revision) })
                     if revisions != sentRevisions {
-                        try await send(Wire.encode("checklists", fields: ["checklists": try Wire.json(refreshed)]))
+                        try await send(Wire.encode("checklists", fields: ["checklists": try Wire.json(refreshed.map(Wire.mirror))]))
                         sentRevisions = revisions
                     }
                 }

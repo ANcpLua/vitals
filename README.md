@@ -49,7 +49,10 @@ work. In the open menu the arrow keys move between the buttons and Return presse
 ## Follow the work
 
 Press **Checklists** to open **Progress checklists** and see active and finished work. Check or uncheck an
-item, or add a line to steer the agent working on that list. **Activity** shows who
+item, or add a line to steer the agent working on that list. Under each item stands when it was added,
+by whom, and when it last changed, so nobody has to write that into its text. For an item from before
+2026-12-23 the dates and the name come from **Activity**, which keeps a list's last 128 changes, and
+what it no longer holds is left out. **Activity** shows who
 changed each item and when, and says whether it was your click in Vitals, a web chat (with its
 platform) or an agent. The agent updates the same list from the shell. There it can
 also reword an item (`vitals checklist edit ID ITEM TEXT`) or take a wrong one off the list

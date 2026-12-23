@@ -35,6 +35,12 @@ enum HostedAgentsProtocol {
         return try JSONSerialization.jsonObject(with: encoder.encode(value))
     }
 
+    /// A checklist as the relay mirrors it: with the activity, from which it answers a web chat's
+    /// `include_audit` and `checklist_changes`.
+    static func mirror(_ list: WorkChecklist) -> ChecklistView {
+        ChecklistView(list, withActivity: true)
+    }
+
     struct HostedInbox: Codable, Sendable, Equatable {
         let name: String
         let address: String?
@@ -333,7 +339,7 @@ enum HostedAgentsProtocol {
             var fields: [String: Any] = ["id": id.uuidString.lowercased()]
             switch self {
             case .checklist(let checklist):
-                let json = try HostedAgentsProtocol.json(checklist)
+                let json = try HostedAgentsProtocol.json(mirror(checklist))
                 fields["checklist"] = json
                 fields["result"] = ["status": "ok", "data": json]
             case .mail(let data):

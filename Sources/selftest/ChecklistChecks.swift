@@ -467,6 +467,130 @@ func runChecklistWebChatChecks() {
     print("ok    checklist web chat: counts as the person's only with a known platform, closes dead letters alone, and is announced")
 }
 
+// The window says under every item when and by whom it was added and when it last changed, so that no
+// agent has to write it into the text. A date that nobody knows must stay away, and a list with a long
+// activity must not forget one.
+func runChecklistItemHistoryChecks() {
+    let agent = ChecklistActor(name: "Test agent", human: false)
+    let web = ChecklistActor.hosted(chat: "opus-web-7k2p", via: "claude.ai")
+    let start = Date(timeIntervalSince1970: 1_798_030_000) // 2026-12-23T12:46:40Z
+    func at(_ minutes: Int) -> Date { start.addingTimeInterval(Double(minutes) * 60) }
+    func expect(_ condition: Bool, _ message: String) {
+        if !condition { fail("checklist item history: \(message)") }
+    }
+    /// The list as the store writes it, `older` as a Vitals wrote it that kept no dates on the items.
+    func file(_ list: WorkChecklist, older: Bool = false, change: (inout [String: Any]) -> Void = { _ in }) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        guard var json = try JSONSerialization.jsonObject(with: encoder.encode(list)) as? [String: Any],
+              let items = json["items"] as? [[String: Any]] else { fail("checklist item history: a list is no JSON object") }
+        if older { json["items"] = items.map { $0.filter { !["addedAt", "addedBy", "changedAt"].contains($0.key) } } }
+        change(&json)
+        return try JSONSerialization.data(withJSONObject: json)
+    }
+    func read(_ data: Data) throws -> WorkChecklist {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        return try decoder.decode(WorkChecklist.self, from: data)
+    }
+    do {
+        var list = try WorkChecklist(title: "Release", workspace: "", actor: agent, date: start)
+        try list.add("Run the build", actor: agent, date: at(1))
+        try list.add("Human: choose the day", actor: web, date: at(2))
+        let build = list.items[0].id, day = list.items[1].id
+        expect(list.items.map(\.addedAt) == [at(1), at(2)] && list.items.map(\.addedBy) == [agent, web]
+               && list.items.allSatisfy { $0.changedAt == nil }, "a new item does not say when and by whom it was added")
+
+        let changes: [(what: String, make: (inout WorkChecklist, Date) throws -> Void)] = [
+            ("a tick", { try $0.set(true, item: day, actor: .user, date: $1) }),
+            ("a tick taken back", { try $0.set(false, item: day, actor: .user, date: $1) }),
+            ("an edit", { try $0.edit(item: day, text: "Human: choose the release day", actor: agent, date: $1) }),
+            ("handing it to the agents", { try $0.assign(item: day, toHuman: false, actor: .user, date: $1) }),
+            ("handing it to the person", { try $0.assign(item: day, toHuman: true, actor: agent, date: $1) }),
+        ]
+        for (index, change) in changes.enumerated() {
+            try change.make(&list, at(10 + index))
+            expect(list.items[1].changedAt == at(10 + index) && list.items[1].addedAt == at(2) && list.items[1].addedBy == web
+                   && list.items[0].changedAt == nil, "\(change.what) is not the item's last change, or touched another date")
+        }
+        let settled = list.items
+        try list.set(false, item: day, actor: agent, date: at(20))
+        try list.edit(item: day, text: " Human: choose the release day ", actor: agent, date: at(21))
+        try list.assign(item: day, toHuman: true, actor: agent, date: at(22))
+        try list.add("Later", actor: agent, date: at(23))
+        try list.remove(item: list.items[2].id, actor: agent, date: at(24))
+        expect(list.items == settled, "a write that changes nothing on an item moved its dates")
+
+        // As many events on another item as the activity keeps.
+        for turn in 0..<WorkChecklist.auditLimit {
+            try list.set(turn % 2 == 0, item: build, actor: agent, date: at(100 + turn))
+        }
+        expect(!list.audit.contains { $0.itemID == day } && list.items[1] == settled[1] && list.items[0].addedAt == at(1),
+               "an item forgot its dates together with the activity")
+        expect(try read(file(list)).items == list.items, "the dates did not survive the file")
+
+        // A file from before: the activity fills in what it still tells, and nothing is made up.
+        let older = try read(file(list, older: true)).items
+        expect(older[1].addedAt == nil && older[1].addedBy == nil && older[1].changedAt == nil
+               && older[1].history(adder: nil).isEmpty, "an item nobody knows a date of got one: \(older[1])")
+        expect(older[0].addedAt == nil && older[0].addedBy == nil && older[0].changedAt == at(99 + WorkChecklist.auditLimit),
+               "an item whose last change is known, and its beginning not, says something else: \(older[0])")
+        try list.add("Write the notes", actor: web, date: at(400))
+        try list.edit(item: list.items[2].id, text: "Write the release notes", actor: agent, date: at(401))
+        expect(try read(file(list, older: true)).items[2] == list.items[2], "the activity did not fill in a whole item")
+
+        // A program that writes the file itself records an event and leaves the dates as they were. A
+        // move within the list, which one did, is no change of the item.
+        let later = try read(file(list) { json in
+            var events = json["audit"] as? [[String: Any]] ?? []
+            for (action, minute) in [("checked", 500), ("reordered", 600)] {
+                var event = events[events.count - 1]
+                event["action"] = action
+                event["date"] = at(minute).timeIntervalSince1970 * 1000
+                event["itemID"] = day
+                events.append(event)
+            }
+            json["audit"] = events
+        }).items[1]
+        expect(later.changedAt == at(500) && later.addedAt == at(2) && later.addedBy == web,
+               "the activity's later change did not count, or a move did: \(later)")
+
+        // The words, in local time and with the year only when it is another one.
+        guard let vienna = TimeZone(identifier: "Europe/Vienna"), let auckland = TimeZone(identifier: "Pacific/Auckland") else {
+            fail("checklist item history: a time zone is missing")
+        }
+        func words(_ item: ChecklistItem, by name: String? = "helper", now: Date = at(600), in zone: TimeZone = vienna) -> [String] {
+            item.history(adder: name, now: now, locale: Locale(identifier: "en_GB"), timeZone: zone)
+        }
+        func reads(_ part: String, _ start: String, _ pieces: String..., without absent: String = "2026") -> Bool {
+            part.hasPrefix(start) && pieces.allSatisfy(part.contains) && !part.contains(absent)
+        }
+        let line = words(list.items[1])
+        expect(line.count == 2 && reads(line[0], "Added 23 Dec", "13:48", " by helper") && reads(line[1], "Changed 23 Dec", "14:00"),
+               "the line reads \(line)")
+        let abroad = words(list.items[1], in: auckland)
+        expect(abroad.count == 2 && reads(abroad[0], "Added 24 Dec", "01:48"), "the line is not in local time: \(abroad)")
+        // 2027-01-01 00:30 in Vienna, still 2026 in UTC.
+        let newYear = Date(timeIntervalSince1970: 1_798_759_800)
+        let lastYear = words(list.items[1], now: newYear)
+        expect(lastYear.count == 2 && lastYear.allSatisfy { $0.contains("23 Dec 2026") }, "last year's line hides its year: \(lastYear)")
+        var fresh = try WorkChecklist(title: "Fresh", workspace: "", actor: agent, date: newYear)
+        try fresh.add("Sweep the floor", actor: agent, date: newYear)
+        let firstMinutes = words(fresh.items[0], now: newYear.addingTimeInterval(3600))
+        expect(firstMinutes.count == 1 && reads(firstMinutes[0], "Added 1 Jan", "00:30", without: "2027"),
+               "an item of the current local year names its year: \(firstMinutes)")
+        try fresh.set(true, item: fresh.items[0].id, actor: agent, date: newYear.addingTimeInterval(59))
+        expect(words(fresh.items[0], now: newYear) == firstMinutes, "a change in the minute of the adding says the same time twice")
+        try fresh.set(false, item: fresh.items[0].id, actor: agent, date: newYear.addingTimeInterval(60))
+        expect(words(fresh.items[0], now: newYear).count == 2, "a change a minute after the adding is left out")
+        let half = words(older[0], by: nil)
+        expect(half.count == 1 && reads(half[0], "Changed 23 Dec"), "an item with a forgotten beginning reads \(half)")
+    } catch {
+        fail("checklist item history: \(error.localizedDescription)")
+    }
+    print("ok    checklist item history: an item keeps when and by whom it was added and its last change, older files say only what is known")
+}
+
 // Compact CLI projections omit audit/items by default while keeping the fields callers act on.
 func runChecklistProjectionChecks() {
     let agent = ChecklistActor(name: "Test agent", human: false)
@@ -510,7 +634,14 @@ func runChecklistProjectionChecks() {
         expect((viewObj["id"] as? String) == openA.id && (viewObj["revision"] as? Int) == openA.revision
                && (viewObj["title"] as? String) == "Open A" && (viewObj["workspace"] as? String) == "/work/a",
                "ChecklistView dropped core fields: \(viewObj)")
-        expect((viewObj["items"] as? [[String: Any]])?.count == 1, "ChecklistView dropped items")
+        // Agents pay for every field on every item, and the relay hands each one on to web chats.
+        let mirrorObj = try encodeObject(ChecklistView(openA, withActivity: true))
+        for (what, object) in [("show", viewObj), ("the relay", mirrorObj)] {
+            expect((object["items"] as? [[String: Any]])?.map { Set($0.keys) } == [["done", "forHuman", "id", "text"]],
+                   "an item for \(what) has other fields: \(String(describing: object["items"]))")
+        }
+        expect((mirrorObj["audit"] as? [Any])?.count == openA.audit.count
+               && Set(mirrorObj.keys).subtracting(viewObj.keys) == ["audit"], "the relay's list lacks the activity")
 
         let createdObj = try encodeObject(ChecklistReceipt.created(openB))
         expect(Set(createdObj.keys) == ["id", "revision", "title", "workspace"],

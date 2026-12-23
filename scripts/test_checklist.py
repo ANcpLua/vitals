@@ -448,7 +448,8 @@ class ChecklistTests(unittest.TestCase):
         self.assertEqual((edited_receipt['itemID'], edited_receipt['done'], edited_receipt['forHuman']),
                          (build, True, False))
         edited = self.read('show', key, '--audit')
-        self.assertEqual(edited['items'][0], {'id': build, 'text': 'Run the build', 'done': True, 'forHuman': False})
+        self.assertEqual({field: edited['items'][0][field] for field in ('id', 'text', 'done', 'forHuman')},
+                         {'id': build, 'text': 'Run the build', 'done': True, 'forHuman': False})
         self.assertEqual(edited['items'][1:], before['items'][1:])
         self.assertEqual(edited['revision'], before['revision'] + 1)
         event = edited['audit'][-1]
@@ -526,6 +527,45 @@ class ChecklistTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 1)
                     self.assertIn('agent mail', result.stderr)
                 self.assertEqual(self.read('show', mail, '--audit'), held)
+
+    def test_items_say_when_and_by_whom_they_were_added(self):
+        key = self.read('create', 'Dates')['id']
+        item = self.read('add', key, 'Run the build', '--actor', 'Named contributor')['itemID']
+        plain = {'id': item, 'text': 'Run the build', 'done': False, 'forHuman': False}
+
+        def with_dates():
+            shown = self.read('show', key, '--audit')
+            return shown['items'][0], {event['action']: event['date'] for event in shown['audit'] if event.get('itemID') == item}
+
+        # Agents pay for every field, so only --audit and --full give the dates.
+        shown, dates = with_dates()
+        self.assertEqual(shown, plain | {'addedAt': dates['added'], 'addedBy': {'name': 'Named contributor', 'human': False}})
+        self.assertEqual(self.read('show', key)['items'], [plain])
+        # A write in the window, or by a program that leaves the dates alone, counts as the last change.
+        self.simulate_ui_human_edit(key, action='checked', item_id=item)
+        ticked, dates = with_dates()
+        self.assertEqual(ticked, shown | {'done': True, 'changedAt': dates['checked']})
+        self.assertEqual(self.read('show', key)['items'], [plain | {'done': True}])
+
+        # The activity forgets how the item began, the item does not.
+        other = self.read('add', key, 'Watch the build')['itemID']
+        for turn in range(128):
+            last = self.read('uncheck' if turn % 2 else 'check', key, other, '--full')
+        self.assertNotIn(item, [event.get('itemID') for event in last['audit']])
+        self.assertEqual(last['items'][0], ticked)
+        # A Vitals from before 2026-12-23 kept no dates on the items. Of its files only what the
+        # activity still tells is said, also after the next write.
+        file = self.store / f'{key}.json'
+        stored = json.loads(file.read_text())
+        self.assertEqual(set(stored['items'][0]), {'id', 'text', 'done', 'forHuman', 'addedAt', 'addedBy', 'changedAt'})
+        for entry in stored['items']:
+            for field in ('addedAt', 'addedBy', 'changedAt'):
+                entry.pop(field, None)
+        file.write_text(json.dumps(stored))
+        for written in (self.read('show', key, '--audit'), self.read('add', key, 'Write the notes', '--full')):
+            self.assertEqual(written['items'][0], plain | {'done': True})
+            self.assertEqual(written['items'][1], {'id': other, 'text': 'Watch the build', 'done': False, 'forHuman': False,
+                                                   'changedAt': last['items'][1]['changedAt']})
 
     def test_readers_reject_invalid_cursors(self):
         made = self.read('create', 'Validate revision')

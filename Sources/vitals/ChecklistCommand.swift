@@ -22,9 +22,11 @@ enum ChecklistCommand {
 
     Commands print JSON. List returns open summaries by default (--all includes finished lists;
     --workspace filters to one path). Show prints the checklist and its items without activity
-    history (--audit includes recent activity). Write commands print a compact receipt (id,
-    revision, and itemID/done/forHuman/finishedAt where applicable; --full prints the complete
-    checklist including audit).
+    history. --audit includes recent activity and says on each item when it was added, by whom, and
+    when its text, its tick or whose it is last changed (addedAt, addedBy, changedAt, each left out
+    where unknown). Write commands print a compact receipt (id, revision, and
+    itemID/done/forHuman/finishedAt where applicable; --full prints the complete checklist
+    including audit).
     Quote titles and item text containing spaces.
     A new checklist uses the current directory as its workspace by default.
     Supply --actor NAME on writes or set VITALS_CHECKLIST_ACTOR (default: cli).

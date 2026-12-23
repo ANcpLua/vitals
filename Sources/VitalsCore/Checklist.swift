@@ -109,6 +109,12 @@ public struct ChecklistItem: Codable, Sendable, Equatable {
     public fileprivate(set) var done: Bool
     /// True while the item waits for the person, false while it is an agent's.
     public fileprivate(set) var forHuman: Bool
+    /// When the item was added and by whom, and when its text, its tick or whose it is last changed
+    /// (since 2026-12-23). They stand on the item because the list's activity forgets an event once
+    /// ``WorkChecklist/auditLimit`` newer ones exist. Nil where nobody knows any more.
+    public fileprivate(set) var addedAt: Date?
+    public fileprivate(set) var addedBy: ChecklistActor?
+    public fileprivate(set) var changedAt: Date?
 
     /// The text convention agents use on every channel, the hosted connector included:
     /// `Human: …`, `Human (optional): …`, `Human, tomorrow: …`, and the same with `Mensch`.
@@ -129,7 +135,7 @@ public struct ChecklistItem: Codable, Sendable, Equatable {
 }
 
 extension ChecklistItem {
-    private enum CodingKeys: String, CodingKey { case id, text, done, forHuman }
+    private enum CodingKeys: String, CodingKey { case id, text, done, forHuman, addedAt, addedBy, changedAt }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -138,6 +144,45 @@ extension ChecklistItem {
         done = try values.decode(Bool.self, forKey: .done)
         // A list written before the field existed marks the person's items only in their text.
         forHuman = try values.decodeIfPresent(Bool.self, forKey: .forHuman) ?? Self.addressesHuman(text)
+        addedAt = try values.decodeIfPresent(Date.self, forKey: .addedAt)
+        addedBy = try values.decodeIfPresent(ChecklistActor.self, forKey: .addedBy)
+        changedAt = try values.decodeIfPresent(Date.self, forKey: .changedAt)
+    }
+
+    /// Keeps what an event of the list's activity says about this item.
+    fileprivate mutating func note(_ event: ChecklistEvent) {
+        switch event.action {
+        case "added":
+            addedAt = event.date
+            addedBy = event.actor
+        case "edited", "checked", "unchecked", "assigned to human", "assigned to agents":
+            changedAt = event.date
+        default:
+            break
+        }
+    }
+
+    /// What stands under the item in the window: when and by whom it was added, and when it last
+    /// changed, in local time. A part nobody knows is left out, and so is a change in the minute
+    /// the item was added, which would say the same time twice.
+    /// - Parameter adder: The name to show for ``addedBy``; the agent-mail roster may know a newer one.
+    public func history(adder: String?, now: Date = Date(), locale: Locale = .autoupdatingCurrent,
+                        timeZone: TimeZone = .autoupdatingCurrent) -> [String] {
+        var calendar = locale.calendar
+        calendar.timeZone = timeZone
+        let toTheMinute = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+            .day().month(.abbreviated).hour().minute()
+        func stamp(_ date: Date) -> String {
+            let thisYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
+            return (thisYear ? toTheMinute : toTheMinute.year()).format(date)
+        }
+        let added = addedAt.map(stamp), changed = changedAt.map(stamp)
+        var parts: [String] = []
+        if added != nil || adder != nil {
+            parts.append(["Added", added, adder.map { "by \($0)" }].compactMap(\.self).joined(separator: " "))
+        }
+        if let changed, changed != added { parts.append("Changed \(changed)") }
+        return parts
     }
 }
 
@@ -219,8 +264,18 @@ public struct ChecklistSummary: Encodable, Sendable {
     }
 }
 
-/// Checklist snapshot without its activity history, emitted by `vitals checklist show` by default.
+/// A checklist as agents read it: `vitals checklist show` prints it by default, without the activity.
+/// The hosted agents relay gets it with the activity, and hands every item field on to each web chat
+/// that opens the list. Agents pay for each field, so the items leave out when and by whom they were
+/// added and when they changed; `--audit` and `--full` print the whole ``WorkChecklist``.
 public struct ChecklistView: Encodable, Sendable, Equatable {
+    public struct Item: Encodable, Sendable, Equatable {
+        public let id: String
+        public let text: String
+        public let done: Bool
+        public let forHuman: Bool
+    }
+
     public let formatVersion: Int
     public let id: String
     public let title: String
@@ -230,9 +285,10 @@ public struct ChecklistView: Encodable, Sendable, Equatable {
     public let updatedAt: Date
     public let finishedAt: Date?
     public let revision: Int
-    public let items: [ChecklistItem]
+    public let items: [Item]
+    public let audit: [ChecklistEvent]?
 
-    public init(_ list: WorkChecklist) {
+    public init(_ list: WorkChecklist, withActivity: Bool = false) {
         formatVersion = list.formatVersion
         id = list.id
         title = list.title
@@ -242,7 +298,8 @@ public struct ChecklistView: Encodable, Sendable, Equatable {
         updatedAt = list.updatedAt
         finishedAt = list.finishedAt
         revision = list.revision
-        items = list.items
+        items = list.items.map { Item(id: $0.id, text: $0.text, done: $0.done, forHuman: $0.forHuman) }
+        audit = withActivity ? list.audit : nil
     }
 }
 
@@ -361,6 +418,12 @@ public struct WorkChecklist: Codable, Sendable {
         // Lists created before createdBy existed keep their creator in the first audit entry until pruned.
         createdBy = try values.decodeIfPresent(ChecklistActor.self, forKey: .createdBy)
             ?? audit.first(where: { $0.action == "created" })?.actor
+        // An item written by a Vitals that kept no dates on it gets them from the activity, as far
+        // back as that still goes.
+        let places = Dictionary(items.indices.map { (items[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        for event in audit {
+            if let itemID = event.itemID, let place = places[itemID] { items[place].note(event) }
+        }
     }
 
     /// Creator stored on the list, or recovered from the unpruned creation audit entry.
@@ -368,7 +431,9 @@ public struct WorkChecklist: Codable, Sendable {
         createdBy ?? audit.first(where: { $0.action == "created" })?.actor
     }
 
-    /// Actor who added the given item, when its creation event is still inside the audit window.
+    /// Actor who added the given item, when its creation event is still inside the audit window. It
+    /// decides whom the person's edit wakes, and past that window the list's creator is woken. What
+    /// the item itself remembers is ``ChecklistItem/addedBy``.
     public func itemAdder(for itemID: String) -> ChecklistActor? {
         audit.first(where: { $0.itemID == itemID && $0.action == "added" })?.actor
     }
@@ -556,9 +621,11 @@ public struct WorkChecklist: Codable, Sendable {
                                  actor: ChecklistActor, date: Date) {
         revision += 1
         updatedAt = date
-        audit.append(ChecklistEvent(revision: revision, date: date, actor: actor, action: action,
-                                    itemID: itemID, text: text))
+        let event = ChecklistEvent(revision: revision, date: date, actor: actor, action: action,
+                                   itemID: itemID, text: text)
+        audit.append(event)
         if audit.count > Self.auditLimit { audit.removeFirst(audit.count - Self.auditLimit) }
+        if let index = items.lastIndex(where: { $0.id == itemID }) { items[index].note(event) }
     }
 }
 

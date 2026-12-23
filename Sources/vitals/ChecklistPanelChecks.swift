@@ -46,6 +46,7 @@ extension ChecklistPanel {
               ChecklistSelection.list("abc-123").persistedValue == "abc-123" else {
             throw CommandError.failure("ChecklistSelection persistence round-trip failed.")
         }
+        try historyColorSelftest()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = ChecklistStore(directory: directory.appendingPathComponent("store"))
@@ -82,6 +83,31 @@ extension ChecklistPanel {
         try forYouSelftest(store: store, model: model, list: first)
         try removeArchiveSelftest(store: store, model: model, archiveDir: archiveDir, list: second)
         try restartSelftest(store: store, selecting: second)
+    }
+
+    /// The small line under an item stays readable on the list's ground, dark and light, and looks like
+    /// neither the text nor a link. 4.5:1 is what WCAG 2 asks of small text.
+    private static func historyColorSelftest() throws {
+        func channels(_ color: NSColor) -> [Double] {
+            guard let color = color.usingColorSpace(.sRGB) else { return [0, 0, 0] }
+            return [color.redComponent, color.greenComponent, color.blueComponent].map(Double.init)
+        }
+        func luminance(_ color: NSColor) -> Double {
+            zip(channels(color), [0.2126, 0.7152, 0.0722]).reduce(0) { sum, part in
+                sum + part.1 * (part.0 <= 0.04045 ? part.0 / 12.92 : pow((part.0 + 0.055) / 1.055, 2.4))
+            }
+        }
+        for (name, color) in [(NSAppearance.Name.darkAqua, Palette.historyOnDark), (.aqua, Palette.historyOnLight)] {
+            var ratio = 0.0, apart = 0.0
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                let pair = [luminance(color), luminance(.controlBackgroundColor)].sorted()
+                ratio = (pair[1] + 0.05) / (pair[0] + 0.05)
+                apart = zip(channels(color), channels(.linkColor)).map { abs($0 - $1) }.max() ?? 0
+            }
+            guard ratio >= 4.5, apart >= 0.2 else {
+                throw CommandError.failure("The line under an item has a contrast of \(ratio):1 in \(name.rawValue), or looks like a link.")
+            }
+        }
     }
 
     private static func removeArchiveSelftest(
@@ -317,24 +343,15 @@ extension ChecklistPanel {
         guard !closed.isVisible else { throw CommandError.failure("A panel the human closed returned after a restart.") }
     }
 
-    /// "Waiting for you" from invented lists, drawn without showing the window: at rest, and with
-    /// the reason field of the first item open. For previews, since the real window holds
+    /// "Waiting for you" and one list from invented lists, each dark and light, drawn without showing
+    /// the window: at rest, and with the reason field of an item open. The light window is wider, so that
+    /// the line under an item shows in both its forms. For previews, since the real window holds
     /// Alexander's own lists.
     static func previewImages() throws -> [(name: String, image: NSBitmapImageRep)] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = ChecklistStore(directory: directory.appendingPathComponent("store"))
-        let lead = ChecklistActor(name: "claude-example-1234", human: false)
-        let helper = ChecklistActor(name: "helper-agent", human: false)
-        let first = try store.create(
-            title: "Commission from @cloud-example-4q7m: eight measured changes to the working agreement, skills and tgc",
-            workspace: "~/Projects/example", actor: lead
-        )
-        _ = try store.add("Run the build", to: first.id, actor: lead)
-        let pressed = try store.add("Human: press the new button and say whether its window opens", to: first.id,
-                                    actor: lead).items.last!
-        let second = try store.create(title: "Example: tidy the notes", workspace: "~/Projects/notes", actor: lead)
-        _ = try store.add("Human: choose the release day", to: second.id, actor: helper)
+        let (first, pressed) = try writePreviewLists(to: store.directory)
 
         let panel = ChecklistPanel(store: store,
                                    archive: ChecklistArchiveWriter(directory: directory.appendingPathComponent("archive")))
@@ -351,28 +368,90 @@ extension ChecklistPanel {
         }
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         let deadline = Date(timeIntervalSinceNow: 10)
-        while panel.model.waitingCount < 2, Date() < deadline { settle(0.05) }
+        while panel.model.lists.count < 3, Date() < deadline { settle(0.05) }
         panel.model.select(.forYou)
         panel.orderFront(nil)
-        panel.appearance = NSAppearance(named: .darkAqua)
         func shot() throws -> NSBitmapImageRep {
+            settle(0.8)
             guard let content = panel.contentView,
                   let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }
-            // The window's ground does not draw off screen; a plain dark one is laid down first.
+            // The window's ground does not draw off screen; its colour is laid down first.
             if let context = NSGraphicsContext(bitmapImageRep: rep) {
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = context
-                NSColor(srgbRed: 0.13, green: 0.13, blue: 0.14, alpha: 1).setFill()
-                NSRect(origin: .zero, size: rep.size).fill()
+                panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    NSRect(origin: .zero, size: rep.size).fill()
+                }
                 NSGraphicsContext.restoreGraphicsState()
             }
             content.cacheDisplay(in: content.bounds, to: rep)
             return rep
         }
-        settle(0.8)
-        let rest = try shot()
-        panel.model.handingBack = pressed.id
-        settle(0.8)
-        return [("waiting-for-you", rest), ("waiting-for-you-hand-back", try shot())]
+        var images: [(name: String, image: NSBitmapImageRep)] = []
+        for (suffix, appearance, width) in [("", NSAppearance.Name.darkAqua, 720.0), ("-light", .aqua, 900)] {
+            panel.appearance = NSAppearance(named: appearance)
+            panel.setContentSize(NSSize(width: width, height: 620))
+            panel.model.select(.forYou)
+            images.append(("waiting-for-you" + suffix, try shot()))
+            panel.model.handingBack = pressed
+            images.append(("waiting-for-you-hand-back" + suffix, try shot()))
+            panel.model.select(.list(first))
+            images.append(("checklist" + suffix, try shot()))
+        }
+        return images
+    }
+
+    /// Three invented lists as files. The last one is as a Vitals from before 2026-12-23 left it: no dates
+    /// on the items, and an activity that no longer goes back to when they were added.
+    /// - Returns: The first list, and the item in it to hand back.
+    private static func writePreviewLists(to directory: URL) throws -> (list: String, item: String) {
+        let lead = ChecklistActor(name: "claude-example-1234", human: false)
+        let helper = ChecklistActor(name: "helper-agent", human: false)
+        let web = ChecklistActor.hosted(chat: "example-4q7m", via: "claude.ai")
+        let now = Date()
+        func ago(days: Double = 0, hours: Double = 0) -> Date { now.addingTimeInterval(-(days * 24 + hours) * 3600) }
+
+        var first = try WorkChecklist(
+            title: "Commission from @cloud-example-4q7m: eight measured changes to the working agreement, skills and tgc",
+            workspace: "~/Projects/example", actor: lead, date: ago(days: 2)
+        )
+        try first.add("Run the build", actor: lead, date: ago(days: 2))
+        try first.set(true, item: first.items[0].id, actor: lead, date: ago(days: 1, hours: 3))
+        try first.add("Compare both drafts and write down which one reads better aloud", actor: web, date: ago(days: 1))
+        try first.add("Bring the old photos", actor: .user, date: ago(hours: 5))
+        try first.add("Human: press the new button", actor: lead, date: ago(hours: 3))
+        let pressed = first.items[3].id
+        try first.edit(item: pressed, text: "Human: press the new button and say whether its window opens",
+                       actor: lead, date: ago(hours: 1))
+
+        var second = try WorkChecklist(title: "Example: tidy the notes", workspace: "~/Projects/notes", actor: lead,
+                                       date: ago(days: 380))
+        try second.add("Human: choose the release day", actor: helper, date: ago(days: 379))
+
+        var third = try WorkChecklist(title: "Example: a list from before the dates", workspace: "", actor: lead,
+                                      date: ago(days: 60))
+        try third.add("Human: read the notes", actor: helper, date: ago(days: 60))
+        try third.add("Human: sign the form", actor: helper, date: ago(days: 60))
+        try third.add("Watch the build", actor: lead, date: ago(days: 60))
+        for turn in 0..<WorkChecklist.auditLimit {
+            try third.set(turn % 2 == 0, item: third.items[2].id, actor: lead, date: ago(days: 30))
+        }
+        try third.edit(item: third.items[0].id, text: "Human: read the notes on page 2", actor: helper, date: ago(days: 20))
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        for list in [first, second, third] {
+            var file = try JSONSerialization.jsonObject(with: encoder.encode(list)) as? [String: Any] ?? [:]
+            if list.id == third.id, let items = file["items"] as? [[String: Any]] {
+                file["items"] = items.map { $0.filter { !["addedAt", "addedBy", "changedAt"].contains($0.key) } }
+            }
+            let path = directory.appendingPathComponent(list.id + ".json").path
+            guard FileManager.default.createFile(atPath: path, contents: try JSONSerialization.data(withJSONObject: file),
+                                                 attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        return (first.id, pressed)
     }
 }
