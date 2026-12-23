@@ -73,13 +73,14 @@ public struct SessionBurn: Codable, Equatable, Sendable {
     public var outputPerMinute: Double { Double(counts.output) / minutes }
     public var weightedPerMinute: Double { counts.weighted / minutes }
 
-    /// "×10 · 350k (35%) ctx": calls in the window and the context each carried against the 1M base.
-    /// Without calls in the window, the context of the latest call: "230k (23%) ctx".
-    /// Empty when the transcript has no call at all.
+    /// "×10 · 350k (35%) ctx": calls in the window, subagents' included, and how full the session is, which is
+    /// what its latest call carried against the 1M base. The average over the calls stood here until 2026-12-23: a
+    /// session at 795k (80%) read 432k (43%) beside twelve small subagents. `long` still gives the average.
+    /// Without calls in the window the context alone, and nothing when the transcript has no call at all.
     public var short: String {
-        if counts.calls > 0 { return "×\(counts.calls) · \(TokenFormat.shortContext(counts.context))" }
-        if let lastContext, lastContext > 0 { return TokenFormat.shortContext(lastContext) }
-        return ""
+        let context = lastContext ?? counts.context
+        let full = context > 0 ? TokenFormat.shortContext(context) : ""
+        return counts.calls > 0 ? "×\(counts.calls)" + (full.isEmpty ? "" : " · \(full)") : full
     }
 
     public var long: String {

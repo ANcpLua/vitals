@@ -179,9 +179,10 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         return cwd
     }
 
-    /// Compact burn text matching the `×N · 180k (18%) ctx` convention used on Claude rows.
+    /// Compact burn text matching the `×N · 180k (18%) ctx` convention used on Claude rows: how full the chat is
+    /// now, not the average over the calls.
     public var shortBurn: String {
-        if recentCalls > 0, let ctx = averageContext ?? lastContext, ctx > 0 {
+        if recentCalls > 0, let ctx = lastContext ?? averageContext, ctx > 0 {
             return "×\(recentCalls) · \(TokenFormat.shortContext(ctx))"
         }
         if recentCalls > 0 {

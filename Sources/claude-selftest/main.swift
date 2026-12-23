@@ -484,6 +484,11 @@ expect(burn.short == "×10 · 356k (36%) ctx" && burn.long.contains("356k (36%) 
        && abs(burn.outputPerMinute - 1_131.7) < 0.1 && abs(burn.tokensPerMinute - 238_665.5) < 0.1,
        "burn presentation: \(burn.short) | \(burn.long) | \(burn.outputPerMinute)")
 
+// The row says how full the session is. Seen on 2026-12-23: 49 own calls of 757k and 53 of its subagents of 113k
+// made an average of 422k while the session stood at 795k.
+let crowded = SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(calls: 102, cacheRead: 102 * 422_176), minutes: 15, lastContext: 795_315)
+expect(crowded.short == "×102 · 795k (80%) ctx" && crowded.long.contains("422k (42%) context each"), "session beside subagents: \(crowded.short) | \(crowded.long)")
+
 // Transcript facts: title, latest context, and whether the turn ended on a question.
 do {
     func j(_ object: [String: Any]) -> String {

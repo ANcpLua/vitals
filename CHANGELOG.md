@@ -2,6 +2,8 @@
 
 ## 2026-12-23
 
+- **A session's row says how full it is.** `×96 · 432k (43%) ctx` stood on a session whose own status line read 80 %: the number was the average over all calls of the last 15 minutes, its twelve small subagents' included. `SessionBurn.short` and `GeminiSession.shortBurn` now give what the latest call carried, `×96 · 795k (80%) ctx`; the count of calls still includes the subagents, and the CLI's long line keeps the average as "context each".
+  - **Checks.** `claude-selftest` and `selftest` hold a session beside smaller subagents and an `agy` chat that has grown. No click, key or control changed.
 - **A broken number in a session file no longer ends the app.** Swift ends the process when a sum overflows, and launchd would have started Vitals into the same file again. Nobody has seen it happen; the new check below did. `TokenFormat.read` holds a token count of a Claude Code or agy transcript between 0 and 10^12, and `ChromiumSessionParser` no longer subtracts from the smallest page number a session file can hold.
   - **Checks.** `selftest` (`Sources/selftest/ParserFuzzChecks.swift`) changes 10,000 browser session files, 2,000 agy transcripts and 2,000 timestamps at random with a fixed seed. No input may end the process, a transcript read in two pieces gives what it gives read whole, and the timestamps agree with Foundation. `claude-selftest` adds up usage rows with the largest number there is. Both stopped with exit 133 before the change. No click, key or control changed.
 

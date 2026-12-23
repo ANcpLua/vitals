@@ -139,11 +139,13 @@ private func checkGeminiModelsAndAnnotations() {
     let full1M = GeminiSession(environment: .antigravity, sessionId: "full-1m", status: .idle, lastContext: 1_000_000)
     let idle281k = GeminiSession(environment: .antigravity, sessionId: "idle-281k", status: .idle, lastContext: 281_000)
     let activeHalf = GeminiSession(environment: .antigravity, sessionId: "active-half", status: .working, recentCalls: 2, averageContext: 500_000)
+    let grown = GeminiSession(environment: .antigravity, sessionId: "grown", status: .working, recentCalls: 9, lastContext: 246_000, averageContext: 180_000)
     let callsOnly = GeminiSession(environment: .antigravity, sessionId: "calls-only", status: .working, recentCalls: 2)
     let emptyCtx = GeminiSession(environment: .antigravity, sessionId: "empty-ctx", status: .idle)
     guard full1M.shortBurn == "1.0M (100%) ctx",
           idle281k.shortBurn == "281k (28%) ctx",
           activeHalf.shortBurn == "×2 · 500k (50%) ctx",
+          grown.shortBurn == "×9 · 246k (25%) ctx",
           callsOnly.shortBurn == "×2",
           emptyCtx.shortBurn.isEmpty else {
         fail("Gemini shortBurn 1M percentage formatting mismatch: \(full1M.shortBurn) / \(idle281k.shortBurn) / \(activeHalf.shortBurn)")
