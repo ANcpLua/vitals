@@ -16,9 +16,11 @@ can list it and an agent operates the same menu and windows as you
 
 ## The menu
 
-A click on the readings in the menu bar opens the menu. It holds three things: a grid of
-buttons, the Claude and Gemini usage block with the redesigned **Agents** cards, and **Quit Vitals**.
-Every agent matching the active filter renders directly as its own card (with native menu scrolling when a list is tall and no **Show n more sessions** fold button).
+A click on the readings in the menu bar opens the menu. It holds three things: the launcher grid of
+buttons, the Claude and Gemini usage block with the **Agents** board, and **Quit Vitals**.
+When two or more platforms have visible agents matching the active filter (**Claude Code**, **agy**, **claude.ai**, **gemini.google.com**),
+**Agents** groups them into side-by-side platform columns (with the 352pt launcher grid beside the quota panel at the top);
+switching to single-column list mode or having only one visible platform uses the 388pt single-column layout, with no **Show n more sessions** fold button.
 
 Each button opens its feature in a window of its own and shows the feature's state without
 opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! wants a look,
@@ -129,7 +131,7 @@ Each agent renders as a compact card: a semantic left accent bar, the messaging 
 The **Clean** default scope keeps the list calm while keeping everything reachable in one click:
 - Detached workers (detached shared-server `agy` chats, Claude Code `bg` daemon sessions, and unregistered scratchpad workers under `/private/tmp/claude-*/…/scratchpad/…`) stay tucked behind **`+N detached`** while working or idle for under an hour (unless blocked on `needs you` or `terminal closed`). Once a detached worker has been idle/cold for **1 hour or more**, it surfaces automatically in **Clean** with a `Detached · cold …` alert.
 - Non-detached Claude Code sessions waiting on a cold prompt cache sit behind **`+N cold`** with a two-click **`Close N`** pill beside it: the first click asks, the second ends those sessions and copies the handoff prompt (how many were closed and why, each one's name, folder, log files and resume line, and the task to read the logs, find what is unfinished or forgotten, and remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it). **Exit** on a cold Claude card copies the same prompt for that session.
-- Switching to **`All N`** shows every agent; **`Details` / `Compact`** toggles every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, the same filters and cards, plus **Reveal** to jump to a transcript `.jsonl` in Finder.
+- Switching to **`All N`** shows every agent; the layout toggle (**`List`** with a list icon in wide multi-column mode, switching to an icon-only columns toggle at 388pt in single-column list mode, and hidden when fewer than two platforms are visible) switches between side-by-side platform columns (**Claude Code**, **agy**, **claude.ai**, **gemini.google.com**) and a single vertical list; **`Details` / `Compact`** toggles every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, an icon-only columns/list segmented picker, the same filters and cards, plus **Reveal** to jump to a transcript `.jsonl` in Finder.
 - **`Copy all`** always exports **every** agent (including hidden detached workers and cold sessions) with full labeled headers (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). Hovering any card or pressing its quick **Copy** icon gives the same full record for that one agent.
 
 **Needs you** marks a blocked turn. **Asks you** marks a pending question

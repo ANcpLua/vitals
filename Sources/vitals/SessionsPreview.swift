@@ -6,11 +6,14 @@ import VitalsCore
 @MainActor
 enum SessionsPreview {
     static func write(_ model: ClaudeSectionModel, options: AgentViewOptions = AgentViewOptions(), to url: URL) throws {
-        let width = MenuBarController.menuWidth
-        let header = ClaudeSectionView(model: model, width: width, options: options)
-        let cards = header.buildCardViews()
+        let wide = model.usesMultiColumnLayout(for: options)
+        let width = model.menuWidth(for: options)
+        let usageHeader: NSView? = wide ? ClaudeUsagePanelView(model: model, width: width) : nil
+        let header = ClaudeSectionView(model: model, width: width, options: options, showsUsageSection: !wide)
+        let content = header.buildContentViews()
         let pad: CGFloat = 10
-        let totalHeight = header.frame.height + cards.reduce(0) { $0 + $1.frame.height } + pad * 2
+        let usageH = usageHeader?.frame.height ?? 0
+        let totalHeight = usageH + header.frame.height + content.reduce(0) { $0 + $1.frame.height } + pad * 2
         let bounds = NSRect(x: 0, y: 0, width: width + pad * 2, height: totalHeight)
         let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
@@ -18,13 +21,19 @@ enum SessionsPreview {
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor(srgbRed: 0.14, green: 0.14, blue: 0.155, alpha: 1).cgColor
 
-        var y = bounds.height - pad - header.frame.height
+        var y = bounds.height - pad
+        if let usageHeader {
+            y -= usageHeader.frame.height
+            usageHeader.frame.origin = NSPoint(x: pad, y: y)
+            container.addSubview(usageHeader)
+        }
+        y -= header.frame.height
         header.frame.origin = NSPoint(x: pad, y: y)
         container.addSubview(header)
-        for card in cards {
-            y -= card.frame.height
-            card.frame.origin = NSPoint(x: pad, y: y)
-            container.addSubview(card)
+        for view in content {
+            y -= view.frame.height
+            view.frame.origin = NSPoint(x: pad, y: y)
+            container.addSubview(view)
         }
 
         window.contentView = container
@@ -86,6 +95,18 @@ enum SessionsPreview {
                                  hitRatio: 0.91, recacheTokens: 220_000),
             isSharedServer: true, isDetached: true
         )
+        let geminiWeb = GeminiSession(
+            environment: .geminiApp, sessionId: "deadbeef12345678",
+            title: "Design 4-lane layout", status: .open,
+            url: "https://gemini.google.com/app/deadbeef12345678",
+            browser: "Chrome", isActiveTab: true, lastActiveAt: now.addingTimeInterval(-120)
+        )
+        let claudeWebPeer = AgentMailPeer(
+            name: "cloud-opus-review-4r8t", label: "opus-review-4r8t", harness: "cloud",
+            session: "opus-review-4r8t", live: true, cwd: "",
+            via: "claude.ai", lastCallAt: now.addingTimeInterval(-300),
+            unreadCount: 2, openRequests: 1
+        )
         let pr = BoundPullRequest(number: 700, repo: "example-org/example", branch: "bugfix/example-branch", baseRef: "develop")
         let sampleGeminiUsage = GeminiUsageSnapshot(
             usage: .available([
@@ -129,7 +150,8 @@ enum SessionsPreview {
                 )
             ],
             processes: [failing.pid: ProcessUsage(cpuPercent: 0.3, footprintBytes: 274_726_912)],
-            gemini: [neon, detachedWarm, detachedCold]
+            gemini: [neon, detachedWarm, detachedCold, geminiWeb],
+            peers: [claudeWebPeer]
         )
     }
 }

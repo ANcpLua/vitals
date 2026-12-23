@@ -18,7 +18,14 @@ struct AgentViewOptions: Equatable, Sendable {
         case all
     }
 
+    enum LayoutMode: String, CaseIterable, Equatable, Sendable {
+        case columns
+        case list
+    }
+
     var scope: Scope = .clean
+    /// Default is side-by-side platform columns (`Claude Code`, `agy`, `claude.ai`, `gemini.google.com`).
+    var layout: LayoutMode = .columns
     /// In `.clean` mode, reveals active/warm detached workers (< 1h idle) without switching to `.all`.
     var includeActiveDetached = false
     /// In `.clean` mode, reveals cold interactive Claude sessions without switching to `.all`.
@@ -380,11 +387,56 @@ struct ClaudeSectionModel: Equatable {
         return CompactCacheChip(kind: .gauge(cache.fractionLeft(now: now)), text: clock, tone: tone)
     }
 
+    struct AgentLaneGroup: Equatable, Identifiable {
+        let lane: AgentPlatformLane
+        let rows: [AgentSessionRow]
+        var id: AgentPlatformLane { lane }
+    }
+
+    /// Non-empty platform lanes in fixed left-to-right order: Claude Code, agy, claude.ai, gemini.google.com.
+    func displayedLanes(for options: AgentViewOptions = AgentViewOptions()) -> [AgentLaneGroup] {
+        let visible = displayedRows(for: options)
+        return AgentPlatformLane.allCases.compactMap { lane in
+            let laneRows = visible.filter { $0.platformLane == lane }
+            return laneRows.isEmpty ? nil : AgentLaneGroup(lane: lane, rows: laneRows)
+        }
+    }
+
+    /// True when the menu renders side-by-side platform columns (>= 2 non-empty lanes in Columns mode).
+    func usesMultiColumnLayout(for options: AgentViewOptions) -> Bool {
+        options.layout == .columns && displayedLanes(for: options).count >= 2
+    }
+
+    /// Adaptive menu width: 388pt for single-column/List, widening cleanly for 2-4 side-by-side platform lanes.
+    @MainActor
+    func menuWidth(for options: AgentViewOptions, maxWidth: CGFloat = 1_240) -> CGFloat {
+        let lanes = displayedLanes(for: options)
+        guard options.layout == .columns, lanes.count >= 2 else { return MenuBarController.menuWidth }
+        let idealColumn: CGFloat = switch lanes.count {
+        case 2: 320
+        case 3: 294
+        default: 274
+        }
+        let gap: CGFloat = lanes.count >= 4 ? 8 : 10
+        let outerMargins: CGFloat = 24
+        let ideal = CGFloat(lanes.count) * idealColumn + CGFloat(lanes.count - 1) * gap + outerMargins
+        return min(ideal, max(MenuBarController.menuWidth, maxWidth))
+    }
+
     /// Height of the top header block (Claude + Quotas + Agents header + filter bar).
-    /// Agent cards live below as their own menu items so AppKit handles scrolling cleanly with no "Show more" gate.
-    func headerBlockHeight(showsFilterBar: Bool) -> CGFloat {
-        Self.headerHeight + usageBlockHeight + Self.sectionDividerHeight + Self.sessionsHeaderHeight
+    /// When `embeddedUsageOnly` is true (wide multi-column mode where the Launcher sits beside Quotas
+    /// in a separate top row), this block holds only the compact single-row Agents toolbar.
+    func headerBlockHeight(showsFilterBar: Bool, wideToolbar: Bool = false) -> CGFloat {
+        if wideToolbar {
+            return Self.sessionsHeaderHeight + (showsFilterBar ? Self.filterBarHeight : 0) + Self.bottomPadding
+        }
+        return Self.headerHeight + usageBlockHeight + Self.sectionDividerHeight + Self.sessionsHeaderHeight
             + (showsFilterBar ? Self.filterBarHeight : 0) + Self.bottomPadding
+    }
+
+    /// Height needed for the standalone Claude + Gemini quota panel when placed beside LauncherView.
+    var quotaOnlyHeight: CGFloat {
+        Self.headerHeight + usageBlockHeight + Self.bottomPadding
     }
 
     /// The prompt for the chat that takes over what closed cold sessions left: their names,

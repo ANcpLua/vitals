@@ -87,10 +87,28 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Scratchpad detached worker 1h-cold visibility or Copy all failed.")
         }
 
+        let cleanLanes = model.displayedLanes(for: AgentViewOptions())
+        guard cleanLanes.map(\.lane) == [.claudeCode, .antigravity, .claudeWeb, .geminiWeb],
+              model.usesMultiColumnLayout(for: AgentViewOptions()),
+              model.menuWidth(for: AgentViewOptions()) == 1_144,
+              model.menuWidth(for: AgentViewOptions(), maxWidth: 900) == 900,
+              model.menuWidth(for: AgentViewOptions(layout: .list)) == MenuBarController.menuWidth else {
+            throw CommandError.failure("Multi-lane grouping or adaptive width clamping failed for 4 lanes.")
+        }
+        // Verify MenuTopRowView pairs the 352pt LauncherView beside ClaudeUsagePanelView without overlap.
+        let topLauncher = LauncherView(entries: [], width: 352) {}
+        let topUsage = ClaudeUsagePanelView(model: model, width: 420)
+        let topRow = MenuTopRowView(launcher: topLauncher, usagePanel: topUsage, width: 780)
+        topRow.layoutSubtreeIfNeeded()
+        guard topLauncher.frame.width == 352, topUsage.frame.minX >= topLauncher.frame.maxX else {
+            throw CommandError.failure("MenuTopRowView did not place 352pt LauncherView cleanly beside ClaudeUsagePanelView.")
+        }
+
         ClaudeSectionView.closedNote = nil
         @MainActor final class Log { var copied: [String] = []; var ended: [[Int32]] = [] }
         let log = Log()
-        let view = ClaudeSectionView(model: model, width: MenuBarController.menuWidth)
+        let boardWidth = model.menuWidth(for: AgentViewOptions())
+        let view = ClaudeSectionView(model: model, width: boardWidth, options: AgentViewOptions(), showsUsageSection: false)
         view.copyText = { log.copied.append($0) }
         view.endSessions = { sessions, finished in
             log.ended.append(sessions.map(\.pid))
@@ -98,21 +116,39 @@ enum MenuInteractionChecks {
         }
         let menu = NSMenu()
         view.add(to: menu)
-        guard menu.items.count == 1 + cleanRows.count else {
-            throw CommandError.failure("Clean mode did not render all \(cleanRows.count) cards directly without a Show more fold.")
+        guard menu.items.count == 2,
+              let board = menu.items[1].view as? AgentsBoardView,
+              board.columns.map(\.lane) == [.claudeCode, .antigravity, .claudeWeb, .geminiWeb],
+              board.allCards.count == cleanRows.count else {
+            throw CommandError.failure("Columns mode did not render 4 platform lane columns with \(cleanRows.count) cards.")
         }
         guard let detachedBtn = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Toggle detached workers" }),
               !detachedBtn.isHidden, detachedBtn.currentTitle == "+1 det" || detachedBtn.currentTitle == "+1 detached" else {
             throw CommandError.failure("Clean mode did not expose the +1 detached toggle pill.")
         }
         detachedBtn.press()
-        guard menu.items.count == 1 + cleanRows.count + 1,
-              menu.items.compactMap({ $0.view as? AgentCardView }).contains(where: { $0.accessibilityLabel() == "Background skill check" }) else {
+        guard let updatedBoard = menu.items[1].view as? AgentsBoardView,
+              updatedBoard.allCards.count == cleanRows.count + 1,
+              updatedBoard.allCards.contains(where: { $0.accessibilityLabel() == "Background skill check" }) else {
             throw CommandError.failure("Toggling +1 detached did not reveal the active detached worker in place.")
         }
         detachedBtn.press()
-        guard menu.items.count == 1 + cleanRows.count else {
+        guard let restoredBoard = menu.items[1].view as? AgentsBoardView,
+              restoredBoard.allCards.count == cleanRows.count else {
             throw CommandError.failure("Toggling +1 detached off did not hide the active detached worker again.")
+        }
+
+        // Switching to List mode renders each card as its own menu item cleanly.
+        guard let layoutBtn = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Toggle platform columns or single list" }) else {
+            throw CommandError.failure("Multi-lane header did not expose the Columns/List toggle button.")
+        }
+        layoutBtn.press()
+        guard view.viewOptions.layout == .list, menu.items.count == 1 + cleanRows.count else {
+            throw CommandError.failure("Switching to List mode did not flatten the board into individual card items.")
+        }
+        layoutBtn.press()
+        guard view.viewOptions.layout == .columns, menu.items.count == 2 else {
+            throw CommandError.failure("Switching back to Columns mode did not restore the multi-lane board.")
         }
 
         guard let close = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Close cold sessions" }),

@@ -7,6 +7,34 @@ extension AgentMailPeer {
     var displayFolder: String { (cwd as NSString).abbreviatingWithTildeInPath }
 }
 
+/// Platform columns for the multi-lane Agents board (in fixed left-to-right order).
+enum AgentPlatformLane: String, CaseIterable, Equatable, Hashable, Identifiable, Sendable {
+    case claudeCode
+    case antigravity
+    case claudeWeb
+    case geminiWeb
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .claudeCode: "Claude Code"
+        case .antigravity: "agy"
+        case .claudeWeb: "claude.ai"
+        case .geminiWeb: "gemini.google.com"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .claudeCode: "terminal"
+        case .antigravity: "sparkles"
+        case .claudeWeb: "cloud"
+        case .geminiWeb: "globe"
+        }
+    }
+}
+
 /// One row in Active Sessions and `vitals gemini`.
 ///
 /// The `Subject` sum type makes illegal combinations unrepresentable: local `agy` rows always carry
@@ -45,6 +73,27 @@ struct AgentSessionRow: Equatable, Identifiable {
     }
 
     var id: String { stableID }
+
+    /// Which platform column this agent belongs to in the multi-lane Agents view.
+    var platformLane: AgentPlatformLane {
+        switch subject {
+        case .claude:
+            return .claudeCode
+        case .antigravity:
+            return .antigravity
+        case .geminiWeb:
+            return .geminiWeb
+        case .webChat(let link):
+            return link.url.lowercased().contains("gemini.google.com") ? .geminiWeb : .claudeWeb
+        case .hosted(let peer):
+            if GeminiSessionParser.isNeonCloudPeer(peer) || peer.via?.lowercased() == "gemini-web" {
+                return .geminiWeb
+            }
+            return .claudeWeb
+        case .peerOnly(let peer):
+            return peer.harnessKind == .agy ? .antigravity : .claudeCode
+        }
+    }
 
     /// Compact harness/model badge for card headers (kept short so it never truncates into fragments).
     var harnessBadge: String {

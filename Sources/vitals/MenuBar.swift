@@ -83,6 +83,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let thresholds = Thresholds(diskFreeBytes: 10_000_000_000, diskRecoverFreeBytes: 12_000_000_000)
 
     private weak var launcherView: LauncherView?
+    private weak var usagePanelView: ClaudeUsagePanelView?
     private weak var claudeView: ClaudeSectionView?
     private var activeAgentViewOptions = AgentViewOptions()
 
@@ -305,32 +306,59 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func clearMenu() {
         menu.removeAllItems()
         launcherView = nil
+        usagePanelView = nil
         claudeView = nil
     }
 
+    private var maxMenuWidth: CGFloat {
+        let screen = statusItem.button?.window?.screen ?? NSScreen.main
+        return max(Self.menuWidth, (screen?.visibleFrame.width ?? 1_280) - 24)
+    }
+
     /// The menu holds three things: the launcher, the Claude + Agents block and Quit.
+    /// When >= 2 platform lanes are shown in Columns mode, the untouched 352pt Launcher sits beside
+    /// the Claude/Gemini quota panel so the multi-lane Agents board fills the width below cleanly.
     private func render() {
         let options = menuIsOpen ? activeAgentViewOptions : AgentViewOptions()
+        let model = claude.model()
+        let wide = model.usesMultiColumnLayout(for: options)
+        let targetWidth = model.menuWidth(for: options, maxWidth: maxMenuWidth)
+
         clearMenu()
+        menu.minimumWidth = targetWidth
         let entries = slices.compactMap { $0.entry() }
-        let launcher = LauncherView(entries: entries, width: Self.menuWidth) { [weak self] in
+        let launcherWidth: CGFloat = wide ? 352 : targetWidth
+        let launcher = LauncherView(entries: entries, width: launcherWidth) { [weak self] in
             self?.menu.cancelTracking()
         }
         launcherView = launcher
-        menu.addItem(.wrapping(launcher, width: Self.menuWidth))
-        menu.addItem(.separator())
 
-        let view = ClaudeSectionView(model: claude.model(), width: Self.menuWidth, options: options)
+        let refreshText = Self.refreshCaption(claude.refreshHint)
+        if wide {
+            let usage = ClaudeUsagePanelView(model: model, width: max(220, targetWidth - launcherWidth - 8))
+            usage.onRefresh = { [weak self] in self?.claude.manualRefresh() }
+            usage.setRefreshHint(refreshText)
+            usagePanelView = usage
+            let topRow = MenuTopRowView(launcher: launcher, usagePanel: usage, width: targetWidth)
+            menu.addItem(.wrapping(topRow, width: targetWidth))
+            menu.addItem(.separator())
+        } else {
+            menu.addItem(.wrapping(launcher, width: targetWidth))
+            menu.addItem(.separator())
+        }
+
+        let view = ClaudeSectionView(model: model, width: targetWidth, options: options, showsUsageSection: !wide)
         view.onRefresh = { [weak self] in self?.claude.manualRefresh() }
         view.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
         view.onOptionsChange = { [weak self] updated in self?.activeAgentViewOptions = updated }
+        view.onRequestRebuild = { [weak self] in self?.render() }
         view.onOpenWindow = { [weak self] in
             guard let self else { return }
             let carryOptions = self.activeAgentViewOptions
             self.menu.cancelTracking()
             self.openAgentsWindow(options: carryOptions)
         }
-        view.setRefreshHint(Self.refreshCaption(claude.refreshHint))
+        view.setRefreshHint(refreshText)
         claudeView = view
         view.add(to: menu, options: options)
         menu.addItem(.separator())
@@ -348,8 +376,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func updateClaudeView() {
         guard menuIsOpen else { return }
-        claudeView?.setRefreshHint(Self.refreshCaption(claude.refreshHint))
-        if claudeView?.update(claude.model(), options: activeAgentViewOptions) != true { render() }
+        let model = claude.model()
+        let targetWidth = model.menuWidth(for: activeAgentViewOptions, maxWidth: maxMenuWidth)
+        let wide = model.usesMultiColumnLayout(for: activeAgentViewOptions)
+        let refreshText = Self.refreshCaption(claude.refreshHint)
+        if wide != (usagePanelView != nil) {
+            render()
+            return
+        }
+        usagePanelView?.setRefreshHint(refreshText)
+        if let usagePanelView, !usagePanelView.update(model) {
+            render()
+            return
+        }
+        claudeView?.setRefreshHint(refreshText)
+        if claudeView?.update(model, options: activeAgentViewOptions, targetWidth: targetWidth) != true { render() }
     }
 
     private func openAgentsWindow(options: AgentViewOptions) {

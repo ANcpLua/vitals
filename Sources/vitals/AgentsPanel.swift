@@ -54,6 +54,10 @@ final class AgentsPanelModel: ObservableObject {
         section.displayedRows(for: options)
     }
 
+    var displayedLanes: [ClaudeSectionModel.AgentLaneGroup] {
+        section.displayedLanes(for: options)
+    }
+
     func copyAll() {
         copyText(section.copyAllText())
         let count = section.rows.count
@@ -163,7 +167,7 @@ final class AgentsPanel: NSPanel {
     init(initialModel: ClaudeSectionModel, rememberingAutosave: Bool = true) {
         self.store = AgentsPanelModel(section: initialModel)
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 600),
             styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -173,7 +177,7 @@ final class AgentsPanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        contentMinSize = NSSize(width: 440, height: 340)
+        contentMinSize = NSSize(width: 480, height: 360)
         center()
         if rememberingAutosave { setFrameAutosaveName("AgentsPanel") }
     }
@@ -353,6 +357,15 @@ private struct AgentsBrowser: View {
                 .labelsHidden()
                 .frame(width: 148)
 
+                Picker("Layout", selection: $store.options.layout) {
+                    Image(systemName: "rectangle.split.3x1").tag(AgentViewOptions.LayoutMode.columns)
+                    Image(systemName: "list.bullet").tag(AgentViewOptions.LayoutMode.list)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 68)
+                .help("Switch between platform lanes and single-column list")
+
                 Button {
                     store.options.showAllDetails.toggle()
                 } label: {
@@ -445,6 +458,17 @@ private struct AgentsBrowser: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(24)
+        } else if store.options.layout == .columns, store.displayedLanes.count >= 2 {
+            let lanes = store.displayedLanes
+            ScrollView([.horizontal, .vertical]) {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(lanes) { group in
+                        laneColumn(group)
+                            .frame(minWidth: 268, maxWidth: 340, alignment: .top)
+                    }
+                }
+                .padding(14)
+            }
         } else {
             ScrollView {
                 LazyVStack(spacing: 8) {
@@ -455,6 +479,43 @@ private struct AgentsBrowser: View {
                 .padding(14)
             }
         }
+    }
+
+    private func laneColumn(_ group: ClaudeSectionModel.AgentLaneGroup) -> some View {
+        let hasAttention = group.rows.contains { store.section.status($0).turn.needsUser }
+        let hasWorking = group.rows.contains { store.section.status($0).turn == .working }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: group.lane.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(group.lane.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.92))
+                Spacer()
+                if hasAttention || hasWorking {
+                    Circle()
+                        .fill(hasAttention ? Color(nsColor: Palette.amber) : Color(nsColor: Palette.blue))
+                        .frame(width: 6, height: 6)
+                }
+                Text("\(group.rows.count)")
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(.white.opacity(0.08)))
+            }
+            .padding(.horizontal, 4)
+
+            LazyVStack(spacing: 7) {
+                ForEach(group.rows) { row in
+                    AgentSwiftUICard(row: row, store: store)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.028)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.065), lineWidth: 1))
     }
 }
 
