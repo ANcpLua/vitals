@@ -13,7 +13,8 @@ typedef struct {
     pid_t parent;
     int64_t cpu_us;        /* own CPU time since it started */
     int64_t reaped_us;     /* CPU time of its children that have ended and were waited for */
-    int64_t ram;           /* bytes: the physical footprint on macOS, resident memory on Linux */
+    int64_t ram;           /* bytes: the physical footprint on macOS, resident memory on Linux; 0 once it has ended */
+    bool ended;            /* and nobody has waited for it yet, so its CPU time is in no other's `reaped_us` */
 } vp_usage;
 
 uint64_t vp_now_us(void);
@@ -23,6 +24,8 @@ enum { VP_MAX_PIDS = 16384 };
 int vp_all(pid_t *out);
 /* The children of a process, also those that have ended and were not waited for. To be freed; NULL for none. */
 pid_t *vp_children(pid_t parent, int *count);
+/* The processes of a process group whose parent has ended, and on macOS the others too. To be freed as well. */
+pid_t *vp_group(pid_t group, int *count);
 /* The path of the program a process runs; false when it is gone or not ours to see. */
 bool vp_path(pid_t pid, char *out, uint32_t size);
 /* The first argument a process was started with, "" when it has none; false when that cannot be read. */

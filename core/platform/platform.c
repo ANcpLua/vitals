@@ -34,7 +34,8 @@ bool vp_read(pid_t pid, vp_usage *out) {
     struct rusage_info_v4 use;
     struct proc_bsdinfo info;
     if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&use) != 0) return false;
-    if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info) != (int)sizeof info) return false;
+    /* 1: also one that has ended and that nobody has waited for */
+    if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, sizeof info) != (int)sizeof info) return false;
     *out = (vp_usage){
         .started = use.ri_proc_start_abstime,
         .started_us = (uint64_t)ticks_us(use.ri_proc_start_abstime),
@@ -42,6 +43,7 @@ bool vp_read(pid_t pid, vp_usage *out) {
         .cpu_us = ticks_us(use.ri_user_time + use.ri_system_time),
         .reaped_us = ticks_us(use.ri_child_user_time + use.ri_child_system_time),
         .ram = (int64_t)use.ri_phys_footprint,
+        .ended = use.ri_proc_exit_abstime != 0,
     };
     return true;
 }
@@ -53,6 +55,7 @@ static int listed(uint32_t type, uint32_t which, pid_t *out) {
 
 int vp_all(pid_t *out) { return listed(PROC_ALL_PIDS, 0, out); }
 static int children_of(pid_t parent, pid_t *out) { return listed(PROC_PPID_ONLY, (uint32_t)parent, out); }
+static int group_of(pid_t group, pid_t *out) { return listed(PROC_PGRP_ONLY, (uint32_t)group, out); }
 bool vp_path(pid_t pid, char *out, uint32_t size) { return proc_pidpath(pid, out, size) > 0; }
 
 /* The system answers with the number of arguments, the path of the program, some zeros, and then the
@@ -160,8 +163,8 @@ bool vp_read(pid_t pid, vp_usage *out) {
     clock_gettime(CLOCK_BOOTTIME, &all);
     const int64_t slept = (int64_t)(all.tv_sec - awake.tv_sec) * 1000000 + (all.tv_nsec - awake.tv_nsec) / 1000;
     *out = (vp_usage){.started = started, .started_us = (uint64_t)((int64_t)started * tick - slept), .parent = parent, .cpu_us = (int64_t)(user + sys) * tick,
-                      .reaped_us = (child_user + child_sys) * tick, .ram = pages * sysconf(_SC_PAGESIZE)};
-    return state != 'Z';
+                      .reaped_us = (child_user + child_sys) * tick, .ram = pages * sysconf(_SC_PAGESIZE), .ended = state == 'Z'};
+    return state != 'X';
 }
 
 int vp_all(pid_t *out) {
@@ -194,6 +197,13 @@ static int children_of(pid_t parent, pid_t *out) {
     return count;
 }
 
+static int group_of(pid_t group, pid_t *out) {
+    const int all = children_of(1, out);
+    int count = 0;
+    for (int i = 0; i < all; i++) if (getpgid(out[i]) == group) out[count++] = out[i];
+    return count;
+}
+
 bool vp_path(pid_t pid, char *out, uint32_t size) {
     char name[64];
     snprintf(name, sizeof name, "/proc/%d/exe", (int)pid);
@@ -215,14 +225,21 @@ bool vp_argument(pid_t pid, char *out, uint32_t size) {
 }
 #endif
 
-pid_t *vp_children(pid_t parent, int *count) {
-    static pid_t found[VP_MAX_PIDS];
-    *count = children_of(parent, found);
+static pid_t *copy_of(const pid_t *found, int *count) {
     pid_t *own = *count > 0 ? malloc((size_t)*count * sizeof *own) : NULL;
-    if (own) memcpy(own, found, (size_t)*count * sizeof *own);
-    else *count = 0;
+    if (!own) { *count = 0; return NULL; }
+#ifdef __APPLE__
+    memcpy(own, found, (size_t)*count * sizeof *own);
+#else
+    /* The newest first, as macOS lists them, so that a test on Linux sees the same order. */
+    for (int i = 0; i < *count; i++) own[i] = found[*count - 1 - i];
+#endif
     return own;
 }
+
+static pid_t found[VP_MAX_PIDS];
+pid_t *vp_children(pid_t parent, int *count) { *count = children_of(parent, found); return copy_of(found, count); }
+pid_t *vp_group(pid_t group, int *count) { *count = group_of(group, found); return copy_of(found, count); }
 
 int vp_signal_below(pid_t pid, int number) {
     int n, all = 0;

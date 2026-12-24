@@ -47,7 +47,8 @@ one look overlooks, and the guard looks again before all cores together could us
    held as before, until it ends too.
 4. Above 500 MB the largest process beside the menu bar is ended with everything below it. If the menu bar holds
    that much itself, it is started again.
-5. Windows and tools have at most 48 processes together, one adapter 32. What comes on top is ended. Commands of
+5. A program that has ended is counted with what it used, also when nobody waits for it.
+6. Windows and tools have at most 48 processes together, one adapter 32. What comes on top is ended. Commands of
    Vitals that go on after their shell has ended, as `vitals checklist watch` does, count among the 48, and at most
    24 of them stay.
 
@@ -63,6 +64,8 @@ messages need an ack or a nack.
   renamed, gets nothing at all: no message, no waking, no compacting, no end, not even by a click. A Neon session
   (agy), and any whose kind is not known, gets nothing by itself, only by a click of Alexander's for that one
   session, or a message they send to all agents (`vc_may_touch`). A name that cannot be read counts as protected.
+  This is about what Vitals does by itself or on a click. Mail that somebody writes to an address, such as a
+  worker's report to `@orchestrator`, is delivered as before, whoever has that name.
 - Whoever is on a mail list, local or cloud, is immune, and stays so while the session lives.
 - One that is on no list, idle and with a cold prompt cache is ended without the four minutes, once the lists were
   read a second time, but never within a minute after a message or Alexander's answer reached it. What is not known
@@ -94,7 +97,7 @@ throttled.
 
 - `core/test/check.c`: the rule against idle, bursts, ten busy cores and random load.
 - `core/test/enforce.py`: the real guard and host against processes that run wild, hold 600 MB, hang, come by the
-  hundred, are let go on by somebody else or outlive their menu bar.
+  hundred, are let go on by somebody else, are never waited for or outlive their menu bar.
 - `core/test/seal_test.py`: changes one byte in each sealed file and expects the build to fail.
 - `adapters/check.py`: what each adapter answers and costs.
 
@@ -109,7 +112,7 @@ throttled.
   used before it looks is paid back afterwards. A single second can be expensive, ten minutes cannot. A second copy
   of Vitals is found within a second.
 - A process that leaves the process tree of Vitals is not counted: one that detaches itself, or an app that
-  Vitals only opens.
+  Vitals only opens. What an adapter leaves behind in its process group, as with `work &`, is counted and ended.
 - If the guard is killed while it holds a window, and the menu bar ends before launchd has started the guard
   again, that window stays stopped until it is ended by hand or the Mac restarts. Only root can kill the guard.
 - Any program that runs as Alexander can let a paused menu bar go on. The guard pauses it again each time it looks,

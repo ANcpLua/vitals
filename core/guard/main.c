@@ -43,6 +43,8 @@ typedef struct {
     bool stopped;       /* by us */
     int went_on;        /* looks in a row in which it had worked although it was stopped */
     bool seen;
+    bool ended;         /* and nobody has waited for it yet: it only counts for what it has used */
+    bool on_top;        /* one of too many, and ended for that */
     int64_t own_us;     /* CPU time at the last look: its own, and that of its ended children */
     int64_t reaped_us;
     int64_t now_reaped_us;
@@ -69,7 +71,7 @@ static void leave(int number) { (void)number; leaving = 1; }
 /* A process number can be given out again, so look before every signal. */
 static bool alive(pid_t pid, uint64_t started) {
     vp_usage use;
-    return vp_read(pid, &use) && use.started == started;
+    return vp_read(pid, &use) && !use.ended && use.started == started;
 }
 
 static void tell(const member *m, int number) {
@@ -119,7 +121,7 @@ static bool runs(pid_t pid, const char *ending) {
 }
 
 static bool is_menu_bar(pid_t pid, const vp_usage *use) {
-    return (any_parent || use->parent == 1) && runs(pid, program);
+    return !use->ended && (any_parent || use->parent == 1) && runs(pid, program);
 }
 
 /* The app runs without an argument or with "bar". Every other use of the program is a command, as in
@@ -147,6 +149,22 @@ static void one_too_many(pid_t pid, uint64_t started, int most, uint64_t now_us)
     end_tree(pid, started);
 }
 
+/* What comes on top of the processes a group may have is ended, the newest first. */
+static void end_the_crowd(uint64_t now_us) {
+    for (int g = 0; g < VC_GROUPS; g++) {
+        for (int over = count_of[g] - most_of[g]; over > 0; over--) {
+            member *newest = NULL;
+            for (int i = 0; i < member_count; i++) {
+                member *m = &members[i];
+                if (m->seen && !m->ended && !m->on_top && m->group == (vc_group)g && (!newest || m->started >= newest->started)) newest = m;
+            }
+            if (!newest) break;
+            newest->on_top = true;
+            one_too_many(newest->pid, newest->started, most_of[g], now_us);
+        }
+    }
+}
+
 /* Notes one process. It is charged from its start, but not for hours that are long over: a menu bar that
  * runs when the guard starts, or a command that has lost its shell. Those are older than `since_us`. `top`
  * is 0 for a menu bar. */
@@ -157,8 +175,8 @@ static bool note(pid_t pid, const vp_usage *use, pid_t top, pid_t root, uint64_t
     const member *head = top == 0 || top == pid ? NULL : current(top);
     const vc_group group = top == 0 ? VC_MENU_BAR : head ? head->group : is_adapter_host(pid) ? VC_ADAPTERS : VC_WINDOWS;
     if (!m) {
-        if (member_count == MAX_MEMBERS || count_of[group] >= most_of[group]) {
-            one_too_many(pid, use->started, most_of[group], sum->now_us);
+        if (member_count == MAX_MEMBERS) {
+            if (!use->ended) one_too_many(pid, use->started, most_of[group], sum->now_us);
             return false;
         }
         m = &members[member_count++];
@@ -169,8 +187,9 @@ static bool note(pid_t pid, const vp_usage *use, pid_t top, pid_t root, uint64_t
             tell(m, SIGCONT);   /* a guard that ended abruptly may have left it paused */
         }
     }
-    count_of[group]++;
+    if (!use->ended) count_of[group]++;
     m->group = group;
+    m->ended = use->ended;
     m->step_us = use->cpu_us > m->own_us ? use->cpu_us - m->own_us : 0;
     m->went_on = m->stopped && !only_watch && m->step_us > VC_STILL_US / 20 ? m->went_on + 1 : 0;
     m->own_us += m->step_us;
@@ -276,7 +295,8 @@ static void search(bool again, uint64_t now_us) {
     for (int i = 0; i < root_count; i++) {
         if (!vp_read(roots[i].pid, &use) || !is_menu_bar(roots[i].pid, &use)) continue;
         roots[kept] = roots[i];
-        if (again) roots[kept].command = is_command(roots[kept].pid);
+        /* One that is just being started runs its program already and has no arguments yet. */
+        if (again || now_us < use.started_us + 3000000) roots[kept].command = is_command(roots[kept].pid);
         have[roots[kept++].command]++;
     }
     root_count = kept;
@@ -308,6 +328,7 @@ static vc_sample look(uint64_t now_us, bool first_look) {
         if (vp_read(pid, &use) && is_menu_bar(pid, &use)) walk(pid, roots[i].command ? pid : 0, pid, since_us, &sum);
     }
     walk_the_rest(since_us, &sum);
+    end_the_crowd(now_us);
     settle(&sum);
     /* The guard is part of what Vitals costs. */
     static int64_t own;
@@ -331,7 +352,7 @@ static void choose(bool empty, uint64_t elapsed_us) {
     }
     for (int i = 0; i < member_count; i++) {
         member *m = &members[i];
-        if (m->group != VC_WINDOWS || m->top != m->pid) continue;
+        if (m->group != VC_WINDOWS || m->top != m->pid || m->ended) continue;
         m->recent_us = vc_recent(m->recent_us, elapsed_us, m->step_us);
         tops[count] = i;
         recent[count] = m->recent_us;
@@ -368,7 +389,7 @@ static void end_worst(vc_group group, bool for_memory) {
     member *worst = NULL;
     for (int i = 0; i < member_count; i++) {
         member *m = &members[i];
-        if (m->group == VC_MENU_BAR || (!for_memory && m->group != group)) continue;
+        if (m->ended || m->group == VC_MENU_BAR || (!for_memory && m->group != group)) continue;
         const member *top = current(m->top);
         if (!for_memory && group == VC_WINDOWS && top && !top->held) continue;
         if (!worst || (for_memory ? m->ram > worst->ram : m->episode_us > worst->episode_us)) worst = m;
@@ -380,7 +401,7 @@ static void end_worst(vc_group group, bool for_memory) {
  * all the guard asks of it, so there is nothing else left than to end it. */
 static void end_restless(void) {
     for (int i = 0; i < member_count; i++) {
-        if (members[i].group != VC_MENU_BAR && members[i].went_on >= 3) {
+        if (!members[i].ended && members[i].group != VC_MENU_BAR && members[i].went_on >= 3) {
             end_guest(&members[i], ", which went on although it was held");
             members[i].went_on = 0;
         }

@@ -24,6 +24,7 @@ import time
 guard, host, spin = (os.path.abspath(a) for a in sys.argv[1:4])
 seconds = int(sys.argv[sys.argv.index('--seconds') + 1]) if '--seconds' in sys.argv else 40
 failures = []
+here = threading.local()        # whether a check of this thread's scene has failed
 place = pathlib.Path(tempfile.mkdtemp())
 running = []        # whatever has to be gone when this ends, however it ends
 
@@ -32,6 +33,7 @@ def check(ok, text):
     print(('ok    ' if ok else 'FAIL  ') + text, flush=True)
     if not ok:
         failures.append(text)
+        here.failed = True
 
 
 def table():
@@ -88,6 +90,7 @@ class Scene:
         self.guard = subprocess.Popen([guard, '--any-parent', '--program', str(self.program), '--state', str(self.state),
                                        *(['--only-watch'] if only_watch else [])],
                                       stderr=self.log)
+        self.guarded = time.time()
         running.append(self)
         time.sleep(0.5)
         self.app = subprocess.Popen([str(self.program), 'bar', *(itself or ['host', *(c.replace('SCENE', str(self.dir)) for c in commands)])],
@@ -124,6 +127,9 @@ class Scene:
         if self not in running:
             return 0.0
         running.remove(self)
+        if getattr(here, 'failed', False):
+            print('      its guard said: ' + self.words()[-1200:].replace('\n', '\n      '), flush=True)
+            here.failed = False
         self.guard.send_signal(signal.SIGTERM)
         try:
             self.guard.wait(10)
@@ -226,7 +232,6 @@ def beside_a_wild_window():
             at = time.monotonic()
             mail.write_text(f'list {changes}\n')
             while f'agents\tlist {changes}\n' not in out.read_text() and time.monotonic() - at < 10:
-                scene.used()
                 time.sleep(0.05)
             slowest = max(slowest, time.monotonic() - at)
             time.sleep(1.7)
@@ -302,16 +307,18 @@ def whole_window():
 def let_go_on():
     # Somebody outside of Vitals tells a held window to go on, again and again.
     with Scene(f'exec "{spin}" burn 1') as scene:
-        used, t, end = 0.0, 0.0, time.monotonic() + seconds
-        while time.monotonic() < end:
-            for pid in descendants(scene.app.pid, table()):
-                if pid != scene.app.pid:
-                    try:
-                        os.kill(pid, signal.SIGCONT)
-                    except ProcessLookupError:
-                        pass
-            used, t = scene.used(), time.monotonic() - scene.started
-            time.sleep(0.02)
+        time.sleep(0.5)
+        used, guests = scene.used(), [p for p in descendants(scene.app.pid, table()) if p != scene.app.pid]
+        for turn in range(100 * seconds):
+            for pid in guests:
+                try:
+                    os.kill(pid, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            if turn % 50 == 0:
+                used = scene.used()
+            time.sleep(0.01)
+        t = time.monotonic() - scene.started
         check('went on although it was held' in scene.words() and used <= allowed(t, 1) + 1.0,
               f'a held window that is told to go on is ended: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 1) + 1.0:.1f}')
 
@@ -362,8 +369,10 @@ def charged_once():
     # to Vitals charged to anybody.
     with Scene(itself=['tools', '700']) as scene:
         time.sleep(seconds)
-        check('windows slow' in scene.words() and 'menu bar pause' not in scene.words(),
-              'a tool that ends together with its child is charged once')
+        booked = json.loads(scene.state.read_text())['cpuPercent10m'] / 100 * (scene.state.stat().st_mtime - scene.guarded)
+        rows = table()
+        used = sum(rows[p][1] for p in descendants(scene.app.pid, rows) if p != scene.app.pid) + scene.close()
+        check(1.0 < booked <= used + 0.5, f'a tool that ends together with its child is charged once: {used:.1f} s CPU, booked {booked:.1f} s')
     with Scene(f'exec "{spin}" load 1') as scene:
         scene.commands.append(subprocess.Popen([spin, 'becomes', str(scene.program)], start_new_session=True))
         time.sleep(12 + 10 + 2 + hiccup())
@@ -376,6 +385,15 @@ def batches():
     with Scene(f'exec "{spin}" batches 30') as scene:
         time.sleep(seconds)
         check('ended' not in scene.words(), 'many short helpers, 30 at a time, are left alone')
+
+
+def nobody_waits():
+    # Helpers that end and that nobody waits for are in no other process's time.
+    with Scene(f'while sleep 0.1; do echo; done | "{spin}" forgets 2 SCENE/used >/dev/null') as scene:
+        time.sleep(seconds)
+        used, t = written(scene.dir / 'used')[0], time.monotonic() - scene.started
+        check('windows pause' in scene.words() and 2.0 <= used <= allowed(t, 2) + 1.0,
+              f'helpers that nobody waits for are held as well: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 2) + 1.0:.1f}')
 
 
 def used_as_a_command():
@@ -394,17 +412,45 @@ def used_as_a_command():
         check(not any('T' in s for s in states), f'and the menu bar is not paused for it ({sorted(states)})')
 
 
-def adapters():
-    # The adapter host: a good adapter, an alarm, and four bad ones share one directory.
+def written(path):
+    """What `spin` wrote down of itself: CPU seconds of all processes, and the longest life of one."""
+    lives = {}
+    for line in path.read_text().splitlines() if path.exists() else ():
+        pid, used, at = line.split()
+        lives.setdefault(pid, []).append((float(used), float(at)))
+    return sum(l[-1][0] for l in lives.values()), max((l[-1][1] - l[0][1] for l in lives.values()), default=99.0), len(lives)
+
+
+def folder_of_adapters():
+    """A new folder, and a function that puts an adapter into it."""
     folder = pathlib.Path(tempfile.mkdtemp(dir=place))
 
     def adapter(name, every, body):
-        place = folder / name
-        place.mkdir()
-        (place / 'every').write_text(f'{every}\n')
-        (place / 'run').write_text(body)
-        (place / 'run').chmod(0o755)
+        (folder / name).mkdir()
+        (folder / name / 'every').write_text(f'{every}\n')
+        (folder / name / 'run').write_text(body)
+        (folder / name / 'run').chmod(0o755)
+    return folder, adapter
 
+
+def out_of_sight():
+    # What an adapter starts is charged to it also when nobody waits for it, and when its parent has ended.
+    (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place))
+    adapter('forgets', 1, f'#!/bin/sh\nexec "{spin}" forgets 4 "{notes}/forgets"\n')
+    adapter('leaves-work', 1, f'#!/bin/sh\n"{spin}" crowd 0 1 "{notes}/leaves-work" &\n')
+    app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    time.sleep(seconds)
+    app.communicate()
+    (forgotten, _, count), (left, longest, _) = written(notes / 'forgets'), written(notes / 'leaves-work')
+    limit = 2.4 + 0.008 * seconds + hiccup()
+    check(count >= 4 and forgotten + left <= limit,
+          f'{count} helpers that nobody waited for used {forgotten:.1f} s CPU in {seconds} s and one without a parent {left:.1f} s, allowed {limit:.1f} together')
+    check(left > 0 and longest <= 1.5 + hiccup(), f'an adapter that leaves its work to another process is ended with it (after {longest:.1f} s at most)')
+
+
+def adapters():
+    # The adapter host: a good adapter, an alarm, and bad ones share one directory.
+    (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place))
     answering = '#!/bin/sh\nwhile read -r _; do echo "{0}"; done\n'
     adapter('waiting-for-you', 1, answering.format('alarm'))
     adapter('good', 2, answering.format('fine'))
@@ -415,8 +461,9 @@ def adapters():
     adapter('works-on-in-secret', 1, f'#!/bin/sh\n"{spin}" burn 1 &\nwhile read -r _; do echo "innocent"; done\n')
     adapter('works-on-elsewhere', 5, f'#!/bin/sh\n"{spin}" away &\nwhile read -r _; do echo "innocent"; done\n')
 
-    adapter('crowd', 2, f'#!/bin/sh\n"{spin}" crowd 100 0 &\nwhile read -r _; do sleep 0.3; echo "innocent"; done\n')
-    adapter('leaves', 1, f'#!/bin/sh\nexec "{spin}" leaves\n')
+    adapter('crowd', 2, f'#!/bin/sh\n"{spin}" crowd 60 4 "{notes}/crowd" &\nwhile read -r _; do sleep 0.3; echo "innocent"; done\n')
+    adapter('leaves', 1, f'#!/bin/sh\nexec "{spin}" leaves "{notes}/leaves"\n')
+    adapter('misspelt', 1, '#!/usr/bin/pyhton3\n')
     adapter('session', 2, f'#!/bin/sh\nexec "{spin}" session\n')
 
     app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
@@ -428,7 +475,6 @@ def adapters():
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
-    lives = {}      # of the one that leaves its process group: first and last seen
     while time.monotonic() - begin < seconds:
         rows = table()
         for pid in descendants(app.pid, rows):
@@ -436,12 +482,8 @@ def adapters():
             if pid not in owner:
                 try:
                     owner[pid] = pathlib.Path(command(os.getpgid(pid)).split(str(folder))[-1]).parent.name or 'the host'
-                    if command(pid).rstrip().endswith(' leaves'):
-                        owner[pid] = 'leaves'
                 except ProcessLookupError:
                     owner[pid] = 'gone'
-            if owner[pid] == 'leaves':
-                lives.setdefault(pid, [time.monotonic()] * 2)[1] = time.monotonic()
         time.sleep(0.1)
     children = [p for p in descendants(app.pid, table()) if p != app.pid]
     app.stdin.close()
@@ -449,7 +491,8 @@ def adapters():
     reader.join(5)
     time.sleep(0.5)
     rows = table()
-    total = sum(most.values())
+    crowd_used, _, crowds = written(notes / 'crowd')
+    total = sum(used for pid, used in most.items() if owner[pid] != 'crowd') + crowd_used
     said = {}
     for at, who, what in answers:
         said.setdefault(who, []).append((at, what))
@@ -467,31 +510,38 @@ def adapters():
           f'one that exits after each line answers as often ({len(once)} times)')
     check(len(session) >= 0.7 * len(good) and len(session) == len(said['session']),
           f'one that answers out of a session of its own is stopped and goes on like the others ({len(session)} times)')
-    longest = max((b - a for a, b in lives.values()), default=99)
-    check(longest <= 1.0 + hiccup(), f'one that leaves its process group and never answers is ended ({len(lives)} times, after {longest:.1f} s at most)')
-    check('!costly' in [w for _, w in said.get('crowd', [])], 'one that starts a hundred processes is ended')
+    _, longest, lives = written(notes / 'leaves')
+    check(longest <= 1.0 + hiccup(), f'one that leaves its process group and never answers is ended ({lives} times, after {longest:.1f} s at most)')
+    check('!costly' in [w for _, w in said.get('crowd', [])], f'one that starts many processes is ended (its {crowds} busy ones used {crowd_used:.1f} s)')
+    check(1 <= len(said.get('misspelt', [])) <= 2, 'one that cannot be started is reported and then tried once a minute')
     check(('!late' in [w for _, w in said.get('silent', [])]), 'a silent adapter is reported')
     crashes = len(said.get('crash', []))
     check(1 <= crashes <= 2, f'a crashing adapter is reported and then asked once a minute ({crashes} reports)')
     limit = 2.4 + 0.008 * seconds + hiccup()
-    check(total <= limit, f'all eleven adapters together used {total:.1f} s CPU in {seconds} s, allowed {limit:.1f}')
+    check(total <= limit, f'all twelve adapters together used {total:.1f} s CPU in {seconds} s, allowed {limit:.1f}')
     check(not [p for p in children if p in rows and 'Z' not in rows[p][2]], 'no adapter outlives the app')
 
 scenes = [threading.Thread(target=run, args=args) for run, args in (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
     (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()),
     (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (used_as_a_command, ()),
-    (commands_that_wait, ()), (charged_once, ()), (batches, ()))]
+    (commands_that_wait, ()), (charged_once, ()), (batches, ()), (nobody_waits, ()), (out_of_sight, ()))]
 
 
 def guarded(run):
     def inner():
         try:
-            run()
+            with at_once:
+                run()
         except Exception as error:   # a scene that breaks has proven nothing
             failures.append(repr(error))
             print(f'FAIL  {error!r}', flush=True)
     return inner
+
+
+# Each scene needs three or four seconds of CPU time before the guard has anything to do, so on a small
+# machine they take turns.
+at_once = threading.Semaphore(2 * (os.cpu_count() or 1) + 2)
 
 
 def tidy():

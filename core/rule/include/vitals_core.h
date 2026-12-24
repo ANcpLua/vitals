@@ -223,7 +223,8 @@ typedef enum { VC_PLATFORM_UNKNOWN = 0, VC_PLATFORM_CLAUDE = 1, VC_PLATFORM_NEON
  * the Mac and never in the repository. */
 vc_touch vc_touch_of(vc_platform platform, const char *const *names, int count, bool was_protected);
 
-/* Everything that can be done to a session, and on whose word. */
+/* Everything that Vitals can do to a session, and on whose word. Mail that somebody writes to an address, a
+ * worker's report to @orchestrator for one, is agent-mail's to deliver and is not asked here. */
 typedef enum { VC_DEED_END = 0, VC_DEED_WAKE = 1, VC_DEED_COMPACT = 2, VC_DEED_MESSAGE = 3 } vc_deed;
 typedef enum {
     VC_WORD_NONE = 0,         /* Vitals or an agent does it by itself */

@@ -5,13 +5,15 @@
  *   spin ticks FILE                writes the time into FILE four times a second
  *   spin hold MEGABYTES            holds that much memory
  *   spin away                      leaves its process group and uses one core
- *   spin leaves                    moves to the process group of its parent and uses one core
+ *   spin leaves FILE               moves to the process group of its parent and uses one core
  *   spin session                   answers each line it reads out of a process with a session of its own
  *   spin children                  starts short processes that each use 50 ms, one after another
  *   spin tools MILLISECONDS        starts tools, one after another, that each end with a child that used so much
  *   spin batches COUNT             starts COUNT processes at a time that do nothing for 0.6 s
  *   spin becomes PROGRAM           uses 3 s, does nothing for 9 s and turns into `PROGRAM hold 1`
- *   spin crowd IDLE BUSY           starts IDLE processes that do nothing, then BUSY that use one core each
+ *   spin crowd IDLE BUSY [FILE]    starts IDLE processes that do nothing, then BUSY that use one core each
+ *   spin forgets COUNT FILE        starts COUNT processes of 60 ms for each line it reads, never waits for them, and answers
+ * With a FILE it writes down each 10 ms its number, its CPU time and the time, for the short-lived.
  * A first argument `bar`, which is how the menu bar is started, is skipped.
  * Whatever happens to the test, each ends by itself after three minutes. */
 #ifdef __linux__
@@ -33,6 +35,17 @@ static void nap(uint64_t us) {
     const struct timespec t = {.tv_sec = (time_t)(us / 1000000), .tv_nsec = (long)(us % 1000000) * 1000};
     nanosleep(&t, NULL);
 }
+static void burn_into(const char *path, int tens_of_ms) {
+    FILE *file = fopen(path, "a");
+    for (int i = 0; i != tens_of_ms; i++) {
+        busy(10000);
+        struct timespec used;
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used);
+        if (!file) continue;
+        fprintf(file, "%d %.4f %.4f\n", (int)getpid(), (double)used.tv_sec + (double)used.tv_nsec / 1e9, (double)vp_now_us() / 1e6);
+        fflush(file);
+    }
+}
 static void *burn(void *unused) { (void)unused; for (;;) busy(1000000); }
 
 int main(int argc, char **argv) {
@@ -51,7 +64,7 @@ int main(int argc, char **argv) {
         burn(NULL);
     }
     if (strcmp(argv[1], "away") == 0) { setsid(); burn(NULL); }
-    if (strcmp(argv[1], "leaves") == 0) { setpgid(0, getpgid(getppid())); burn(NULL); }
+    if (strcmp(argv[1], "leaves") == 0) { setpgid(0, getpgid(getppid())); burn_into(argv[2], -1); }
     if (strcmp(argv[1], "session") == 0) {
         const pid_t child = fork();
         if (child == 0) {
@@ -83,6 +96,7 @@ int main(int argc, char **argv) {
             if (fork() != 0) continue;
             alarm(180);
             if (i < idle) for (;;) nap(1000000);
+            if (argc > 4) burn_into(argv[4], -1);
             burn(NULL);
         }
         for (;;) nap(1000000);
@@ -104,6 +118,18 @@ int main(int argc, char **argv) {
             for (int i = 0; i < atoi(argv[2]); i++) if (fork() == 0) { nap(600000); _exit(0); }
             while (waitpid(-1, NULL, 0) > 0) {}
         }
+    }
+    if (strcmp(argv[1], "forgets") == 0) {
+        for (char line[64]; fgets(line, sizeof line, stdin);) {
+            pid_t child = 0;
+            siginfo_t about;
+            for (int i = 0; i < atoi(argv[2]); i++) if ((child = fork()) == 0) { burn_into(argv[3], 6); _exit(0); }
+            waitid(P_PID, (id_t)child, &about, WEXITED | WNOWAIT);      /* looks, and leaves it there */
+            nap(20000);
+            puts("innocent");
+            fflush(stdout);
+        }
+        return 0;
     }
     if (strcmp(argv[1], "becomes") == 0) {
         busy(3000000);

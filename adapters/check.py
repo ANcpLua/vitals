@@ -122,11 +122,22 @@ def try_out(host, adapter, seconds, say):
     # other. The difference is what an answer costs once the program runs.
     jobs = [lambda: through_the_host(host, adapter, seconds), lambda: ask(program, seconds, 1, 'now\n'), lambda: ask(program, seconds, 50, 'now\n')]
     found = [None] * len(jobs)
-    threads = [threading.Thread(target=lambda k=k: found.__setitem__(k, jobs[k]())) for k in range(len(jobs))]
+    refused = []
+
+    def run(k):
+        try:
+            found[k] = jobs[k]()
+        except OSError as error:
+            refused.append(error.strerror)
+
+    threads = [threading.Thread(target=run, args=(k,)) for k in range(len(jobs))]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    if refused:
+        say(f'FAIL  {name}: cannot be started: {refused[0]}. Is the first line of `run` #!/bin/sh, or another program that is there?')
+        return False
     answers, (_, first), (many, total) = found
     good = [a for a in answers if problem(a, name) is None]
     if not good:
