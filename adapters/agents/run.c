@@ -233,7 +233,8 @@ static bool sessions_changed(long long moment) {
                         "AND json_extract(?4, '$.parkedJobId') IS NULL AND json_type(?4, '$.spare') IS NOT 'true' "
                         "AND json_extract(?4, '$.entrypoint') IS NOT 'cloud' AS counts)");
         forget = prepared("DELETE FROM files WHERE turn <> ?1");
-        each = prepared("SELECT session, pid, updated, started, called, name FROM files WHERE session IS NOT NULL ORDER BY name");
+        each = prepared("SELECT session, pid, updated, started, called, name FROM files WHERE session IS NOT NULL "
+                        "ORDER BY session, updated, name");
         runs = prepared("UPDATE files SET runs = ?2 WHERE name = ?1 AND runs <> ?2");
         clear = prepared("DELETE FROM live");
         /* A resumed session can leave an older file behind: the one written last counts. */
@@ -306,8 +307,11 @@ static const char *const LISTING =
     "    substr(peers.id, 1, instr(peers.id || ':', ':') - 1) AS harness, substr(peers.id, instr(peers.id || ':', ':') + 1) AS session, "
     "    CASE WHEN peers.id LIKE 'cloud:%%' THEN min(until, %s + %d) ELSE until END AS until, "
     "    CASE WHEN peers.id LIKE 'cloud:%%' THEN %s + %d > ?1 ELSE active AND until > ?1 END AS working, "
-    "    coalesce(address_for(live.called, name), nullif(%s, ''), name) AS own, "
-    "    '@' || ltrim(replace(replace(replace(replace(coalesce(given, address_for(live.called, name), nullif(%s, ''), name), "
+    /* When it stops working without anybody writing to the database. */
+    "    CASE WHEN peers.id LIKE 'cloud:%%' THEN %s + %d ELSE until END AS rests, "
+    "    coalesce(nullif(%s, ''), address_for(live.called, name), nullif(%s, ''), name) AS own, "
+    "    '@' || ltrim(replace(replace(replace(replace(coalesce(given, nullif(%s, ''), address_for(live.called, name), "
+    "      nullif(%s, ''), name), "
     "      ' ', ''), char(9), ''), char(10), ''), char(13), ''), '@') AS address "
     "  FROM mail.peers JOIN called ON called.id = peers.id "
     "  LEFT JOIN live ON peers.id LIKE 'claude:%%' AND live.session = lower(substr(peers.id, 8))), "
@@ -329,7 +333,7 @@ static const char *const LISTING =
     /* Without a ref of Claude Code's own the ref is a digest of the id; it only matters where two have one name. */
     "          OR NOT EXISTS(SELECT 1 FROM shown AS twin WHERE twin.id <> shown.id AND twin.address = shown.address COLLATE NOCASE))) "
     "      THEN 'orchestrator' "
-    "      WHEN duty IN ('Orchestrator', 'Worker') THEN lower(duty) "
+    "      WHEN duty IS NOT NULL THEN duty "
     "      WHEN rtrim(rtrim(lower(substr(address, 2)), '0123456789'), '-') IN ('orchestrator', 'worker') "
     "      THEN rtrim(rtrim(lower(substr(address, 2)), '0123456789'), '-') END AS role FROM shown WHERE parent IS NULL "
     "  UNION ALL SELECT 'subagent', NULL, coalesce((SELECT address FROM every WHERE lower(id) = 'agy:' || shown.parent), "
@@ -345,7 +349,7 @@ static const char *const LISTING =
     "SELECT json_object('text', main || ' agents' || iif(asleep, ', ' || asleep || ' without an address', ''), "
     "    'state', iif(asleep, 'look', 'fine'), 'badge', main, 'readable', json('true'), "
     "    'agents', (SELECT json_group_array(json(line)) FROM lines)), "
-    "  (SELECT min(until) FROM shown WHERE until > ?1) FROM counts";
+    "  (SELECT min(at) FROM (SELECT until AS at FROM shown UNION ALL SELECT rests FROM shown) WHERE at > ?1) FROM counts";
 
 /* agy conversations that another one started. Such a child registers its own inbox. While agy's database
  * cannot be read the last known ones hold, so that no subagent turns into a main agent. */
@@ -359,22 +363,25 @@ static bool read_parents(other *agy) {
     return false;
 }
 
-/* agent-mail numbers every chat since 2026-12-24 and calls it by its role: `localWorker-47`, `localOrchestrator-46`,
- * and `local-45` for a chief, the one Alexander talks to (mail_names.py: spell, by_id). `@cordinator` has no number. */
+/* agent-mail numbers every chat since 2026-12-24 (mail_names.py: spell, by_id). The number is the chat, and the role
+ * before it only says what it does: `localWorker-47`, or `localOrchestrator-46` for every other one. A hosted chat has
+ * its number from the relay, as `cloud-07`. `@cordinator` has no number. */
 #define NUMBERED(what) "(SELECT " what " FROM mail.names WHERE names.id = peers.id AND held = 1 AND n > 0 " \
     "AND NOT (lower(peers.address) = 'cordinator' AND EXISTS(SELECT 1 FROM mail.names AS kept WHERE kept.id = peers.id " \
     "AND kept.n = 0 AND kept.held = 1)) ORDER BY since, n LIMIT 1)"
 
 /* The whole answer, and when the next row lapses without anybody writing to the database. */
 static char *listing(double now, double *lapse) {
-    const char *const called = column("last_call", "until"), *const address = column("address", "''");
+    const char *const called = column("last_call", "until"), *const address = column("address", "''"),
+        *const hosted = column("hosted_address", "''");
     sqlite3_int64 names = 0;
     number("SELECT count(*) FROM pragma_table_info('names', 'mail') WHERE name IN ('n', 'id', 'role', 'since', 'held')", &names);
     const bool numbered = names == 5 && *address == 'a';
     char *sql = sqlite3_mprintf(LISTING,
-                                numbered ? NUMBERED("'local' || iif(role IN ('Orchestrator', 'Worker'), role, '') || printf('-%02d', n)") : "NULL",
-                                numbered ? NUMBERED("role") : "NULL", column("oneshot", "0"), column("signed_out", "0"), column("ref", "''"),
-                                called, HOSTED_LISTED_S, called, HOSTED_WORKING_S, address, address);
+                                numbered ? NUMBERED("'local' || iif(role = 'Worker', role, 'Orchestrator') || printf('-%02d', n)") : "NULL",
+                                numbered ? NUMBERED("iif(role = 'Worker', 'worker', 'orchestrator')") : "NULL", column("oneshot", "0"), column("signed_out", "0"), column("ref", "''"),
+                                called, HOSTED_LISTED_S, called, HOSTED_WORKING_S, called, HOSTED_WORKING_S,
+                                hosted, address, hosted, address);
     sqlite3_stmt *statement = NULL;
     char *answer = NULL;
     if (sql && sqlite3_prepare_v2(db, sql, -1, &statement, NULL) == SQLITE_OK) {

@@ -23,7 +23,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -43,7 +42,8 @@ typedef struct {
     uint64_t started;
     vc_group group;
     pid_t top;          /* the child of the menu bar it belongs to; itself for the menu bar */
-    pid_t root;         /* the menu bar */
+    pid_t root;         /* the menu bar, or itself for what one has left behind */
+    pid_t session;      /* a menu bar's own, in which only Vitals can be, or 0 */
     bool stopped;       /* by us */
     int went_on;        /* looks in a row in which it had worked although it was stopped */
     bool seen;
@@ -66,6 +66,8 @@ static member members[MAX_MEMBERS];
 static int member_count, count_of[VC_GROUPS];   /* seen in this look */
 static int ended_of[VC_GROUPS];                 /* ended, and nobody has waited for them */
 static uint64_t last_look_us, hurry_until_us;
+static bool tight;              /* the windows or adapters have little left */
+static int64_t guard_us;        /* what the windows paid for the guard in this look */
 static const char *program = "/Vitals.app/Contents/MacOS/vitals";
 static const char *adapter_host = "vitals-host";   /* next to the program */
 static const char *state_file = "/var/run/vitals-guard.state";
@@ -118,6 +120,13 @@ static member *current(pid_t pid) {
         if (members[i].pid == pid && members[i].seen) return &members[i];
     }
     return NULL;
+}
+
+/* The menu bar whose session this is, or something that one has left behind. A command shares the session of the shell
+ * that started it with other programs, so that one is nobody's. */
+static pid_t owner(pid_t session) {
+    for (int i = 0; session > 0 && i < member_count; i++) if (members[i].session == session) return members[i].root;
+    return 0;
 }
 
 static bool runs(pid_t pid, const char *ending) {
@@ -206,8 +215,10 @@ static bool note(pid_t pid, const vp_usage *use, pid_t top, pid_t root, uint64_t
             one_too_many(pid, use->started, most_of[group], sum->now_us);
             return false;
         }
+        const pid_t session = getsid(pid);
+        const bool own = session == root || owner(session) != 0;
         m = &members[member_count++];
-        *m = (member){.pid = pid, .started = use->started};
+        *m = (member){.pid = pid, .started = use->started, .session = own ? session : 0};
         if (use->started_us < since_us) {
             m->own_us = use->cpu_us;
             m->reaped_us = use->reaped_us;
@@ -255,8 +266,8 @@ static void walk_the_rest(uint64_t since_us, vc_sample *sum) {
         member *m = &members[i];
         if (m->seen || !alive(m->pid, m->started)) continue;
         if (!current(m->root)) m->root = m->top = m->pid;
-        else if (getsid(m->pid) != m->root) continue;
-        else if (!current(m->top)) m->top = m->pid;
+        else if (getsid(m->pid) != getsid(m->root)) continue;
+        else if (!current(m->top) || current(m->top)->ended) m->top = m->pid;
         walk(m->pid, m->group == VC_MENU_BAR ? 0 : m->top, m->root, since_us, sum);
     }
 }
@@ -265,19 +276,20 @@ static void walk_the_rest(uint64_t since_us, vc_sample *sum) {
  * session of its own, and whatever is still in that is one of Vitals. It belongs to the window or adapter whose
  * process group it is in. */
 static pid_t orphans[VP_MAX_PIDS];
-static int orphan_count; static int d_seen;
+static int orphan_count;
 
 static void walk_the_orphans(uint64_t since_us, vc_sample *sum) {
     for (int i = 0; i < orphan_count; i++) {
-        const pid_t pid = orphans[i], root = getsid(pid);
+        const pid_t pid = orphans[i], root = owner(getsid(pid));
         vp_usage use;
-        if (current(pid) || !current(root) || !vp_read(pid, &use) || current(use.parent)) continue;
-        d_seen++;
-        const member *leader = current(getpgid(pid));
-        walk(pid, leader && leader->group != VC_MENU_BAR ? leader->top : pid, root, since_us, sum);
+        if (current(pid) || root == 0 || !vp_read(pid, &use) || current(use.parent)) continue;
+        const member *leader = current(getpgid(pid)), *top = leader && leader->group != VC_MENU_BAR ? current(leader->top) : NULL;
+        walk(pid, top && !top->ended ? top->pid : pid, current(root) ? root : pid, since_us, sum);
     }
     orphan_count = 0;
 }
+
+enum { WINDOWS_GET_US = VC_WINDOWS_RATE_PPM + VC_ADAPTERS_RATE_PPM };     /* each second, with what the adapters leave */
 
 /* The time of ended children shows up in their parent. What was charged while they lived is not
  * charged again; the rest, and children too short to be seen, is charged to that parent. One that has
@@ -286,7 +298,6 @@ static void walk_the_orphans(uint64_t since_us, vc_sample *sum) {
  * `cat <(work)`. How much it used after it was last seen nobody knows, so more looks follow for a while. Between two
  * looks far apart others may have ended too and hide that. So a few looks follow as well when a program and its
  * parent are gone at once. */
-static int d_lost, d_unsure; static int64_t d_charged;
 static void settle(vc_sample *sum) {
     int64_t lost = 0;
     bool unsure = false;
@@ -320,8 +331,23 @@ static void settle(vc_sample *sum) {
         m->old_credit_us = m->old_credit_us > known ? m->credit_us : credit - known;
         m->credit_us = 0;
     }
-    d_lost += lost > 0; d_unsure += unsure; d_charged += sum->cpu_us[VC_WINDOWS];
-    const uint64_t until = sum->now_us + (lost > VC_STILL_US / 10 ? 2000000 : unsure ? 200000 : 0);
+    /* The guard's own looks cost as well. So when two seconds of them found no more than what comes in, the next wait
+     * for ten seconds, unless more than that is lost meanwhile or little is left. */
+    static bool fast;
+    static uint64_t until_us;
+    static int64_t found_us;
+    const bool over = sum->now_us >= until_us;
+    found_us += lost;
+    if (tight || (over && !fast) ? lost > VC_STILL_US / 10 : fast ? over && found_us > 2 * WINDOWS_GET_US : found_us > 10 * WINDOWS_GET_US) {
+        fast = true;
+        until_us = sum->now_us + 2000000;
+        found_us = 0;
+    } else if (fast && over) {
+        fast = false;
+        until_us = sum->now_us + 10000000;
+        found_us = 0;
+    }
+    const uint64_t until = fast ? until_us : sum->now_us + (unsure ? 200000 : 0);
     if (until > hurry_until_us) hurry_until_us = until;
 }
 
@@ -379,7 +405,9 @@ static void search(bool again, uint64_t now_us) {
     }
     orphan_count = 0;
     for (int i = 0; i < count; i++) {
-        if (is_new[i] && pids[i] > 1 && !is_root(pids[i]) && is_root(getsid(pids[i]))) orphans[orphan_count++] = pids[i];
+        if (!is_new[i] || pids[i] <= 1 || is_root(pids[i])) continue;
+        const pid_t session = getsid(pids[i]);
+        if (is_root(session) || owner(session) != 0) orphans[orphan_count++] = pids[i];
     }
 }
 
@@ -399,13 +427,18 @@ static vc_sample look(uint64_t now_us, bool first_look) {
     }
     walk_the_rest(since_us, &sum);
     walk_the_orphans(since_us, &sum);
+    /* Those that somebody has waited for since the last look no longer count. */
+    for (int i = 0; i < member_count; i++) ended_of[members[i].group] -= members[i].ended && !members[i].seen;
     last_look_us = now_us;
     end_the_crowd(&sum);
     settle(&sum);
-    /* The guard is part of what Vitals costs. */
+    /* The guard is part of what Vitals costs. When it looks often because of the windows, they pay for that. */
     static int64_t own;
+    const bool often = tight || now_us < hurry_until_us;
+    guard_us = 0;
     if (vp_read(getpid(), &use)) {
-        if (!first_look) sum.cpu_us[VC_MENU_BAR] += use.cpu_us - own;
+        if (!first_look) sum.cpu_us[often ? VC_WINDOWS : VC_MENU_BAR] += use.cpu_us - own;
+        if (!first_look && often) guard_us = use.cpu_us - own;
         own = use.cpu_us;
     }
     return sum;
@@ -581,17 +614,6 @@ static void publish(const vc_verdict *v, const vc_sample *s) {
     if (whole) rename(temporary, state_file);
 }
 
-/* What the guard itself has used since the last call. */
-static int64_t own_time(void) {
-    static int64_t before;
-    struct rusage use = {0};
-    getrusage(RUSAGE_SELF, &use);
-    const int64_t now = (int64_t)(use.ru_utime.tv_sec + use.ru_stime.tv_sec) * 1000000 + use.ru_utime.tv_usec + use.ru_stime.tv_usec;
-    const int64_t used = now - before;
-    before = now;
-    return used;
-}
-
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--seal") == 0) { printf("%016" PRIx64 "\n", vc_seal()); return 0; }
@@ -625,12 +647,11 @@ int main(int argc, char **argv) {
             searched = now;
             if (again) searched_all = now;
         }
-        vc_sample used = look(now, first);
-        /* The guard counts as well. Whoever makes it look often pays for that. */
-        used.cpu_us[now < hurry_until_us || last.action[VC_WINDOWS] != VC_RUN ? VC_WINDOWS : VC_MENU_BAR] += own_time();
+        tight = last.action[VC_WINDOWS] != VC_RUN || last.action[VC_ADAPTERS] != VC_RUN;
+        const vc_sample used = look(now, first);
         const vc_verdict v = vc_judge(budget, used);
         budget = v.budget;
-        choose(budget.paused[VC_WINDOWS], elapsed, used.cpu_us[VC_WINDOWS]);
+        choose(budget.paused[VC_WINDOWS], elapsed, used.cpu_us[VC_WINDOWS] - guard_us);
         hold(&v);
         end_restless();
         end_the_careless();
@@ -661,13 +682,6 @@ int main(int argc, char **argv) {
         step += 2654435769u;        /* the golden ratio: no two steps are near each other for long */
         const uint64_t due = member_count == 0 ? 1000000 : v.check_in_us, early = (due / 4 * (step >> 16)) >> 16;
         const uint64_t nap = now < hurry_until_us ? VC_NAP_US : due - early;
-        static int d_looks, d_fast; static uint64_t d_at, d_busy, d_naps; static int64_t d_before;
-        d_looks++; d_fast += nap == VC_NAP_US; d_busy += vp_now_us() - now; d_naps += nap;
-        if (now - d_at > 5000000) {
-            fprintf(stderr, "%.3f looks %d fast %d, %.2f ms a look, naps %.2f s of %.2f, orphans %d lost %d unsure %d charged %.3f, members %d\n", (double)(now % 1000000000) / 1e6, d_looks, d_fast,
-                    (double)d_busy / 1e3 / d_looks, (double)d_naps / 1e6, (double)(now - d_at) / 1e6, d_seen, d_lost, d_unsure, (double)(d_charged - d_before) / 1e6, member_count);
-            d_at = now; d_looks = d_fast = d_seen = d_lost = d_unsure = 0; d_busy = d_naps = 0; d_before = d_charged;
-        }
         vp_nap(nap);
     }
     let_go();

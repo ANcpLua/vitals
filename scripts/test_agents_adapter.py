@@ -132,6 +132,10 @@ with tempfile.TemporaryDirectory() as folder:
     session(old.pid, 'dddddddd-0000', file='1', age=60, name='worker-3')
     if rows().get('@worker-5', {}).get('pid') != idle.pid or '@worker-3' in rows():
         fail('the older record of a resumed session won')
+    # The first process writes again.
+    session(old.pid, 'dddddddd-0000', file='1', age=-60, name='worker-5')
+    if rows()['@worker-5']['pid'] != old.pid:
+        fail('of two processes of one session the one that wrote last is not shown')
     (sessions / '1.json').unlink()
 
     # Who `@orchestrator` is can be written as an address, as the original name and with a ref.
@@ -156,21 +160,25 @@ with tempfile.TemporaryDirectory() as folder:
             (9, 'agy:twin/child', 'Worker', 1, 1)])
     register('agy:twin', 'neon-twin', address='Cordinator')
     found = rows()
-    if {'@localWorker-07', '@local-06', '@Cordinator'} - set(found) or '@worker-5' in found:
+    if {'@localWorker-07', '@localOrchestrator-06', '@Cordinator'} - set(found) or '@worker-5' in found:
         fail(f'the numbered names are not shown: {sorted(map(str, found))}')
-    if found['@localWorker-07']['role'] != 'worker' or 'role' in found['@Cordinator']:
-        fail(f'a wrong role: {found["@localWorker-07"]}')
-    if [a['parent'] for a in ask()['agents'] if a['kind'] == 'subagent'] != ['@local-06']:
+    roles = {a.get('address'): a.get('role') for a in ask()['agents'] if a['kind'] == 'main'}
+    if [roles[a] for a in ('@localWorker-07', '@localOrchestrator-06', '@Cordinator')] != ['worker', 'orchestrator', None]:
+        fail(f'a wrong role: {found}')
+    if [a['parent'] for a in ask()['agents'] if a['kind'] == 'subagent'] != ['@localOrchestrator-06']:
         fail('a subagent does not stand below the numbered name')
     with database:
         database.execute("UPDATE names SET role='Orchestrator' WHERE n=7")
     if rows().get('@localOrchestrator-07', {}).get('role') != 'orchestrator':
         fail('a new role is not in the next answer')
-    for said, leads in (('@localWorker-07', '@localOrchestrator-07'), ('@worker-5', '@localOrchestrator-07'), ('local-06', '@local-06'),
-                        ('@localWorker-06', '@local-06')):
+    # The number is the chat, whatever role stands before it.
+    with database:
+        database.execute("UPDATE names SET role='Worker'")
+    for said, leads in (('@localOrchestrator-07', '@localWorker-07'), ('@worker-5', '@localWorker-07'), ('local-06', '@localWorker-06'),
+                        ('@localOrchestrator-06', '@localWorker-06')):
         (state / 'orchestrator.json').write_text(json.dumps({'address': said}))
         roles = {a['address']: a.get('role') for a in ask()['agents'] if 'address' in a}
-        if roles[leads] != 'orchestrator' or (leads != '@local-06' and roles['@local-06']):
+        if [a for a in ('@localWorker-06', '@localWorker-07') if roles[a] == 'orchestrator'] != [leads]:
             fail(f'@orchestrator is {said}, and the roles are {roles}')
     (state / 'orchestrator.json').unlink()
     register('agy:twin', 'neon-twin', address='renamed')
@@ -178,6 +186,20 @@ with tempfile.TemporaryDirectory() as folder:
         fail('a chat that gave up the name @cordinator has no number')
     with database:
         database.execute('DROP TABLE names')
+        # The relay numbers the hosted chats.
+        database.execute("ALTER TABLE peers ADD COLUMN hosted_address TEXT NOT NULL DEFAULT ''")
+        database.execute("UPDATE peers SET hosted_address='cloud-07' WHERE id='cloud:quiet'")
+    if '@cloud-07' not in rows() or '@cloud-quiet' in rows() or '@cloud-example' not in rows():
+        fail(f'a hosted chat does not go by its number: {sorted(map(str, rows()))}')
+    with database:
+        database.execute('ALTER TABLE peers DROP COLUMN hosted_address')
+    # It stops working ten minutes after its last call, also when nobody writes to the database then.
+    register('cloud:example', 'cloud-example', until=week, silent=599.3)
+    if not rows()['@cloud-example']['working']:
+        fail('a hosted chat rests before its ten minutes are over')
+    time.sleep(1)
+    if rows()['@cloud-example']['working']:
+        fail('a hosted chat works on after its ten minutes')
 
     # agy's own database: a child that only appears there later, no agy that has it open (then its -wal and -shm
     # files are gone), one that cannot be read, and an agy that starts again.

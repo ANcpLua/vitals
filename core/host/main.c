@@ -230,15 +230,22 @@ static void signal_group(pid_t pid, int number) {
     kill(-pid, number);
 }
 
+/* The same for everything else of it: below it, and below the others of its group. One that has lost its parent is
+ * only found in the group, and what that has started can have a group of its own, as `timeout` in a script does.
+ * Returns whether there is anybody. */
+static bool signal_others(pid_t pid, int number) {
+    int others = vp_signal_below(pid, number), n;
+    pid_t *group = vp_group(pid, &n);
+    for (int i = 0; i < n; i++) if (group[i] != pid) others += 1 + vp_signal_below(group[i], number);
+    free(group);
+    return others > 0;
+}
+
 /* Stops an adapter. A stop can miss a program that is just being started (seen on macOS 27 on
  * 2026-12-24: it then used 2 s of CPU), so an adapter that has started others is looked at again. */
 static void stop(process *p, uint64_t again_us) {
     signal_group(p->pid, SIGSTOP);
-    int others = vp_signal_below(p->pid, SIGSTOP), n;
-    pid_t *group = vp_group(p->pid, &n);
-    for (int i = 0; i < n; i++) others += group[i] != p->pid;
-    free(group);
-    p->look_us = others > 0 ? vp_now_us() + again_us : 0;
+    p->look_us = signal_others(p->pid, SIGSTOP) ? vp_now_us() + again_us : 0;
 }
 
 static int64_t used_by(struct rusage use) {
@@ -253,7 +260,7 @@ static int64_t end(process *p) {
     int status;
     signal_group(p->pid, SIGSTOP);
     const int64_t seen = cost_of(p).cpu_us;     /* a killed child that nobody waits for is missing in `use` */
-    vp_signal_below(p->pid, SIGKILL);
+    signal_others(p->pid, SIGKILL);
     signal_group(p->pid, SIGKILL);
     for (int i = 0; i < 100 && wait4(p->pid, &status, WNOHANG, &use) == 0; i++) nanosleep(&(struct timespec){.tv_nsec = 2000000}, NULL);
     close(p->in);
@@ -340,7 +347,7 @@ static void ask(int i, uint64_t now) {
         return;
     }
     adapters[i].busy = true;
-    vp_signal_below(p->pid, SIGCONT);
+    signal_others(p->pid, SIGCONT);
     signal_group(p->pid, SIGCONT);
     if (write(p->in, "now\n", 4) < 0 && errno != EPIPE) settle(i, FAILED, true);
 }

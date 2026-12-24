@@ -20,6 +20,8 @@
  *   spin nags                      tells its parent again and again to go on, and never answers
  *   spin reaps COMMAND...          Linux: runs COMMAND, and waits at once for whatever loses its parent below it
  *   spin forgetful FILE            starts tools that leave a child of 250 ms unwaited for, and a helper of 250 ms after each
+ *   spin collects COUNT            starts COUNT at a time that end at once, and waits for all of them 0.4 s later
+ *   spin unwaited COMMAND...       like `host`, but never waits for them
  *   spin helpers MS HELPER COMMAND starts COMMAND through /bin/sh, and HELPER each MS. It waits for ten at a time
  * With a FILE it writes down each 10 ms its number, its CPU time and the time, for the short-lived.
  * A first argument `bar`, which is how the menu bar is started, is skipped.
@@ -72,11 +74,17 @@ int main(int argc, char **argv) {
 #endif
     alarm(180);
     if (strcmp(argv[1], "nags") == 0) for (;;) { kill(getppid(), SIGCONT); nap(150000); }
-    if (strcmp(argv[1], "host") == 0) {
+    if (strcmp(argv[1], "collects") == 0) for (;;) {
+        for (int i = 0; i < atoi(argv[2]); i++) if (fork() == 0) _exit(0);
+        nap(400000);
+        while (wait(NULL) > 0) {}
+        nap(600000);
+    }
+    if (strcmp(argv[1], "host") == 0 || strcmp(argv[1], "unwaited") == 0) {
         for (int i = 2; i < argc; i++) {
             if (fork() == 0) { execl("/bin/sh", "sh", "-c", argv[i], (char *)NULL); _exit(127); }
         }
-        for (;;) { while (waitpid(-1, NULL, WNOHANG) > 0) {} nap(50000); }
+        for (;;) { while (argv[1][0] == 'h' && waitpid(-1, NULL, WNOHANG) > 0) {} nap(50000); }
     }
     if (strcmp(argv[1], "burn") == 0) {
         pthread_t t;
