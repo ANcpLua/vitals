@@ -26,6 +26,13 @@ final class Paced {
         }
     }
 
+    /// The action was just run some other way; the pause counts from here.
+    func ran() {
+        waiting?.cancel()
+        waiting = nil
+        last = .now
+    }
+
     /// Drops what waits; the next request does not wait for the pause either.
     func reset() {
         waiting?.cancel()

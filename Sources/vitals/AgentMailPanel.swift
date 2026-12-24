@@ -27,7 +27,12 @@ final class AgentMailModel: ObservableObject {
     private var listAgain = false
     private var readAgain = false
     private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
-        if roster { self?.rosterPace.request() }
+        if roster {
+            self?.names.check { changed in
+                guard let self, self.observing else { return }
+                if changed { self.namePace.request() } else { self.rosterPace.request() }
+            }
+        }
         if inbox { self?.readInbox() }
     }
     /// Working agents change the roster with every turn, and each reading runs agent-mail once.
@@ -37,7 +42,15 @@ final class AgentMailModel: ObservableObject {
     } action: { [weak self] in
         self?.refreshRoster()
     }
+    /// A changed name does not wait for the roster's pause, and one asking serves both.
+    private lazy var namePace = Paced { ScanPace.names } action: { [weak self] in
+        self?.rosterPace.ran()
+        self?.refreshRoster()
+    }
     private let rosterPause: Duration
+    /// The roster on show is from before the mail store was watched again.
+    var onRosterStale: (() -> Void)?
+    private lazy var names = RosterNames(store: database.url)
     private var observing = false
     @Published var mode = ComposeMode.signed { didSet { if mode != oldValue { delivery = nil } } }
     var onRoster: (([AgentMailPeer]) -> Void)?
@@ -142,7 +155,14 @@ final class AgentMailModel: ObservableObject {
         if shown != observing {
             observing = shown
             rosterPace.reset()
-            if shown { observation.start() } else { observation.stop() }
+            namePace.reset()
+            names.forget()
+            if shown {
+                onRosterStale?()
+                observation.start()
+            } else {
+                observation.stop()
+            }
         } else if opening {
             rosterPace.reset()
             refreshRoster()
