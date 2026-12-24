@@ -46,6 +46,7 @@ typedef struct {
     int64_t lost_us;          /* what of that is found nowhere any more: a program that ends after its parent */
     int64_t before_us;        /* total_us after its last answer, so work in between is paid too */
     uint64_t look_us;         /* when to look whether it really stands still; 0 when it does */
+    int64_t excused_us;       /* what it used after its answer because the stop had missed a program */
     int64_t looks_us;         /* what looking at it has cost since its last answer. It pays that itself */
     char *watched[MAX_WATCHED];
     bool armed[MAX_WATCHED];
@@ -247,7 +248,7 @@ static bool signal_others(pid_t pid, int number) {
 static bool stop_all(pid_t pid) {
     signal_group(pid, SIGSTOP);
     if (!signal_others(pid, SIGSTOP)) return false;
-    vp_nap(1000);
+    vp_nap(5000);
     signal_others(pid, SIGSTOP);
     return true;
 }
@@ -337,6 +338,7 @@ static void settle(int i, outcome what, bool ended) {
     purse = vc_pay(purse, adapters, i, used);
     adapters[i] = vc_answered(adapters[i], p->asked_us, used, what == ANSWERED);
     if (what == NEEDS_MORE) adapters[i].woken = true;
+    p->excused_us = -1;
     p->length = 0;
     p->before_us = ended ? 0 : total;
     if (adapters[i].strikes >= VC_MAX_STRIKES) say(p->name, "!failing");
@@ -392,11 +394,13 @@ static void hear(int i) {
 }
 
 /* Between two questions nothing of an adapter may run. What it used all the same it pays, and it
- * is ended. The looks get rarer, up to ten seconds after the answer. */
+ * is ended. Only the first look excuses it: a program that was just being started when it answered may have been
+ * missed, and is stopped now. The looks get rarer, up to ten seconds after the answer. */
 static void look_again(int i, uint64_t now) {
     process *p = processes[i];
     const cost all = look_at(p);
-    if (all.cpu_us - p->before_us <= VC_STILL_US && !too_many(&all)) {
+    if (p->excused_us < 0) { p->excused_us = since(p, all.cpu_us); if (p->excused_us > VC_STILL_US) fprintf(stderr, "      %s: excused %.3f s, %d processes\n", p->name, (double)p->excused_us / 1e6, all.processes); }
+    if (all.cpu_us - p->before_us - p->excused_us <= VC_STILL_US && !too_many(&all)) {
         const uint64_t since_answer = now - p->asked_us;
         stop(p, since_answer * 3);
         if (since_answer > 3000000) p->look_us = 0;
