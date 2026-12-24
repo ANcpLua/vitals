@@ -400,10 +400,11 @@ def nobody_waits():
 
 def used_as_a_command():
     # A command of the same program that has lost its shell looks like a second menu bar. It is held, and
-    # the real one is not.
+    # the real one is not. The guard sees it first while it is still the program that starts it, as launchd's.
     with Scene(f'exec "{spin}" load 1') as scene:
         time.sleep(1.5)
-        wild = scene.command('burn', '1')
+        wild = subprocess.Popen(['/bin/sh', '-c', f'sleep 1.2; exec "{scene.program}" burn 1'], start_new_session=True)
+        scene.commands.append(wild)
         states, end = set(), time.monotonic() + seconds
         while time.monotonic() < end:
             states.add(table()[scene.app.pid][2])

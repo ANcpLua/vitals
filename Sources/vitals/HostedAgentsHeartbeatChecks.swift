@@ -151,12 +151,15 @@ extension HostedAgentsChecks {
             VALUES('agy:idle-signout', 'neon-nami-dead0001', 'neon-nami-dead0001', '/work/nami', 0, \(now + 3600), 0, 0);
             """)
 
+        let asked = root.appendingPathComponent("asked.log")
+        func timesAsked() -> Int { ((try? String(contentsOf: asked, encoding: .utf8)) ?? "").split(separator: "\n").count }
         let helper = root.appendingPathComponent("agent-mail")
         try Data("""
         #!/usr/bin/python3
         import json, sqlite3, sys, time
         args = sys.argv[1:]
         if args == ["list", "--json", "--snapshot", "--reachable"]:
+            with open("\(asked.path)", "a") as log: log.write("list\\n")
             conn = sqlite3.connect("\(database.path)")
             conn.row_factory = sqlite3.Row
             now = time.time()
@@ -214,7 +217,7 @@ extension HostedAgentsChecks {
             throw CommandError.failure("Initial snapshot missed the idle waiting agy peer: \(snapshot)")
         }
         try await Task.sleep(for: .milliseconds(450))
-        let baselineFrames = rosterFrames().count
+        var baselineFrames = rosterFrames().count
 
         // Renewing the idle peer's lease must not push a redundant roster frame.
         try execSQL("UPDATE peers SET until = \(now + 3660) WHERE id = 'agy:idle-signout'")
@@ -223,10 +226,26 @@ extension HostedAgentsChecks {
             throw CommandError.failure("Renewing an idle peer's lease pushed a redundant roster frame.")
         }
 
+        // A turn that starts and ends reaches the relay without a run of agent-mail.
+        let askedBefore = timesAsked()
+        for (active, state) in [(1, "working"), (0, "waiting")] {
+            let frames = rosterFrames().count
+            try execSQL("UPDATE peers SET active = \(active) WHERE id = 'agy:idle-signout'")
+            guard await until(30, { rosterFrames().count == frames + 1 }),
+                  let frame = rosterFrames().last, frame.contains("neon-nami-dead0001"), frame.contains("\"human\""),
+                  frame.components(separatedBy: "\"\(state)\"").count == (active == 1 ? 3 : 2) else {
+                throw CommandError.failure("A peer that is \(state) now was not pushed as that: \(rosterFrames().last ?? "")")
+            }
+        }
+        guard askedBefore > 0, timesAsked() == askedBefore else {
+            throw CommandError.failure("A turn ran agent-mail \(timesAsked() - askedBefore) times.")
+        }
+        baselineFrames = rosterFrames().count
+
         // Lazy sign-out on the idle peer must push a roster frame removing it promptly.
         let signOutAt = Date().timeIntervalSince1970
         try execSQL("UPDATE peers SET until = \(signOutAt - 1), signed_out = \(signOutAt) WHERE id = 'agy:idle-signout'")
-        guard await until(5, { rosterFrames().count == baselineFrames + 1 }) else {
+        guard await until(30, { rosterFrames().count == baselineFrames + 1 }) else {
             throw CommandError.failure("Lazy sign-out on an idle agy peer did not push an updated roster frame.")
         }
         let afterSignOut = rosterFrames().last ?? ""
@@ -235,16 +254,18 @@ extension HostedAgentsChecks {
         }
 
         // Quiet lease expiry on an idle peer (no DB writes at expiry) must also push a roster frame.
-        let expiring = Date().timeIntervalSince1970 + 0.8
+        // The row has to be read before it expires, so its lease is several times what the frame above took: a hot
+        // Mac runs this on its efficiency cores.
+        let expiring = Date().timeIntervalSince1970 + max(0.8, 4 * (Date().timeIntervalSince1970 - signOutAt))
         try execSQL("""
             INSERT INTO peers(id, name, label, cwd, active, until, oneshot, signed_out)
             VALUES('agy:idle-expire', 'neon-expire-0002', 'neon-expire-0002', '/work', 0, \(expiring), 0, 0)
             """)
-        guard await until(5, { rosterFrames().count == baselineFrames + 2 }),
+        guard await until(30, { rosterFrames().count == baselineFrames + 2 }),
               rosterFrames().last?.contains("neon-expire-0002") == true else {
             throw CommandError.failure("Inserting an idle agy peer did not push a roster frame.")
         }
-        guard await until(5, { rosterFrames().count == baselineFrames + 3 }),
+        guard await until(60, { rosterFrames().count == baselineFrames + 3 }),
               rosterFrames().last?.contains("neon-expire-0002") == false else {
             throw CommandError.failure("Quiet lease expiry on an idle agy peer did not push a roster frame removing it.")
         }

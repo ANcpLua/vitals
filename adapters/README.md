@@ -59,7 +59,7 @@ session files. `adapters/check.py` refuses a row that breaks this:
 
 | Row | Fields |
 | --- | --- |
-| a main agent on the mail list | `"kind": "main"`, `"address": "@name"`, and `"role"`: `orchestrator` or `worker`, once its name is `orchestratorN` or `workerN` |
+| a main agent on the mail list | `"kind": "main"`, `"address": "@name"`, and `"role"`: `orchestrator` or `worker`, once agent-mail calls it `localOrchestrator-N` or `localWorker-N`, or it is `@orchestrator`. A chief (`local-N`), the chat Alexander talks to, has none |
 | a main agent without an address | `"kind": "main"`, `"pid"`: the window shows only the button that wakes it, or no button if it is protected |
 | every main agent | `"names"`: whatever else it is called, such as its chat title, its first name and its aliases, `null` for one that could not be read. For `vc_touch_of` only: the window shows the address and no other name |
 | a subagent | `"kind": "subagent"`, `"parent": "@name"`, never an address or a role of its own |
