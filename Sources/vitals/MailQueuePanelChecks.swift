@@ -81,6 +81,12 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("The open mail queue window does not list the invented queue: \(model.shown.summary.text), \(model.problem ?? "no problem").")
         }
 
+        // The list keeps its share of the window, so that opening a mail does not move the rows.
+        guard MailQueueView.listWidth(in: 640) == 300, MailQueueView.listWidth(in: 860) == 361,
+              MailQueueView.listWidth(in: 1_600) == 420 else {
+            throw CommandError.failure("The mail list is not about two fifths of its window, between 300 and 420 points.")
+        }
+
         // A mail that its chat reads while Alexander has it open stays readable and says that it left.
         let first = model.shown.mails[0]
         model.selection = first.id
