@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs the guard so that it belongs to the system: root owns it and starts it, and no agent
-# running as Alexander can change or stop it. Sealed. One step for Alexander, with his password:
+# running as Alexander can change or stop it. Sealed. One step for Alexander, with their password:
 #
 #   sudo core/install-guard.sh            install or replace
 #   sudo core/install-guard.sh --remove   take it out again

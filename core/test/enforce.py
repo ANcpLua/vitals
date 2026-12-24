@@ -309,7 +309,9 @@ def let_go_on():
     with Scene(f'exec "{spin}" burn 1') as scene:
         time.sleep(0.5)
         used, guests = scene.used(), [p for p in descendants(scene.app.pid, table()) if p != scene.app.pid]
-        for turn in range(100 * seconds):
+        turn = 0
+        while time.monotonic() - scene.started < seconds:
+            turn += 1
             for pid in guests:
                 try:
                     os.kill(pid, signal.SIGCONT)
@@ -448,6 +450,19 @@ def out_of_sight():
     check(left > 0 and longest <= 1.5 + hiccup(), f'an adapter that leaves its work to another process is ended with it (after {longest:.1f} s at most)')
 
 
+def starts_anew():
+    # A program that exits after each line is started again for each question. That is no reason to ask it less
+    # often. Beside many others it is, because a start costs more than going on.
+    folder, adapter = folder_of_adapters()
+    adapter('good', 2, '#!/bin/sh\nwhile read -r _; do echo "fine"; done\n')
+    adapter('once', 2, '#!/bin/sh\necho "one answer, then gone"\n')
+    app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    time.sleep(seconds)
+    said = app.communicate()[0].splitlines()
+    good, once = said.count('good\tfine'), said.count('once\tone answer, then gone')
+    check(good >= 5 and once >= 0.8 * good and good + once == len(said), f'one that exits after each line answers as often as one that stays ({once} and {good} times)')
+
+
 def adapters():
     # The adapter host: a good adapter, an alarm, and bad ones share one directory.
     (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place))
@@ -506,8 +521,7 @@ def adapters():
     check(len(alarms) >= seconds * 0.6 / (1 + hiccup()) and gap <= 2.5 + hiccup(), f'the alarm answered {len(alarms)} times in {seconds} s, longest gap {gap:.1f} s')
     good, once, session = ([w for _, w in said.get(who, []) if not w.startswith('!')] for who in ('good', 'once', 'session'))
     check(len(good) >= 2, f'a good adapter answers beside bad ones ({len(good)} times)')
-    check(len(once) >= 0.7 * len(good) and len(once) == len(said['once']),
-          f'one that exits after each line answers as often ({len(once)} times)')
+    check(len(once) >= 3 and len(once) == len(said['once']), f'and one that exits after each line ({len(once)} times)')
     check(len(session) >= 0.7 * len(good) and len(session) == len(said['session']),
           f'one that answers out of a session of its own is stopped and goes on like the others ({len(session)} times)')
     _, longest, lives = written(notes / 'leaves')
@@ -525,7 +539,7 @@ scenes = [threading.Thread(target=run, args=args) for run, args in (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
     (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()),
     (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (used_as_a_command, ()),
-    (commands_that_wait, ()), (charged_once, ()), (batches, ()), (nobody_waits, ()), (out_of_sight, ()))]
+    (commands_that_wait, ()), (charged_once, ()), (batches, ()), (nobody_waits, ()), (out_of_sight, ()), (starts_anew, ()))]
 
 
 def guarded(run):
