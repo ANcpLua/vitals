@@ -158,4 +158,5 @@ func runMailRemovalChecks() async {
     } catch {
         fail("mail removal: the stand-in for agent-mail could not be run: \(error)")
     }
+    print("ok    mail removal: agent-mail's and the relay's answers, the words, when Remove is offered, the kept question and the two commands")
 }
