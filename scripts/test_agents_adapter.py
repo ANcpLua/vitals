@@ -48,75 +48,156 @@ with tempfile.TemporaryDirectory() as folder:
     if ask()['readable'] is not False:
         fail('a database without the table is not an empty list')
     database.execute("""CREATE TABLE peers(id TEXT PRIMARY KEY, name TEXT, label TEXT, cwd TEXT, active INTEGER, until REAL,
-                        address TEXT DEFAULT '', oneshot INTEGER DEFAULT 0, signed_out REAL DEFAULT 0)""")
+                        address TEXT DEFAULT '', oneshot INTEGER DEFAULT 0, signed_out REAL DEFAULT 0,
+                        last_call REAL DEFAULT 0, ref TEXT DEFAULT '')""")
     later = time.time() + 600
 
-    def register(ident, name, until=later, active=1, address='', oneshot=0, signed_out=0):
+    def register(ident, name, until=later, active=1, address='', oneshot=0, signed_out=0, silent=0, ref=''):
         with database:
-            database.execute('REPLACE INTO peers VALUES(?,?,?,?,?,?,?,?,?)',
-                             (ident, name, name, '/example', active, until, address, oneshot, signed_out))
+            database.execute('REPLACE INTO peers VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                             (ident, name, name, '/example', active, until, address, oneshot, signed_out,
+                              time.time() - silent, ref))
 
     summaries = sqlite3.connect(agy / 'conversation_summaries.db')
+    summaries.execute('PRAGMA journal_mode=WAL')
     with summaries:
         summaries.execute('CREATE TABLE conversation_summaries(conversation_id TEXT, parent_conversation_id TEXT)')
         summaries.executemany('INSERT INTO conversation_summaries VALUES(?,?)', [(LEADER, ''), (CHILD, LEADER)])
 
     register('human:local', 'human')
-    register('agy:' + LEADER, 'neon-example-1', address='orchestrator1')
+    register('agy:' + LEADER, 'neon-example-1', address='orchestrator-0')
     register('agy:' + CHILD, 'neon-example-2', address='worker9')
-    register('claude:' + WORKER, 'claude-example-1', address='worker2', until=time.time() - 60, active=0)
-    register('cloud:example', 'cloud-example')
+    register('claude:' + WORKER, 'claude-example-1', address='worker-2', until=time.time() - 60, active=0)
+    # A hosted chat keeps its inbox for a week. It is listed for two hours and working for ten minutes.
+    week = time.time() + 7 * 86400
+    register('cloud:example', 'cloud-example', until=week)
+    register('cloud:quiet', 'cloud-quiet', until=week, silent=1200)
+    register('cloud:over', 'cloud-over', until=week, silent=7300)
     register('claude:gone', 'claude-gone', signed_out=time.time())
     register('claude:once', 'claude-once', oneshot=1)
     register('claude:lapsed', 'claude-lapsed', until=time.time() - 60)
 
-    def session(pid, ident, **more):
-        (sessions / f'{pid}.json').write_text(json.dumps({'pid': pid, 'sessionId': ident, 'kind': 'interactive', **more}))
+    def session(pid, ident, file=None, age=0, **more):
+        (sessions / f'{file or pid}.json').write_text(json.dumps(
+            {'pid': pid, 'sessionId': ident, 'kind': 'interactive', 'updatedAt': int(1000 * (time.time() - age)), **more}))
 
-    idle = subprocess.Popen(['sleep', '60'])
-    spare = subprocess.Popen(['sleep', '60'])
+    def started(pid):
+        return subprocess.check_output(['ps', '-o', 'lstart=', '-p', str(pid)], text=True, env={**environment, 'TZ': 'UTC', 'LC_ALL': 'C'}).strip()
+
+    idle, spare, old, other = [subprocess.Popen(['sleep', '60']) for _ in range(4)]
     session(os.getpid(), WORKER)
     session(idle.pid, 'dddddddd-0000')
     session(spare.pid, 'eeeeeeee-0000', spare=True)
     session(2 ** 22 - 3, 'ffffffff-0000')       # a process that is long gone
+    # Silent for days: the same process, or another one that was given the number of one that crashed.
+    session(old.pid, '99999999-0000', age=3 * 86400, procStart=started(old.pid))
+    session(other.pid, '88888888-0000', age=3 * 86400, procStart='Tue Nov 10 02:38:36 2026')
 
     found = rows()
-    if set(found) != {'@orchestrator1', '@worker2', '@cloud-example', idle.pid}:
+    if set(found) != {'@orchestrator-0', '@worker-2', '@cloud-example', '@cloud-quiet', idle.pid, old.pid}:
         fail(f'wrong rows: {sorted(map(str, found))}')
     agents = ask()['agents']
     child = [a for a in agents if a['kind'] == 'subagent']
-    if len(child) != 1 or child[0]['parent'] != '@orchestrator1' or 'address' in child[0] or 'role' in child[0]:
+    if len(child) != 1 or child[0]['parent'] != '@orchestrator-0' or 'address' in child[0] or 'role' in child[0]:
         fail(f'a subagent looks like a main agent: {child}')
-    leader = next(a for a in agents if a.get('address') == '@orchestrator1')
-    worker = found['@worker2']
+    leader = next(a for a in agents if a.get('address') == '@orchestrator-0')
+    worker = found['@worker-2']
     if leader['role'] != 'orchestrator' or not leader['working'] or worker['role'] != 'worker' or worker['working'] or worker['pid'] != os.getpid():
         fail(f'wrong roles or states: {leader}, {worker}')
+    if not found['@cloud-example']['working'] or found['@cloud-quiet']['working']:
+        fail('a hosted chat works for ten minutes after its last call')
     if 'role' in found['@cloud-example'] or 'address' in found[idle.pid]:
         fail('a role or an address that nobody gave')
 
     # Each change is in the very next answer: signing in, a new name, a lapsed lease, an ended process.
-    register('claude:dddddddd-0000', 'claude-new', address='worker3')
-    if '@worker3' not in rows() or idle.pid in rows():
+    register('claude:dddddddd-0000', 'claude-new', address='worker-3')
+    if '@worker-3' not in rows() or idle.pid in rows():
         fail('an agent that signed in still has only the button')
-    (state / 'orchestrator.json').write_text('{"address": "@cloud-example"}')
-    register('cloud:example', 'cloud-example', until=time.time() + 0.3)
-    if rows()['@cloud-example'].get('role') != 'orchestrator':
-        fail('@orchestrator is not known')
+    register('agy:lapsing', 'neon-lapsing', until=time.time() + 0.3)
+    if '@neon-lapsing' not in rows():
+        fail('a new inbox is not listed')
     time.sleep(0.4)
-    if '@cloud-example' in rows():
+    if '@neon-lapsing' in rows():
         fail('a lapsed lease stays')
+
+    # A chat that was renamed while it is idle has its new name only in the session file.
+    for name, address in (('worker-4', '@worker-4'), ('  Build & Test_2 ', '@Build-Test_2'), ('all', '@claude-new'),
+                          ('claude-x-0123456789', '@claude-new'), ('Cloud-9', '@claude-new'), ('x' * 80, '@' + 'x' * 64),
+                          ('w\u00f6rker', '@worker-3'), ('', '@worker-3')):
+        session(idle.pid, 'dddddddd-0000', name=name)
+        if address not in rows():
+            fail(f'the chat {name!r} is not {address}: {sorted(map(str, rows()))}')
+    # A session that was resumed can leave the record of its first process behind.
+    session(idle.pid, 'dddddddd-0000', name='worker-5')
+    session(old.pid, 'dddddddd-0000', file='1', age=60, name='worker-3')
+    if rows().get('@worker-5', {}).get('pid') != idle.pid or '@worker-3' in rows():
+        fail('the older record of a resumed session won')
+    (sessions / '1.json').unlink()
+
+    # Who `@orchestrator` is can be written as an address, as the original name and with a ref.
+    register('claude:dddddddd-0000', 'claude-new', address='worker-5', ref='abcdef123456')
+    register('agy:twin', 'neon-twin', address='worker-5')
+    for said, leads in (('@cloud-example', '@cloud-example'), ('@claude-new', '@worker-5'), ('@worker-5 [abcdef]', '@worker-5'),
+                        ('@cloud-example [0123ab]', '@cloud-example')):
+        (state / 'orchestrator.json').write_text(json.dumps({'address': said}))
+        chosen = [a for a in ask()['agents'] if a.get('role') == 'orchestrator' and a['address'] != '@orchestrator-0']
+        if [a['address'] for a in chosen] != [leads] or (leads == '@worker-5' and chosen[0].get('pid') != idle.pid):
+            fail(f'@orchestrator is {said}, and it shows {chosen}')
+    (state / 'orchestrator.json').unlink()
+    if any(a.get('role') == 'orchestrator' and a['address'] != '@orchestrator-0' for a in ask()['agents']):
+        fail('@orchestrator stays after it was cleared')
+
+    # agy's own database: a child that only appears there later, no agy that has it open (then its -wal and -shm
+    # files are gone), one that cannot be read, and an agy that starts again.
+    register('agy:LATER', 'neon-later')
+    if '@neon-later' not in rows():
+        fail('an agy chat is not listed')
+    with summaries:
+        summaries.execute('INSERT INTO conversation_summaries VALUES(?,?)', ('later', LEADER))
+    if '@neon-later' in rows():
+        fail('a subagent stays a main agent until the mail list changes')
+    summaries.close()
+    copy = sqlite3.connect(home / 'copy.db')
+    copy.execute('PRAGMA journal_mode=WAL')
+    with copy:
+        copy.execute('CREATE TABLE conversation_summaries(conversation_id TEXT, parent_conversation_id TEXT)')
+        copy.executemany('INSERT INTO conversation_summaries VALUES(?,?)', [(CHILD, LEADER), ('later', LEADER)])
+    copy.close()
+    for rest in ('-wal', '-shm'):
+        (agy / f'conversation_summaries.db{rest}').unlink(missing_ok=True)
+        if (home / f'copy.db{rest}').exists():
+            fail('the copy has a -wal or -shm file, so this proves nothing')
+    (home / 'copy.db').rename(agy / 'conversation_summaries.db')
+    register('agy:unrelated', 'neon-unrelated')
+    if '@neon-later' in rows() or '@neon-unrelated' not in rows():
+        fail('a subagent turns into a main agent when agy has closed its database')
+    kept = (agy / 'conversation_summaries.db').read_bytes()
+    (agy / 'conversation_summaries.db').write_bytes(b'not a database' * 100)
+    register('agy:' + CHILD, 'neon-example-2', address='worker-8')
+    if '@worker-8' in rows() or '@neon-later' in rows():
+        fail('a subagent turns into a main agent while the database of agy cannot be read')
+    (agy / 'conversation_summaries.db').write_bytes(kept)
+    if '@worker-8' in rows() or '@neon-later' in rows():
+        fail('a subagent looks like a main agent')
+    summaries = sqlite3.connect(agy / 'conversation_summaries.db')
+    with summaries:
+        summaries.execute('INSERT INTO conversation_summaries VALUES(?,?)', ('unrelated', LEADER))
+    if '@neon-unrelated' in rows():
+        fail('a subagent of an agy that started again looks like a main agent')
+
     idle.kill()
     idle.wait()
-    register('claude:dddddddd-0000', 'claude-new', until=time.time() - 1, address='worker3')
-    if '@worker3' in rows():
+    register('claude:dddddddd-0000', 'claude-new', until=time.time() - 1, address='worker-5')
+    if any(a.get('pid') == idle.pid for a in ask()['agents']):
         fail('an ended process stays')
-    spare.kill()
-    spare.wait()
+    for process in (spare, old, other):
+        process.kill()
+        process.wait()
 
     for _ in range(300):
         ask()
     for k in range(100):
-        register('claude:' + WORKER, 'claude-example-1', address=f'worker{k}')
+        register('claude:' + WORKER, 'claude-example-1', address=f'worker-{k}')
         ask()
     adapter.stdin.close()
     _, _, used = os.wait4(adapter.pid, 0)

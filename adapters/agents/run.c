@@ -5,6 +5,10 @@
  * needed more than a second for its first start on macOS, and whoever costs that much is not asked again
  * for minutes. SQLite reads the JSON files too. Nothing is read again while nothing has changed. The rows
  * are described in adapters/README.md. */
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <signal.h>
@@ -14,10 +18,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
 
 #ifdef __APPLE__
+#include <libproc.h>
 #define NANOSECONDS(info) (info).st_mtimespec.tv_nsec
 #else
 #define NANOSECONDS(info) (info).st_mtim.tv_nsec
@@ -73,30 +81,54 @@ static const char *read_whole(const char *path) {
     return content;
 }
 
-static void detach(const char *name, stamp *known) {
+/* Somebody else's database, attached under a name. */
+typedef struct {
+    const char *path, *name;
+    stamp file;
+    bool frozen;        /* opened as a file that nobody writes, so a change of the file means opening it again */
+    int turn;           /* how often it was opened */
+} other;
+
+static void detach(other *o) {
     char sql[64];
-    snprintf(sql, sizeof sql, "DETACH %s", name);
+    snprintf(sql, sizeof sql, "DETACH %s", o->name);
     sqlite3_exec(db, sql, NULL, NULL, NULL);    /* fails when there was none */
-    memset(known, 0, sizeof *known);
+    memset(&o->file, 0, sizeof o->file);
 }
 
-/* Somebody else's database under `name`, read-only, opened again when the file is another one. */
-static bool attach(const char *path, const char *name, stamp *known) {
-    const stamp now = stamp_of(path);
-    if (now.there && same_file(now, *known)) return true;
-    detach(name, known);
-    if (!now.there) return false;
+static bool attach_as(other *o, const char *mode) {
     char sql[256];
     snprintf(sql, sizeof sql, "ATTACH 'file://' || replace(replace(replace(?1, '%%', '%%25'), '?', '%%3f'), '#', '%%23') "
-                              "|| '?mode=ro' AS %s", name);
+                              "|| '?%s' AS %s", mode, o->name);
     sqlite3_stmt *statement = NULL;
     bool good = sqlite3_prepare_v2(db, sql, -1, &statement, NULL) == SQLITE_OK;
     if (good) {
-        sqlite3_bind_text(statement, 1, path, -1, SQLITE_STATIC);
+        sqlite3_bind_text(statement, 1, o->path, -1, SQLITE_STATIC);
         good = sqlite3_step(statement) == SQLITE_DONE;
     }
     sqlite3_finalize(statement);
-    if (good) *known = now;
+    snprintf(sql, sizeof sql, "SELECT count(*) FROM %s.sqlite_schema", o->name);
+    if (good && sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK) return true;
+    detach(o);
+    return false;
+}
+
+/* Opened again when the file is another one. Read-only, except where SQLite on macOS refuses that: a
+ * database whose last writer has left has no -shm file. Then it is read as it lies there or, with
+ * something in the -wal file, opened like any of its writers does, and still only read. */
+static bool attach(other *o) {
+    char log[PATH_BYTES + 8];
+    snprintf(log, sizeof log, "%s-wal", o->path);
+    const stamp now = stamp_of(o->path), written = stamp_of(log);
+    if (now.there && (o->frozen ? same(now, o->file) && written.size == 0 : same_file(now, o->file))) return true;
+    detach(o);
+    if (!now.there) return false;
+    o->turn++;
+    o->frozen = false;
+    bool good = attach_as(o, "mode=ro");
+    if (!good && written.size > 0) good = attach_as(o, "mode=rw");
+    else if (!good) good = o->frozen = attach_as(o, "mode=ro&immutable=1");
+    if (good) o->file = now;
     return good;
 }
 
@@ -114,27 +146,99 @@ static void run(sqlite3_stmt *statement) {
     sqlite3_reset(statement);
 }
 
+/* When a process started, in seconds since 1970, or 0. */
+static long long started_at(pid_t pid) {
+#ifdef __APPLE__
+    struct proc_bsdinfo info;
+    return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info) == sizeof info ? (long long)info.pbi_start_tvsec : 0;
+#else
+    char path[64];
+    long long booted = 0, ticks = 0;
+    const char *line = strstr(read_whole("/proc/stat"), "\nbtime ");
+    if (line) booted = strtoll(line + 7, NULL, 10);
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+    const char *rest = strrchr(read_whole(path), ')');
+    for (int field = 2; rest && field < 22; field++) rest = strchr(rest + 1, ' ');
+    if (rest) ticks = strtoll(rest, NULL, 10);
+    return booted && ticks ? booted + ticks / sysconf(_SC_CLK_TCK) : 0;
+#endif
+}
+
+/* Whether the session's process still runs and is not another one that was given its number: the file of
+ * a session that crashed stays (ClaudeSessionStore.isCurrent). `started` is written in UTC. */
+static bool is_running(pid_t pid, long long updated_ms, const char *started, long long now) {
+    if (kill(pid, 0) != 0 && errno == ESRCH) return false;
+    if (now * 1000 - updated_ms < 86400000) return true;
+    struct tm at;
+    memset(&at, 0, sizeof at);
+    if (!started || !strptime(started, "%a %b %d %H:%M:%S %Y", &at)) return false;
+    const long long apart = (long long)timegm(&at) - started_at(pid);
+    return apart >= -2 && apart <= 2;
+}
+
+/* The address agent-mail gives a chat whose name is `name`, or its original one where that cannot be an
+ * address (fold and messaging_address in mail_addressing.py). agent-mail writes it down when the chat works
+ * the next time; an idle chat that was renamed has it only in the session file until then. A name with
+ * letters outside ASCII is left to agent-mail: NULL. */
+static void address_for(sqlite3_context *context, int count, sqlite3_value **values) {
+    (void)count;
+    const unsigned char *name = sqlite3_value_text(values[0]), *original = sqlite3_value_text(values[1]);
+    if (!name || !original) return;
+    char out[65] = "@";
+    size_t length = 0;
+    bool plain = true, gap = false;
+    for (const unsigned char *c = name; *c; c++) {
+        if (*c >= 0x80) return;
+        plain = plain && (isalnum(*c) || *c == '_' || *c == '-' || isspace(*c) || iscntrl(*c));
+    }
+    for (const unsigned char *c = name; *c && length < 64; c++) {
+        if (iscntrl(*c) && !isspace(*c)) continue;
+        const bool good = isalnum(*c) || *c == '_' || *c == '-';
+        if (!good || (!plain && *c == '-')) { gap = true; continue; }
+        if (gap && length > 0) out[length++] = '-';
+        gap = false;
+        if (length < 64) out[length++] = (char)*c;
+    }
+    while (length > 0 && out[length - 1] == '-' && (!plain || length == 64)) length--;
+    out[length] = 0;
+    static const char *const never[] = {"human", "all", "orchestrator"}, *const given[] = {"claude-", "neon-", "helium-"};
+    bool taken = length == 0 || strncasecmp(out, "app-", 4) == 0 || strncasecmp(out, "cloud-", 6) == 0;
+    for (int i = 0; i < 3; i++) {
+        taken = taken || strcasecmp(out, never[i]) == 0;
+        if (strncasecmp(out, given[i], strlen(given[i])) != 0 || length < 11 || out[length - 11] != '-') continue;
+        taken = taken || strspn(out + length - 10, "0123456789abcdefABCDEF") == 10;
+    }
+    sqlite3_result_text(context, taken ? (const char *)original : out, -1, SQLITE_TRANSIENT);
+}
+
 /* Fills `live` with the Claude Code sessions that are running. True when they are not the same as last time.
  * Claude Code's own processes, parked and spare ones and cloud sessions do not count (ClaudeSessionParser). */
-static bool sessions_changed(void) {
-    static sqlite3_stmt *known, *keep, *forget, *each, *clear, *add;
+static bool sessions_changed(long long moment) {
+    static sqlite3_stmt *known, *keep, *forget, *each, *runs, *clear, *fill;
     static char *before;
     static int turn;
     if (!known) {
-        must(sqlite3_exec(db, "CREATE TABLE files(name TEXT PRIMARY KEY, stamp TEXT, session TEXT, pid INTEGER, turn INTEGER);"
-                              "CREATE TABLE live(session TEXT PRIMARY KEY, pid INTEGER);"
+        must(sqlite3_exec(db, "CREATE TABLE files(name TEXT PRIMARY KEY, stamp TEXT, session TEXT, pid INTEGER, turn INTEGER, "
+                              "  updated INTEGER, started TEXT, called TEXT, runs INTEGER);"
+                              "CREATE TABLE live(session TEXT PRIMARY KEY, pid INTEGER, called TEXT);"
                               "CREATE TABLE parents(child TEXT PRIMARY KEY, parent TEXT);", NULL, NULL, NULL));
         known = prepared("UPDATE files SET turn = ?3 WHERE name = ?1 AND stamp = ?2");
-        keep = prepared("REPLACE INTO files SELECT ?1, ?2, iif(counts, session, NULL), pid, ?3 FROM (SELECT "
+        keep = prepared("REPLACE INTO files SELECT ?1, ?2, iif(counts, session, NULL), pid, ?3, updated, started, "
+                        "iif(called IS 'text', json_extract(?4, '$.name'), NULL), 0 FROM (SELECT "
                         "lower(json_extract(?4, '$.sessionId')) AS session, json_extract(?4, '$.pid') AS pid, "
+                        "coalesce(json_extract(?4, '$.updatedAt'), json_extract(?4, '$.startedAt')) AS updated, "
+                        "json_extract(?4, '$.procStart') AS started, json_type(?4, '$.name') AS called, "
                         "json_type(?4, '$.sessionId') IS 'text' AND json_type(?4, '$.pid') IS 'integer' "
                         "AND coalesce(json_extract(?4, '$.kind'), 'interactive') IN ('interactive', 'bg', 'local') "
                         "AND json_extract(?4, '$.parkedJobId') IS NULL AND json_type(?4, '$.spare') IS NOT 'true' "
                         "AND json_extract(?4, '$.entrypoint') IS NOT 'cloud' AS counts)");
         forget = prepared("DELETE FROM files WHERE turn <> ?1");
-        each = prepared("SELECT session, pid FROM files WHERE session IS NOT NULL ORDER BY session, name");
+        each = prepared("SELECT session, pid, updated, started, called, name FROM files WHERE session IS NOT NULL ORDER BY name");
+        runs = prepared("UPDATE files SET runs = ?2 WHERE name = ?1 AND runs <> ?2");
         clear = prepared("DELETE FROM live");
-        add = prepared("REPLACE INTO live VALUES(?1, ?2)");
+        /* A resumed session can leave an older file behind: the one written last counts. */
+        fill = prepared("REPLACE INTO live SELECT session, pid, nullif(called, '') FROM files WHERE runs AND session IS NOT NULL "
+                        "ORDER BY updated, name");
     }
     turn++;
     DIR *directory = opendir(sessions);
@@ -164,8 +268,12 @@ static bool sessions_changed(void) {
     sqlite3_str *text = sqlite3_str_new(db);
     while (sqlite3_step(each) == SQLITE_ROW) {
         const sqlite3_int64 pid = sqlite3_column_int64(each, 1);
-        if (pid <= 0 || pid > INT32_MAX || (kill((pid_t)pid, 0) != 0 && errno == ESRCH)) continue;
-        sqlite3_str_appendf(text, "%s\t%lld\n", sqlite3_column_text(each, 0), pid);
+        const bool there = pid > 0 && pid <= INT32_MAX
+            && is_running((pid_t)pid, sqlite3_column_int64(each, 2), (const char *)sqlite3_column_text(each, 3), moment);
+        sqlite3_str_appendf(text, "%s %lld %d %Q\n", sqlite3_column_text(each, 0), pid, there, sqlite3_column_text(each, 4));
+        sqlite3_bind_text(runs, 1, (const char *)sqlite3_column_text(each, 5), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(runs, 2, there);
+        run(runs);
     }
     sqlite3_reset(each);
     char *now = sqlite3_str_finish(text);
@@ -177,14 +285,7 @@ static bool sessions_changed(void) {
     sqlite3_free(before);
     before = now;
     run(clear);
-    for (const char *line = now; line && *line;) {
-        const char *tab = strchr(line, '\t'), *end = strchr(line, '\n');
-        if (!tab || !end) break;
-        sqlite3_bind_text(add, 1, line, (int)(tab - line), SQLITE_STATIC);
-        sqlite3_bind_int64(add, 2, strtoll(tab + 1, NULL, 10));
-        run(add);
-        line = end + 1;
-    }
+    run(fill);
     return true;
 }
 
@@ -196,25 +297,36 @@ static const char *column(const char *name, const char *otherwise) {
     return number(sql, &there) && there ? name : otherwise;
 }
 
+/* A row is there while its lease lasts. A hosted chat keeps its inbox for a week, so there the last call
+ * counts: for two hours it is listed, as in the menu, and for ten minutes it is working, as for agent-mail. */
+enum { HOSTED_LISTED_S = 7200, HOSTED_WORKING_S = 600 };
 static const char *const LISTING =
-    "WITH every AS (SELECT id, active, until, %s AS oneshot, %s AS signed_out, "
+    "WITH every AS (SELECT id, live.pid AS pid, %s AS oneshot, %s AS signed_out, name AS original, %s AS ref, "
     "    substr(id, 1, instr(id || ':', ':') - 1) AS harness, substr(id, instr(id || ':', ':') + 1) AS session, "
-    "    '@' || ltrim(replace(replace(replace(replace(coalesce(nullif(%s, ''), name), "
-    "      ' ', ''), char(9), ''), char(10), ''), char(13), ''), '@') AS address FROM mail.peers), "
-    "shown AS (SELECT every.*, live.pid AS pid, parents.parent AS parent, until > ?1 AS current FROM every "
-    "    LEFT JOIN live ON harness = 'claude' AND live.session = lower(every.session) "
+    "    CASE WHEN id LIKE 'cloud:%%' THEN min(until, %s + %d) ELSE until END AS until, "
+    "    CASE WHEN id LIKE 'cloud:%%' THEN %s + %d > ?1 ELSE active AND until > ?1 END AS working, "
+    "    '@' || ltrim(replace(replace(replace(replace(coalesce(address_for(called, name), nullif(%s, ''), name), "
+    "      ' ', ''), char(9), ''), char(10), ''), char(13), ''), '@') AS address "
+    "  FROM mail.peers LEFT JOIN live ON id LIKE 'claude:%%' AND live.session = lower(substr(id, 8))), "
+    "shown AS (SELECT every.*, parents.parent AS parent FROM every "
     "    LEFT JOIN parents ON harness = 'agy' AND child = lower(every.session) "
     "  WHERE harness <> 'human' AND (pid IS NOT NULL "
     "    OR (until > ?1 AND NOT coalesce(signed_out, 0) AND NOT coalesce(oneshot, 0)))), "
-    /* The chat that `@orchestrator` stands for. */
-    "leader AS (SELECT lower(ltrim(json_extract(iif(json_valid(?2), ?2, '{}'), '$.address'), '@')) AS address), "
+    /* The chat that `@orchestrator` stands for: its address or its original one, perhaps with a [ref]. */
+    "chosen AS (SELECT lower(ltrim(trim(json_extract(iif(json_valid(?2), ?2, '{}'), '$.address')), '@')) AS said), "
+    "leader AS (SELECT CASE WHEN said LIKE '%% [%%]' THEN rtrim(substr(said, 1, instr(said, ' ['))) ELSE said END AS name, "
+    "    CASE WHEN said LIKE '%% [%%]' THEN rtrim(substr(said, instr(said, ' [') + 2), ']') ELSE '' END AS ref FROM chosen), "
     "agents AS ("
-    "  SELECT 'main' AS kind, address, NULL AS parent, harness, session, active AND current AS working, pid, "
-    "    CASE WHEN lower(substr(address, 2)) = (SELECT address FROM leader) THEN 'orchestrator' "
-    "      WHEN rtrim(lower(substr(address, 2)), '0123456789') IN ('orchestrator', 'worker') "
-    "      THEN rtrim(lower(substr(address, 2)), '0123456789') END AS role FROM shown WHERE parent IS NULL "
+    "  SELECT 'main' AS kind, address, NULL AS parent, harness, session, working, pid, "
+    "    CASE WHEN EXISTS(SELECT 1 FROM leader WHERE leader.name IN (lower(substr(address, 2)), lower(original)) "
+    "        AND (substr(lower(coalesce(shown.ref, '')), 1, length(leader.ref)) = leader.ref "
+    /* Without a ref of Claude Code's own the ref is a digest of the id; it only matters where two have one name. */
+    "          OR NOT EXISTS(SELECT 1 FROM shown AS twin WHERE twin.id <> shown.id AND twin.address = shown.address COLLATE NOCASE))) "
+    "      THEN 'orchestrator' "
+    "      WHEN rtrim(rtrim(lower(substr(address, 2)), '0123456789'), '-') IN ('orchestrator', 'worker') "
+    "      THEN rtrim(rtrim(lower(substr(address, 2)), '0123456789'), '-') END AS role FROM shown WHERE parent IS NULL "
     "  UNION ALL SELECT 'subagent', NULL, coalesce((SELECT address FROM every WHERE lower(id) = 'agy:' || shown.parent), "
-    "    '@agy-' || substr(shown.parent, 1, 8)), harness, session, active AND current, pid, NULL FROM shown WHERE parent IS NOT NULL "
+    "    '@agy-' || substr(shown.parent, 1, 8)), harness, session, working, pid, NULL FROM shown WHERE parent IS NOT NULL "
     "  UNION ALL SELECT 'main', NULL, NULL, 'claude', session, NULL, pid, NULL FROM live "
     "    WHERE 'claude:' || session NOT IN (SELECT lower(id) FROM every)), "
     /* json_patch leaves out what is null. */
@@ -228,18 +340,23 @@ static const char *const LISTING =
     "    'agents', (SELECT json_group_array(json(line)) FROM lines)), "
     "  (SELECT min(until) FROM shown WHERE until > ?1) FROM counts";
 
+/* agy conversations that another one started. Such a child registers its own inbox. While agy's database
+ * cannot be read the last known ones hold, so that no subagent turns into a main agent. */
+static bool read_parents(other *agy) {
+    if (attach(agy) && sqlite3_exec(db, "BEGIN; DELETE FROM parents; INSERT OR IGNORE INTO parents "
+            "SELECT lower(conversation_id), lower(parent_conversation_id) FROM agy.conversation_summaries "
+            "WHERE parent_conversation_id <> '' AND lower(conversation_id) IN "
+            "(SELECT lower(substr(id, 5)) FROM mail.peers WHERE id LIKE 'agy:%'); COMMIT", NULL, NULL, NULL) == SQLITE_OK) return true;
+    sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+    detach(agy);
+    return false;
+}
+
 /* The whole answer, and when the next row lapses without anybody writing to the database. */
 static char *listing(double now, double *lapse) {
-    static stamp agy;
-    sqlite3_exec(db, "DELETE FROM parents", NULL, NULL, NULL);
-    /* agy conversations that another one started. Such a child registers its own inbox. */
-    if (attach(agy_file, "agy", &agy)
-        && sqlite3_exec(db, "INSERT OR IGNORE INTO parents SELECT lower(conversation_id), lower(parent_conversation_id) "
-                            "FROM agy.conversation_summaries WHERE parent_conversation_id <> '' AND lower(conversation_id) IN "
-                            "(SELECT lower(substr(id, 5)) FROM mail.peers WHERE id LIKE 'agy:%')", NULL, NULL, NULL) != SQLITE_OK) {
-        detach("agy", &agy);
-    }
-    char *sql = sqlite3_mprintf(LISTING, column("oneshot", "0"), column("signed_out", "0"), column("address", "''"));
+    const char *const called = column("last_call", "until");
+    char *sql = sqlite3_mprintf(LISTING, column("oneshot", "0"), column("signed_out", "0"), column("ref", "''"),
+                                called, HOSTED_LISTED_S, called, HOSTED_WORKING_S, column("address", "''"));
     sqlite3_stmt *statement = NULL;
     char *answer = NULL;
     if (sql && sqlite3_prepare_v2(db, sql, -1, &statement, NULL) == SQLITE_OK) {
@@ -268,22 +385,33 @@ int main(void) {
     snprintf(agy_file, sizeof agy_file, "%s/.gemini/antigravity-cli/conversation_summaries.db", home);
     must(sqlite3_open_v2(":memory:", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI, NULL));
     sqlite3_busy_timeout(db, 200);
+    must(sqlite3_create_function(db, "address_for", 2, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, address_for, NULL, NULL));
 
-    char question[64], *answer = NULL;
-    stamp mail, leader;
-    memset(&mail, 0, sizeof mail);
+    char question[64], *answer = NULL, agy_log[PATH_BYTES + 8];
+    snprintf(agy_log, sizeof agy_log, "%s-wal", agy_file);
+    other mail = {.path = mail_file, .name = "mail"}, agy = {.path = agy_file, .name = "agy"};
+    stamp leader, summaries, summaries_log;
     memset(&leader, 0, sizeof leader);
+    memset(&summaries, 0, sizeof summaries);
+    memset(&summaries_log, 0, sizeof summaries_log);
     sqlite3_int64 version = -1;
     double lapse = 0;
     while (fgets(question, sizeof question, stdin)) {
         struct timeval time;
         gettimeofday(&time, NULL);
         const double now = (double)time.tv_sec + (double)time.tv_usec / 1e6;
-        const stamp before = mail, chosen = stamp_of(leader_file);
+        const stamp chosen = stamp_of(leader_file), children = stamp_of(agy_file), children_log = stamp_of(agy_log);
+        const int turn = mail.turn;
         sqlite3_int64 current = -1;
-        const bool moved = sessions_changed();
-        bool good = attach(mail_file, "mail", &mail) && number("PRAGMA mail.data_version", &current);
-        if (good && (!answer || moved || now >= lapse || current != version || !same_file(before, mail) || !same(leader, chosen))) {
+        const bool moved = sessions_changed(time.tv_sec);
+        bool good = attach(&mail) && number("PRAGMA mail.data_version", &current);
+        const bool changed = !answer || moved || now >= lapse || current != version || turn != mail.turn || !same(leader, chosen);
+        if (good && (changed || !same(summaries, children) || !same(summaries_log, children_log))) {
+            /* Also after it could not be read: then the stamps stay the old ones, and the next question tries again. */
+            if (read_parents(&agy) || !children.there) {
+                summaries = children;
+                summaries_log = children_log;
+            }
             sqlite3_free(answer);
             answer = listing(now, &lapse);
             version = current;
@@ -291,7 +419,7 @@ int main(void) {
             good = answer != NULL;
         }
         if (!good) {
-            detach("mail", &mail);
+            detach(&mail);
             sqlite3_free(answer);
             answer = NULL;
         }
