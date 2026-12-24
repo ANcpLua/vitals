@@ -9,11 +9,9 @@ final class ClaudeMonitor {
     var processes: [ProcessView] = [] {
         didSet {
             // The existing CPU sample already observes process arrival and exit.
-            let watchedBrowsers = GeminiSessionStore.watchedBrowserProcessNames
             let tracked = lastScan.map { Set($0.discovery.sessions.sessions.map(\.pid)) } ?? []
             var pids: Set<Int32> = []
             var agy: Set<Int32> = []
-            var browsers: Set<String> = []
             var present: Set<Int32> = []
             for process in processes {
                 let name = process.name
@@ -21,17 +19,14 @@ final class ClaudeMonitor {
                     pids.insert(process.pid)
                 } else if name == "agy" {
                     agy.insert(process.pid)
-                } else if watchedBrowsers.contains(name) {
-                    browsers.insert(name)
                 }
                 if !tracked.isEmpty, tracked.contains(process.pid) {
                     present.insert(process.pid)
                 }
             }
-            if pids != claudePIDs || agy != agyPIDs || browsers != runningBrowsers || present != presentSessions {
+            if pids != claudePIDs || agy != agyPIDs || present != presentSessions {
                 claudePIDs = pids
                 agyPIDs = agy
-                runningBrowsers = browsers
                 presentSessions = present
                 invalidate(discovery: true)
             }
@@ -39,7 +34,6 @@ final class ClaudeMonitor {
     }
     private var claudePIDs: Set<Int32> = []
     private var agyPIDs: Set<Int32> = []
-    private var runningBrowsers: Set<String> = []
     private var presentSessions: Set<Int32> = []
     var isVisible: () -> Bool = { false }
     var isMenuOpen: () -> Bool = { false }
@@ -64,11 +58,16 @@ final class ClaudeMonitor {
 
     private var lastScan: Scan?
     private var peers: [AgentMailPeer] = []
+    /// The mail roster, nil until agent-mail has answered once.
+    private(set) var roster: [AgentMailPeer]?
+    /// Signed in, but in no reading yet.
+    private var awaited: Set<String> = []
     private var pendingQuestions: Set<String> = []
     private let observer = SessionRegistryObserver()
     private var registryDirty = true
     private var registryEvent: Task<Void, Never>?
     private var lastScanStarted: ContinuousClock.Instant?
+    private var soughtInVain: Set<String> = []
     private var cacheReleaseTask: Task<Void, Never>?
     private var detailsDirty = true
     private var scanInFlight = false
@@ -80,14 +79,36 @@ final class ClaudeMonitor {
     var sessionDirectories: [String] { Set(lastScan?.discovery.sessions.sessions.map(\.cwd) ?? []).sorted() }
 
     func setRoster(_ peers: [AgentMailPeer]) {
-        guard self.peers != peers else { return }
+        let first = roster == nil
+        roster = peers
+        guard first || self.peers != peers else { return }
         let oldAgyIDs = AgentSessionRow.liveAgySessionIDs(from: self.peers)
         self.peers = peers
         if AgentSessionRow.liveAgySessionIDs(from: peers) != oldAgyIDs {
             invalidate(discovery: true)
         }
+        // An agent that signed in and is not on the board yet does not wait for the window's pace. One that no
+        // reading finds, such as a chat whose process is gone, is looked for once.
+        let missing = missing()
+        soughtInVain.formIntersection(missing)
+        if isVisible() {
+            awaited = missing.subtracting(soughtInVain)
+            if !awaited.isEmpty { hurry() }
+        }
         onChange?()
     }
+
+    /// Who signed in, by session, and is in no reading.
+    private func missing() -> Set<String> {
+        let shown = (lastScan?.discovery.sessions.sessions.map(\.sessionId) ?? []) + (lastScan?.gemini.sessions.map(\.sessionId) ?? [])
+        return Set(peers.filter { $0.live && $0.harnessKind == .claude }.map { $0.session.lowercased() })
+            .union(AgentSessionRow.liveAgySessionIDs(from: peers))
+            .subtracting(shown.map { $0.lowercased() })
+    }
+
+    /// agent-mail is about to be asked again after a while without watching: until it answers, nobody is
+    /// known not to have signed in meanwhile.
+    func rosterIsStale() { roster = nil }
 
     /// Replace the complete set on each question scanner update, including clears.
     func setPendingQuestions(_ names: Set<String>) {
@@ -199,7 +220,7 @@ final class ClaudeMonitor {
                 stickyTitles[session.pid] = title
             }
         }
-        return ClaudeSectionModel(telemetry: telemetry, geminiUsage: geminiUsage ?? .empty,
+        var model = ClaudeSectionModel(telemetry: telemetry, geminiUsage: geminiUsage ?? .empty,
                                   sessions: lastScan?.discovery.sessions ?? .empty, now: Date(),
                                   burns: lastScan?.transcripts.burns(at: Date(), stickyCustomTitles: stickyTitles) ?? [:],
                                   caches: lastScan?.transcripts.caches ?? [:],
@@ -207,7 +228,10 @@ final class ClaudeMonitor {
                                   gemini: lastScan?.gemini.sessions ?? [],
                                   peers: peers, pendingQuestions: pendingQuestions,
                                   hiddenSessions: lastScan?.discovery.hidden ?? [],
-                                  shadow: WebChatShadowStore().load(), transcripts: groups)
+                                  shadow: WebChatShadowStore().load(), transcripts: groups,
+                                  starters: lastScan?.starters ?? [:], awaited: awaited)
+        model.rosterRead = roster != nil
+        return model
     }
 
     /// Opening a consumer consumes accumulated events. Quiet reopenings reuse the snapshot.
@@ -221,6 +245,8 @@ final class ClaudeMonitor {
             registryDirty = true
             detailsDirty = true
         }
+        // Nobody who signed in unseen is drawn before the reading that tells who started them.
+        awaited = missing().subtracting(soughtInVain)
         scanIfNeeded()
         refreshPullRequests()
     }
@@ -267,6 +293,19 @@ final class ClaudeMonitor {
         }
     }
 
+    private func hurry() {
+        registryDirty = true
+        detailsDirty = true
+        guard isVisible() else { return }
+        registryEvent?.cancel()
+        let delay = ScanPace.hurried(sinceLast: lastScanStarted.map { $0.duration(to: .now) })
+        registryEvent = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            self?.registryEvent = nil
+            self?.scanIfNeeded()
+        }
+    }
+
     private func scanIfNeeded() {
         guard isVisible(), detailsDirty, !scanInFlight else { return }
         scanInFlight = true
@@ -274,14 +313,15 @@ final class ClaudeMonitor {
         let prior = registryDirty ? nil : lastScan?.discovery
         registryDirty = false
         detailsDirty = false
+        awaited = missing().subtracting(soughtInVain)
+        let sought = awaited
         let candidates = Array(claudePIDs)
         let agyCandidates = Array(agyPIDs)
-        let browsers = runningBrowsers
         let detachedSharedIDs = AgentSessionRow.liveAgySessionIDs(from: peers)
         // Replay events from before the read when new roots are installed.
         let since = FSEventsGetCurrentEventId()
         let task = Task.detached(priority: .utility) { [home, geminiHome, transcriptScanner, transcriptLedger] in
-            Self.scanSessions(candidates: candidates, agyPIDs: agyCandidates, runningBrowsers: browsers,
+            Self.scanSessions(candidates: candidates, agyPIDs: agyCandidates, runningBrowsers: [],
                               detachedSharedIDs: detachedSharedIDs,
                               root: home.root, geminiRoot: geminiHome.root, now: Date(),
                               scanner: transcriptScanner, ledgerStore: transcriptLedger, discovery: prior)
@@ -291,6 +331,9 @@ final class ClaudeMonitor {
             guard let self else { return }
             scanInFlight = false
             lastScan = result
+            // Who was awaited when this reading began has been looked for.
+            soughtInVain.formUnion(sought)
+            awaited.subtract(sought)
             presentSessions = Set(processes.map(\.pid)).intersection(result.discovery.sessions.sessions.map(\.pid))
             if isVisible() {
                 observer.observe(result.paths, since: since) { [weak self] discovery in
@@ -303,7 +346,7 @@ final class ClaudeMonitor {
                 detailsDirty = true
             }
             onChange?()
-            if detailsDirty && isVisible() { invalidate(discovery: registryDirty) }
+            if !awaited.isEmpty { hurry() } else if detailsDirty && isVisible() { invalidate(discovery: registryDirty) }
         }
     }
 
@@ -319,6 +362,8 @@ final class ClaudeMonitor {
         let paths: SessionEventPaths
         let transcripts: SessionTranscriptSnapshot
         let transcriptGroups: [String: AgentTranscriptGroup]
+        /// By pid; who started an agent, for those another agent did.
+        let starters: [Int32: AgentStarter]
     }
 
     nonisolated static func scanSessions(
@@ -376,8 +421,13 @@ final class ClaudeMonitor {
                                       sessions: sessions, fixes: agents.fixes,
                                       geminiHome: gHome, geminiSessions: gemini.sessions,
                                       browserSessionDirectories: browserDirs)
+        // Asked of each agent now: the process sample is up to 5 s old, and a new helper must not look like a main
+        // agent until the next one.
+        let pids = Set(sessions.map(\.pid) + gemini.sessions.filter { !$0.isSharedServer }.compactMap(\.pid))
+        let agentPIDs = Set(sessions.map(\.pid) + gemini.sessions.compactMap(\.pid))
+        let starters = pids.reduce(into: [Int32: AgentStarter]()) { $0[$1] = AgentStarter.of($1, process: Sampler.process, isAgent: agentPIDs.contains) }
         return Scan(discovery: agents, gemini: gemini, paths: paths,
-                    transcripts: scanned, transcriptGroups: groups)
+                    transcripts: scanned, transcriptGroups: groups, starters: starters)
     }
 
     private nonisolated static func recordAll(

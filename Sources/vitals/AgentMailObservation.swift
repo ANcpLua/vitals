@@ -254,6 +254,9 @@ final class MailDatabaseReader: @unchecked Sendable {
         let signedOutCol = columns.contains("signed_out") ? "signed_out," : ""
         let waiterCol = tables.contains("waiters")
             ? "EXISTS(SELECT 1 FROM waiters w WHERE w.id=leases.id)," : ""
+        // `local-46` becomes `localOrchestrator-46` or gets another orderer in `names`, and no row of `peers` changes.
+        let numberCol = tables.contains("names")
+            ? "(SELECT group_concat(n || role || boss) FROM names WHERE names.id=leases.id AND held=1)," : ""
         // Track both `unexpired` (until > now) and `live` (active AND until > now), plus
         // `signed_out`, `oneshot`, and waiter presence: idle reachable agy/claude peers already
         // have `live = 0`, so a lazy sign-out, quiet lease expiry, or waiter change must still
@@ -265,7 +268,7 @@ final class MailDatabaseReader: @unchecked Sendable {
                        active AND until>(julianday('now')-2440587.5)*86400 AS live
                 FROM peers
             )
-            SELECT id,name,label,cwd,\(address)\(oneshot)\(signedOutCol)unexpired,live,\(waiterCol)
+            SELECT id,name,label,cwd,\(address)\(oneshot)\(signedOutCol)unexpired,live,\(waiterCol)\(numberCol)
                    CASE WHEN unexpired AND id<>'human:local' AND id NOT LIKE 'cloud:%' THEN until END
             FROM leases ORDER BY id
             """
@@ -332,7 +335,7 @@ final class MailDatabaseReader: @unchecked Sendable {
 
     private func existingTables(db: OpaquePointer) -> Set<String> {
         var stmt: OpaquePointer?
-        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mail','notices','cancellations','waiters')"
+        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mail','notices','cancellations','waiters','names')"
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
         defer { sqlite3_finalize(stmt) }
         guard case let .values(names) = stepFirstColumn(stmt) else { return [] }
