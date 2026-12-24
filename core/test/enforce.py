@@ -148,8 +148,13 @@ def short_processes():
 
 def only_watching():
     with Scene(f'exec "{spin}" burn 1', only_watch=True) as scene:
-        used, t = run_for(scene, 8)
-        check(used > 0.6 * t and 'windows pause' in scene.words(), f'a guard that only watches says it and touches nothing ({used:.1f} s CPU in {t:.0f} s)')
+        states, end = set(), time.monotonic() + 8
+        while time.monotonic() < end:
+            rows = table()
+            states |= {rows[p][2] for p in descendants(scene.app.pid, rows)}
+            time.sleep(0.05)
+        check('windows pause' in scene.words() and not any('T' in s for s in states),
+              f'a guard that only watches says what it would do and touches nothing ({sorted(states)})')
         check(json.loads(scene.state.read_text())['cpuPercent10m'] >= 0, 'and writes what it measured')
 
 
