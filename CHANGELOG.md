@@ -7,6 +7,13 @@
   - **Covered windows rest.** A window that is covered, on a sleeping display or behind the lock screen counts as closed (`NSWindow.isInView`): no reading, no watching of files. It reads again when it comes back into view.
   - **Measured before.** The agent block of `368a190` alone, run outside the app against the 17 to 19 agents of that night, 15 s for each state: 0.1 % with no window, 9.8 % and 8.7 % with the Agents window, 2.1 % in a quiet phase; 41 to 46 ms of CPU for each reading.
   - **Checks.** `selftest` (`runScanPaceChecks`) holds the pauses and that a minute of writes every 100 ms leads to 12 readings. No click, key or control changed.
+- **Opening the menu or a window no longer reads whole transcripts.** Alexander saw peaks of 50 % and more. The open Claude Code sessions of that night had 190 MB of transcripts, the largest 131 MB.
+  - **Questions.** `QuestionObservation` forgot how far it had read a transcript as soon as the agent's roster row changed, which every turn does, and began again at the first byte with every line as JSON: for the menu, **Message agents…** and, since `6cd57a3` (2026-12-14), for **Progress checklists** as long as it was open. It now keeps its place while it is the same chat (`AgentMailPeer.isSameChat`), a first reading takes the last 8 MB, and only a line that names the question tool is parsed while nothing is asked. An agent that asks waits for the answer, so an open question stands at the end.
+  - **Progress checklists** needs only the agents' names, so it no longer reads transcripts at all.
+  - **Agent rows.** `SessionTranscriptScanner` read the last megabyte of a transcript again for each line an agent wrote. It now reads on from the last complete line, and from the start when the file was replaced, cut or rewritten.
+  - **Roster.** Each change of the mail roster ran `agent-mail`, 0.14 s of CPU. The windows and the relay link now ask at most every 5 s and the open menu every 2 s (`Paced`); the first change after a quiet while still goes at once, and mail does not wait.
+  - **Menu.** The columns of agents in the open menu were thrown away and built again with each reading. They now stay while the same agents need the same height.
+  - **Checks.** `claude-selftest` grows a transcript in seven steps, with half a line and text that leaves the window, and compares each with a fresh reading and its bytes; `agent-mail-panel-selftest` does it for questions across changes of the roster row. No click, key or control changed.
 
 ## 2026-12-23
 

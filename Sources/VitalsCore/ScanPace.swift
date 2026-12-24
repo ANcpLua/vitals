@@ -1,4 +1,5 @@
-/// How soon the agent rows are read again after one of the agents' files changed.
+/// How soon the agent rows are read again after one of the agents' files changed, and how soon
+/// agent-mail is asked again for its roster, which starts a program and took 0.14 s of CPU.
 ///
 /// One reading goes over every agent and took about 45 ms of CPU with 17 of them (2026-12-24).
 /// Working agents write several times a second, so a reading per change kept the open Agents
@@ -12,9 +13,9 @@ public enum ScanPace {
     /// A window can stay open all day.
     public static let window: Duration = .seconds(5)
 
-    /// - Parameter sinceLastScan: Nil when nothing was read yet.
-    public static func delay(menuOpen: Bool, sinceLastScan: Duration?) -> Duration {
-        guard let sinceLastScan else { return burst }
-        return max(burst, (menuOpen ? menu : window) - sinceLastScan)
+    /// - Parameter sinceLast: Nil when nothing was read yet.
+    public static func delay(pause: Duration, sinceLast: Duration?) -> Duration {
+        guard let sinceLast else { return burst }
+        return max(burst, pause - sinceLast)
     }
 }

@@ -89,6 +89,10 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     public let openRequests: Int
 
     public var id: String { name }
+    /// Whether this is the same chat, whatever its turn, its mail or its name changed since.
+    public func isSameChat(as other: AgentMailPeer) -> Bool {
+        name == other.name && harness == other.harness && session == other.session && cwd == other.cwd
+    }
     /// The one name to show for this inbox.
     public var messagingName: String { address.isEmpty ? name : address }
     public var harnessKind: AgentHarness { AgentHarness(rawValue: harness) }

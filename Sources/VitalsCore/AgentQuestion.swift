@@ -39,7 +39,12 @@ public struct QuestionTranscript: Sendable {
 
     private typealias Object = [String: Any]
 
+    private static let marker = Data("AskUserQuestion".utf8)
+
     public mutating func consume(_ line: Data) {
+        // While nothing is asked only a question changes anything, and hardly a line holds one:
+        // reading every line of a long transcript as JSON took seconds.
+        guard !calls.isEmpty || line.range(of: Self.marker) != nil else { return }
         guard let row = try? JSONSerialization.jsonObject(with: line) as? Object else { return }
         if peer.harnessKind == .claude { claude(row) }
     }

@@ -26,9 +26,18 @@ final class AgentMailModel: ObservableObject {
     private var listAgain = false
     private var readAgain = false
     private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
-        if roster { self?.refreshRoster() }
+        if roster { self?.rosterPace.request() }
         if inbox { self?.readInbox() }
     }
+    /// Working agents change the roster with every turn, and each reading runs agent-mail once.
+    private lazy var rosterPace = Paced { [weak self] in
+        guard let self else { return ScanPace.window }
+        return menuOpen ? min(ScanPace.menu, rosterPause) : rosterPause
+    } action: { [weak self] in
+        self?.refreshRoster()
+    }
+    private let rosterPause: Duration
+    private var observing = false
     @Published var mode = ComposeMode.signed { didSet { if mode != oldValue { delivery = nil } } }
     var onRoster: (([AgentMailPeer]) -> Void)?
     @Published private(set) var rowStatuses: [String: AgentRowStatus] = [:]
@@ -64,7 +73,9 @@ final class AgentMailModel: ObservableObject {
     @Published private(set) var delivery: String?
 
     init(client: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
-         questions: AgentQuestionsModel? = nil, sign: @escaping Sign = AgentMailModel.signWithEnclave) {
+         questions: AgentQuestionsModel? = nil, rosterPause: Duration = ScanPace.window,
+         sign: @escaping Sign = AgentMailModel.signWithEnclave) {
+        self.rosterPause = rosterPause
         self.client = client
         self.questions = questions ?? AgentQuestionsModel(client: client)
         self.database = database
@@ -89,7 +100,7 @@ final class AgentMailModel: ObservableObject {
     func setMenuOpen(_ open: Bool) {
         guard open != menuOpen else { return }
         menuOpen = open
-        updateObservation(opening: open, otherOpen: panelOpen || checklistOpen)
+        updateObservation(opening: open)
     }
 
     func setRowStatuses(_ statuses: [String: AgentRowStatus]) {
@@ -107,19 +118,24 @@ final class AgentMailModel: ObservableObject {
     func setPanelOpen(_ open: Bool) {
         guard open != panelOpen else { return }
         panelOpen = open
-        updateObservation(opening: open, otherOpen: menuOpen || checklistOpen)
+        updateObservation(opening: open)
     }
 
     func setChecklistOpen(_ open: Bool) {
         guard open != checklistOpen else { return }
         checklistOpen = open
-        updateObservation(opening: open, otherOpen: menuOpen || panelOpen)
+        updateObservation(opening: open)
     }
 
-    private func updateObservation(opening: Bool, otherOpen: Bool) {
-        if !otherOpen {
-            questions.setPaused(!opening)
-            if opening { observation.start() } else { observation.stop() }
+    private func updateObservation(opening: Bool) {
+        // The checklist window shows agents' names. Their questions, and with them their
+        // transcripts, are read for the menu and this panel only.
+        questions.setPaused(!(menuOpen || panelOpen))
+        let shown = menuOpen || panelOpen || checklistOpen
+        if shown != observing {
+            observing = shown
+            rosterPace.reset()
+            if shown { observation.start() } else { observation.stop() }
         } else if opening {
             refreshRoster()
             readInbox()

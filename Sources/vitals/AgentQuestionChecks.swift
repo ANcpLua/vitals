@@ -1,4 +1,5 @@
 import Foundation
+import os
 import VitalsClaude
 import VitalsCore
 import VitalsKernel
@@ -12,7 +13,7 @@ enum AgentQuestionChecks {
         let questions = AgentQuestionsModel(client: client, storage: directory.appendingPathComponent("polls.json"),
                                            projects: directory.appendingPathComponent("projects"))
         return AgentMailModel(client: client, database: database ?? MailDatabase(url: directory.appendingPathComponent("mail.sqlite")),
-                              questions: questions, sign: sign)
+                              questions: questions, rosterPause: ScanPace.burst, sign: sign)
     }
 
     private static func row(_ value: Object) throws -> Data {
@@ -27,7 +28,51 @@ enum AgentQuestionChecks {
         if !done() { throw CommandError.failure("Questions: " + detail) }
     }
 
+    /// What a transcript costs to read: its end once, then only what was added, whatever the peer does.
+    static func checkReading(in directory: URL) throws {
+        let projects = directory.appendingPathComponent("reading-projects", isDirectory: true)
+        func peer(live: Bool) -> AgentMailPeer {
+            AgentMailPeer(name: "claude-reading", label: "Reading", harness: "claude", session: "reading", live: live, cwd: "/example/reading")
+        }
+        let folder = projects.appendingPathComponent(ClaudeTranscripts.slug("/example/reading"), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("reading.jsonl")
+        let filler = try row(["type": "assistant", "message": ["content": [["type": "text", "text": String(repeating: "x", count: 100_000)]]]])
+        var long = Data()
+        while long.count < Int(QuestionFileReader.firstReading) * 2 { long += filler }
+        let question = try row(["type": "assistant", "sessionId": "reading", "message": ["content": [
+            ["type": "tool_use", "name": "AskUserQuestion", "id": "ask",
+             "input": ["questions": [["question": "Which one?", "options": [["label": "A"], ["label": "B"]]]]]]]]])
+        try (long + question).write(to: file)
+
+        func read() -> Int { QuestionFileReader.bytesRead.withLock { $0 } }
+        let published = OSAllocatedUnfairLock(initialState: [AgentQuestion]())
+        let observation = QuestionObservation(projects: projects) { _, questions in published.withLock { $0 = questions } }
+        defer { observation.pause() }
+        let before = read()
+        observation.update(peers: [peer(live: true)], generation: 1)
+        try wait("a question at the end of a long transcript was missed.") { published.withLock { $0.map(\.prompt) } == ["Which one?"] }
+        let first = read() - before
+        guard first <= Int(QuestionFileReader.firstReading) + 1_024 else {
+            throw CommandError.failure("Questions: a first reading took \(first) bytes of a transcript of \(long.count).")
+        }
+        // The agent's turn ends and starts again: the same chat with another state.
+        for (generation, live) in [(2, false), (3, true)] { observation.update(peers: [peer(live: live)], generation: generation) }
+        let answer = try row(["type": "user", "sessionId": "reading",
+                              "message": ["content": [["type": "tool_result", "tool_use_id": "ask", "content": "A"]]]])
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: answer)
+        try handle.close()
+        try wait("an answer did not close its question.") { published.withLock { $0.isEmpty } }
+        let later = read() - before - first
+        guard later <= answer.count + 4_096 else {
+            throw CommandError.failure("Questions: after a new turn \(later) bytes were read for an answer of \(answer.count).")
+        }
+    }
+
     static func run(directory: URL) throws {
+        try checkReading(in: directory)
         let helper = directory.appendingPathComponent("question-mail")
         try #"""
         #!/usr/bin/python3

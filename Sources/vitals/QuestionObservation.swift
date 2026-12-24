@@ -240,7 +240,8 @@ final class QuestionObservation: @unchecked Sendable {
         if discover {
             let found = Self.discoverFiles(for: peers, projects: projects)
             readers = readers.filter { name, reader in
-                files[name] == found[name] && peers.contains(reader.peer)
+                // A peer changes with every turn; its transcript is still read on from where it was.
+                files[name] == found[name] && peers.contains { $0.isSameChat(as: reader.peer) }
             }
             let wanted = Set(found.values)
             for url in watches.keys where !wanted.contains(url) {
