@@ -286,6 +286,7 @@ private final class HostedAgentsConnection {
     private var rulesSignature: [String] = []
     private var lastInbound = ContinuousClock.now
     private var sentRevisions: [String: Int] = [:]
+    private var checklistsFrame = Wire.ChecklistsFrame()
     private var onReady: ((Date) -> Void)?
     private var mailWaits: [String: Task<Void, Never>] = [:]
     private var closed = false
@@ -435,7 +436,7 @@ private final class HostedAgentsConnection {
                     let refreshed = (try? await loadChecklists()) ?? lists
                     let revisions = Dictionary(uniqueKeysWithValues: refreshed.map { ($0.id, $0.revision) })
                     if revisions != sentRevisions {
-                        try await send(Wire.encode("checklists", fields: ["checklists": try Wire.json(refreshed.map(Wire.mirror))]))
+                        try await send(checklistsFrame.text(refreshed))
                         sentRevisions = revisions
                     }
                 }
