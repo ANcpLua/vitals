@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -320,7 +321,6 @@ static void settle(vc_sample *sum) {
         m->credit_us = 0;
     }
     d_lost += lost > 0; d_unsure += unsure; d_charged += sum->cpu_us[VC_WINDOWS];
-    if (sum->now_us - 0 > 0 && lost > 0 && d_lost % 4 == 0) fprintf(stderr, "  %.3f lost %.4f\n", (double)(sum->now_us % 1000000000) / 1e6, (double)lost / 1e6);
     const uint64_t until = sum->now_us + (lost > VC_STILL_US / 10 ? 2000000 : unsure ? 200000 : 0);
     if (until > hurry_until_us) hurry_until_us = until;
 }
@@ -581,6 +581,17 @@ static void publish(const vc_verdict *v, const vc_sample *s) {
     if (whole) rename(temporary, state_file);
 }
 
+/* What the guard itself has used since the last call. */
+static int64_t own_time(void) {
+    static int64_t before;
+    struct rusage use = {0};
+    getrusage(RUSAGE_SELF, &use);
+    const int64_t now = (int64_t)(use.ru_utime.tv_sec + use.ru_stime.tv_sec) * 1000000 + use.ru_utime.tv_usec + use.ru_stime.tv_usec;
+    const int64_t used = now - before;
+    before = now;
+    return used;
+}
+
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--seal") == 0) { printf("%016" PRIx64 "\n", vc_seal()); return 0; }
@@ -614,7 +625,9 @@ int main(int argc, char **argv) {
             searched = now;
             if (again) searched_all = now;
         }
-        const vc_sample used = look(now, first);
+        vc_sample used = look(now, first);
+        /* The guard counts as well. Whoever makes it look often pays for that. */
+        used.cpu_us[now < hurry_until_us || last.action[VC_WINDOWS] != VC_RUN ? VC_WINDOWS : VC_MENU_BAR] += own_time();
         const vc_verdict v = vc_judge(budget, used);
         budget = v.budget;
         choose(budget.paused[VC_WINDOWS], elapsed, used.cpu_us[VC_WINDOWS]);
@@ -655,8 +668,7 @@ int main(int argc, char **argv) {
                     (double)d_busy / 1e3 / d_looks, (double)d_naps / 1e6, (double)(now - d_at) / 1e6, d_seen, d_lost, d_unsure, (double)(d_charged - d_before) / 1e6, member_count);
             d_at = now; d_looks = d_fast = d_seen = d_lost = d_unsure = 0; d_busy = d_naps = 0; d_before = d_charged;
         }
-        const struct timespec pause = {.tv_sec = (time_t)(nap / 1000000), .tv_nsec = (long)(nap % 1000000) * 1000};
-        nanosleep(&pause, NULL);
+        vp_nap(nap);
     }
     let_go();
     unlink(state_file);

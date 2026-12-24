@@ -18,6 +18,9 @@ typedef struct {
 } vp_usage;
 
 uint64_t vp_now_us(void);
+/* Sleeps, or less when a signal comes. A short sleep is not put off to save energy, as macOS does with others: there
+ * 20 ms became 63 ms (macOS 27, 2026-12-24). */
+void vp_nap(uint64_t us);
 bool vp_read(pid_t pid, vp_usage *out);
 enum { VP_MAX_PIDS = 16384 };
 /* Returns how many process numbers it wrote, at most VP_MAX_PIDS. */
