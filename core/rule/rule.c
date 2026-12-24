@@ -116,21 +116,63 @@ vc_lane vc_lane_of(const char *name) {
     return strcmp(name, "agents") == 0 ? VC_LANE_LIVE : VC_LANE_SHARED;
 }
 
-vc_purse vc_purse_full(uint64_t now_us) {
+static int64_t own_size(int count) { return VC_SHARED_PURSE_US / (count > 0 ? count : 1); }
+
+vc_purse vc_purse_full(int count, uint64_t now_us) {
     vc_purse p = {.at_us = now_us};
-    for (int l = 0; l < VC_LANES; l++) p.left_us[l] = lane_purse[l];
+    for (int i = 0; i < count; i++) p.left_us[VC_LANE_SHARED] += p.own_us[i] = own_size(count);
+    for (int l = VC_LANE_SHARED + 1; l < VC_LANES; l++) p.left_us[l] = lane_purse[l];
+    return p;
+}
+
+/* Equal parts for everybody whose purse is not full, until all is given out or all are full. */
+static vc_purse share_out(vc_purse p, int count, int64_t income) {
+    const int64_t size = own_size(count);
+    while (income > 0) {
+        int open = 0;
+        for (int i = 0; i < count; i++) open += p.own_us[i] < size;
+        if (open == 0) break;
+        const int64_t each = income / open;
+        int64_t odd = income % open;
+        for (int i = 0; i < count; i++) {
+            if (p.own_us[i] >= size) continue;
+            const int64_t part = least(size - p.own_us[i], each + (odd > 0));
+            odd -= odd > 0;
+            p.own_us[i] += part;
+            p.left_us[VC_LANE_SHARED] += part;
+            income -= part;
+        }
+    }
     return p;
 }
 
 /* Which purse pays. An alarm that costs more than the alarms' purse gives is no alarm any more: it
  * waits with the others, so a lane of its own is no way around the budget. */
 static vc_lane pays(const vc_adapter *a, const vc_purse *p) {
-    return p->left_us[a->lane] >= least(a->cost_us, lane_purse[a->lane]) && p->left_us[a->lane] > 0 ? a->lane : VC_LANE_SHARED;
+    const int64_t left = p->left_us[a->lane];
+    return left > 0 && left >= least(a->cost_us, lane_purse[a->lane]) ? a->lane : VC_LANE_SHARED;
+}
+
+int64_t vc_allowance(vc_adapter a) {
+    return least(most(4 * least(a.cost_us, VC_ANSWER_COST_US), VC_FIRST_COST_US), VC_ANSWER_COST_US);
+}
+
+/* How long until the shared purse can pay for this one. Cheap ones need their own part only. One
+ * that costs more than that needs its part to be full, and enough in all that the others can go
+ * on after it. */
+static uint64_t until_paid(const vc_purse *p, const vc_adapter *a, int i, int count) {
+    const int64_t cost = a->cost_us > 0 ? least(a->cost_us, VC_ANSWER_COST_US) : VC_FIRST_COST_US, size = own_size(count);
+    const uint64_t own = until(p->own_us[i], least(cost, size), VC_SHARED_RATE_PPM);
+    const uint64_t all = until(p->left_us[VC_LANE_SHARED], cost <= size ? VC_SHARED_FLOOR_US : cost - 200000, VC_SHARED_RATE_PPM);
+    /* A guess from the full income; the others may get part of it, so look again and not too often. */
+    const uint64_t later = own > all ? own : all;
+    return later > 0 && later < 50000 ? 50000 : later;
 }
 
 vc_turn vc_next(vc_purse p, const vc_adapter *adapters, int count, uint64_t now_us) {
     const uint64_t elapsed = since(now_us, p.at_us);
-    for (int l = 0; l < VC_LANES; l++) p.left_us[l] = refill(p.left_us[l], lane_purse[l], lane_rate[l], elapsed);
+    p = share_out(p, count, saved(elapsed, VC_SHARED_RATE_PPM));
+    for (int l = VC_LANE_SHARED + 1; l < VC_LANES; l++) p.left_us[l] = refill(p.left_us[l], lane_purse[l], lane_rate[l], elapsed);
     if (now_us > p.at_us) p.at_us = now_us;
 
     bool shared_busy = false;
@@ -145,11 +187,9 @@ vc_turn vc_next(vc_purse p, const vc_adapter *adapters, int count, uint64_t now_
         const uint64_t wished = a->woken || a->every_us < (uint64_t)VC_MIN_EVERY_US ? (uint64_t)VC_MIN_EVERY_US : a->every_us;
         const uint64_t every = a->strikes >= VC_MAX_STRIKES && wished < (uint64_t)VC_RETRY_US ? (uint64_t)VC_RETRY_US : wished;
         const uint64_t due = a->asked_us == 0 ? 0 : a->asked_us + every;
+        /* One with a lane of its own waits for whichever purse is ready sooner. */
         const bool first = pays(a, &p) != VC_LANE_SHARED;
-        /* Known cost has to be in the purse first; more than a full purse waits for a full one.
-         * An adapter with a lane of its own waits for whichever purse is ready sooner. */
-        uint64_t broke = first ? 0
-            : until(p.left_us[VC_LANE_SHARED], least(most(a->cost_us, 1), VC_SHARED_PURSE_US), VC_SHARED_RATE_PPM);
+        uint64_t broke = first ? 0 : until_paid(&p, a, i, count);
         if (!first && a->lane != VC_LANE_SHARED) {
             const uint64_t own = until(p.left_us[a->lane], least(most(a->cost_us, 1), lane_purse[a->lane]), lane_rate[a->lane]);
             if (own < broke) broke = own;
@@ -171,8 +211,10 @@ vc_turn vc_next(vc_purse p, const vc_adapter *adapters, int count, uint64_t now_
     return (vc_turn){.purse = p, .index = chosen, .wait_us = chosen < 0 ? wait : 0};
 }
 
-vc_purse vc_pay(vc_purse p, vc_adapter a, int64_t cost_us) {
-    p.left_us[pays(&a, &p)] -= most(0, cost_us);
+vc_purse vc_pay(vc_purse p, const vc_adapter *adapters, int index, int64_t cost_us) {
+    const vc_lane lane = pays(&adapters[index], &p);
+    p.left_us[lane] -= most(0, cost_us);
+    if (lane == VC_LANE_SHARED) p.own_us[index] -= most(0, cost_us);
     return p;
 }
 

@@ -29,8 +29,8 @@ CPU time is a purse that fills at a fixed rate. There are three, so none can emp
 | Purse | Rate | Size |
 | --- | --- | --- |
 | menu bar process | 1.8 % | 2.0 s |
-| windows and tools | 1.4 % | 1.5 s |
-| adapter host | 0.8 % | 1.5 s |
+| windows and tools | 1.3 % | 1.6 s |
+| adapter host | 0.8 % | 2.0 s |
 
 Together that is at most 29 s in ten minutes, of the 30 s that 5 % are. Below half a purse Vitals is told to
 slow itself down (`/var/run/vitals-guard.state`). At zero the guard pauses the most expensive window first,

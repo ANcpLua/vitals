@@ -31,17 +31,17 @@ enum {
  * host with its adapters (alarms and the agent list come through it), and everything else the menu
  * bar starts, which is windows and tools. What a group leaves unused flows on: adapters, windows,
  * menu bar. Over any time T all of Vitals can use at most all sizes + all rates * T, plus what one
- * check overlooks: 5 s + 4 % of 600 s = 29 s, which leaves 1 s of the promised 30 s for that. */
+ * check overlooks: 5.6 s + 3.9 % of 600 s = 29 s, which leaves 1 s of the promised 30 s for that. */
 typedef enum { VC_ADAPTERS = 0, VC_WINDOWS = 1, VC_MENU_BAR = 2, VC_GROUPS = 3 } vc_group;
 #define VC_ADAPTERS_RATE_PPM INT64_C(8000)
-#define VC_ADAPTERS_PURSE_US INT64_C(1500000)
-#define VC_WINDOWS_RATE_PPM INT64_C(14000)
-#define VC_WINDOWS_PURSE_US INT64_C(1500000)
+#define VC_ADAPTERS_PURSE_US INT64_C(2000000)
+#define VC_WINDOWS_RATE_PPM INT64_C(13000)
+#define VC_WINDOWS_PURSE_US INT64_C(1600000)
 #define VC_MENU_BAR_RATE_PPM INT64_C(18000)
 #define VC_MENU_BAR_PURSE_US INT64_C(2000000)
 /* A paused group continues once this much is saved. Small on purpose: a group without debt then
  * pauses for less than three seconds at a time, so even a throttled Vitals moves that often. */
-#define VC_RESUME_US INT64_C(40000)
+#define VC_RESUME_US INT64_C(36000)
 /* A window that never recovers is ended after this time. The menu bar is never ended for CPU. */
 #define VC_END_AFTER_US INT64_C(120000000)
 
@@ -88,8 +88,10 @@ void vc_hold(const int64_t *recent_us, bool *held, int count);
 /* ---- The rule: adapter host --------------------------------------------------------------- */
 
 /* All adapters together get one share. One more adapter means each is asked less often, never that
- * Vitals costs more. Two kinds have a small share of their own that no other adapter can empty:
- * alarms, and the live list of agents, which has to show a change within three seconds. */
+ * Vitals costs more. Each has an equal part of it, and what one does not need goes to those that
+ * can use it, so an expensive adapter waits for itself and the others do not wait for it. Two kinds
+ * have a small share besides that no other adapter can touch: alarms, and the live list of agents,
+ * which has to show a change within three seconds. */
 typedef enum { VC_LANE_SHARED = 0, VC_LANE_ALARM = 1, VC_LANE_LIVE = 2, VC_LANES = 3 } vc_lane;
 #define VC_SHARED_RATE_PPM INT64_C(4000)
 #define VC_SHARED_PURSE_US INT64_C(1000000)
@@ -100,8 +102,13 @@ typedef enum { VC_LANE_SHARED = 0, VC_LANE_ALARM = 1, VC_LANE_LIVE = 2, VC_LANES
 /* A live answer that costs no more than this comes at least every three seconds, whatever else runs. */
 #define VC_LIVE_ANSWER_US INT64_C(5000)
 #define VC_LIVE_WITHIN_US INT64_C(3000000)
-/* One answer may cost this much CPU time and take that long before the adapter is ended. */
+/* One answer may take this long, and cost this much CPU time, before the adapter is ended. What it
+ * may cost grows with what the last one did (vc_allowance): so nobody can be surprised by more than
+ * a little, and one that needs more is asked again at once with more room. */
+#define VC_FIRST_COST_US INT64_C(100000)
 #define VC_ANSWER_COST_US INT64_C(1000000)
+/* How far cheap adapters may go on while an expensive one has emptied the shared purse. */
+#define VC_SHARED_FLOOR_US INT64_C(-300000)
 #define VC_ANSWER_US INT64_C(5000000)
 /* An adapter that failed this often in a row is asked once a minute until it answers again. */
 #define VC_RETRY_US INT64_C(60000000)
@@ -121,7 +128,8 @@ typedef struct {
 } vc_adapter;
 
 typedef struct {
-    int64_t left_us[VC_LANES];
+    int64_t left_us[VC_LANES];            /* the one of the shared lane is the sum of `own_us` */
+    int64_t own_us[VC_MAX_ADAPTERS];      /* each adapter's part of the shared purse */
     uint64_t at_us;
 } vc_purse;
 
@@ -134,11 +142,12 @@ typedef struct {
 /* Which adapters are alarms or live is part of the seal, not something they say about themselves. */
 vc_lane vc_lane_of(const char *name);
 
-vc_purse vc_purse_full(uint64_t now_us);
+vc_purse vc_purse_full(int count, uint64_t now_us);
 /* Who is asked now. One adapter answers at a time; alarms and the live list do not wait for it. */
 vc_turn vc_next(vc_purse purse, const vc_adapter *adapters, int count, uint64_t now_us);
+int64_t vc_allowance(vc_adapter adapter);
 /* Books one answer: takes its cost from the purse and returns the adapter as it is afterwards. */
-vc_purse vc_pay(vc_purse purse, vc_adapter adapter, int64_t cost_us);
+vc_purse vc_pay(vc_purse purse, const vc_adapter *adapters, int index, int64_t cost_us);
 vc_adapter vc_answered(vc_adapter adapter, uint64_t asked_us, int64_t cost_us, bool ok);
 
 /* ---- The rule: agents ----------------------------------------------------------------------- */

@@ -121,7 +121,7 @@ def run_for(scene, duration):
 
 # What the rule allows a guest in t seconds: its purse, its rate, and what one check overlooks.
 def allowed(t, cores):
-    return 1.5 + (0.014 + 0.008) * t + cores * 1.0 + 0.5
+    return 1.6 + (0.013 + 0.008) * t + cores * 1.0 + 0.5
 
 
 def loops(name, threads):
@@ -252,7 +252,7 @@ def adapters():
 
     app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
     os.set_blocking(app.stdout.fileno(), False)
-    answers, most, begin = [], {}, time.monotonic()
+    answers, most, owner, begin = [], {}, {}, time.monotonic()
     while time.monotonic() - begin < seconds:
         try:
             for line in iter(app.stdout.readline, ''):
@@ -262,6 +262,11 @@ def adapters():
         rows = table()
         for pid in descendants(app.pid, rows):
             most[pid] = max(most.get(pid, 0.0), rows[pid][1])
+            if pid not in owner:
+                try:
+                    owner[pid] = pathlib.Path(command(os.getpgid(pid)).split(str(folder))[-1]).parent.name or 'the host'
+                except ProcessLookupError:
+                    owner[pid] = 'gone'
         time.sleep(0.1)
     children = [p for p in descendants(app.pid, table()) if p != app.pid]
     app.stdin.close()
@@ -273,14 +278,18 @@ def adapters():
     for at, who, what in answers:
         said.setdefault(who, []).append((at, what))
     print('      ' + ', '.join(f'{who} {len(lines)}' for who, lines in sorted(said.items())))
+    spent = {}
+    for pid, used in most.items():
+        spent[owner[pid]] = spent.get(owner[pid], 0.0) + used
+    print('      CPU: ' + ', '.join(f'{who} {used:.2f} s' for who, used in sorted(spent.items(), key=lambda x: -x[1])))
     alarms = [at for at, what in said.get('waiting-for-you', []) if not what.startswith('!')]
     gap = max((b - a for a, b in zip(alarms, alarms[1:])), default=99)
     check(len(alarms) >= seconds * 0.6 and gap <= 2.5, f'the alarm answered {len(alarms)} times in {seconds} s, longest gap {gap:.1f} s')
-    check(len(said.get('good', [])) >= 2 and len(said.get('once', [])) >= 1, 'good adapters answer beside bad ones, also those that exit after one line')
+    check(len(said.get('good', [])) >= 2 and len(said.get('once', [])) >= 2, 'good adapters answer beside bad ones, also those that exit after one line')
     check(('!late' in [w for _, w in said.get('silent', [])]), 'a silent adapter is reported')
     crashes = len(said.get('crash', []))
     check(1 <= crashes <= 2, f'a crashing adapter is reported and then asked once a minute ({crashes} reports)')
-    check(total <= 1.4 + 0.007 * seconds + 3.0, f'all seven adapters together used {total:.1f} s CPU in {seconds} s')
+    check(total <= 1.4 + 0.007 * seconds + 1.5, f'all seven adapters together used {total:.1f} s CPU in {seconds} s')
     check(not [p for p in children if p in rows and 'Z' not in rows[p][2]], 'no adapter outlives the app')
     shutil.rmtree(folder)
 

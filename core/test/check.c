@@ -157,15 +157,15 @@ static void memory_checks(void) {
     CHECK(memory(501, 100).action[VC_MENU_BAR] == VC_END, "ending windows cannot help here");
 }
 
-/* Plays the adapter host: asks in order, books the true cost. `changes_us` is how often something
+/* Plays the adapter host: an answer takes as long as it costs, and meanwhile alarms are asked. `changes_us` is how often something
  * changes that the first adapter watches; 0 for never. */
 typedef struct { double share, alarm_late_s, slowest_gap_s, slowest_change_s; int asked[VC_MAX_ADAPTERS]; } shift;
 static shift work(vc_adapter *a, const int64_t *cost, int count, uint64_t hours, uint64_t changes_us) {
     shift r = {0};
-    vc_purse purse = vc_purse_full(1);
-    uint64_t now = 1, changed = 0, next_change = changes_us;
+    vc_purse purse = vc_purse_full(count, 1);
+    uint64_t now = 1, changed = 0, seen_change = 0, next_change = changes_us;
     int64_t sum = 0;
-    uint64_t last[VC_MAX_ADAPTERS] = {0};
+    uint64_t last[VC_MAX_ADAPTERS] = {0}, ready[VC_MAX_ADAPTERS] = {0};
     const uint64_t end = hours * UINT64_C(3600000000);
     while (now < end) {
         if (changes_us && now >= next_change) {
@@ -173,10 +173,20 @@ static shift work(vc_adapter *a, const int64_t *cost, int count, uint64_t hours,
             a[0].woken = true;
             next_change = now + changes_us;
         }
+        for (int i = 0; i < count; i++) {
+            if (!a[i].busy || ready[i] > now) continue;
+            purse = vc_pay(purse, a, i, cost[i]);
+            a[i] = vc_answered(a[i], last[i], cost[i], true);
+            sum += cost[i];
+            if (i == 0 && seen_change && (double)(now - seen_change) / 1e6 > r.slowest_change_s) r.slowest_change_s = (double)(now - seen_change) / 1e6;
+        }
         const vc_turn t = vc_next(purse, a, count, now);
         purse = t.purse;
         if (t.index < 0) {
-            now += changes_us && now + t.wait_us > next_change ? next_change - now : t.wait_us;
+            uint64_t until = now + t.wait_us;
+            if (changes_us && next_change < until) until = next_change;
+            for (int i = 0; i < count; i++) if (a[i].busy && ready[i] < until) until = ready[i];
+            now = until > now ? until : now + 1;
             continue;
         }
         const int i = t.index;
@@ -186,15 +196,13 @@ static shift work(vc_adapter *a, const int64_t *cost, int count, uint64_t hours,
             if (a[i].lane == VC_LANE_ALARM && gap - (double)a[i].every_us / 1e6 > r.alarm_late_s) r.alarm_late_s = gap - (double)a[i].every_us / 1e6;
         }
         last[i] = now;
+        ready[i] = now + (uint64_t)cost[i];
+        a[i].busy = true;
         r.asked[i]++;
-        purse = vc_pay(purse, a[i], cost[i]);
-        a[i] = vc_answered(a[i], now, cost[i], true);
-        sum += cost[i];
-        now += (uint64_t)cost[i];
         if (i == 0) {
-            a[i].woken = false;
-            if (changed && (double)(now - changed) / 1e6 > r.slowest_change_s) r.slowest_change_s = (double)(now - changed) / 1e6;
+            seen_change = changed;
             changed = 0;
+            a[i].woken = false;
         }
     }
     r.share = 100.0 * (double)sum / (double)end;
@@ -213,7 +221,7 @@ static void adapter_checks(void) {
         printf("      %2d greedy adapters: %.3f %% of a core, slowest answer every %.0f s\n", count, r.share, r.slowest_gap_s);
         CHECK(r.share <= 0.41, "%d adapters use %.3f %%", count, r.share);
         CHECK(count == 1 || r.share <= before + 0.01, "%d adapters cost more than fewer", count);
-        for (int i = 1; i < count; i++) CHECK(abs(r.asked[i] - r.asked[0]) <= 1, "adapter %d was asked %d times, the first %d", i, r.asked[i], r.asked[0]);
+        for (int i = 1; i < count; i++) CHECK(abs(r.asked[i] - r.asked[0]) <= 2, "adapter %d was asked %d times, the first %d", i, r.asked[i], r.asked[0]);
         before = r.share;
     }
     /* The expensive one waits longer for itself; the alarms stay on time beside it, and a change on
@@ -229,6 +237,17 @@ static void adapter_checks(void) {
         CHECK(r.alarm_late_s <= 0.01, "an alarm came %.2f s late", r.alarm_late_s);
         CHECK(r.share <= 0.71, "together %.3f %%", r.share);
     }
+    /* Three expensive ones, asked first, do not keep five honest ones waiting. */
+    vc_adapter mixed[] = {{.every_us = s}, {.every_us = s}, {.every_us = s},
+                          {.every_us = 30 * s}, {.every_us = 30 * s}, {.every_us = 30 * s}, {.every_us = 30 * s}, {.every_us = 30 * s}};
+    const int64_t costs[] = {900000, 600000, 300000, 10000, 10000, 10000, 10000, 10000};
+    const shift m = work(mixed, costs, 8, 6, 0);
+    printf("      beside three expensive adapters: honest ones asked %d times of 720, the expensive ones %d, %d and %d times, %.3f %% in all\n",
+           m.asked[7], m.asked[0], m.asked[1], m.asked[2], m.share);
+    for (int i = 3; i < 8; i++) CHECK(m.asked[i] >= 700, "an honest adapter was asked %d times of 720 beside expensive ones", m.asked[i]);
+    CHECK(m.asked[0] >= 3 && m.share <= 0.42, "the expensive ones got %d answers, %.3f %% in all", m.asked[0], m.share);
+    CHECK(vc_allowance((vc_adapter){0}) == 100000 && vc_allowance((vc_adapter){.cost_us = 150000}) == 600000
+          && vc_allowance((vc_adapter){.cost_us = 900000}) == 1000000, "what an answer may cost");
     /* An alarm that became expensive is no way around the budget. */
     vc_adapter wild[] = {{.every_us = s, .lane = VC_LANE_ALARM}, {.every_us = s, .lane = VC_LANE_LIVE}};
     const int64_t much[] = {500000, 500000};
@@ -236,13 +255,13 @@ static void adapter_checks(void) {
 
     /* While an adapter is busy no second one is asked, but an alarm and the live list are. */
     vc_adapter lanes[] = {{.every_us = s, .busy = true}, {.every_us = s}, {.every_us = s, .lane = VC_LANE_ALARM}};
-    CHECK(vc_next(vc_purse_full(1), lanes, 2, 1).index == -1, "two adapters at once");
-    CHECK(vc_next(vc_purse_full(1), lanes, 3, 1).index == 2, "an alarm waited for a busy adapter");
+    CHECK(vc_next(vc_purse_full(2, 1), lanes, 2, 1).index == -1, "two adapters at once");
+    CHECK(vc_next(vc_purse_full(3, 1), lanes, 3, 1).index == 2, "an alarm waited for a busy adapter");
     /* Three failures in a row and it is asked once a minute; one good answer clears the count. */
     vc_adapter bad = {.every_us = s};
     for (int i = 0; i < 9; i++) bad = vc_answered(bad, 100 * s, 0, false);
-    CHECK(vc_next(vc_purse_full(1), &bad, 1, 159 * s).index == -1, "a broken adapter is asked all the time");
-    CHECK(vc_next(vc_purse_full(1), &bad, 1, 160 * s).index == 0, "a broken adapter gets no second chance");
+    CHECK(vc_next(vc_purse_full(1, 1), &bad, 1, 159 * s).index == -1, "a broken adapter is asked all the time");
+    CHECK(vc_next(vc_purse_full(1, 1), &bad, 1, 160 * s).index == 0, "a broken adapter gets no second chance");
     CHECK(vc_answered(bad, s, 0, true).strikes == 0, "a good answer did not clear the strikes");
     CHECK(vc_lane_of("waiting-for-you") == VC_LANE_ALARM && vc_lane_of("agents") == VC_LANE_LIVE
           && vc_lane_of("my-adapter") == VC_LANE_SHARED, "the lanes");

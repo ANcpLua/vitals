@@ -191,6 +191,10 @@ static void kill_below(pid_t pid, int depth) {
     for (int i = 0; i < n; i++) { kill_below(children[i], depth + 1); kill(children[i], SIGKILL); }
 }
 
+static int64_t used_by(struct rusage use) {
+    return (int64_t)(use.ru_utime.tv_sec + use.ru_stime.tv_sec) * 1000000 + use.ru_utime.tv_usec + use.ru_stime.tv_usec;
+}
+
 /* Ends an adapter and returns all CPU time it used in its life. */
 static int64_t end(process *p) {
     if (!p->pid) return 0;
@@ -203,19 +207,32 @@ static int64_t end(process *p) {
     close(p->in);
     close(p->out);
     p->pid = 0;
-    return (int64_t)(use.ru_utime.tv_sec + use.ru_stime.tv_sec) * 1000000 + use.ru_utime.tv_usec + use.ru_stime.tv_usec;
+    return used_by(use);
 }
 
 static void say(const char *name, const char *line) {
     if (printf("%s\t%s\n", name, line) < 0 || fflush(stdout) != 0) leaving = 1;
 }
 
-static void settle(int i, bool ok, bool ended) {
+/* What asking cost this program since the last answer. Whoever is asked pays that too. */
+static int64_t asking(void) {
+    static int64_t before;
+    struct rusage use = {0};
+    getrusage(RUSAGE_SELF, &use);
+    const int64_t now = used_by(use), cost = now - before;
+    before = now;
+    return cost;
+}
+
+typedef enum { ANSWERED, FAILED, NEEDS_MORE } outcome;
+
+static void settle(int i, outcome what, bool ended) {
     process *p = processes[i];
     const int64_t total = ended ? end(p) : cpu_of(p);
-    const int64_t cost = total - p->before_us;
-    purse = vc_pay(purse, adapters[i], cost);
-    adapters[i] = vc_answered(adapters[i], p->asked_us, cost, ok);
+    const int64_t cost = total - p->before_us + asking();
+    purse = vc_pay(purse, adapters, i, cost);
+    adapters[i] = vc_answered(adapters[i], p->asked_us, cost, what == ANSWERED);
+    if (what == NEEDS_MORE) adapters[i].woken = true;
     p->length = 0;
     p->before_us = ended ? 0 : total;
     if (!ended) kill(-p->pid, SIGSTOP);
@@ -233,14 +250,14 @@ static void ask(int i, uint64_t now) {
     }
     adapters[i].busy = true;
     kill(-p->pid, SIGCONT);
-    if (write(p->in, "now\n", 4) < 0 && errno != EPIPE) settle(i, false, true);
+    if (write(p->in, "now\n", 4) < 0 && errno != EPIPE) settle(i, FAILED, true);
 }
 
 /* One line is one answer. What an adapter writes beyond it is dropped with the next question. */
 static void hear(int i) {
     process *p = processes[i];
     const ssize_t got = read(p->out, p->answer + p->length, ANSWER_BYTES - 1 - p->length);
-    if (got < 0) { if (errno != EAGAIN && errno != EINTR) settle(i, false, true); return; }
+    if (got < 0) { if (errno != EAGAIN && errno != EINTR) settle(i, FAILED, true); return; }
     p->length += (size_t)got;
     char *end_of_line = memchr(p->answer, '\n', p->length);
     if (end_of_line) {
@@ -248,9 +265,9 @@ static void hear(int i) {
         char *tab = p->answer;
         while ((tab = strpbrk(tab, "\t\r"))) *tab++ = ' ';
         say(p->name, p->answer);
-        settle(i, true, false);
+        settle(i, ANSWERED, false);
     } else if (got == 0 || p->length == ANSWER_BYTES - 1) {
-        settle(i, false, true);
+        settle(i, FAILED, true);
     }
 }
 
@@ -269,7 +286,7 @@ static void hold_memory(uint64_t now) {
     if (total <= VC_ADAPTERS_RAM_BYTES || largest < 0) return;
     process *p = processes[largest];
     say(p->name, "!memory");
-    if (adapters[largest].busy) { settle(largest, false, true); return; }
+    if (adapters[largest].busy) { settle(largest, FAILED, true); return; }
     end(p);
     p->before_us = 0;
     adapters[largest] = vc_answered(adapters[largest], now, adapters[largest].cost_us, false);
@@ -285,7 +302,7 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     watcher = vp_watcher();
     discover(argv[1]);
-    purse = vc_purse_full(vp_now_us());
+    purse = vc_purse_full(count, vp_now_us());
 
     while (!leaving) {
         const uint64_t now = vp_now_us();
@@ -302,8 +319,10 @@ int main(int argc, char **argv) {
             /* Too late or too expensive ends it. Most answers are here long before the first look. */
             const uint64_t taken = now - processes[i]->asked_us;
             const bool late = taken >= (uint64_t)VC_ANSWER_US;
-            const bool costly = taken >= 100000 && cpu_of(processes[i]) - processes[i]->before_us > VC_ANSWER_COST_US;
-            if (late || costly) { say(processes[i]->name, costly ? "!costly" : "!late"); settle(i, false, true); }
+            const int64_t allowance = vc_allowance(adapters[i]);
+            const bool costly = taken >= 100000 && cpu_of(processes[i]) - processes[i]->before_us > allowance;
+            if (costly && allowance < VC_ANSWER_COST_US) settle(i, NEEDS_MORE, true);
+            else if (late || costly) { say(processes[i]->name, costly ? "!costly" : "!late"); settle(i, FAILED, true); }
             else if (wait > 100000) wait = 100000;
         }
         for (;;) {

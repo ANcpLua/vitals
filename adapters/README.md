@@ -37,10 +37,12 @@ holds paths, one per line. When one of them changes, Vitals asks at once instead
 
 - Between two questions your program stands still. It cannot work in secret, so do not start threads
   or timers: collect and answer when you are asked.
-- All adapters together get 0.4 % of one CPU core and 100 MB. If yours is expensive, it is asked less
-  often. Nobody else notices, and Vitals never gets slower. [greedy](../examples/adapters/greedy/run)
+- All adapters together get 0.4 % of one CPU core and 100 MB, each an equal part of it, and what one does
+  not need goes to the others. If yours is expensive, it is asked less often. Nobody else notices, and
+  Vitals never gets slower. [greedy](../examples/adapters/greedy/run)
   shows it: it burns 0.3 s per answer, wants to be asked every second and is asked every 77.
-- An answer may take 5 seconds and use 1 second of CPU time. After three failures in a row the adapter
+- An answer may take 5 seconds and use 1 second of CPU time. A program that suddenly needs much more than
+  last time is ended and asked again with more room, so keep nothing in memory that you cannot lose. After three failures in a row the adapter
   is asked once a minute until it answers again.
 - `waiting-for-you`, `disk-memory` and `agents` have a share of their own, so the alarms and the agent
   list are on time beside any other adapter. Which names those are is part of the core.
