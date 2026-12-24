@@ -48,7 +48,8 @@ func runMailQueueChecks() {
         (row(12, to: "claude:b", state: "active", seen: true), nil),
         (row(13, to: "claude:b", state: "active", seen: true, wantsReply: true), .unanswered),
         (row(14, to: "human:local", state: "active"), nil),
-        (row(15, to: "claude:b", state: "a state of a later agent-mail"), nil)
+        (row(15, to: "claude:b", state: "a state of a later agent-mail"), nil),
+        (row(16, to: "cloud:web", state: "retracting"), .removing)
     ]
     for (stored, expected) in places {
         expect(QueuedMail.place(of: stored) == expected,
@@ -59,7 +60,7 @@ func runMailQueueChecks() {
                "\(place) has no word or no full sentence")
     }
     expect(QueuedMail.Place.allCases.filter { $0.group == .unread }
-            == [.waiting, .parked, .shown, .leaving, .atRelay]
+            == [.waiting, .parked, .shown, .leaving, .atRelay, .removing]
            && QueuedMail.Place.unanswered.group == .unanswered
            && QueuedMail.Place.held.group == .yours && QueuedMail.Place.stopped.group == .yours,
            "the places do not fall into the three lists")
