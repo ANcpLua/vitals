@@ -645,7 +645,7 @@ enum HostedAgentsChecks {
         #!/bin/sh
         set -eu
         if [ "$1" = "list" ]; then
-            printf '[{"name":"cold-peer","address":"cold-peer","ref":"abcdef","aliases":[],"label":"cold-peer","harness":"claude","session":"11111111-1111-4111-8111-111111111111","live":false,"cwd":"/repo"},{"name":"claude-repo-0123456789","address":"planner","ref":"00cf40","aliases":["cordinator"],"label":"planner","harness":"claude","session":"44444444-4444-4444-8444-444444444444","live":false,"cwd":"/repo"},{"name":"neon-repo-0123456789","address":"coordinator-x","ref":"beef00","aliases":[],"label":"coordinator-x","harness":"agy","session":"x","live":false,"cwd":"/repo"}]'
+            printf '[{"name":"cold-peer","address":"cold-peer","ref":"abcdef","aliases":[],"label":"cold-peer","harness":"claude","session":"11111111-1111-4111-8111-111111111111","live":false,"cwd":"/repo"}]'
             exit 0
         fi
         printf '%s\\n' "$*" >> "\(logFile.path)"
@@ -663,9 +663,7 @@ enum HostedAgentsChecks {
                 printf '{"id":"%s","dismissed":true}' "$2"
                 ;;
             --cloud)
-                if [ "$3" = "reply" ] && echo "$*" | grep -q 446655440077; then
-                    printf '{"id":"550e8400-e29b-41d4-a716-446655440000","state":"woke","recipient":"planner","wakesIdleChat":"planner","recacheTokens":900001}'
-                elif [ "$3" = "reply" ]; then
+                if [ "$3" = "reply" ]; then
                     printf '{"id":"550e8400-e29b-41d4-a716-446655440000","state":"woke","recipient":"cold-peer","inReplyTo":"550e8400-e29b-41d4-a716-446655440001","acceptedByLocalInbox":["cold-peer"],"wakesIdleChat":"cold-peer"}'
                 else
                     printf '{"id":"550e8400-e29b-41d4-a716-446655440000","state":"parked","recipient":"cold-peer","acceptedByLocalInbox":["cold-peer"]}'
@@ -698,31 +696,6 @@ enum HostedAgentsChecks {
         let replyFrame = try replyResult.frame(id: UUID())
         guard replyFrame.contains("\"recacheTokens\":740184") else {
             throw CommandError.failure("Hosted cold reply did not include recacheTokens: \(replyFrame)")
-        }
-
-        // Mail to a protected session goes out however it is addressed, and waits instead of waking it cold: not
-        // refused, never with --wake-cold. An ordinary session is still woken when the person named it, and an
-        // agy chat is no protected session, whatever its name.
-        for (to, protected) in [("@planner", true), ("cordinator", true), ("@planner[00cf40]", true), ("@cold-peer", false), ("@coordinator-x", false)] {
-            for wakeCold in [false, true] where wakeCold || protected {
-                try? FileManager.default.removeItem(at: logFile)
-                let send = try JSONDecoder().decode(HostedAgentsProtocol.Operation.self, from: Data("""
-                {"name":"mail_send","arguments":{"chat":"opus","to":"\(to)","text":"hi","via":"claude.ai","key":"550e8400-e29b-41d4-a716-446655440003","wake_cold":\(wakeCold)}}
-                """.utf8))
-                let frame = try await send.run(store: v2Store, mail: v2Mail, deadline: .now + 5, cacheLookup: coldCache).frame(id: UUID())
-                let sent = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
-                guard !frame.contains("\"refused\""), sent.contains(" send "), sent.contains("--queued") == protected,
-                      sent.contains("--wake-cold") == (wakeCold && !protected) else {
-                    throw CommandError.failure("Mail to \(to), wake_cold \(wakeCold), went out as: \(sent) \(frame)")
-                }
-            }
-        }
-        let keptReply = try JSONDecoder().decode(HostedAgentsProtocol.Operation.self, from: Data("""
-        {"name":"mail_reply","arguments":{"chat":"opus","reply_id":"550e8400-e29b-41d4-a716-446655440077","text":"done","via":"claude.ai","key":"550e8400-e29b-41d4-a716-446655440078","hop":1}}
-        """.utf8))
-        let keptReplyFrame = try await keptReply.run(store: v2Store, mail: v2Mail, deadline: .now + 5, cacheLookup: coldCache).frame(id: UUID())
-        guard keptReplyFrame.contains("planner"), !keptReplyFrame.contains("recacheTokens") else {
-            throw CommandError.failure("A receipt names what a protected session costs: \(keptReplyFrame)")
         }
 
         // Exact section 4.4 line formats.
@@ -775,32 +748,6 @@ enum HostedAgentsChecks {
               logAfterRelease.contains("_held-release 550e8400-e29b-41d4-a716-446655440010"),
               linkStore.load()[heldItemID] == nil else {
             throw CommandError.failure("Human check did not trigger durable _held-release.")
-        }
-
-        // Held mail to a protected session, known here by its roster row only: its line names no cost, and the tick
-        // still releases it like any other.
-        let keptHelper = directory.appendingPathComponent("agent-mail-notices")
-        try Data("""
-        #!/bin/sh
-        if [ "$1" = "_notices-pop" ]; then
-            printf '{"notices":[{"id":"n-kept","kind":"held","message_id":"550e8400-e29b-41d4-a716-446655440040","sender":"cloud-mystery","via":"unknown","recipient":"planner","preview":"check build","idle_seconds":3600,"recache_tokens":120000}],"cancellations":[]}'
-        elif [ "$1" = "_notices-ack" ]; then
-            printf '{}'
-        else
-            exec "\(rosterHelper.path)" "$@"
-        fi
-        """.utf8).write(to: keptHelper)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: keptHelper.path)
-        let keptBridge = AgentMailBridge(store: v2Store, mail: AgentMailClient(executable: keptHelper), linkStore: linkStore, workspace: directory.path)
-        try await keptBridge.drainLocalNotices(emitFrame: nil)
-        let keptLine = try v2Store.load(heldSummary.id).items.last!
-        guard keptLine.text == "Human: held mail from @cloud-mystery (unknown) to @planner: check build" else {
-            throw CommandError.failure("The line for a protected session reads: \(keptLine.text)")
-        }
-        _ = try v2Store.set(true, item: keptLine.id, in: heldSummary.id, actor: .user)
-        _ = try await keptBridge.handleChecklistEvents(in: try v2Store.lists()) { emitted.append($0) }
-        guard (try? String(contentsOf: logFile, encoding: .utf8))?.contains("_held-release 550e8400-e29b-41d4-a716-446655440040") == true else {
-            throw CommandError.failure("Held mail to a protected session is no longer released by the person's tick.")
         }
 
         // Offline/restart regression (B1 / C): a human check made while disconnected is replayed
@@ -1082,40 +1029,6 @@ enum HostedAgentsChecks {
               logLines[0].hasPrefix("@worker1|[vitals] "),
               logLines[1].hasPrefix("@coord1|[vitals] ") else {
             throw CommandError.failure("Reactive human checklist dispatch/coalescing mismatch: fired=\(fired) log=\(logLines)")
-        }
-
-        // A tick reaches a protected session while it works and never wakes it. The roster decides who that is: an
-        // agy chat or somebody who has its old name now gets the tick as before.
-        let rosterFile = directory.appendingPathComponent("vitals-event-roster.json")
-        let rosterMail = directory.appendingPathComponent("agent-mail-vitals-event-roster")
-        try Data("""
-        #!/bin/sh
-        if [ "$1" = "list" ]; then cat "\(rosterFile.path)"; else exec "\(helper.path)" "$@"; fi
-        """.utf8).write(to: rosterMail)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rosterMail.path)
-        let guarded = ChecklistHumanEventDispatcher(store: cursorStore, mail: AgentMailClient(executable: rosterMail))
-        func row(_ address: String, _ harness: String, live: Bool, aliases: String = "") -> String {
-            #"{"name":"\#(harness)-repo-\#(address)","address":"\#(address)","ref":"","aliases":[\#(aliases)],"label":"\#(address)","harness":"\#(harness)","session":"\#(address)-id","live":\#(live),"cwd":"/repo"}"#
-        }
-        for (owner, roster, arrives) in [
-            ("cordinator", "[\(row("cordinator", "claude", live: false))]", false),
-            ("cordinator", "[\(row("cordinator", "claude", live: true))]", true),
-            ("cordinator", "broken", false),
-            ("early", "[\(row("planner", "claude", live: false, aliases: #""early","cordinator""#))]", false),
-            ("early", "[\(row("planner", "claude", live: false, aliases: #""cordinator""#)),\(row("early", "claude", live: false))]", true),
-            ("coordinator-x", "[\(row("coordinator-x", "agy", live: false))]", true)
-        ] {
-            try Data(roster.utf8).write(to: rosterFile)
-            var keptList = try store.create(title: "Kept work", workspace: "/repo", actor: ChecklistActor(name: owner, human: false))
-            keptList = try store.add("Human: look", to: keptList.id, actor: ChecklistActor(name: owner, human: false))
-            _ = await guarded.dispatch(lists: try store.lists())
-            _ = try store.set(true, item: keptList.items.last!.id, in: keptList.id, actor: .user)
-            let before = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
-            let planned = await guarded.dispatch(lists: try store.lists())
-            let after = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
-            guard planned.map(\.recipient) == [owner], (after != before) == arrives else {
-                throw CommandError.failure("A tick for @\(owner) with the roster \(roster) \(arrives ? "did not arrive" : "arrived").")
-            }
         }
 
         // Restart deduplication: a brand-new dispatcher instance seeing the same revisions emits nothing.

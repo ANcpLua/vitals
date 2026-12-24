@@ -446,7 +446,8 @@ public struct WorkChecklist: Codable, Sendable {
         peers: [AgentMailPeer] = []
     ) -> (label: String, detail: String?, isLive: Bool) {
         guard !actor.human else { return (actor.label, nil, false) }
-        if let peer = peers.first(where: { $0.answers(to: actor.name) }) {
+        let target = AgentMailPeer.target(actor.name)
+        if let peer = peers.first(where: { $0.answers(to: target) }) {
             let bare = actor.name.trimmingCharacters(in: .whitespaces)
             let stripped = bare.hasPrefix("@") ? String(bare.dropFirst()) : bare
             let renamed = peer.messagingName.lowercased() != stripped.lowercased()
