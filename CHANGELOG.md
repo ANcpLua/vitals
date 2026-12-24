@@ -1,5 +1,13 @@
 # Vitals changes
 
+## 2026-12-24
+
+- **An open Agents window no longer keeps the processor busy.** Alexander quit Vitals because the Mac got hot. The build of 2026-12-23 had used 7.2 % of a core on average over its 8 hours (34 min 56 s of CPU), against 0.342 % for `a6202ae` with the menu closed on 2026-12-10. The **Agents** window from `5f60f98` can stay open all day, and while it was open every write to any agent's files led to a new reading of all agents, once or twice a second.
+  - **Pace.** `ScanPace` (`Sources/VitalsCore/ScanPace.swift`) keeps the readings 5 s apart for **Agents** and **Message agents…** and 2 s apart in the open menu. The first change after a quiet while still shows within a moment. What an agent asks and new mail come another way and are as fast as before; a row's status in the window can be up to 5 s old.
+  - **Covered windows rest.** A window that is covered, on a sleeping display or behind the lock screen counts as closed (`NSWindow.isInView`): no reading, no watching of files. It reads again when it comes back into view.
+  - **Measured before.** The agent block of `368a190` alone, run outside the app against the 17 to 19 agents of that night, 15 s for each state: 0.1 % with no window, 9.8 % and 8.7 % with the Agents window, 2.1 % in a quiet phase; 41 to 46 ms of CPU for each reading.
+  - **Checks.** `selftest` (`runScanPaceChecks`) holds the pauses and that a minute of writes every 100 ms leads to 12 readings. No click, key or control changed.
+
 ## 2026-12-23
 
 - **Platform-grouped Agents lanes (`Claude Code`, `agy`, `claude.ai`, `gemini.google.com`).**

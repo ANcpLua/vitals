@@ -42,6 +42,7 @@ final class ClaudeMonitor {
     private var runningBrowsers: Set<String> = []
     private var presentSessions: Set<Int32> = []
     var isVisible: () -> Bool = { false }
+    var isMenuOpen: () -> Bool = { false }
     var onChange: (() -> Void)?
     var onAuthentication: ((ClaudeTelemetrySnapshot) -> Void)?
 
@@ -67,6 +68,7 @@ final class ClaudeMonitor {
     private let observer = SessionRegistryObserver()
     private var registryDirty = true
     private var registryEvent: Task<Void, Never>?
+    private var lastScanStarted: ContinuousClock.Instant?
     private var cacheReleaseTask: Task<Void, Never>?
     private var detailsDirty = true
     private var scanInFlight = false
@@ -212,6 +214,9 @@ final class ClaudeMonitor {
     func refreshSessions() {
         cacheReleaseTask?.cancel()
         cacheReleaseTask = nil
+        // What waited for the window's pace is read now.
+        registryEvent?.cancel()
+        registryEvent = nil
         if !observer.isObserving {
             registryDirty = true
             detailsDirty = true
@@ -220,7 +225,12 @@ final class ClaudeMonitor {
         refreshPullRequests()
     }
 
-    /// Stops filesystem observation immediately while all UI surfaces are closed, then
+    /// A window that shows agents was covered or came back into view.
+    func visibilityChanged() {
+        if isVisible() { refreshSessions() } else { scheduleCacheRelease() }
+    }
+
+    /// Stops filesystem observation immediately while all UI surfaces are closed or covered, then
     /// drops transcript and browser-session caches after a minute. Keeps `lastScan`'s
     /// small rendered summary so reopening shows rows without a blank flash.
     func scheduleCacheRelease() {
@@ -248,8 +258,9 @@ final class ClaudeMonitor {
         registryDirty = registryDirty || discovery
         detailsDirty = true
         guard isVisible(), registryEvent == nil else { return }
+        let delay = ScanPace.delay(menuOpen: isMenuOpen(), sinceLastScan: lastScanStarted.map { $0.duration(to: .now) })
         registryEvent = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            do { try await Task.sleep(for: delay, tolerance: delay / 10) } catch { return }
             self?.registryEvent = nil
             self?.scanIfNeeded()
         }
@@ -258,6 +269,7 @@ final class ClaudeMonitor {
     private func scanIfNeeded() {
         guard isVisible(), detailsDirty, !scanInFlight else { return }
         scanInFlight = true
+        lastScanStarted = .now
         let prior = registryDirty ? nil : lastScan?.discovery
         registryDirty = false
         detailsDirty = false

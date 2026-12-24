@@ -597,3 +597,9 @@ final class MenuListViewRow: NSView {
         return true
     }
 }
+
+extension NSWindow {
+    /// Open and not covered, on a sleeping display or behind the lock screen: only then does what
+    /// it shows have to be current.
+    var isInView: Bool { isVisible && occlusionState.contains(.visible) }
+}

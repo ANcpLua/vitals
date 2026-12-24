@@ -137,7 +137,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
 
         claude.isVisible = { [weak self] in
-            self?.menuIsOpen == true || self?.mailPanel?.isVisible == true || self?.agentsPanel?.isVisible == true
+            self?.menuIsOpen == true || self?.mailPanel?.isInView == true || self?.agentsPanel?.isInView == true
+        }
+        claude.isMenuOpen = { [weak self] in self?.menuIsOpen == true }
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let window = (notification.object as? NSWindow).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                guard let self, let window,
+                      window == self.agentsPanel.map(ObjectIdentifier.init) || window == self.mailPanel.map(ObjectIdentifier.init)
+                else { return }
+                self.claude.visibilityChanged()
+            }
         }
         claude.onAuthentication = { [weak self] in self?.credentials.updateAuthentication($0) }
         claude.onChange = { [weak self] in
@@ -145,7 +157,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             agentMail.setRowStatuses(claude.statusByPeerName)
             agentMail.setActivity(claude.mailActivity)
             transcripts.refreshWindow()
-            if self.agentsPanel?.isVisible == true {
+            if self.agentsPanel?.isInView == true {
                 self.agentsPanel?.update(self.claude.model(), refreshHint: Self.refreshCaption(self.claude.refreshHint))
             }
             guard menuIsOpen else { return }

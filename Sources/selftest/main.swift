@@ -617,6 +617,7 @@ do {
 runNumberChecks()
 runChecklistChecks()
 runLauncherChecks()
+runScanPaceChecks()
 runHandoffChecks()
 runChecklistStoreCacheChecks()
 runChecklistTextChecks()

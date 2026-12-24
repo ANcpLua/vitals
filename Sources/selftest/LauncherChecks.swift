@@ -76,3 +76,27 @@ func runLauncherChecks() {
            "the Transcripts button counts wrongly")
     print("ok    launcher: each button's tone, badge and words for checklists, keys, dotfiles, Stay awake, System, relay, clipboard, MCP and transcripts")
 }
+
+/// Agents write their files several times a second; the readings must not follow every write.
+func runScanPaceChecks() {
+    func expect(_ delay: Duration, menuOpen: Bool, since: Duration?, _ message: String) {
+        let read = ScanPace.delay(menuOpen: menuOpen, sinceLastScan: since)
+        if read != delay { fail("scan pace: \(message): \(read), not \(delay)") }
+    }
+    expect(.milliseconds(200), menuOpen: false, since: nil, "the first reading waits")
+    expect(.milliseconds(200), menuOpen: false, since: .seconds(60), "a change after a quiet minute waits")
+    expect(.seconds(4), menuOpen: false, since: .seconds(1), "a window reads again too soon or too late")
+    expect(.seconds(1), menuOpen: true, since: .seconds(1), "the open menu reads again too soon or too late")
+    expect(.milliseconds(200), menuOpen: false, since: .milliseconds(4_900), "a burst at the end of the pause is split")
+    // A change every 100 ms for a minute.
+    var last: Duration?
+    var next: Duration?
+    var readings = 0
+    for tick in 0..<600 {
+        let now = Duration.milliseconds(100 * tick)
+        if let due = next, now >= due { readings += 1; last = now; next = nil }
+        if next == nil { next = now + ScanPace.delay(menuOpen: false, sinceLastScan: last.map { now - $0 }) }
+    }
+    guard readings == 12 else { fail("scan pace: \(readings) readings in a busy minute, not 12") }
+    print("ok    scan pace: a quiet window answers at once, a busy one reads every 5 s")
+}
