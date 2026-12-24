@@ -62,50 +62,72 @@ def problem(line, name=''):
     return agents_problem(answer) if name == 'agents' else None
 
 
-def ask(host, adapter, seconds, enough):
-    """What it answers within `seconds`, at most about `enough` lines, and the CPU time of all that."""
+def ask(command, seconds, enough, question=''):
+    """What it writes within `seconds`, at most about `enough` lines, and the CPU time of all that."""
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    lines, done = [], threading.Event()
+
+    def put():
+        try:
+            process.stdin.write(question)
+            process.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    def read():
+        for line in process.stdout:
+            lines.append(line.rstrip('\n'))
+            if len(lines) >= enough:
+                break
+            put()
+        done.set()
+
+    put()
+    reader = threading.Thread(target=read)
+    reader.start()
+    done.wait(seconds)
+    try:
+        process.stdin.close()
+    except OSError:
+        pass
+    if question:
+        process.terminate()
+    _, _, used = os.wait4(process.pid, 0)
+    process.returncode = 0
+    reader.join(5)
+    return lines, used.ru_utime + used.ru_stime
+
+
+def through_the_host(host, adapter, seconds):
     with tempfile.TemporaryDirectory() as folder:
-        # Asked every second here, so that there is something to measure.
         place = pathlib.Path(folder) / adapter.name
         place.mkdir()
         (place / 'run').symlink_to((adapter / 'run').resolve())
         (place / 'every').write_text('1\n')
-        process = subprocess.Popen([host, folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        lines, done = [], threading.Event()
-
-        def read():
-            for line in process.stdout:
-                lines.append(line.rstrip('\n').split('\t', 1)[1])
-                if len(lines) >= enough:
-                    done.set()
-
-        reader = threading.Thread(target=read)
-        reader.start()
-        done.wait(seconds)
-        process.stdin.close()
-        _, _, used = os.wait4(process.pid, 0)
-        process.returncode = 0
-        reader.join()
-    return lines, used.ru_utime + used.ru_stime
+        lines, _ = ask([host, folder], seconds, 3)
+        return [line.split('\t', 1)[-1] for line in lines]
 
 
 def try_out(host, adapter, seconds, say):
     name = adapter.name
     every = adapter / 'every'
     wished = int(every.read_text()) if every.is_file() and every.read_text().strip().isdigit() else 60
-    # Once until the first answer, once for longer: the difference is what an answer costs later on.
-    runs = [None, None]
-    threads = [threading.Thread(target=lambda k=k, n=n: runs.__setitem__(k, ask(host, adapter, seconds, n))) for k, n in ((0, 1), (1, 1000))]
+    program = [str((adapter / 'run').resolve())]
+    # As Vitals asks it, and directly: once for one answer and once for up to fifty, one after the
+    # other. The difference is what an answer costs once the program runs.
+    jobs = [lambda: through_the_host(host, adapter, seconds), lambda: ask(program, seconds, 1, 'now\n'), lambda: ask(program, seconds, 50, 'now\n')]
+    found = [None] * len(jobs)
+    threads = [threading.Thread(target=lambda k=k: found.__setitem__(k, jobs[k]())) for k in range(len(jobs))]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    (_, first), (answers, total) = runs
+    answers, (_, first), (many, total) = found
     good = [a for a in answers if problem(a, name) is None]
     if not good:
         say(f'FAIL  {name}: ' + (f'its answer {problem(answers[0], name)}' if answers else 'no answer'))
         return False
-    cost = max(total - first, 0) / (len(good) - 1) if len(good) > 1 else total
+    cost = max(total - first, 0) / (len(many) - 1) if len(many) > 1 else first
     share = cost / wished
     text = f'ok    {name}: about {1000 * cost:.1f} ms CPU time per answer, every {wished} s'
     if share > SHARE:
