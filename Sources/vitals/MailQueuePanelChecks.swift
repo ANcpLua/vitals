@@ -343,8 +343,13 @@ enum MailQueuePanelChecks {
             .appendingPathComponent("vitals-mail-queue-preview-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let url = try MailQueueFixture.write(to: root)
-        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, pause: .milliseconds(200),
-                                   writePasteboard: { _ in })
+        // A remover of its own: nothing runs agent-mail here, and no relay link knows this center.
+        let center = MailRetractCenter(store: MailRetractionStore(url: root.appendingPathComponent("mail-retractions.json")))
+        center.linkSaid(retract: true)
+        let remover = MailRemover(mail: AgentMailClient(executable: root.appendingPathComponent("absent"), state: root),
+                                  center: center)
+        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, remover: remover,
+                                   pause: .milliseconds(200), writePasteboard: { _ in })
         let panel = MailQueuePanel(model: model, autosave: false)
         panel.alphaValue = 0
         defer { panel.close() }
@@ -354,7 +359,7 @@ enum MailQueuePanelChecks {
         while !model.loaded, Date() < deadline { settle(0.05) }
         model.selection = model.shown.mails.first?.id
         var images: [(name: String, image: NSBitmapImageRep)] = []
-        for (name, appearance) in [("mail-queue", NSAppearance.Name.darkAqua), ("mail-queue-light", .aqua)] {
+        func draw(_ name: String, _ appearance: NSAppearance.Name) throws {
             panel.appearance = NSAppearance(named: appearance)
             panel.setContentSize(NSSize(width: 860, height: 540))
             settle(0.8)
@@ -372,6 +377,16 @@ enum MailQueuePanelChecks {
             }
             content.cacheDisplay(in: content.bounds, to: rep)
             images.append((name, rep))
+        }
+        try draw("mail-queue", .darkAqua)
+        try draw("mail-queue-light", .aqua)
+        // The question after the first press of Remove, and the words when the chat was faster.
+        if let first = model.opened {
+            model.armRemoval(of: first)
+            try draw("mail-queue-remove-asks", .darkAqua)
+            model.keepMail()
+            center.note(id: first.id, recipient: first.recipient, outcome: .delivered)
+            try draw("mail-queue-too-late", .aqua)
         }
         return images
     }
