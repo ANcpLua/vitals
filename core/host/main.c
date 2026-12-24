@@ -399,7 +399,7 @@ static void hear(int i) {
 static void look_again(int i, uint64_t now) {
     process *p = processes[i];
     const cost all = look_at(p);
-    if (p->excused_us < 0) { p->excused_us = since(p, all.cpu_us); if (p->excused_us > VC_STILL_US) fprintf(stderr, "      %s: excused %.3f s, %d processes\n", p->name, (double)p->excused_us / 1e6, all.processes); }
+    if (p->excused_us < 0) p->excused_us = since(p, all.cpu_us);
     if (all.cpu_us - p->before_us - p->excused_us <= VC_STILL_US && !too_many(&all)) {
         const uint64_t since_answer = now - p->asked_us;
         stop(p, since_answer * 3);

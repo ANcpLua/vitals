@@ -87,6 +87,15 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     public let unreadCount: Int
     /// Open unanswered requests owned by hosted peers (`openRequests` from `_sync-hosted`).
     public let openRequests: Int
+    /// The address of the chat its work order reports to, as `@name`.
+    public let reportTo: String?
+    /// Who gave whom the order down to this agent, itself last (`@local-45`, `@localWorker-47`). Empty before
+    /// agent-mail knew it.
+    public let chain: [String]
+
+    /// Every name that reaches this inbox, in lower case. The checklist window looks up the author of each list
+    /// among some 200 inboxes with every drawing.
+    private let keys: [String]
 
     public var id: String { name }
     /// Whether this is the same chat, whatever its turn, its mail or its name changed since.
@@ -105,7 +114,7 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
                 address: String = "", ref: String = "", aliases: [String] = [],
                 via: String? = nil, lastCallAt: Date? = nil,
                 reachable: Bool? = nil, signedOut: Date? = nil,
-                unreadCount: Int = 0, openRequests: Int = 0) {
+                unreadCount: Int = 0, openRequests: Int = 0, reportTo: String? = nil, chain: [String] = []) {
         self.name = name
         self.label = label
         self.harness = harness
@@ -122,11 +131,14 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         self.signedOut = signedOut
         self.unreadCount = max(0, unreadCount)
         self.openRequests = max(0, openRequests)
+        self.reportTo = reportTo
+        self.chain = chain
+        keys = ([name, address] + aliases).filter { !$0.isEmpty }.map { $0.lowercased() }
     }
 
     enum CodingKeys: String, CodingKey {
         case name, label, harness, session, live, cwd, address, ref, aliases, via, lastCallAt
-        case reachable, signedOut, unreadCount, openRequests
+        case reachable, signedOut, unreadCount, openRequests, reportTo, chain
     }
 
     public init(from decoder: Decoder) throws {
@@ -149,7 +161,9 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
                   reachable: try values.decodeIfPresent(Bool.self, forKey: .reachable),
                   signedOut: parsedSignedOut,
                   unreadCount: try values.decodeIfPresent(Int.self, forKey: .unreadCount) ?? 0,
-                  openRequests: try values.decodeIfPresent(Int.self, forKey: .openRequests) ?? 0)
+                  openRequests: try values.decodeIfPresent(Int.self, forKey: .openRequests) ?? 0,
+                  reportTo: try values.decodeIfPresent(String.self, forKey: .reportTo),
+                  chain: try values.decodeIfPresent([String].self, forKey: .chain) ?? [])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -173,19 +187,25 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         }
         if unreadCount > 0 { try container.encode(unreadCount, forKey: .unreadCount) }
         if openRequests > 0 { try container.encode(openRequests, forKey: .openRequests) }
+        try container.encodeIfPresent(reportTo, forKey: .reportTo)
+        if !chain.isEmpty { try container.encode(chain, forKey: .chain) }
     }
 
     /// Whether a name such as a message's `from` (`@name`, `name [ref]`) names this inbox.
-    public func answers(to address: String) -> Bool {
+    public func answers(to address: String) -> Bool { answers(to: Self.target(address)) }
+
+    /// For a search among many inboxes: the address is read once, and each inbox has its names ready.
+    public func answers(to target: (key: String, ref: String)) -> Bool {
+        guard target.ref.isEmpty || ref.isEmpty || ref.hasPrefix(target.ref) || target.ref.hasPrefix(ref) else { return false }
+        return !target.key.isEmpty && keys.contains(target.key)
+    }
+
+    /// What `@name` or `name [ref]` names, in lower case.
+    public static func target(_ address: String) -> (key: String, ref: String) {
         var text = address.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("@") { text.removeFirst() }
-        if let open = text.range(of: " [", options: .backwards), text.hasSuffix("]") {
-            let ref = text[open.upperBound..<text.index(before: text.endIndex)]
-            guard self.ref.isEmpty || self.ref.hasPrefix(ref) || ref.hasPrefix(self.ref) else { return false }
-            text = String(text[..<open.lowerBound])
-        }
-        let key = text.lowercased()
-        return ([name, messagingName] + aliases).contains { $0.lowercased() == key }
+        guard text.hasSuffix("]"), let open = text.range(of: " [", options: .backwards) else { return (text.lowercased(), "") }
+        return (text[..<open.lowerBound].lowercased(), String(text[open.upperBound..<text.index(before: text.endIndex)]))
     }
 }
 

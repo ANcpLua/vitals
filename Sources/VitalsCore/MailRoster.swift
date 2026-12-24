@@ -4,7 +4,8 @@ import Foundation
 ///
 /// Vitals reads who works and who rests from here. Starting `agent-mail list` for it took 0.12 s of CPU
 /// (measured 2026-12-24 at ab8ec6e, about three times that on the efficiency cores), and working agents change it
-/// with every turn. agent-mail is asked only for what it alone knows: names, roles and sign-outs.
+/// with every turn. agent-mail is asked only for what it alone knows: names, roles, sign-outs and
+/// who stands above whom.
 public struct MailInboxRow: Equatable, Sendable {
     /// `claude:<session>`, `agy:<conversation>`, `cloud:<label>`.
     public var id: String
@@ -94,7 +95,7 @@ public struct MailInboxState: Equatable, Sendable {
 /// One reading of the mail database.
 public struct MailRosterReading: Equatable, Sendable {
     public enum Change: Equatable, Sendable {
-        /// A name, a role, a sign-out or an inbox is new or gone: ask agent-mail.
+        /// A name, a role, an orderer, a sign-out or an inbox is new or gone: ask agent-mail.
         case names
         /// Somebody started or finished a turn, waits for mail or stopped waiting: `states` has it.
         case states
@@ -125,7 +126,8 @@ extension AgentMailPeer {
             address: address, ref: ref, aliases: aliases, via: via,
             lastCallAt: hosted && state.lastCall > 0 ? Date(timeIntervalSince1970: state.lastCall) : nil,
             reachable: state.reachable, signedOut: signedOut,
-            unreadCount: hosted ? state.unreadCount : 0, openRequests: hosted ? state.openRequests : 0
+            unreadCount: hosted ? state.unreadCount : 0, openRequests: hosted ? state.openRequests : 0,
+            reportTo: reportTo, chain: chain
         )
     }
 }

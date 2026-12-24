@@ -66,14 +66,18 @@ struct QuestionFileReader {
             suffix = Data((suffix + bytes).suffix(128))
             offset += UInt64(bytes.count)
             Self.bytesRead.withLock { $0 += bytes.count }
-            var start = bytes.startIndex
-            for newline in bytes.indices where bytes[newline] == 10 {
-                fragment.append(contentsOf: bytes[start..<newline])
-                transcript.consume(fragment)
-                fragment.removeAll(keepingCapacity: false)
-                start = newline + 1
+            bytes.withUnsafeBytes { raw in
+                // memchr instead of a look at each byte: a first reading goes through 8 MB.
+                var rest = raw[...]
+                while let base = UnsafeRawBufferPointer(rebasing: rest).baseAddress, let newline = memchr(base, 10, rest.count) {
+                    let length = UnsafeRawPointer(newline) - base
+                    fragment.append(contentsOf: rest.prefix(length))
+                    transcript.consume(fragment)
+                    fragment.removeAll(keepingCapacity: false)
+                    rest = rest.dropFirst(length + 1)
+                }
+                fragment.append(contentsOf: rest)
             }
-            fragment.append(contentsOf: bytes[start...])
         }
     }
 }

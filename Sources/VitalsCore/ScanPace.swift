@@ -16,6 +16,12 @@ public enum ScanPace {
     /// own time included. That is rare, so it may be asked for sooner than the agents' files.
     public static let names: Duration = .seconds(2)
 
+    /// For an agent that signed in and is not on the board: at once, or as soon as the last reading
+    /// is 2 s old. With the roster before it and the reading after it that stays within 3 s.
+    public static func hurried(sinceLast: Duration?) -> Duration {
+        sinceLast.map { max(.zero, menu - $0) } ?? .zero
+    }
+
     /// - Parameters:
     ///   - sinceLast: Nil when nothing was read yet.
     ///   - slowed: Vitals has used more than half of what it may, so the readings keep three times the distance.

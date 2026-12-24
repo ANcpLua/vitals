@@ -332,6 +332,63 @@ enum AgentMailPanelChecks {
         try execute(db, "UPDATE peers SET name='closed'")
         try wait { Date() >= closingExpiry.addingTimeInterval(0.3) }
         guard calls() == stopped else { throw CommandError.failure("Mail observer outlived all three surfaces.") }
+
+        // At the pace of the app: a new name shows within 3 s, right after another, while turns alone
+        // do not run agent-mail each time.
+        let paced = AgentMailModel(client: AgentMailClient(executable: executable), database: MailDatabase(url: db),
+                                   questions: AgentQuestionsModel(client: AgentMailClient(executable: executable),
+                                                                  storage: directory.appendingPathComponent("paced-polls.json"),
+                                                                  projects: directory.appendingPathComponent("projects")),
+                                   // So long that within a step only a changed name can be what asks agent-mail.
+                                   rosterPause: .seconds(120))
+        try execute(db, "UPDATE peers SET active=1,until=4000000000")
+        paced.setAgentsOpen(true)
+        defer { paced.setAgentsOpen(false) }
+        try wait { !paced.peers.isEmpty && !paced.listing }
+        for name in ["localWorker-02", "localWorker-03"] {
+            let begun = Date()
+            try execute(db, "UPDATE peers SET name='\(name)'")
+            try wait { paced.peers.first?.name == name }
+            guard Date().timeIntervalSince(begun) < 3 else { throw CommandError.failure("A new name took longer than 3 s to show.") }
+        }
+        // Many short helpers sign in and out: agent-mail is asked every 2 s at most.
+        try settle()
+        let beforeCrowd = calls()
+        for number in 0..<20 {
+            try execute(db, "UPDATE peers SET name='localWorker-\(number + 10)'")
+            let until = Date().addingTimeInterval(0.1)
+            try wait { Date() >= until }
+        }
+        guard calls() - beforeCrowd <= 2 else { throw CommandError.failure("20 names in 2 s ran agent-mail \(calls() - beforeCrowd) times.") }
+        // Each of these changes the names and nothing else: a role that only
+        // the table `names` knows, an order that gives the agent another orderer, and a sign-out. A number for a
+        // subagent is no name in the mail list.
+        try execute(db, "ALTER TABLE peers ADD COLUMN address TEXT NOT NULL DEFAULT ''; ALTER TABLE peers ADD COLUMN signed_out REAL NOT NULL DEFAULT 0")
+        for (change, counts) in [("UPDATE names SET role='Orchestrator'", true), ("UPDATE names SET boss='claude:other'", true),
+                                 ("INSERT INTO names(n,id,role) SELECT 47,id || '/sub','Worker' FROM peers LIMIT 1", false), ("UPDATE peers SET signed_out=1", true)] {
+            try settle()
+            try wait { !paced.listing }
+            let before = calls(), changed = Date()
+            try execute(db, change)
+            if counts {
+                try wait { calls() > before }
+                guard Date().timeIntervalSince(changed) < 3 else { throw CommandError.failure("'\(change)' took longer than 3 s to show.") }
+            } else {
+                let end = Date().addingTimeInterval(1.5)
+                try wait { Date() >= end }
+                guard calls() == before else { throw CommandError.failure("A subagent's number ran agent-mail.") }
+            }
+        }
+        try settle()
+        let beforeTurns = calls()
+        for turn in 0..<8 {
+            try execute(db, "UPDATE peers SET active=\(turn % 2)")
+            let until = Date().addingTimeInterval(0.15)
+            try wait { Date() >= until }
+        }
+        guard calls() == beforeTurns else {
+            throw CommandError.failure("Eight turns in a second ran agent-mail \(calls() - beforeTurns) times.")
+        }
     }
 
     private static func checkBridgeObservation(in directory: URL) throws {

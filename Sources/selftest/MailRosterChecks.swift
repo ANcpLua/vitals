@@ -65,12 +65,14 @@ func runMailRosterChecks() {
 
     // The panel's list keeps agent-mail's names and takes the rest from the database.
     let listed = [
-        AgentMailPeer(name: "claude-a", label: "A", harness: "claude", session: "a", live: true, cwd: "/work", address: "local-45", aliases: ["old"]),
+        AgentMailPeer(name: "claude-a", label: "A", harness: "claude", session: "a", live: true, cwd: "/work", address: "local-45", aliases: ["old"],
+                      reportTo: "@local-44", chain: ["@local-44", "@local-45"]),
         AgentMailPeer(name: "cloud-web", label: "web", harness: "cloud", session: "web", live: false, cwd: "", via: "claude.ai"),
     ]
     let taken = listed.taking(reading([claude(waiter: 77), hosted]).states)
-    expect(taken?[0].address == "local-45" && taken?[0].aliases == ["old"] && taken?[0].live == false && taken?[0].reachable == true
-           && taken?[0].lastCallAt == nil, "an agent lost its name or kept its old state")
+    expect(taken?[0].address == "local-45" && taken?[0].aliases == ["old"] && taken?[0].chain == ["@local-44", "@local-45"] && taken?[0].reportTo == "@local-44"
+           && taken?[0].live == false && taken?[0].reachable == true
+           && taken?[0].lastCallAt == nil, "an agent lost its name or its orderer, or kept its old state")
     expect(taken?[1].live == true && taken?[1].via == "claude.ai" && taken?[1].unreadCount == 2 && taken?[1].openRequests == 1
            && taken?[1].lastCallAt == Date(timeIntervalSince1970: now - 599), "a hosted chat kept its old state")
     expect(listed.taking(reading([claude()]).states) == nil && listed.taking(reading([claude(), agy]).states) == nil

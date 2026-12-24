@@ -84,7 +84,6 @@ pack() (
     python3 -I core/seal.py
     digest=$(source_digest)
     core/build.sh "$stage/core"
-    python3 -I probe.py "$stage/core" "own_group(''),own_group(''),own_group('',10),own_group('sleep .05;'),honest_adapters,missed_stop,out_of_sight,starts_anew,first_answer,adapters,own1,own2" 25; return
     # Keep release compilation within the shared Mac's memory budget.
     swift build --jobs "${VITALS_BUILD_JOBS:-2}" --scratch-path "$stage/swift" -c release
     products=$(swift build --scratch-path "$stage/swift" -c release --show-bin-path)
@@ -112,55 +111,33 @@ pack() (
             return 1
         fi
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
-        echo '== python3 -I probe.py "$stage/core" starts_anew,adapters,let_go_on,out_o'
-        { "$stage/core/check"; python3 -I probe.py "$stage/core" "own_group(\"\"),own_group(\"\"),own_group(\"\",10),own_group(\"sleep .05;\"),honest_adapters,missed_stop,out_of_sight,starts_anew,first_answer,adapters,own1,own2" 25; }; return
-        echo '== python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Co'
-        { python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters" examples/adapters; } || echo "PROBE FAIL above"
-        echo '== python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapte'
-        { python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapters"; } || echo "PROBE FAIL above"
-        echo '== python3 scripts/test_credential_health.py'
-        { python3 scripts/test_credential_health.py; } || echo "PROBE FAIL above"
-        echo '== python3 scripts/test_example_registry.py'
-        { python3 scripts/test_example_registry.py; } || echo "PROBE FAIL above"
-        echo '== python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"'
-        { python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"; } || echo "PROBE FAIL above"
-        echo '== python3 scripts/test_health_workflows.py'
-        { python3 scripts/test_health_workflows.py; } || echo "PROBE FAIL above"
-        echo '== python3 scripts/test_checklist.py "$app/Contents/MacOS/vitals"'
-        { python3 scripts/test_checklist.py "$app/Contents/MacOS/vitals"; } || echo "PROBE FAIL above"
-        echo '== python3 scripts/test_dotfiles.py "$app/Contents/MacOS/vitals"'
-        { python3 scripts/test_dotfiles.py "$app/Contents/MacOS/vitals"; } || echo "PROBE FAIL above"
-        echo '== "$products/selftest"'
-        { "$products/selftest"; } || echo "PROBE FAIL above"
-        echo '== "$products/claude-selftest"'
-        { "$products/claude-selftest"; } || echo "PROBE FAIL above"
-        echo '== "$products/mcp-selftest"'
-        { "$products/mcp-selftest"; } || echo "PROBE FAIL above"
-        echo '== "$app/Contents/MacOS/vitals" snapshot >/dev/null'
-        { "$app/Contents/MacOS/vitals" snapshot >/dev/null; } || echo "PROBE FAIL above"
-        echo '== "$app/Contents/MacOS/vitals" numbers-selftest'
-        { "$app/Contents/MacOS/vitals" numbers-selftest; } || echo "PROBE FAIL above"
+        { "$stage/core/check"; } || echo 'PROBE FAIL above'
+        { python3 -I core/test/seal_test.py; } || echo 'PROBE FAIL above'
+        { python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters" examples/adapters; } || echo 'PROBE FAIL above'
+        { python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapters"; } || echo 'PROBE FAIL above'
+        { python3 scripts/test_credential_health.py; } || echo 'PROBE FAIL above'
+        { python3 scripts/test_example_registry.py; } || echo 'PROBE FAIL above'
+        { python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
+        { python3 scripts/test_health_workflows.py; } || echo 'PROBE FAIL above'
+        { python3 scripts/test_checklist.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
+        { python3 scripts/test_dotfiles.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
+        { "$products/selftest"; } || echo 'PROBE FAIL above'
+        { "$products/claude-selftest"; } || echo 'PROBE FAIL above'
+        { "$products/mcp-selftest"; } || echo 'PROBE FAIL above'
+        { "$app/Contents/MacOS/vitals" snapshot >/dev/null; } || echo 'PROBE FAIL above'
+        { "$app/Contents/MacOS/vitals" numbers-selftest; } || echo 'PROBE FAIL above'
         # The packed app, its host and its adapters together, then an adapter from outside of it.
-        echo '== "$app/Contents/MacOS/vitals" adapters'
-        { "$app/Contents/MacOS/vitals" adapters; } || echo "PROBE FAIL above"
-        echo '== "$app/Contents/MacOS/vitals" adapters examples/adapters'
-        { "$app/Contents/MacOS/vitals" adapters examples/adapters; } || echo "PROBE FAIL above"
+        { "$app/Contents/MacOS/vitals" adapters; } || echo 'PROBE FAIL above'
+        { "$app/Contents/MacOS/vitals" adapters examples/adapters; } || echo 'PROBE FAIL above'
         # The AppKit checks run from the build products: outside a bundle a process stays out of
         # the Dock, while the packed app shows there for half a second each time it starts.
-        echo '== "$products/vitals" activation-selftest'
-        { "$products/vitals" activation-selftest; } || echo "PROBE FAIL above"
-        echo '== "$products/vitals" keys-menu-selftest'
-        { "$products/vitals" keys-menu-selftest; } || echo "PROBE FAIL above"
-        echo '== "$products/vitals" clipboard-panel-selftest'
-        { "$products/vitals" clipboard-panel-selftest; } || echo "PROBE FAIL above"
-        echo '== "$products/vitals" checklist-menu-selftest'
-        { "$products/vitals" checklist-menu-selftest; } || echo "PROBE FAIL above"
-        echo '== "$products/vitals" agent-mail-panel-selftest'
-        { "$products/vitals" agent-mail-panel-selftest; } || echo "PROBE FAIL above"
-        echo '== "$products/vitals" menu-overflow-selftest'
-        { "$products/vitals" menu-overflow-selftest; } || echo "PROBE FAIL above"
-        echo '== "$app/Contents/MacOS/vitals" hosted-agents-selftest'
-        { "$app/Contents/MacOS/vitals" hosted-agents-selftest; } || echo "PROBE FAIL above"
+        { "$products/vitals" activation-selftest; } || echo 'PROBE FAIL above'
+        { "$products/vitals" keys-menu-selftest; } || echo 'PROBE FAIL above'
+        { "$products/vitals" clipboard-panel-selftest; } || echo 'PROBE FAIL above'
+        { "$products/vitals" checklist-menu-selftest; } || echo 'PROBE FAIL above'
+        { "$products/vitals" agent-mail-panel-selftest; } || echo 'PROBE FAIL above'
+        { "$products/vitals" menu-overflow-selftest; } || echo 'PROBE FAIL above'
+        { "$app/Contents/MacOS/vitals" hosted-agents-selftest; } || echo 'PROBE FAIL above'
     fi
     if [[ -n $output ]]; then
         publish_bundle "$app" "$output/Vitals.app"
