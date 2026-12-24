@@ -112,7 +112,7 @@ pack() (
         fi
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
         echo '== python3 -I probe.py "$stage/core" starts_anew,adapters,let_go_on,out_o'
-        { python3 -I probe.py "$stage/core" starts_anew,adapters,let_go_on,out_of_sight 25; python3 -I probe.py "$stage/core" starts_anew,starts_anew,starts_anew,adapters,adapters 25; } || echo "PROBE FAIL above"
+        { "$stage/core/check"; python3 -I probe.py "$stage/core" crowd,crowd_beside_a_large_window,careless,outlives_its_parent,lost_their_parent,forgetful,two_minutes,missed_stop,honest_adapters,lets_the_host_go_on,starts_anew,first_answer,adapters,charged_once,nobody_waits,left_behind,memory 25; } || echo "PROBE FAIL above"
         echo '== python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Co'
         { python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters" examples/adapters; } || echo "PROBE FAIL above"
         echo '== python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapte'

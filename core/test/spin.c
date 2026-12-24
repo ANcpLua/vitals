@@ -13,6 +13,13 @@
  *   spin becomes PROGRAM           uses 3 s, does nothing for 9 s and turns into `PROGRAM hold 1`
  *   spin crowd IDLE BUSY [FILE]    starts IDLE processes that do nothing, then BUSY that use one core each
  *   spin forgets COUNT FILE        starts COUNT processes of 60 ms for each line it reads, never waits for them, and answers
+ *   spin work MILLISECONDS FILE    uses that much and ends
+ *   spin answers MILLISECONDS      uses that much, writes one line and ends
+ *   spin litter COUNT [MS FILE]    starts COUNT that end at once and never waits for them, then one after the other
+ *                                  that uses MS. Without MS it starts COUNT for each line it reads, and answers
+ *   spin forgetful FILE            starts tools that leave a child of 250 ms unwaited for, and a helper of 250 ms after each
+ *   spin helpers MS EVERY COMMAND  starts COMMAND through /bin/sh, and every EVERY ms a helper that uses MS. It waits
+ *                                  for ten of them at a time
  * With a FILE it writes down each 10 ms its number, its CPU time and the time, for the short-lived.
  * A first argument `bar`, which is how the menu bar is started, is skipped.
  * Whatever happens to the test, each ends by itself after three minutes. */
@@ -130,6 +137,42 @@ int main(int argc, char **argv) {
             fflush(stdout);
         }
         return 0;
+    }
+    if (strcmp(argv[1], "work") == 0) { burn_into(argv[3], atoi(argv[2]) / 10); return 0; }
+    if (strcmp(argv[1], "answers") == 0) { busy((uint64_t)atoi(argv[2]) * 1000); puts("fine"); return 0; }
+    if (strcmp(argv[1], "litter") == 0) {
+        for (char line[64]; argc > 4 || fgets(line, sizeof line, stdin);) {
+            for (int i = 0; i < atoi(argv[2]); i++) { if (fork() == 0) _exit(0); nap(2000); }
+            while (argc > 4) {
+                if (fork() == 0) { burn_into(argv[4], atoi(argv[3]) / 10); _exit(0); }
+                nap((uint64_t)atoi(argv[3]) * 1000);
+            }
+            puts("fine");
+            fflush(stdout);
+        }
+        return 0;
+    }
+    if (strcmp(argv[1], "forgetful") == 0) {
+        for (;;) {
+            const pid_t tool = fork();
+            if (tool == 0) {
+                if (fork() == 0) { burn_into(argv[2], 25); _exit(0); }
+                nap(1400000);
+                _exit(0);
+            }
+            waitpid(tool, NULL, 0);
+            const pid_t helper = fork();
+            if (helper == 0) { burn_into(argv[2], 25); _exit(0); }
+            waitpid(helper, NULL, 0);
+        }
+    }
+    if (strcmp(argv[1], "helpers") == 0) {
+        if (fork() == 0) { execl("/bin/sh", "sh", "-c", argv[4], (char *)NULL); _exit(127); }
+        for (int i = 1;; i++) {
+            if (fork() == 0) { busy((uint64_t)atoi(argv[2]) * 1000); _exit(0); }
+            nap((uint64_t)atoi(argv[3]) * 1000);
+            while (i % 10 == 0 && waitpid(-1, NULL, WNOHANG) > 0) {}
+        }
     }
     if (strcmp(argv[1], "becomes") == 0) {
         busy(3000000);

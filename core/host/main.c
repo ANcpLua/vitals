@@ -32,7 +32,8 @@
 #include <unistd.h>
 
 extern char **environ;
-enum { ANSWER_BYTES = 65536, MAX_WATCHED = 8, MAX_PROCESSES = 32 };
+/* Ended ones that the adapter has not waited for take up no place, but they are not free either. */
+enum { ANSWER_BYTES = 65536, MAX_WATCHED = 8, MAX_PROCESSES = 32, MAX_ENDED = 64 };
 
 typedef struct {
     char name[64];
@@ -41,7 +42,9 @@ typedef struct {
     int in, out;
     uint64_t asked_us;
     int answers;              /* since it was started */
-    int64_t before_us;        /* its CPU time after its last answer, so work in between is paid too */
+    int64_t total_us;         /* CPU time of it and all it started, as of the last look */
+    int64_t lost_us;          /* what of that is found nowhere any more: a program that ends after its parent */
+    int64_t before_us;        /* total_us after its last answer, so work in between is paid too */
     uint64_t look_us;         /* when to look whether it really stands still; 0 when it does */
     int64_t looks_us;         /* what looking at it has cost since its last answer. It pays that itself */
     char *watched[MAX_WATCHED];
@@ -172,29 +175,33 @@ static bool start(process *p) {
     return true;
 }
 
-typedef struct { int64_t cpu_us, ram; int processes; bool gone; } cost;
+typedef struct { int64_t cpu_us, ram; int processes, ended; bool gone; } cost;
 
 /* Adds up a process and everything below it, also more than an adapter may have: it pays for all of them. Those
- * that have ended and that nobody has waited for count as well. They cost CPU time and take up a place each. */
+ * that have ended and that nobody has waited for have cost CPU time as well. */
 static void add(cost *sum, pid_t pid) {
     static pid_t added[VP_MAX_PIDS];
     vp_usage use;
-    for (int i = 0; i < sum->processes; i++) if (added[i] == pid) return;
-    if (sum->processes == VP_MAX_PIDS || !vp_read(pid, &use)) return;
-    added[sum->processes++] = pid;
+    const int all = sum->processes + sum->ended;
+    for (int i = 0; i < all; i++) if (added[i] == pid) return;
+    if (all == VP_MAX_PIDS || !vp_read(pid, &use)) return;
+    added[all] = pid;
     sum->cpu_us += use.cpu_us + use.reaped_us;
     sum->ram += use.ram;
+    if (use.ended) { sum->ended++; return; }
+    sum->processes++;
     int n;
     pid_t *children = vp_children(pid, &n);
     for (int i = 0; i < n; i++) add(sum, children[i]);
     free(children);
 }
 
+static bool too_many(const cost *all) { return all->processes > MAX_PROCESSES || all->ended > MAX_ENDED; }
+
 /* An adapter with what it started. A program whose parent has ended is not below it any more, but still in its
  * process group, as with `work &` in a script that ends at once. */
-static cost cost_of(const process *p) {
+static cost add_up(const process *p) {
     cost sum = {0};
-    if (!p->pid) return sum;
     vp_usage use;
     sum.gone = !vp_read(p->pid, &use) || use.ended;
     add(&sum, p->pid);
@@ -202,6 +209,18 @@ static cost cost_of(const process *p) {
     pid_t *group = vp_group(p->pid, &n);
     for (int i = 0; i < n; i++) add(&sum, group[i]);
     free(group);
+    return sum;
+}
+
+/* The same with what is found nowhere any more. When a program ends after its parent, as in `cat <(work)`, its time is
+ * in no other's: the sum is less than before, and what is missing is kept. The second look is for a program whose
+ * parent waited for it just between the looks at the two. */
+static cost cost_of(process *p) {
+    if (!p->pid) return (cost){0};
+    cost sum = add_up(p);
+    if (sum.cpu_us + p->lost_us < p->total_us) sum = add_up(p);
+    if (sum.cpu_us + p->lost_us < p->total_us) p->lost_us = p->total_us - sum.cpu_us;
+    p->total_us = sum.cpu_us += p->lost_us;
     return sum;
 }
 
@@ -215,7 +234,11 @@ static void signal_group(pid_t pid, int number) {
  * 2026-12-24: it then used 2 s of CPU), so an adapter that has started others is looked at again. */
 static void stop(process *p, uint64_t again_us) {
     signal_group(p->pid, SIGSTOP);
-    p->look_us = vp_signal_below(p->pid, SIGSTOP) > 0 ? vp_now_us() + again_us : 0;
+    int others = vp_signal_below(p->pid, SIGSTOP), n;
+    pid_t *group = vp_group(p->pid, &n);
+    for (int i = 0; i < n; i++) others += group[i] != p->pid;
+    free(group);
+    p->look_us = others > 0 ? vp_now_us() + again_us : 0;
 }
 
 static int64_t used_by(struct rusage use) {
@@ -235,10 +258,12 @@ static int64_t end(process *p) {
     for (int i = 0; i < 100 && wait4(p->pid, &status, WNOHANG, &use) == 0; i++) nanosleep(&(struct timespec){.tv_nsec = 2000000}, NULL);
     close(p->in);
     close(p->out);
+    const int64_t total = used_by(use) + p->lost_us > seen ? used_by(use) + p->lost_us : seen;
     p->pid = 0;
     p->answers = 0;
     p->look_us = 0;
-    return used_by(use) > seen ? used_by(use) : seen;
+    p->total_us = p->lost_us = 0;
+    return total;
 }
 
 static void say(const char *name, const char *line) {
@@ -272,20 +297,26 @@ static cost look_at(process *p) {
     return all;
 }
 
-/* Its total is less than before when a program that had lost its parent is gone. */
 static int64_t since(const process *p, int64_t total) { return total > p->before_us ? total - p->before_us : 0; }
+
+enum { FIRST_LOOK_US = 20000 };
+static uint64_t least(uint64_t a, uint64_t b) { return a < b ? a : b; }
 
 typedef enum { ANSWERED, FAILED, NEEDS_MORE } outcome;
 
+/* It stops first and is added up then. Else a helper it waits for in between is missing in the sum, and later looks
+ * like work between two questions. */
 static void settle(int i, outcome what, bool ended) {
     process *p = processes[i];
+    if (!ended) stop(p, VC_LOOK_AGAIN_US);
     const cost all = ended ? (cost){0} : cost_of(p);
-    if (all.processes > MAX_PROCESSES) {
+    if (too_many(&all)) {
         say(p->name, "!costly");
         what = FAILED;
         ended = true;
     }
-    if (all.gone) ended = true;                 /* it has answered and exited already */
+    /* It has answered and exited already. Or it does not wait for its helpers: a new one starts without the old. */
+    if (all.gone || all.ended > MAX_ENDED / 2) ended = true;
     const int64_t total = ended ? end(p) : all.cpu_us;
     const int64_t used = since(p, total) + p->looks_us + asking();
     p->looks_us = 0;
@@ -294,7 +325,6 @@ static void settle(int i, outcome what, bool ended) {
     if (what == NEEDS_MORE) adapters[i].woken = true;
     p->length = 0;
     p->before_us = ended ? 0 : total;
-    if (!ended) stop(p, VC_LOOK_AGAIN_US);
     if (adapters[i].strikes >= VC_MAX_STRIKES) say(p->name, "!failing");
 }
 
@@ -315,6 +345,17 @@ static void ask(int i, uint64_t now) {
     if (write(p->in, "now\n", 4) < 0 && errno != EPIPE) settle(i, FAILED, true);
 }
 
+/* It has answered and exited, as a script without a loop does. A new one gets the question, and as much room as the
+ * last answer really needed. */
+static void ask_a_new_one(int i) {
+    process *p = processes[i];
+    const int64_t late = since(p, end(p));
+    purse = vc_pay(purse, adapters, i, late);
+    adapters[i].cost_us += late;
+    p->before_us = 0;
+    ask(i, p->asked_us);
+}
+
 /* One line is one answer. What an adapter writes beyond it is dropped with the next question. */
 static void hear(int i) {
     process *p = processes[i];
@@ -330,13 +371,7 @@ static void hear(int i) {
         p->answers++;
         settle(i, ANSWERED, false);
     } else if (got == 0 && p->length == 0 && p->answers > 0) {
-        /* It has answered and exited, as a script without a loop does. A new one gets the question, and as
-         * much room as the last answer really needed. */
-        const int64_t late = since(p, end(p));
-        purse = vc_pay(purse, adapters, i, late);
-        adapters[i].cost_us += late;
-        p->before_us = 0;
-        ask(i, p->asked_us);
+        ask_a_new_one(i);
     } else if (got == 0 || p->length == ANSWER_BYTES - 1) {
         settle(i, FAILED, true);
     }
@@ -347,7 +382,7 @@ static void hear(int i) {
 static void look_again(int i, uint64_t now) {
     process *p = processes[i];
     const cost all = look_at(p);
-    if (all.cpu_us - p->before_us <= VC_STILL_US && all.processes <= MAX_PROCESSES) {
+    if (all.cpu_us - p->before_us <= VC_STILL_US && !too_many(&all)) {
         const uint64_t since_answer = now - p->asked_us;
         stop(p, since_answer * 3);
         if (since_answer > 3000000) p->look_us = 0;
@@ -417,12 +452,19 @@ int main(int argc, char **argv) {
             const uint64_t taken = now - processes[i]->asked_us;
             const bool late = taken >= (uint64_t)VC_ANSWER_US;
             const int64_t allowance = vc_allowance(adapters[i]);
-            const cost all = taken >= 100000 ? look_at(processes[i]) : (cost){0};
-            const bool crowd = all.processes > MAX_PROCESSES;
-            const bool costly = crowd || (taken >= 100000 && since(processes[i], all.cpu_us) > allowance);
+            const cost all = taken >= FIRST_LOOK_US ? look_at(processes[i]) : (cost){0};
+            const int64_t left = allowance - since(processes[i], all.cpu_us);
+            const bool crowd = too_many(&all), costly = crowd || left < 0;
+            uint64_t next = FIRST_LOOK_US;
             if (costly && !crowd && allowance < VC_ANSWER_COST_US) settle(i, NEEDS_MORE, true);
             else if (late || costly) { say(processes[i]->name, costly ? "!costly" : "!late"); settle(i, FAILED, true); }
-            else if (wait > 100000) wait = 100000;
+            /* It has exited, and something it left behind holds its output open, so the end of that never comes. */
+            else if (all.gone && processes[i]->answers > 0 && processes[i]->length == 0) ask_a_new_one(i);
+            /* Looks get rarer the longer it takes. They come sooner while little is left, because one core cannot use
+             * that up before: a later look would let it cost more, and it would wait half a minute longer for its
+             * next turn. A program that ends after its parent is only known from a look at it. */
+            else if (left > FIRST_LOOK_US && taken > FIRST_LOOK_US) next = least(least((uint64_t)left, taken), 100000);
+            if (next < wait) wait = next;
         }
         for (;;) {
             const vc_turn turn = vc_next(purse, adapters, count, now);

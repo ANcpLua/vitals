@@ -67,9 +67,16 @@ def problem(line, name=''):
     return agents_problem(answer) if name == 'agents' else None
 
 
+def end_group(pid):
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):     # macOS says the latter when all of them have ended
+        pass
+
+
 def ask(command, seconds, enough, question=''):
     """What it writes within `seconds`, at most about `enough` lines, and the CPU time of all that."""
-    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
     lines, done = [], threading.Event()
 
     def put():
@@ -88,7 +95,7 @@ def ask(command, seconds, enough, question=''):
         done.set()
 
     put()
-    reader = threading.Thread(target=read)
+    reader = threading.Thread(target=read, daemon=True)
     reader.start()
     done.wait(seconds)
     try:
@@ -96,9 +103,10 @@ def ask(command, seconds, enough, question=''):
     except OSError:
         pass
     if question:
-        os.kill(process.pid, signal.SIGTERM)    # `terminate` would first wait for one that has just exited
+        end_group(process.pid)
     _, _, used = os.wait4(process.pid, 0)
     process.returncode = 0
+    end_group(process.pid)      # what it left behind may hold its output open
     reader.join(5)
     return lines, used.ru_utime + used.ru_stime
 
@@ -160,6 +168,9 @@ def main():
     parser.add_argument('--seconds', type=float, default=5)
     parser.add_argument('folder', nargs='+', type=pathlib.Path)
     options = parser.parse_args()
+    if not os.access(options.host, os.X_OK):
+        print(f'FAIL  vitals-host is not at {options.host}. Install Vitals, or build it with core/build.sh DIRECTORY and give --host DIRECTORY/vitals-host')
+        return 1
     adapters = []
     for folder in options.folder:
         adapters += [folder] if (folder / 'run').is_file() else sorted(p for p in folder.iterdir() if (p / 'run').is_file())
