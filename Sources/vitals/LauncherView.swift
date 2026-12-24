@@ -250,10 +250,18 @@ final class LauncherButton: NSView {
                                        width: size.width, height: size.height))
             }
         case let .pill(word):
-            let attributes: [NSAttributedString.Key: Any] = [.font: Self.pillFont, .foregroundColor: tint]
             let text = word as NSString
-            let textSize = text.size(withAttributes: attributes)
-            let width = min(bounds.width - 6, ceil(textSize.width) + 16)
+            // A word too long for its cell is set smaller, so that it never sticks out of its pill.
+            let limit = bounds.width - 2
+            var font = Self.pillFont
+            var textSize = text.size(withAttributes: [.font: font])
+            if textSize.width + 8 > limit, textSize.width > 0 {
+                let fitted = (font.pointSize * (limit - 8) / textSize.width * 2).rounded(.down) / 2
+                font = NSFont.systemFont(ofSize: max(7.5, fitted), weight: .bold)
+                textSize = text.size(withAttributes: [.font: font])
+            }
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: tint]
+            let width = min(limit, ceil(textSize.width) + 16)
             let pill = NSRect(x: bounds.midX - width / 2, y: faceZone.midY - 8.5, width: width, height: 17)
             tint.withAlphaComponent(0.13).setFill()
             NSBezierPath(roundedRect: pill, xRadius: 8.5, yRadius: 8.5).fill()
@@ -269,7 +277,8 @@ final class LauncherButton: NSView {
             let attributes: [NSAttributedString.Key: Any] = [.font: Self.badgeFont, .foregroundColor: NSColor.black]
             let textSize = (badge as NSString).size(withAttributes: attributes)
             let width = max(14, ceil(textSize.width) + 8)
-            let rect = NSRect(x: badgeAnchor.x, y: badgeAnchor.y, width: width, height: 14)
+            // The badge stays inside its button's cell, also beside a wide pill.
+            let rect = NSRect(x: min(badgeAnchor.x, bounds.maxX - width - 2), y: badgeAnchor.y, width: width, height: 14)
             // A dark rim separates the badge from the face behind it.
             NSColor.black.withAlphaComponent(0.55).setFill()
             NSBezierPath(roundedRect: rect.insetBy(dx: -1.5, dy: -1.5), xRadius: 8.5, yRadius: 8.5).fill()
