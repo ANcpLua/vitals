@@ -1,4 +1,5 @@
 import AppKit
+import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
@@ -44,6 +45,7 @@ private func handOffInstalledMenu() throws -> Bool {
 let input = CommandLine.arguments.dropFirst()
 let command = input.first ?? (isatty(STDIN_FILENO) != 0 ? "snapshot" : "bar")
 let arguments = Array(input.dropFirst())
+if command.hasSuffix("-selftest") { ProtectedSessionStore.shared.detachFromDisk() }
 
 do {
     switch command {

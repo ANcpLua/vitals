@@ -21,7 +21,8 @@ enum AgentQuestionChecks {
     }
 
     private static func wait(_ detail: String, _ done: () -> Bool) throws {
-        let deadline = Date().addingTimeInterval(8)
+        // Only for a hang, with room for a Mac on which many other tasks wait.
+        let deadline = Date().addingTimeInterval(40)
         while !done(), Date() < deadline {
             _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
         }
@@ -87,7 +88,15 @@ enum AgentQuestionChecks {
             result = [dict(name=n, label=n, cwd="/work", harness=h, session=n, live=n!="idle")
                       for n,h in [("source","claude"),("reader","claude"),("worker","claude"),("human","human"),("idle","claude")]]
             if (root/"idle-asker").exists(): result[0]["live"] = False
+            if (root/"protected").exists():
+                result += [dict(name=n, label=l, cwd="/work", harness=h, session=n, live=True)
+                           for n,l,h in [("kept","cordinator","claude"),("cloud-web","web","cloud")]]
             if (root/"expired-asker").exists(): result = [row for row in result if row["name"] != "source"]
+        elif args[:3] == ["--human","send","--"]:
+            assert "Discuss the tradeoff." in sys.stdin.read()
+            with (root/"discussion-sends").open("a") as f: print(args[3],file=f)
+            if args[3] == "@worker": sys.exit(1)
+            result = {"acceptedByLocalInbox":[args[3][1:]]}
         elif args[:2] == ["--human","send"]:
             assert "--request-reply" in args and args[-2] == "--"
             name = args[-1][1:]
@@ -243,6 +252,33 @@ enum AgentQuestionChecks {
         reopened.sendDiscussion()
         try wait("chat broadcast") { !reopened.sending }
         guard reopened.discussionDelivery?.contains("@source") == true, reopened.draft == "private draft", reopened.mode == .signed else { throw CommandError.failure("Chat omitted asker.") }
+        // With a protected session in the roster the others get one mail each and it gets none.
+        let marker = directory.appendingPathComponent("protected")
+        try Data().write(to: marker)
+        reopened.refreshRoster()
+        try wait("protected agent listed") { reopened.working.contains { $0.name == "kept" } }
+        let unasked = AgentQuestionsModel(client: client, storage: directory.appendingPathComponent("unasked-polls.json"),
+                                          projects: directory.appendingPathComponent("projects"))
+        defer { unasked.setPaused(true) }
+        unasked.update(peers: reopened.peers)
+        try wait("question without a poll") { unasked.pending.contains(q) }
+        let voters = Set(unasked.remaining(for: q).map(\.name))
+        guard !reopened.recipients.contains(where: { $0.name == "kept" }), voters.isSuperset(of: ["reader", "worker"]), !voters.contains("kept") else {
+            throw CommandError.failure("A protected session is offered as a recipient, or asked for its vote: \(voters)")
+        }
+        reopened.chat(about: q)
+        reopened.discussionDraft = "Discuss the tradeoff."
+        reopened.sendDiscussion()
+        try wait("chat without the protected session") { !reopened.sending }
+        let discussed = (try? String(contentsOf: directory.appendingPathComponent("discussion-sends"), encoding: .utf8)) ?? ""
+        guard Set(discussed.split(separator: "\n").map(String.init)) == ["@source", "@reader", "@worker"],
+              reopened.discussionDelivery?.contains("Not sent: @worker (") == true,
+              reopened.discussionDelivery?.contains("Left out as protected: @kept") == true else {
+            throw CommandError.failure("A discussion reached the wrong agents: \(discussed)")
+        }
+        try FileManager.default.removeItem(at: marker)
+        reopened.refreshRoster()
+        try wait("protected agent gone") { !reopened.working.contains { $0.name == "kept" } }
         try answer.write(to: claude, options: .atomic)
         try wait("rotated and resolved") { reopened.questions.pending.isEmpty }
         reopened.questions.onReply(AgentMailMessage(from: "worker", text: "Small", inReplyTo: "ticket-worker"))

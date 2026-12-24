@@ -68,6 +68,12 @@ public struct SessionBurn: Codable, Equatable, Sendable {
         self.asksUser = asksUser
     }
 
+    /// Its titles and whether it asks something, without what it used.
+    public var withoutUsage: SessionBurn {
+        SessionBurn(pid: pid, name: name, cwd: cwd, counts: TokenCounts(), minutes: minutes, title: title, customTitle: customTitle,
+                    asksUser: asksUser)
+    }
+
     public var tokens: Int { counts.total }
     public var tokensPerMinute: Double { Double(counts.total) / minutes }
     public var outputPerMinute: Double { Double(counts.output) / minutes }

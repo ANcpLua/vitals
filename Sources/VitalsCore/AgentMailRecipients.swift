@@ -42,9 +42,10 @@ public enum AgentMailRecipients {
     /// recently active, then by name. An inbox whose activity Vitals cannot see counts as quiet
     /// unless agent-mail reports it live.
     public static func select(_ peers: [AgentMailPeer], activity: AgentMailActivity,
-                              filter: AgentMailRecipientFilter, now: Date) -> [AgentMailPeer] {
+                              filter: AgentMailRecipientFilter, now: Date,
+                              leavingOut: (AgentMailPeer) -> Bool = { _ in false }) -> [AgentMailPeer] {
         let chosen = peers.filter { peer in
-            guard !peer.name.isEmpty, peer.name != "human" else { return false }
+            guard !peer.name.isEmpty, peer.name != "human", !leavingOut(peer) else { return false }
             if filter.skipSubagents, activity.isSubagent(peer) { return false }
             guard filter.skipQuiet else { return true }
             if let last = activity.lastActive(peer) {

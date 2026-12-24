@@ -177,15 +177,37 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
 
     /// Whether a name such as a message's `from` (`@name`, `name [ref]`) names this inbox.
     public func answers(to address: String) -> Bool {
+        let (key, ref) = Self.target(address)
+        guard ref.isEmpty || self.ref.isEmpty || self.ref.hasPrefix(ref) || ref.hasPrefix(self.ref) else { return false }
+        return !key.isEmpty && ([name, messagingName] + aliases).contains { $0.lowercased() == key || Self.folded($0) == key }
+    }
+
+    /// What an address names, read as agent-mail reads it: `@name`, `name [ref]`, `name[ref]`, `@"name with spaces"`.
+    public static func target(_ address: String) -> (key: String, ref: String) {
         var text = address.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("@") { text.removeFirst() }
-        if let open = text.range(of: " [", options: .backwards), text.hasSuffix("]") {
-            let ref = text[open.upperBound..<text.index(before: text.endIndex)]
-            guard self.ref.isEmpty || self.ref.hasPrefix(ref) || ref.hasPrefix(self.ref) else { return false }
-            text = String(text[..<open.lowerBound])
+        var ref = ""
+        if text.hasSuffix("]"), let open = text.lastIndex(of: "[") {
+            ref = String(text[text.index(after: open)..<text.index(before: text.endIndex)]).lowercased()
+            text = String(text[..<open]).trimmingCharacters(in: .whitespaces)
         }
-        let key = text.lowercased()
-        return ([name, messagingName] + aliases).contains { $0.lowercased() == key }
+        return (folded(text.trimmingCharacters(in: CharacterSet(charactersIn: "\""))), ref)
+    }
+
+    /// `fold` of agent-mail (`mail_addressing.py`), in lower case: spaces become `-`, accents drop, each other run
+    /// of characters becomes one `-`.
+    static func folded(_ name: String) -> String {
+        var text = String(String.UnicodeScalarView(name.precomposedStringWithCompatibilityMapping.unicodeScalars.filter {
+            $0.properties.isWhitespace || ![.control, .format, .surrogate].contains($0.properties.generalCategory)
+        })).split(whereSeparator: \.isWhitespace).joined(separator: "-")
+        func isPlain(_ scalar: Unicode.Scalar) -> Bool {
+            scalar == "_" || scalar == "-" || (scalar.isASCII && scalar.properties.isAlphabetic) || ("0"..."9").contains(scalar)
+        }
+        if !text.unicodeScalars.allSatisfy(isPlain) {
+            let bare = text.decomposedStringWithCompatibilityMapping.unicodeScalars.filter { $0.properties.canonicalCombiningClass == .notReordered }
+            text = String(String.UnicodeScalarView(bare.map { isPlain($0) ? $0 : "-" })).split(separator: "-").joined(separator: "-")
+        }
+        return String(text.prefix(64)).lowercased()
     }
 }
 
