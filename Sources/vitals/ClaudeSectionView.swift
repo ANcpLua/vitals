@@ -230,6 +230,7 @@ final class ClaudeSectionView: NSView {
             DispatchQueue.main.async { finished(outcome) }
         }
     }
+    var onRole: (@MainActor (AgentSessionRow, AgentRole) -> Void)?
     var copyText: @MainActor (String) -> Void = Clipboard.copy
 
     private var usageRows: [MetricBarView] = []
@@ -655,6 +656,7 @@ final class ClaudeSectionView: NSView {
         let card = AgentCardView(width: width, outerHorizontalInset: outerHorizontalInset)
         card.copyText = { [weak self] text in self?.copyText(text) }
         card.onHide = { [weak self] key in self?.hideRow(key) }
+        card.onRole = { [weak self] row, role in self?.onRole?(row, role) }
         card.onToggleExpand = { [weak self] id in
             guard let self else { return }
             self.viewOptions.toggleExpanded(id)
@@ -989,6 +991,12 @@ final class AgentCardView: NSView {
     let copyLogButton = PillButton(symbol: "doc.text", title: "Copy log", accessibility: "Copy transcript path")
     let exitButton = PillButton(symbol: "xmark.circle", title: "Exit", accessibility: "Exit session")
     let hideButton = PillButton(symbol: "eye.slash", title: "Hide today", accessibility: "Hide for today")
+    /// How an agent without a mail address is woken, one button for each role.
+    let roleButtons: [AgentRole: PillButton] = [
+        .orchestrator: PillButton(symbol: nil, title: "Orchestrator", accessibility: ""),
+        .worker: PillButton(symbol: nil, title: "Worker", accessibility: "")
+    ]
+    private let wakeLabel = NSTextField(labelWithString: "")
     private let dashedEdge = CAShapeLayer()
     private var place: AgentPlace = .unlisted
 
@@ -1005,6 +1013,7 @@ final class AgentCardView: NSView {
     private var armed: (key: String, until: Date)?
     private var exiting: String?
 
+    var onRole: (@MainActor (AgentSessionRow, AgentRole) -> Void)?
     var onToggleExpand: (@MainActor (String) -> Void)?
     var onHide: (@MainActor (String) -> Void)?
     var copyText: @MainActor (String) -> Void = Clipboard.copy
@@ -1124,6 +1133,17 @@ final class AgentCardView: NSView {
         }
         exitButton.onClick = { [weak self] in self?.exitClicked() }
         hideButton.onClick = { [weak self] in self?.hideClicked() }
+        for (role, button) in roleButtons {
+            button.onClick = { [weak self] in
+                guard let self, let row = self.row else { return }
+                self.onRole?(row, role)
+            }
+        }
+        wakeLabel.font = NSFont.systemFont(ofSize: 10.5)
+        wakeLabel.textColor = Palette.secondary
+        wakeLabel.maximumNumberOfLines = 3
+        wakeLabel.cell?.wraps = true
+        wakeLabel.cell?.truncatesLastVisibleLine = true
         dashedEdge.fillColor = nil
         dashedEdge.lineWidth = 1
         dashedEdge.lineDashPattern = [5, 4]
@@ -1131,6 +1151,8 @@ final class AgentCardView: NSView {
         addSubview(cardSurface)
         cardSurface.layer?.addSublayer(dashedEdge)
         cardSurface.addSubview(accentBar)
+        cardSurface.addSubview(wakeLabel)
+        roleButtons.values.forEach(cardSurface.addSubview)
         cardSurface.addSubview(nameLabel)
         cardSurface.addSubview(subtitleLabel)
         cardSurface.addSubview(copyButton)
@@ -1369,6 +1391,16 @@ final class AgentCardView: NSView {
             hasSubtitle = false
         }
 
+        let wakeText = helper ? nil : model.wakeText(row)
+        let lines = model.offers[row.stableID]?.lines ?? [:]
+        wakeLabel.stringValue = wakeText ?? ""
+        wakeLabel.isHidden = wakeText == nil
+        for (role, button) in roleButtons {
+            button.isHidden = wakeText == nil || lines[role] == nil
+            button.toolTip = lines[role].map { "Types into its terminal: \($0)" }
+            button.setAccessibilityLabel(model.wakeLabel(row, role))
+        }
+
         harnessPill.stringValue = row.harnessBadge
         if row.isDetachedSurface {
             let cold = model.isDetachedCold(row)
@@ -1504,7 +1536,7 @@ final class AgentCardView: NSView {
         setAccessibilityRole(.button)
         setAccessibilityHelp("Press to expand or collapse agent details")
         setAccessibilityExpanded(expanded)
-        var children: [Any] = []
+        var children: [Any] = AgentRole.allCases.compactMap { roleButtons[$0] }.filter { !$0.isHidden }
         if isCard { children.append(copyButton) }
         if expanded {
             children.append(drawerCopyButton)
@@ -1523,11 +1555,20 @@ final class AgentCardView: NSView {
     /// The state as it is spoken, without the mark.
     private var statusWord = ""
 
+    private var offersWaking: Bool { roleButtons.values.contains { !$0.isHidden } }
+    private var wakeTextHeight: CGFloat {
+        let room = max(60, frame.width - outerHorizontalInset * 2 - Self.cardLeftPadding - Self.cardRightPadding) - 4
+        let height = (wakeLabel.stringValue as NSString).boundingRect(with: NSSize(width: room, height: 200), options: .usesLineFragmentOrigin,
+                                                                      attributes: [.font: wakeLabel.font as Any]).height
+        return min(ceil(height), 39) + 1
+    }
+
     private func computedHeight() -> CGFloat {
         var h = Self.cardTopPadding + Self.topRowHeight + 4 + Self.telemetryRowHeight + Self.cardBottomPadding
         if place.isHelper { h = Self.topRowHeight + 2 }
         if hasSubtitle { h += Self.subtitleHeight + 1 }
         if hasAlert { h += Self.alertRowHeight + 5 }
+        if !wakeLabel.isHidden { h += 5 + wakeTextHeight + (offersWaking ? 5 + Self.actionBarHeight : 0) }
         if isExpanded {
             h += 6 + 1 + 6
             h += CGFloat(detailLines.reduce(0) { $0 + $1.rows }) * ClaudeSectionModel.detailLineHeight
@@ -1618,6 +1659,17 @@ final class AgentCardView: NSView {
             workspaceLabel.frame = NSRect(x: leftCursor, y: y + 1, width: wsW, height: 16)
         }
 
+        if !wakeLabel.isHidden {
+            y -= (5 + wakeTextHeight)
+            wakeLabel.frame = NSRect(x: leftX, y: y, width: innerW, height: wakeTextHeight)
+            if offersWaking {
+                y -= (5 + Self.actionBarHeight)
+                let half = (innerW - 8) / 2
+                for (index, role) in AgentRole.allCases.enumerated() {
+                    roleButtons[role]?.frame = NSRect(x: leftX + CGFloat(index) * (half + 8), y: y, width: half, height: Self.actionBarHeight)
+                }
+            }
+        }
         if hasAlert {
             y -= (5 + Self.alertRowHeight)
             let alertW = min(innerW, ceil(alertLabel.intrinsicContentSize.width) + 6)
@@ -1662,7 +1714,7 @@ final class AgentCardView: NSView {
 extension AgentCardView: NSGestureRecognizerDelegate {
     func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
         let point = cardSurface.convert(event.locationInWindow, from: nil)
-        let buttons = [copyButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton]
+        let buttons = [copyButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton] + roleButtons.values
         return !buttons.contains { !$0.isHidden && $0.frame.contains(point) }
     }
 }
@@ -1913,7 +1965,7 @@ final class PillButton: NSView {
             x += iconSize + gap
         }
         if hasTitle {
-            titleLabel.frame = NSRect(x: x - 3, y: floor((bounds.height - 14) / 2), width: min(fieldW, bounds.width - x), height: 14)
+            titleLabel.frame = NSRect(x: x - 3, y: floor((bounds.height - 14) / 2), width: max(0, min(fieldW, bounds.width - x)), height: 14)
         }
     }
 }

@@ -148,7 +148,7 @@ enum SessionsPreview {
             ]),
             capturedAt: now
         )
-        let model = ClaudeSectionModel(
+        var model = ClaudeSectionModel(
             telemetry: telemetry,
             geminiUsage: sampleGeminiUsage,
             sessions: ClaudeSessionsSnapshot(sessions: [warm, waiting, expiring, cold, failing, unlisted, helper], capturedAt: now),
@@ -187,6 +187,9 @@ enum SessionsPreview {
             peers: [claudeWebPeer, geminiWebPeer] + localPeers,
             starters: [helper.pid: .agent(warm.pid), unlisted.pid: .tmux]
         )
+        for row in model.rows where row.session?.pid == unlisted.pid {
+            model.offers[row.stableID] = RoleOffer(lines: Dictionary(uniqueKeysWithValues: AgentRole.allCases.map { ($0, RoleDesk.prompt($0, orchestrators: ["cloud-07"])) }))
+        }
         return model
     }
 }
