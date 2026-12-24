@@ -13,6 +13,7 @@ def seldom(ms, pause):
                 time.sleep(25)
                 (used, _, count), t = written(s.dir / 'used'), time.monotonic() - s.started
                 print(f'      {ms} ms each {pause} s: {used:.1f} s in {t:.0f} s, {count} programs, guard {table()[s.guard.pid][1]:.2f} s', flush=True)
+            print('LOGS ' + str((ms, pause)) + '\\n' + s.words()[:9000], flush=True)
     return scene
 
 '''

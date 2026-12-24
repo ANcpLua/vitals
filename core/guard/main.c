@@ -264,13 +264,14 @@ static void walk_the_rest(uint64_t since_us, vc_sample *sum) {
  * session of its own, and whatever is still in that is one of Vitals. It belongs to the window or adapter whose
  * process group it is in. */
 static pid_t orphans[VP_MAX_PIDS];
-static int orphan_count;
+static int orphan_count; static int d_seen;
 
 static void walk_the_orphans(uint64_t since_us, vc_sample *sum) {
     for (int i = 0; i < orphan_count; i++) {
         const pid_t pid = orphans[i], root = getsid(pid);
         vp_usage use;
         if (current(pid) || !current(root) || !vp_read(pid, &use) || current(use.parent)) continue;
+        d_seen++;
         const member *leader = current(getpgid(pid));
         walk(pid, leader && leader->group != VC_MENU_BAR ? leader->top : pid, root, since_us, sum);
     }
@@ -284,6 +285,7 @@ static void walk_the_orphans(uint64_t since_us, vc_sample *sum) {
  * `cat <(work)`. How much it used after it was last seen nobody knows, so more looks follow for a while. Between two
  * looks far apart others may have ended too and hide that. So a few looks follow as well when a program and its
  * parent are gone at once. */
+static int d_orphans, d_lost, d_unsure; static int64_t d_charged;
 static void settle(vc_sample *sum) {
     int64_t lost = 0;
     bool unsure = false;
@@ -317,6 +319,8 @@ static void settle(vc_sample *sum) {
         m->old_credit_us = m->old_credit_us > known ? m->credit_us : credit - known;
         m->credit_us = 0;
     }
+    d_lost += lost > 0; d_unsure += unsure; d_charged += sum->cpu_us[VC_WINDOWS];
+    if (sum->now_us - 0 > 0 && lost > 0 && d_lost % 4 == 0) fprintf(stderr, "  %.3f lost %.4f\n", (double)(sum->now_us % 1000000000) / 1e6, (double)lost / 1e6);
     const uint64_t until = sum->now_us + (lost > VC_STILL_US / 10 ? 2000000 : unsure ? 200000 : 0);
     if (until > hurry_until_us) hurry_until_us = until;
 }
@@ -644,6 +648,13 @@ int main(int argc, char **argv) {
         step += 2654435769u;        /* the golden ratio: no two steps are near each other for long */
         const uint64_t due = member_count == 0 ? 1000000 : v.check_in_us, early = (due / 4 * (step >> 16)) >> 16;
         const uint64_t nap = now < hurry_until_us ? VC_NAP_US : due - early;
+        static int d_looks, d_fast; static uint64_t d_at, d_busy, d_naps; static int64_t d_before;
+        d_looks++; d_fast += nap == VC_NAP_US; d_busy += vp_now_us() - now; d_naps += nap;
+        if (now - d_at > 5000000) {
+            fprintf(stderr, "%.3f looks %d fast %d, %.2f ms a look, naps %.2f s of %.2f, orphans %d lost %d unsure %d charged %.3f, members %d\n", (double)(now % 1000000000) / 1e6, d_looks, d_fast,
+                    (double)d_busy / 1e3 / d_looks, (double)d_naps / 1e6, (double)(now - d_at) / 1e6, d_seen, d_lost, d_unsure, (double)(d_charged - d_before) / 1e6, member_count);
+            d_at = now; d_looks = d_fast = d_seen = d_lost = d_unsure = 0; d_busy = d_naps = 0; d_before = d_charged;
+        }
         const struct timespec pause = {.tv_sec = (time_t)(nap / 1000000), .tv_nsec = (long)(nap % 1000000) * 1000};
         nanosleep(&pause, NULL);
     }
