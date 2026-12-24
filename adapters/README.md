@@ -39,8 +39,9 @@ holds paths, one per line. When one of them changes, Vitals asks at once instead
 
 ## What Vitals does with it
 
-- Between two questions your program stands still. It cannot work in secret, so do not start threads
-  or timers: collect and answer when you are asked.
+- Between two questions your program stands still, with everything it started. So do not start threads
+  or timers: collect and answer when you are asked. Leave no helper behind that has a process group of its own
+  and no parent (`(timeout 60 work &)`, or `set -m`): it is held like a window and not like your adapter.
 - All adapters together get 0.4 % of one CPU core and 100 MB, each an equal part of it, and what one does
   not need goes to the others. If yours is expensive, it is asked less often. Nobody else notices, and
   Vitals never gets slower. [greedy](../examples/adapters/greedy/run)
@@ -59,8 +60,8 @@ session files. `adapters/check.py` refuses a row that breaks this:
 
 | Row | Fields |
 | --- | --- |
-| a main agent on the mail list | `"kind": "main"`, `"address": "@name"`, and `"role"`: `orchestrator` or `worker`, once agent-mail calls it `localOrchestrator-N` or `localWorker-N`, or it is `@orchestrator`. A chief (`local-N`), the chat Alexander talks to, has none |
-| a main agent without an address | `"kind": "main"`, `"pid"`: the window shows only the button that wakes it, or no button while it is not known what it is |
+| a main agent on the mail list | `"kind": "main"`, `"address": "@name"`, and `"role"`: `orchestrator` or `worker`, the one in its name `localOrchestrator-N` or `localWorker-N`, or `orchestrator` when it is `@orchestrator`. A hosted chat (`cloud-N`) and one without a number have none. The number is the chat, its role can change |
+| a main agent without an address | `"kind": "main"`, `"pid"`: the window shows only the button that wakes it |
 | a subagent | `"kind": "subagent"`, `"parent": "@name"`, never an address or a role of its own |
 
 An answer whose list could not be read says `"readable": false` and has no rows. What a row looks like

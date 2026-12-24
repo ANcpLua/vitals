@@ -63,6 +63,18 @@ def table():
     return rows
 
 
+def session_of(leader):
+    """Every process in the session of `leader`, also one that has lost its parent."""
+    found = []
+    for pid in table():
+        try:
+            if os.getsid(pid) == leader:
+                found.append(pid)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return found
+
+
 def descendants(root, rows):
     found, queue = [], [root]
     while queue:
@@ -140,7 +152,7 @@ class Scene:
         except subprocess.TimeoutExpired:
             self.guard.kill()
             failures.append('the guard did not end')
-        rest = [pid for pid in descendants(self.app.pid, table()) if pid != self.app.pid]
+        rest = {pid for pid in (*descendants(self.app.pid, table()), *session_of(self.app.pid)) if pid != self.app.pid}
         for pid in (*rest, -self.app.pid, *(-c.pid for c in self.commands)):
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -443,6 +455,31 @@ def left_behind():
         check(len(guests) == 2 and used <= allowed(t, 1), f'what a menu bar leaves behind is held as before: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 1):.1f}')
 
 
+def lost_work(what, itself, ends=False):
+    # What a window leaves behind when it ends is held, also when nobody has waited for the window, and also when it
+    # was left behind itself by a menu bar that has ended.
+    with Scene(itself=[*itself, f'exec "{spin}" load 1']) as scene:
+        if ends:
+            time.sleep(1.5)
+            scene.app.kill()
+            scene.app.wait()
+        time.sleep(seconds)
+        rows, t = table(), time.monotonic() - scene.started
+        used = sum(rows[pid][1] for pid in session_of(scene.app.pid) if pid in rows and command(pid).strip().endswith('burn 1'))
+        check(0 < used <= allowed(t, 1) and 'menu bar pause' not in scene.words(),
+              f'work {what} is held, and the menu bar is not paused for it: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 1):.1f}')
+
+
+def cheap_and_unusual():
+    # Sixty helpers at a time that are all waited for, and a small program without a parent every two seconds. Neither
+    # is a reason to end anybody, and the second one no reason for the guard to look often all the time.
+    with Scene(f'exec "{spin}" collects 60', f'while :; do (sh -c \'"{spin}" work 10 /dev/null; sleep 1\' &); sleep 1.8; done') as scene:
+        time.sleep(seconds)
+        cost, t = table()[scene.guard.pid][1], time.monotonic() - scene.started
+        check('guest' not in scene.words(), 'a window that waits for its sixty helpers a little later is left alone')
+        check(cost <= 0.1 + 0.01 * t, f'small programs without a parent cost the guard {cost:.2f} s in {t:.0f} s, allowed {0.1 + 0.01 * t:.2f}')
+
+
 def commands_that_wait():
     # Commands that have lost their shell and wait for something pile up. The menu bar is held all the same.
     with Scene(itself=['burn', '1']) as scene:
@@ -563,7 +600,8 @@ def honest_adapters():
     # Each of these does something unusual that costs little, and none of them is to be ended for it.
     unusual = (('keeps a helper', f'#!/bin/sh\nsleep 500 >/dev/null &\nwhile read -r _; do "{spin}" answers 30; done\n'),
                ('leaves one behind', '#!/bin/sh\nsleep 500 &\necho "fine"\n'),
-               ('does not wait for forty', f'#!/bin/sh\nexec "{spin}" litter 40\n'))
+               ('does not wait for forty', f'#!/bin/sh\nexec "{spin}" litter 40\n'),
+               ('has work done in a group of its own', f'#!/bin/bash\nwhile read -r _; do ( (set -m; "{spin}" work 40 /dev/null & wait) & ); echo fine; done\n'))
     apps = []
     for name, body in unusual:
         folder, adapter = folder_of_adapters()
@@ -573,6 +611,22 @@ def honest_adapters():
     for (name, _), app in zip(unusual, apps):
         said = app.communicate()[0].splitlines()
         check(len(said) >= 5 and set(said) == {'one\tfine'}, f'an adapter that {name} is left alone ({len(said)} answers, {sorted({x[4:] for x in said})})')
+
+
+def helpers_of_their_own(what, body):
+    # An adapter leaves endless work behind that has a group of its own. The host is not paused for that, so the alarm
+    # beside it stays on time.
+    with Scene('while [ ! -d SCENE/adapters ]; do sleep 0.1; done; mkfifo SCENE/in; '
+               'exec SCENE/Fake.app/Contents/MacOS/vitals-host SCENE/adapters <>SCENE/in >SCENE/out') as scene:
+        folder, adapter = folder_of_adapters()
+        adapter('waiting-for-you', 1, '#!/bin/bash\nwhile read -r _; do echo "$(date +%s)"; done\n')
+        adapter('leaves', 1, f'#!/bin/bash\nwhile read -r _; do {body}; echo fine; done\n')
+        folder.rename(scene.dir / 'adapters')
+        time.sleep(seconds)
+        out = (scene.dir / 'out').read_text()
+        alarms = [int(line.split('\t')[1]) for line in out.splitlines() if line.startswith('waiting-for-you\t1')]
+        late = max((b - a for a, b in zip(alarms, [*alarms[1:], int(time.time())])), default=seconds)
+        check(late <= 3 + hiccup(), f'an alarm is on time beside an adapter that leaves {what}: {len(alarms)} in {seconds} s, never more than {late} s apart')
 
 
 def lets_the_host_go_on():
@@ -690,10 +744,14 @@ def adapters():
 scenes = [threading.Thread(target=run, args=args) for run, args in (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
     (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()),
-    (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (used_as_a_command, ()),
+    (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (cheap_and_unusual, ()),
+    (lost_work, ('of a window that nobody waited for', ('unwaited', f'"{spin}" burn 1 & sleep 3'))),
+    (lost_work, ('that lost its parent after the menu bar ended', ('host', f'sleep 4; sh -c \'"{spin}" burn 1 & sleep 3\'; sleep 170'), True)),
+    (lost_work, ('that nobody saw before the menu bar ended', ('host', f'sleep 4; ("{spin}" burn 1 &); sleep 170'), True)), (used_as_a_command, ()),
     (commands_that_wait, ()), (charged_once, ()), (batches, ()), (nobody_waits, ()), (out_of_sight, ()), (by_the_clock, ()), (starts_anew, ()), (first_answer, ()),
     (crowd_beside_a_large_window, ()), (careless, ()), (outlives_its_parent, ()), (lost_their_parent, ()), (forgetful, ()), (two_minutes, ()),
-    (missed_stop, ()), (honest_adapters, ()), (lets_the_host_go_on, ()))]
+    (missed_stop, ()), (honest_adapters, ()), (helpers_of_their_own, ('work without a parent', f'(set -m; "{spin}" burn 1 &)')),
+    (helpers_of_their_own, ('work below a lost shell', f'( (set -m; "{spin}" burn 1 & wait) & )')), (lets_the_host_go_on, ()))]
 
 
 def guarded(run):

@@ -49,11 +49,15 @@ one look overlooks, and the guard looks again before all cores together could us
    that much itself, it is started again.
 5. A program that has ended is counted with what it used, also when nobody waits for it. One that has lost its
    parent, as with `work &` in a script or `cat <(work)` in bash, is counted for as long as it lives. When such a
-   one ends, the guard looks 50 times a second for two seconds, because nobody knows what it used at last. Whatever
-   leaves more than 100 ended programs behind without waiting for them is ended, an adapter at 64.
+   one ends, the guard looks 50 times a second for two seconds, because nobody knows what it used at last. When they
+   turn out to be cheap it waits ten seconds before it does so again. Whatever
+   leaves its ended programs behind without waiting for them is ended when there are more than 100 of them, an
+   adapter at 64.
 6. Windows and tools have at most 48 processes together, one adapter 32. What comes on top is ended. Commands of
    Vitals that go on after their shell has ended, as `vitals checklist watch` does, count among the 48, and at most
    24 of them stay.
+7. The guard counts its own CPU time too: with the windows while it looks often because of them, otherwise with the
+   menu bar.
 
 The limit is CPU time. On a hot Mac the same work runs on the efficiency cores and takes up to six times as much
 of it, so Vitals throttles earlier there, and the limit stays.
@@ -115,9 +119,16 @@ throttled.
   of Vitals is found within a second.
 - What has left Vitals is not counted: an app that Vitals only opens, and a program that has given itself a session
   of its own and lost its parent, as the server of tmux does. An agent that Vitals starts in tmux is one of those.
-- What a program uses between the last look at it and its end is not counted when it ends after its parent. That is
-  up to 20 ms each while it matters. In a loop of nothing but such programs of 10, 20 and 30 ms the guard still
-  held them to 2.9, 3.8 and 4.0 s of CPU time in 80 s (Linux, 2026-12-24).
+- What a program uses between the last look at it and its end is not counted when it ends after its parent, as with
+  `(work &)` in a script. The guard has to see the first of them by chance, which takes some seconds, and misses up
+  to 20 ms of each later one. Scripts that started nothing but such programs of 10, 20, 90 and 200 ms, for 8 to 17 %
+  of a core, got 6.9, 4.1, 5.1 and 4.6 s of CPU time in 75 s (macOS 27, 2026-12-24).
+- A helper of an adapter that has lost its parent and has a process group of its own, as with `(timeout 60 work &)`, is
+  not stopped between two questions and not charged to the adapter. The guard holds it like a window.
+- A command of Vitals in a shell that has ended shares its session with other programs of that shell. When something
+  below it runs `(work &)` and no look has seen that work before, it is not counted.
+- Beside a script that goes on starting programs without a parent, a cheap window can stand still for up to half a
+  minute, because nobody can tell which window starts them. The limit holds, and so do the menu bar and the alarms.
 - If the guard is killed while it holds a window, and the menu bar ends before launchd has started the guard
   again, that window stays stopped until it is ended by hand or the Mac restarts. Only root can kill the guard.
 - Any program that runs as Alexander can let a paused menu bar go on. The guard pauses it again each time it looks,

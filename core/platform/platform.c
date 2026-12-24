@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #ifdef __APPLE__
+#include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <mach/mach_time.h>
@@ -22,6 +23,19 @@
 
 /* CLOCK_UPTIME_RAW stands still while the Mac sleeps, so sleep fills no purse. */
 uint64_t vp_now_us(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000; }
+
+void vp_nap(uint64_t us) {
+    static int queue = -1;
+    if (us <= 100000 && queue < 0) queue = kqueue();
+    if (us <= 100000 && queue >= 0) {
+        struct kevent timer, rang;
+        EV_SET(&timer, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_USECONDS | NOTE_CRITICAL, (intptr_t)us, NULL);
+        const struct timespec most = {.tv_sec = 1};
+        if (kevent(queue, &timer, 1, &rang, 1, &most) >= 0) return;
+        if (errno == EINTR) return;
+    }
+    nanosleep(&(struct timespec){.tv_sec = (time_t)(us / 1000000), .tv_nsec = (long)(us % 1000000) * 1000}, NULL);
+}
 
 /* proc_pid_rusage counts in Mach ticks, which are not nanoseconds on Apple silicon. */
 static int64_t ticks_us(uint64_t ticks) {
@@ -139,6 +153,10 @@ uint64_t vp_now_us(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+void vp_nap(uint64_t us) {
+    nanosleep(&(struct timespec){.tv_sec = (time_t)(us / 1000000), .tv_nsec = (long)(us % 1000000) * 1000}, NULL);
 }
 
 bool vp_read(pid_t pid, vp_usage *out) {
