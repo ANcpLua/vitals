@@ -141,7 +141,7 @@ final class AgentQuestionsModel: ObservableObject {
               availability(of: question) == .working || ballots[question.id]?.poll.question == question else { return [] }
         let targets = ballots[question.id]?.targets ?? roster ?? []
         return targets.filter { peer in
-            peer.name != question.id.address && peer.name != "human" && !ProtectedSessionStore.shared.current.protects(peer)
+            peer.name != question.id.address && peer.name != "human"
                 && ballots[question.id]?.poll.accepted[peer.name] == nil
                 && availability(of: peer) == .working
         }

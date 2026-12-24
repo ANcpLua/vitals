@@ -2,9 +2,10 @@ import Foundation
 import VitalsCore
 import VitalsKernel
 
-private struct MailCheckFailure: Error {
+private struct MailCheckFailure: LocalizedError {
     let detail: String
     init(_ detail: String) { self.detail = detail }
+    var errorDescription: String? { detail }
 }
 
 func runAgentMailChecks() async throws {
@@ -79,6 +80,7 @@ func runAgentMailChecks() async throws {
           try JSONDecoder().decode(AgentMailPeer.self, from: JSONEncoder().encode(cloudPeer)) == cloudPeer else {
         throw MailCheckFailure("session names")
     }
+    try checkAuthorsAreCheap()
     let reachable = try await client.reachableRoster()
     guard reachable == [AgentMailReachablePeer(address: "fixture-one", harness: "claude", state: "working",
                                                folder: "repo", title: "Build review"),
@@ -113,4 +115,28 @@ func runAgentMailChecks() async throws {
         throw MailCheckFailure("expected UTF-8 byte limit")
     } catch AgentMailError.invalidMessage {}
     print("ok    agent-mail roster, human delivery, tracked replies and error feedback")
+}
+
+/// The open checklist window looks up the author of each list among all inboxes with every drawing. On
+/// 2026-12-24 that spelled each name out anew and took 9 to 13 % of a core.
+private func checkAuthorsAreCheap() throws {
+    func inbox(_ number: Int) -> AgentMailPeer {
+        AgentMailPeer(name: "claude-example-folder-\(number)", label: "", harness: "claude", session: "s\(number)", live: false, cwd: "/example",
+                      address: "local-\(number)", aliases: ["example-folder-\(number)", "An earlier title \(number)"])
+    }
+    func cpu() -> Double {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+    }
+    let inboxes = (0..<200).map(inbox)
+    let authors = (0..<100).map { ChecklistActor(name: $0.isMultiple(of: 2) ? "local-\(199 - $0)" : "gone-\($0)", human: false) }
+    let begun = cpu()
+    let live = authors.filter { WorkChecklist.displayCreator($0, peers: inboxes).label.hasPrefix("@") }.count
+    let spent = cpu() - begun
+    // 0.4 ms in a release build. The way before took 0.7 s in a debug build.
+    guard live == 50, spent < 0.1 else {
+        throw MailCheckFailure("100 authors among 200 inboxes took \(spent) s of CPU, \(live) found")
+    }
+    print("ok    authors of 100 lists among 200 inboxes: \(String(format: "%.1f", spent * 1_000)) ms of CPU")
 }
