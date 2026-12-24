@@ -195,10 +195,16 @@ enum MenuInteractionChecks {
         let launcher = LauncherView(entries: entries, width: 352) { log.events.append("dismiss") }
         launcher.layoutSubtreeIfNeeded()
         guard launcher.buttons.count == 6, launcher.frame.height == LauncherView.height(for: 6),
-              launcher.buttons[0].frame.minY == launcher.buttons[3].frame.minY,
-              launcher.buttons[4].frame.maxY <= launcher.buttons[0].frame.minY,
-              launcher.buttons[4].frame.minX == launcher.buttons[0].frame.minX else {
-            throw CommandError.failure("The launcher did not lay six buttons out in rows of four.")
+              launcher.buttons[0].frame.minY == launcher.buttons[4].frame.minY,
+              launcher.buttons[5].frame.maxY <= launcher.buttons[0].frame.minY,
+              launcher.buttons[5].frame.minX == launcher.buttons[0].frame.minX,
+              launcher.buttons[4].frame.maxX <= launcher.bounds.maxX else {
+            throw CommandError.failure("The launcher did not lay six buttons out in rows of five.")
+        }
+        // Thirteen buttons stay in three rows, so the menu is no higher than with twelve.
+        guard LauncherView.height(for: 13) == LauncherView.height(for: 12),
+              LauncherView.height(for: 16) > LauncherView.height(for: 13) else {
+            throw CommandError.failure("Thirteen launcher buttons do not fit the rows that twelve take.")
         }
         for (button, entry) in zip(launcher.buttons, entries) {
             guard button.isAccessibilityElement(), button.accessibilityLabel() == entry.name,
@@ -221,10 +227,9 @@ enum MenuInteractionChecks {
             launcher.keyDown(with: event)
         }
         try key(124)
-        try key(124)
         try key(125)
-        guard launcher.buttons[5].isFocused, !launcher.buttons[1].isFocused else {
-            throw CommandError.failure("Right, right, down did not move the keyboard focus to the sixth launcher button.")
+        guard launcher.buttons[5].isFocused, !launcher.buttons[0].isFocused else {
+            throw CommandError.failure("Right, down did not move the keyboard focus to the sixth launcher button.")
         }
         try key(123)
         try key(36)

@@ -13,7 +13,7 @@ struct LauncherEntry {
     let id: String
     /// The feature's name: the accessibility label and the title of its window.
     let name: String
-    /// Under the button, short enough for a quarter of the menu's width.
+    /// Under the button, short enough for a fifth of the launcher's width (about 64 points).
     let caption: String
     let face: Face
     let status: LauncherStatus
@@ -44,7 +44,9 @@ extension LauncherStatus.Tone {
 /// A click opens the feature's own window and closes the menu.
 @MainActor
 final class LauncherView: NSView {
-    static let columns = 4
+    /// Five across, so that thirteen buttons stay in three rows. In rows of four the thirteenth
+    /// began a fourth row and made the menu up to 58 points higher (measured 2026-12-24).
+    static let columns = 5
     static let cellHeight: CGFloat = 58
     private static let inset: CGFloat = 12
     private static let topPadding: CGFloat = 8

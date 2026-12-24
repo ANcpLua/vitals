@@ -328,8 +328,11 @@ public struct MailQueue: Equatable, Sendable {
     public init(rows: [MailQueueRow], peers: [MailQueuePeer], removing: Set<String> = [],
                 currentName: (String) -> String? = { _ in nil }) {
         let peerByID = Dictionary(peers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // The inbox is the key and the name is only shown: a chat keeps its inbox while agent-mail
+        // renames it (local-02 becomes localWorker-2), so a row's stored name counts only where the
+        // row names no inbox that the store knows.
         func shown(_ stored: String, id: String) -> String {
-            let name = stored.isEmpty ? (peerByID[id]?.name ?? id) : stored
+            let name = peerByID[id]?.name ?? (stored.isEmpty ? id : stored)
             let bare = name.hasPrefix("@") ? String(name.dropFirst()) : name
             return "@" + (currentName(bare) ?? bare)
         }

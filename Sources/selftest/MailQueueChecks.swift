@@ -93,6 +93,16 @@ func runMailQueueChecks() {
            && named.mails[0].spoken == "Request from @builder-renamed to @reviewer, waits: first line 1"
            && named.mails[0].id == "m1|claude:b",
            "the row's line skips no empty lines or its spoken form changed: \(named.mails[0].spoken)")
+    // A chat that agent-mail renamed is shown by its present name, also on mail from before; a
+    // name the store has no inbox for stays as the row wrote it.
+    let renamed = MailQueue(rows: [
+        row(1, to: "claude:b", state: "active", sender: "local-01", senderID: "claude:a", addressed: "local-02"),
+        row(2, to: "claude:b", state: "active", sender: "local-09", senderID: "claude:gone", addressed: "@local-02")
+    ], peers: [MailQueuePeer(id: "claude:a", name: "localOrchestrator-1"), MailQueuePeer(id: "claude:b", name: "localWorker-2")])
+    expect(renamed.mails.map(\.sender) == ["@localOrchestrator-1", "@local-09"]
+           && renamed.mails.map(\.recipient) == ["@localWorker-2", "@localWorker-2"]
+           && renamed.only("claude:b").mails.count == 2 && renamed.only("claude:a").mails.map(\.messageID) == ["m1"],
+           "a renamed chat is not shown by its inbox's present name: \(renamed.mails.map(\.sender)) to \(renamed.mails.map(\.recipient))")
     expect(named.mails.filter(\.kind.isPeerMail).map(\.messageID) == ["m1", "m2"],
            "only a peer's message, request or answer may count as mail that can be taken back")
     let broadcast = MailQueue(rows: [
