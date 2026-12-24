@@ -351,7 +351,7 @@ private struct ChecklistDetail: View {
     private var activity: some View {
         ForEach(list.audit.reversed(), id: \.revision) { event in
             VStack(alignment: .leading, spacing: 3) {
-                Label("\(event.actor.label) · \(event.action.capitalized)",
+                Label("\(WorkChecklist.displayCreator(event.actor, peers: model.peers).label) · \(event.action.capitalized)",
                       systemImage: event.actor.origin.symbol)
                     .fontWeight(.medium)
                 if let text = event.text { Text(text).textSelection(.enabled) }

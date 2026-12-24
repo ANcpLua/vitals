@@ -440,20 +440,26 @@ public struct WorkChecklist: Codable, Sendable {
         audit.first(where: { $0.itemID == itemID && $0.action == "added" })?.actor
     }
 
-    /// Formats a checklist creator using the registered agent-mail roster when available.
+    /// The author of a list, a line or a change, by the address agent-mail shows for it now. A web chat keeps its
+    /// platform, and only a hosted inbox can be one, because a local agent picks its own names.
     public static func displayCreator(
         _ actor: ChecklistActor,
         peers: [AgentMailPeer] = []
     ) -> (label: String, detail: String?, isLive: Bool) {
-        guard !actor.human else { return (actor.label, nil, false) }
+        var platform = ""
+        switch actor.origin {
+        case .click: return (actor.label, nil, false)
+        case .webChat(let name): platform = " (\(name))"
+        case .agent: break
+        }
         let target = AgentMailPeer.target(actor.name)
-        if let peer = peers.first(where: { $0.answers(to: target) }) {
+        if let peer = peers.first(where: { (platform.isEmpty || $0.harnessKind == .cloud) && $0.answers(to: target) }) {
             let bare = actor.name.trimmingCharacters(in: .whitespaces)
             let stripped = bare.hasPrefix("@") ? String(bare.dropFirst()) : bare
             let renamed = peer.messagingName.lowercased() != stripped.lowercased()
-            return ("@" + peer.messagingName, renamed ? "created as \(actor.name)" : nil, peer.live)
+            return ("@" + peer.messagingName + platform, renamed ? "created as \(actor.name)" : nil, peer.live)
         }
-        return (actor.name, nil, false)
+        return (actor.label, nil, false)
     }
 
     /// The two lists the app keeps for agent mail. Each item there stands for a held or an

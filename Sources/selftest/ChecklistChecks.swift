@@ -363,6 +363,16 @@ func runChecklistWebChatChecks() {
         expect(authors.map(\.origin.caption) == ["Click in Vitals", "Web chat on claude.ai", "Agent"]
                && Set(authors.map(\.origin.symbol)).count == 3, "the activity does not tell a click, a web chat and an agent apart")
         expect(WorkChecklist.displayCreator(web).label == "cloud-opus-web-7k2p (claude.ai)", "an item's author hides its platform")
+        // agent-mail shows a web chat by its number. A local agent that takes its name is not it.
+        let numbered = AgentMailPeer(name: "cloud-opus-web-7k2p", label: "opus-web-7k2p", harness: "cloud", session: "opus-web-7k2p",
+                                     live: true, cwd: "", address: "cloud-07")
+        let taken = AgentMailPeer(name: "claude-example-1", label: "x", harness: "claude", session: "s1", live: true, cwd: "/work",
+                                  address: "local-08", aliases: ["cloud-opus-web-7k2p"])
+        let byNumber = WorkChecklist.displayCreator(web, peers: [taken, numbered])
+        expect(byNumber.label == "@cloud-07 (claude.ai)" && byNumber.detail == "created as cloud-opus-web-7k2p" && byNumber.isLive,
+               "a web chat's number is missing: \(byNumber)")
+        expect(WorkChecklist.displayCreator(web, peers: [taken]).label == "cloud-opus-web-7k2p (claude.ai)", "a local agent passes for a web chat")
+        expect(WorkChecklist.displayCreator(.user, peers: [numbered]).label == "You", "a click has another author than the person")
 
         // Mail behind a line: the person's click acts on every kind, a web chat's write on a dead letter alone.
         for kind in AgentMailItemKind.allCases.map(Optional.some) + [nil] {
