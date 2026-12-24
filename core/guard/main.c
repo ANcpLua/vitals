@@ -285,7 +285,7 @@ static void walk_the_orphans(uint64_t since_us, vc_sample *sum) {
  * `cat <(work)`. How much it used after it was last seen nobody knows, so more looks follow for a while. Between two
  * looks far apart others may have ended too and hide that. So a few looks follow as well when a program and its
  * parent are gone at once. */
-static int d_orphans, d_lost, d_unsure; static int64_t d_charged;
+static int d_lost, d_unsure; static int64_t d_charged;
 static void settle(vc_sample *sum) {
     int64_t lost = 0;
     bool unsure = false;
