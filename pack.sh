@@ -122,6 +122,7 @@ pack() (
         "$products/vitals" checklist-menu-selftest
         "$products/vitals" agent-mail-panel-selftest
         "$products/vitals" menu-overflow-selftest
+        "$products/vitals" screen-picture-selftest
         "$app/Contents/MacOS/vitals" hosted-agents-selftest
     fi
     if [[ -n $output ]]; then

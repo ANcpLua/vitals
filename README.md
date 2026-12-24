@@ -28,7 +28,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 
 | Button | Opens | Shows while closed |
 | --- | --- | --- |
-| **RELAY ON** pill | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up |
+| **RELAY ON** pill | Hosted agents: the switch, the camera for claude.ai chats, the passphrase copy, what the link shares | the link: off, connecting, on, not set up |
 | Pressure pill (**GREEN**, **YELLOW**, **RED**) | System: CPU, memory and disk, the top processes with 60 s of history, the network switch | memory pressure |
 | Placement | the hotspot placement window | nothing; it measures only while open |
 | Checklists | Progress checklists | how many items wait for you |
@@ -153,7 +153,7 @@ an inbox for seven days). **+** adds a chat by its address. Their messages are p
 
 While the link is on, Vitals also sends the relay two instruction files as they are
 installed, `~/.claude/CLAUDE.md` and `~/.config/hosted-rules/gemini-web.md` (the dotfiles'
-rules rendered for a browser chat), and nothing else from the Mac:
+rules rendered for a browser chat), and no other file from the Mac:
 at connect and within about 15 seconds of a change. The relay serves them to hosted chats
 through its tool `mac_rules`, also while the Mac is offline, so check that neither file
 holds a secret before you turn the link on. A file that is missing, empty, not UTF-8 or
@@ -185,6 +185,29 @@ What this cannot tell apart: a Claude Code cloud session uses the same claude.ai
 runs without the question, so its writes count as yours too. A process on this Mac runs as your
 user; it can edit the checklist files, or point Vitals at a relay of its own. `vitals checklist`
 sets neither `human` nor `via`.
+
+**The camera** lets a claude.ai chat that you ask to look ("schau", "cheese") take a picture of your
+screen, through the relay's tool `mac_look` (since 2026-12-24). It is off by default: **Camera for
+claude.ai chats** in the **Hosted agents** window turns it on, and only that click asks macOS for the
+two permissions it needs, Screen & System Audio Recording and Notifications. While it is on:
+
+- The chat gets the window in front, or all displays in one picture when it asks for them. There is no
+  other choice: no region, no app, no path.
+- A banner names the chat before each picture, and a click on it opens the window with the switch. If
+  macOS does not take the banner, or shows none for Vitals, there is no picture. A Focus is not visible
+  to Vitals: it holds the banner back, and the picture is taken.
+- There is no picture while the screen is locked or while Passwords, Keychain Access, 1Password or
+  Bitwarden is in front. Their windows are also left out of a picture of all displays. Everything else
+  that is open shows, Vitals' own windows included.
+- Only claude.ai chats can look. The relay decides that by the chat's sign-in, and Vitals checks the
+  platform again. As with checklist writes, a Claude Code cloud session shares that sign-in.
+- The picture is a JPEG of at most 1,600 pixels on its longest side and 105,000 bytes, which is what
+  fits a tool result on claude.ai. It stays in memory here and on the relay, and in the chat. Vitals
+  logs that a chat looked, not what it saw.
+
+When there is no picture, the chat gets the reason in one sentence. `./install.sh` signs each build ad
+hoc, and macOS ties the permission to that one build, so expect to give Screen & System Audio Recording
+again after an update; the window says so in red while it is missing.
 
 A hosted chat's mail wakes an idle Claude Code session. When that session's prompt
 cache has expired, the wake would re-read its whole context at full price, so Vitals

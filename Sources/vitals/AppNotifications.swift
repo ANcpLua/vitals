@@ -12,6 +12,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         case waiting
         /// The Vitals menu, for a reading that crossed a limit.
         case menu
+        /// The Hosted agents window with the camera's switch, for a picture a chat takes.
+        case relay
     }
 
     static let shared = AppNotifications()
@@ -46,25 +48,58 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     func announce(title: String, message: String, sound: String?, target: Target) {
         guard active else { return }
         Task {
-            let center = UNUserNotificationCenter.current()
             do {
-                guard try await center.requestAuthorization(options: [.alert, .sound]) else {
+                guard try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) else {
                     Self.log.notice("Notifications for Vitals are turned off in System Settings")
                     return
                 }
-                let content = UNMutableNotificationContent()
-                content.title = title
-                content.body = message
-                content.userInfo = [Self.targetKey: target.rawValue]
-                if let sound {
-                    content.sound = UNNotificationSound(named: UNNotificationSoundName(Self.soundFile(sound)))
-                }
-                try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-                Self.log.notice("Sent a banner that opens \(target.rawValue, privacy: .public)")
+                try await add(title: title, message: message, sound: sound, target: target)
             } catch {
                 Self.log.error("Notification failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+
+    /// Like `announce`, for what must not happen unannounced: true once macOS has taken a banner
+    /// that it shows. It never asks for the permission, because the caller is a chat, not the person.
+    func show(title: String, message: String, sound: String?, target: Target) async -> Bool {
+        guard active else { return false }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard Self.showsBanners(settings.authorizationStatus, settings.alertSetting, settings.alertStyle) else { return false }
+        do {
+            try await add(title: title, message: message, sound: sound, target: target)
+            return true
+        } catch {
+            Self.log.error("Notification failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// Whether System Settings let a banner of Vitals appear on the screen. A Focus, which holds
+    /// banners back for a while, does not show here; the banner then waits in Notification Center.
+    nonisolated static func showsBanners(
+        _ status: UNAuthorizationStatus, _ alert: UNNotificationSetting, _ style: UNAlertStyle
+    ) -> Bool {
+        status == .authorized && alert == .enabled && style != .none
+    }
+
+    /// Asks for the permission at a moment the person chose.
+    func requestAuthorization() {
+        guard active else { return }
+        Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }
+    }
+
+    private func add(title: String, message: String, sound: String?, target: Target) async throws {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = message
+        content.userInfo = [Self.targetKey: target.rawValue]
+        if let sound {
+            content.sound = UNNotificationSound(named: UNNotificationSoundName(Self.soundFile(sound)))
+        }
+        try await UNUserNotificationCenter.current()
+            .add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        Self.log.notice("Sent a banner that opens \(target.rawValue, privacy: .public)")
     }
 
     // Vitals has no Dock icon and may hold the key window, so show the banner in that case too.

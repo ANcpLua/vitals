@@ -1,5 +1,14 @@
 # Vitals changes
 
+## 2026-12-24
+
+- **A camera for claude.ai chats, off by default.** A claude.ai chat that Alexander asks to look can take a picture of the window in front, or of all displays, through the relay's new tool `mac_look`. The switch is **Camera for claude.ai chats** in the **Hosted agents** window (`HostedAgentsCameraEnabled`); while it is off, the chat is told so in one sentence.
+  - **Announced first.** A banner names the chat before each picture (`AppNotifications.show`), and without one there is no picture. A click on it opens the window with the switch. Only turning the camera on asks macOS for permissions; a call from a chat never does.
+  - **When there is none.** `LookRules` (`Sources/VitalsCore/HostedLook.swift`) refuses every platform but `claude.ai`, a locked screen, and Passwords, Keychain Access, 1Password or Bitwarden in front, before the banner and again after it.
+  - **The picture.** `ScreenPicture` captures with ScreenCaptureKit and encodes in memory: a JPEG of at most 1,600 pixels and 105,000 bytes, which fits a tool result on claude.ai. No file is written. Two displays stand one above the other, because side by side each would get 800 pixels.
+  - **The link.** The snapshot says `mac_look: true`, so a relay sends the call only to a Vitals that knows it. One picture is taken at a time, beside the reader, so heartbeats go on.
+  - **Checks.** `hosted-agents-selftest` (`Sources/vitals/HostedLookChecks.swift`) runs the rules, the order of banner and picture, the limits and the call over a running link with a stand-in camera; the new `screen-picture-selftest` captures a red window that it makes itself. Changed controls: **Camera for claude.ai chats** in the **Hosted agents** window, and the click on a picture's banner.
+
 ## 2026-12-23
 
 - **Platform-grouped Agents lanes (`Claude Code`, `agy`, `claude.ai`, `gemini.google.com`).**

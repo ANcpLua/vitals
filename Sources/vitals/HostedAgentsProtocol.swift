@@ -135,6 +135,7 @@ enum HostedAgentsProtocol {
             case mailRead = "mail_read"
             case mailWait = "mail_wait"
             case mailReply = "mail_reply"
+            case macLook = "mac_look"
         }
 
         struct Arguments: Decodable, Sendable {
@@ -163,8 +164,11 @@ enum HostedAgentsProtocol {
             let inReplyTo: String?
             let released: String?
             let requestID: String?
+            /// With mac_look: every display in place of the window in front.
+            let allDisplays: Bool?
 
             enum CodingKeys: String, CodingKey {
+                case allDisplays = "all_displays"
                 case chat, list, action, item, to, text, seconds, urgent, key, via, thread, hop, queued, released
                 case requestReply = "request_reply"
                 case requestID = "request_id"
@@ -187,6 +191,7 @@ enum HostedAgentsProtocol {
             mail: AgentMailClient,
             deadline: Date,
             mailItemKind: @escaping @Sendable (String) -> AgentMailItemKind? = { _ in nil },
+            look: HostedLook? = nil,
             cacheLookup: @Sendable (AgentMailPeer) -> ColdWake.Cache? = { ColdWake.cache(of: $0) }
         ) async throws -> ResultData {
             guard arguments.chat.range(of: "\\A[a-z0-9][a-z0-9-]{0,31}\\z", options: .regularExpression) != nil else {
@@ -277,6 +282,11 @@ enum HostedAgentsProtocol {
                     hop: arguments.hop,
                     queued: arguments.queued ?? false
                 )
+            case .macLook:
+                guard let look else { throw RelayError.invalidArguments }
+                return .look(await look.answer(chat: arguments.chat, via: arguments.via,
+                                               target: arguments.allDisplays == true ? .allDisplays : .frontWindow,
+                                               deadline: deadline))
             }
             let raw = try await mail.cloud(command, chat: arguments.chat, deadline: min(deadline, .now + 20))
             if name == .mailReply, let peers = preReplyPeers {
@@ -334,6 +344,7 @@ enum HostedAgentsProtocol {
     enum ResultData: Sendable {
         case checklist(WorkChecklist)
         case mail(Data)
+        case look(HostedLook.Answer)
 
         func frame(id: UUID) throws -> String {
             var fields: [String: Any] = ["id": id.uuidString.lowercased()]
@@ -344,6 +355,12 @@ enum HostedAgentsProtocol {
                 fields["result"] = ["status": "ok", "data": json]
             case .mail(let data):
                 fields["result"] = ["status": "ok", "data": try JSONSerialization.jsonObject(with: data)]
+            case .look(let answer):
+                var data: [String: Any] = ["text": answer.text]
+                if let jpeg = answer.jpeg {
+                    data["image"] = ["mimeType": "image/jpeg", "data": jpeg.base64EncodedString()]
+                }
+                fields["result"] = ["status": "ok", "data": data]
             }
             return try HostedAgentsProtocol.encode("result", fields: fields)
         }
@@ -446,11 +463,12 @@ enum HostedAgentsProtocol {
     /// a relayed mail_send or mail_reply; a relay sees none from a Vitals before 2026-12-11 and
     /// then refuses a longer hosted send itself. `checklist_edit` tells it that this Vitals knows
     /// the checklist actions `edit` and `remove`; an unknown action in a call ends the link, so
-    /// the relay passes them on only when it is true (2026-12-21).
+    /// the relay passes them on only when it is true (2026-12-21). `mac_look` says the same of that
+    /// call (2026-12-24), whether the camera is on or off.
     static func snapshotFrame(checklists: Any, roster: Any, rules: Any) throws -> String {
         try encode("snapshot", fields: [
             "version": version, "checklists": checklists, "roster": roster, "rules": rules,
-            "blob_max": blobMax, "checklist_edit": true
+            "blob_max": blobMax, "checklist_edit": true, "mac_look": true
         ])
     }
 

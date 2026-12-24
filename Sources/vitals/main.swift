@@ -108,7 +108,7 @@ do {
         Task {
             do {
                 try await HostedAgentsChecks.run()
-                Printer.out("PASS  hosted agents switch, checklist identity, mail delivery, heartbeat drain and cancellable wait")
+                Printer.out("PASS  hosted agents switch, checklist identity, mail delivery, heartbeat drain, cancellable wait and the camera")
                 exit(0)
             } catch {
                 Printer.err(String(describing: error))
@@ -116,6 +116,19 @@ do {
             }
         }
         dispatchMain()
+    case "screen-picture-selftest":
+        let application = AccessoryApplication.shared()
+        Task {
+            do {
+                try await HostedAgentsChecks.checkOwnWindow()
+                Printer.out("PASS  screen picture: a window of the check itself, captured and encoded in memory")
+                exit(0)
+            } catch {
+                Printer.err(String(describing: error))
+                exit(1)
+            }
+        }
+        application.run()
     case "bar":
         if try handOffInstalledMenu() { exit(0) }
         let application = AccessoryApplication.shared()

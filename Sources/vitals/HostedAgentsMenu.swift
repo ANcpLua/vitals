@@ -7,14 +7,16 @@ import VitalsCore
 @MainActor
 final class HostedAgentsMenu: NSObject {
     let control: HostedAgentsControl
+    private let look: HostedLook
     var onStatusChange: (@MainActor () -> Void)?
 
     private let menu = NSMenu()
     private var passphraseNote: String?
     private let window = WindowSlot()
 
-    init(control: HostedAgentsControl = HostedAgentsControl()) {
+    init(control: HostedAgentsControl = HostedAgentsControl(), look: HostedLook = HostedLook()) {
         self.control = control
+        self.look = look
         super.init()
         control.onChange = { [weak self] in
             guard let self else { return }
@@ -41,9 +43,14 @@ final class HostedAgentsMenu: NSObject {
         }
     }
 
+    /// A click on the banner of a picture: the window with the switch, left open when it is.
+    func openWindow() {
+        if !window.isOpen { toggleWindow() }
+    }
+
     private func toggleWindow() {
         window.toggle {
-            MenuListPanel(title: "Hosted agents", autosaveName: "VitalsHostedAgentsPanel", width: 560, height: 300,
+            MenuListPanel(title: "Hosted agents", autosaveName: "VitalsHostedAgentsPanel", width: 560, height: 420,
                           source: { [weak self] in self?.menu },
                           visibilityChanged: { [weak self] visible in
                               guard let self else { return }
@@ -71,10 +78,29 @@ final class HostedAgentsMenu: NSObject {
         menu.addItem(.label("The copy skips clipboard history and other devices, and clears after two minutes."))
         menu.addItem(.label("Agents running as you can read the passphrase file too. Turn off keeps the relay away."))
         menu.addItem(.separator())
+        for row in cameraRows() { menu.addItem(row) }
+        menu.addItem(.separator())
         menu.addItem(.label("While on, hosted chats read ~/.claude/CLAUDE.md and ~/.config/hosted-rules/gemini-web.md from the relay."))
         for problem in HostedRules.read().problems {
             menu.addItem(.label("Not sent to the relay: \(problem). Hosted chats keep the last copy.", color: Palette.coral))
         }
+    }
+
+    /// The switch for `mac_look` and what it means, off by default.
+    func cameraRows() -> [NSMenuItem] {
+        let camera = NSMenuItem(title: "", action: #selector(toggleCamera), keyEquivalent: "")
+        camera.target = self
+        camera.setTitle(look.enabled ? "Camera for claude.ai chats: on · Turn off" : "Camera for claude.ai chats: off · Turn on")
+        camera.toolTip = "A chat you ask to look gets a picture of the window in front, or of all displays."
+        return [
+            camera,
+            .label("While on, a claude.ai chat can take a picture of the screen. A banner names the chat each time."),
+        ] + (look.problem.map { [.label($0, color: Palette.coral)] } ?? [])
+    }
+
+    @objc private func toggleCamera() {
+        look.toggle()
+        fill()
     }
 
     @objc private func toggleHostedAgents() {

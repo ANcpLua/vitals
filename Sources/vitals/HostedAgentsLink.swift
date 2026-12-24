@@ -97,6 +97,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     private let mail: AgentMailClient
     private let database: MailDatabase
     private let linkStore: AgentMailLinkStore
+    private let look: HostedLook
     private lazy var bridge = AgentMailBridge(store: store, mail: mail, linkStore: linkStore)
     private let monitor = NWPathMonitor()
     private var checklistWatch: DispatchSourceFileSystemObject?
@@ -123,12 +124,13 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
 
     init(configuration: HostedAgentsConfiguration, store: ChecklistStore = ChecklistStore(),
          mail: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
-         linkStore: AgentMailLinkStore = AgentMailLinkStore()) {
+         linkStore: AgentMailLinkStore = AgentMailLinkStore(), look: HostedLook = HostedLook()) {
         self.configuration = configuration
         self.store = store
         self.mail = mail
         self.database = database
         self.linkStore = linkStore
+        self.look = look
     }
 
     func start(onStatus: @escaping (Date?) -> Void) {
@@ -233,7 +235,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
                 var request = URLRequest(url: configuration.url)
                 request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
                 let connected = HostedAgentsConnection(request: request, store: store, mail: mail,
-                                                       bridge: bridge, linkStore: linkStore, database: database,
+                                                       bridge: bridge, linkStore: linkStore, look: look, database: database,
                                                        onReady: { onStatus($0) })
                 connection = connected
                 let activeSince = ContinuousClock.now
@@ -263,6 +265,7 @@ private final class HostedAgentsConnection {
     private let mail: AgentMailClient
     private let bridge: AgentMailBridge
     private let linkStore: AgentMailLinkStore
+    private let look: HostedLook
     /// Read on each heartbeat: the outbound rows of the mailbox database, without agent-mail.
     private let outboundReader: MailDatabaseReader
     /// The outbound rows the latest heartbeat read; a different non-empty set wakes one drain.
@@ -285,13 +288,14 @@ private final class HostedAgentsConnection {
     private var sentRevisions: [String: Int] = [:]
     private var onReady: ((Date) -> Void)?
     private var mailWaits: [String: Task<Void, Never>] = [:]
+    private var looking: Task<Void, Never>?
     private var closed = false
     private var verifying = false
     private var ended: CheckedContinuation<Void, Never>?
     private var receiving: CheckedContinuation<URLSessionWebSocketTask.Message, any Error>?
 
     init(request: URLRequest, store: ChecklistStore, mail: AgentMailClient,
-         bridge: AgentMailBridge, linkStore: AgentMailLinkStore, database: MailDatabase, onReady: @escaping (Date) -> Void) {
+         bridge: AgentMailBridge, linkStore: AgentMailLinkStore, look: HostedLook, database: MailDatabase, onReady: @escaping (Date) -> Void) {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
@@ -302,6 +306,7 @@ private final class HostedAgentsConnection {
         self.mail = mail
         self.bridge = bridge
         self.linkStore = linkStore
+        self.look = look
         outboundReader = MailDatabaseReader(url: database.url)
         self.onReady = onReady
     }
@@ -343,6 +348,8 @@ private final class HostedAgentsConnection {
         HostedAgentsLink.log.notice("Hosted agents link closed: \(reason.description, privacy: .public)")
         for wait in mailWaits.values { wait.cancel() }
         mailWaits.removeAll()
+        looking?.cancel()
+        looking = nil
         outboundRetryTask?.cancel()
         outboundRetryTask = nil
         socket.cancel(with: .goingAway, reason: nil)
@@ -529,6 +536,8 @@ private final class HostedAgentsConnection {
                     let deadline = Date(timeIntervalSince1970: Double(deadlineMS) / 1_000)
                     if operation.name == .mailWait {
                         try startWait(operation, id: id, deadline: deadline)
+                    } else if operation.name == .macLook {
+                        try startLook(operation, id: id, deadline: deadline)
                     } else {
                         try await answer(operation, id: id, deadline: deadline)
                     }
@@ -580,12 +589,27 @@ private final class HostedAgentsConnection {
         }
     }
 
+    /// One picture at a time, beside the reader: it waits for macOS, and a capture that never
+    /// returned would otherwise hold up the heartbeats and with them the link.
+    private func startLook(_ operation: Wire.Operation, id: UUID, deadline: Date) throws {
+        guard looking == nil else {
+            try enqueue(Wire.errorFrame(id: id, message: "Vitals is still busy with another picture, so it took none for this call."))
+            return
+        }
+        looking = Task { [weak self] in
+            guard let self else { return }
+            defer { looking = nil }
+            do { try await answer(operation, id: id, deadline: deadline) }
+            catch { close("a picture could not be answered") }
+        }
+    }
+
     private func answer(_ operation: Wire.Operation, id: UUID, deadline: Date) async throws {
         guard !closed else { return }
         let reply: String
         do {
             let outcome = try await operation.run(store: store, mail: mail, deadline: deadline,
-                                                  mailItemKind: { [linkStore] in linkStore.kind(of: $0) })
+                                                  mailItemKind: { [linkStore] in linkStore.kind(of: $0) }, look: look)
             reply = try outcome.frame(id: id)
         } catch {
             reply = try Wire.errorFrame(id: id, for: error)

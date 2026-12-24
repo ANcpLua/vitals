@@ -109,6 +109,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             switch target {
             case .waiting: self?.checklistPanel.openForYou()
             case .menu: self?.statusItem.button?.performClick(nil)
+            case .relay: self?.hostedAgents.openWindow()
             }
         }
         AppNotifications.shared.start()
