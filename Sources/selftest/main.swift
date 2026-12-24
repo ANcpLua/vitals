@@ -614,6 +614,7 @@ do {
     print("ok    placement: reference, grades, best window, tone and upload rate")
 }
 
+runSealedCoreChecks()
 runNumberChecks()
 runChecklistChecks()
 runLauncherChecks()

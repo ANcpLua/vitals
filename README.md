@@ -9,6 +9,9 @@ you can edit while an agent works.
 Follow the [installation procedure](docs/agent-setup.md#install-on-a-new-mac) for a direct
 installation or a Mac managed by the dotfiles. Run `vitals snapshot` for a terminal view.
 
+To add a feature, write an [adapter](adapters/README.md): two small files. Vitals itself stays within 5 % of
+one CPU core and 500 MB ([Definition of Done](docs/definition-of-done.md)).
+
 Vitals lives in the menu bar and has no Dock icon. The Dock shows it for about half a second
 when it starts: the bundle does not declare itself an agent app, so that Claude's computer use
 can list it and an agent operates the same menu and windows as you

@@ -7,7 +7,7 @@ source_digest() {
 import hashlib
 from pathlib import Path
 inputs = [Path(name) for name in ('Package.swift', 'Package.resolved', 'Info.plist', 'PrivacyInfo.xcprivacy', 'pack.sh')]
-inputs.extend(path for path in Path('Sources').rglob('*')
+inputs.extend(path for folder in ('Sources', 'core', 'adapters') for path in Path(folder).rglob('*')
               if '__pycache__' not in path.parts and not any(part.startswith('.') for part in path.parts))
 digest = hashlib.sha256()
 for path in sorted(inputs):
@@ -80,7 +80,10 @@ pack() (
     # that entry with the stage, so the system keeps knowing only the installed Vitals.
     trap 'rm -rf "$stage"; "$lsregister" -u "$app" 2>/dev/null || true' EXIT
     cd "$(dirname "${BASH_SOURCE[0]}")"
+    # First, so that a changed core fails within a second and says what to do instead.
+    python3 -I core/seal.py
     digest=$(source_digest)
+    core/build.sh "$stage/core"
     # Keep release compilation within the shared Mac's memory budget.
     swift build --jobs "${VITALS_BUILD_JOBS:-2}" --scratch-path "$stage/swift" -c release
     products=$(swift build --scratch-path "$stage/swift" -c release --show-bin-path)
@@ -88,11 +91,19 @@ pack() (
     cp "$products/vitals" "$app/Contents/MacOS/vitals"
     cp -R "$products/vitals_VitalsKernel.bundle" "$app/Contents/Resources/"
     cp PrivacyInfo.xcprivacy "$app/Contents/Resources/"
+    cp "$stage/core/vitals-host" "$app/Contents/MacOS/vitals-host"
+    mkdir "$app/Contents/Resources/adapters"
+    for adapter in adapters/*/; do
+        [[ -x ${adapter}run ]] || continue
+        cp -R "${adapter%/}" "$app/Contents/Resources/adapters/"
+    done
     plutil -insert VitalsSourceDigest -string "$digest" -o "$app/Contents/Info.plist" Info.plist
+    plutil -insert VitalsCoreSeal -string "$("$stage/core/vitals-guard" --seal)" "$app/Contents/Info.plist"
     if [[ $(source_digest) != "$digest" ]]; then
         echo 'Vitals build inputs changed during compilation. Run the build again.' >&2
         return 1
     fi
+    codesign --force --sign - "$app/Contents/MacOS/vitals-host"
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
     if [[ $checks == yes ]]; then
@@ -103,6 +114,11 @@ pack() (
             echo 'Info.plist declares LSUIElement, so computer use would no longer list Vitals.' >&2
             return 1
         fi
+        # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
+        "$stage/core/check"
+        python3 -I core/test/seal_test.py
+        python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25
+        python3 -I adapters/check.py --host "$stage/core/vitals-host" adapters examples/adapters
         python3 scripts/test_credential_health.py
         python3 scripts/test_example_registry.py
         python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"

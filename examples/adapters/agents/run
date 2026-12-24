@@ -1,0 +1,5 @@
+#!/bin/sh
+# The shape of the agent list, with invented agents.
+while read -r _; do
+    echo '{"text": "2 agents, 1 without an address", "agents": [{"kind": "main", "address": "@example-lead", "role": "orchestrator"}, {"kind": "subagent", "parent": "@example-lead"}, {"kind": "main", "address": "@example-worker", "role": "worker"}, {"kind": "main", "pid": 4711}]}'
+done

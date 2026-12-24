@@ -1,0 +1,35 @@
+/* What the guard and the adapter host need from the system, on macOS and, for tests, Linux.
+ * Sealed. No decisions here: those are in core/rule. */
+#ifndef VITALS_PLATFORM_H
+#define VITALS_PLATFORM_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+typedef struct {
+    uint64_t started;      /* tells a process from a later one with the same number */
+    pid_t parent;
+    int64_t cpu_us;        /* own CPU time since it started */
+    int64_t reaped_us;     /* CPU time of its children that have ended and were waited for */
+    int64_t ram;           /* bytes: the physical footprint on macOS, resident memory on Linux */
+} vp_usage;
+
+uint64_t vp_now_us(void);
+bool vp_read(pid_t pid, vp_usage *out);
+/* Both return how many process numbers they wrote, at most `capacity`. */
+int vp_all(pid_t *out, int capacity);
+int vp_children(pid_t parent, pid_t *out, int capacity);
+/* The path of the program a process runs; false when it is gone or not ours to see. */
+bool vp_path(pid_t pid, char *out, uint32_t size);
+
+/* Watches files and folders without looking at them again and again. One event at most arrives per
+ * path until it is watched anew, however often it is written to. The number returned can be waited
+ * for with poll. */
+int vp_watcher(void);
+/* Watches `path` for `who`, or the nearest folder above it that exists. */
+void vp_watch(int watcher, const char *path, int who);
+/* The next `who` whose path has changed, or -1. */
+int vp_changed(int watcher);
+
+#endif

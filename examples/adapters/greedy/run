@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+# Bad on purpose: burns 0.3 s of CPU time per answer and wants to be asked every second. Vitals
+# stays as cheap as before. This adapter is asked about every 75 seconds instead.
+import sys
+import time
+
+for _ in sys.stdin:
+    end = time.process_time() + 0.3
+    while time.process_time() < end:
+        pass
+    print('{"text": "that was expensive"}', flush=True)

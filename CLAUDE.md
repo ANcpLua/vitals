@@ -11,6 +11,14 @@ registry entries, clipboard contents, transcripts and checklist data on the Mac.
 | Install on a new Mac, restore a registry or configure provider checks | [Setup and recovery](docs/agent-setup.md) |
 | Change shell tools, agent settings, skill discovery or machine deployment | `~/.local/share/chezmoi/home/.chezmoitemplates/mac.md` in the dotfiles source, which renders `~/.claude/CLAUDE.md` and `~/.gemini/GEMINI.md` |
 
+## The core is sealed
+
+Vitals may cost 5 % of one CPU core and 500 MB, for all of it, whatever anybody builds into it
+([Definition of Done](docs/definition-of-done.md)). `core/` holds that limit and is sealed: a changed
+byte there stops the build with "THE VITALS CORE IS SEALED". Do not edit `core/`, and do not write a new
+seal; undo the change with `git checkout -- core/`. A new feature is an adapter, a folder with two small
+files: [adapters/README.md](adapters/README.md).
+
 ## Code
 
 [Package.swift](Package.swift) defines the modules and dependencies. Keep decisions in

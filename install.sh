@@ -37,6 +37,22 @@ else:
 PY
 }
 
+# The guard was installed with Alexander's password and carries the seal of the core they installed. A
+# bundle built from another core is not installed, and the Vitals that is running stays.
+guard=/Library/PrivilegedHelperTools/dev.ancplua.vitals-guard
+check_core() {
+    [[ -x $guard ]] || return 0
+    local installed built
+    installed=$("$guard" --seal)
+    built=$(plutil -extract VitalsCoreSeal raw -o - "$1/Contents/Info.plist")
+    [[ $built == "$installed" ]] && return 0
+    echo "THE VITALS CORE IS SEALED. This build has the core $built, Alexander installed $installed." >&2
+    echo 'It is not installed; the Vitals on this Mac keeps running.' >&2
+    echo 'Undo the change with: git checkout origin/main -- core/   Add features as adapters: adapters/README.md' >&2
+    echo 'Human: only if you changed the core on purpose: sudo core/install-guard.sh' >&2
+    return 1
+}
+
 bundle_current() {
     [[ -x "$binary" ]] &&
         [[ $(plutil -extract VitalsSourceDigest raw -o - "$app/Contents/Info.plist" 2>/dev/null) == "$wanted_digest" ]] &&
@@ -376,6 +392,7 @@ stage=$(mktemp -d "$apps/.vitals-install.XXXXXXXX")
 packed=no
 if [[ $mode == install ]] || ! bundle_current; then
     pack check "$stage"
+    check_core "$stage/Vitals.app"
     packed=yes
 fi
 # The install lock covers this check, the unload, atomic swap and launchd bootstrap.
