@@ -1,0 +1,419 @@
+import Foundation
+
+/// One row of agent-mail's `mail` table as Vitals reads it: the stored values, with no verdict.
+/// agent-mail owns the table (dotfiles `mail_schema.py`); Vitals only reads it.
+public struct MailQueueRow: Equatable, Sendable {
+    /// `n`, the order of arrival.
+    public let number: Int64
+    /// `msg_id`. A broadcast has one row per recipient under the same ID.
+    public let messageID: String
+    /// `recipient`, the inbox's ID: `claude:<session>`, `agy:<chat>`, `cloud:<chat>`, `app:<name>`
+    /// or `human:local`.
+    public let recipientID: String
+    /// The name the sender wrote, empty in rows from before agent-mail kept it. In a dead letter
+    /// or a release note it names the recipient of the mail the record is about.
+    public let addressed: String
+    /// The sender's name when the mail was sent.
+    public let sender: String
+    public let senderID: String
+    public let body: String
+    public let sentAt: Date
+    public let state: String
+    public let seen: Bool
+    /// When a hook showed the row to its chat. It stays above zero until the chat's own log proves
+    /// that the mail arrived, or agent-mail counts the mail as unread again (`mail_shown.py`).
+    public let shownAt: Double
+    /// Whether the sender waits for an answer (`reply_to` is set).
+    public let wantsReply: Bool
+    /// The request this mail answers.
+    public let answers: String?
+    public let urgent: Bool
+    /// `message`, or one of agent-mail's own records: `dead_letter`, `released`, `vitals_event`.
+    public let kind: String
+    /// The SHA-256 of a long message's full text, or empty.
+    public let blob: String
+    /// A note that wakes nobody: a start note or the copy of a report.
+    public let quiet: Bool
+    /// Why a dead letter's mail was not delivered (`dead`).
+    public let reason: String
+
+    public init(number: Int64, messageID: String, recipientID: String, addressed: String = "", sender: String,
+                senderID: String = "", body: String, sentAt: Date, state: String, seen: Bool = false,
+                shownAt: Double = 0, wantsReply: Bool = false, answers: String? = nil, urgent: Bool = false,
+                kind: String = "message", blob: String = "", quiet: Bool = false, reason: String = "") {
+        self.number = number
+        self.messageID = messageID
+        self.recipientID = recipientID
+        self.addressed = addressed
+        self.sender = sender
+        self.senderID = senderID
+        self.body = body
+        self.sentAt = sentAt
+        self.state = state
+        self.seen = seen
+        self.shownAt = shownAt
+        self.wantsReply = wantsReply
+        self.answers = answers
+        self.urgent = urgent
+        self.kind = kind
+        self.blob = blob
+        self.quiet = quiet
+        self.reason = reason
+    }
+}
+
+/// An inbox as agent-mail's `peers` table names it, with what the relay last said about a hosted one.
+public struct MailQueuePeer: Equatable, Sendable {
+    public let id: String
+    /// The name to show: the address agent-mail gave the chat, else its original name.
+    public let name: String
+    /// Mail the relay holds unread for a hosted chat, or nil for an inbox the relay does not count.
+    public let unreadAtRelay: Int?
+
+    public init(id: String, name: String, unreadAtRelay: Int? = nil) {
+        self.id = id
+        self.name = name
+        self.unreadAtRelay = unreadAtRelay
+    }
+}
+
+/// A mail between agents that its chat has not read, or has read and not answered.
+public struct QueuedMail: Equatable, Identifiable, Sendable {
+    /// Where the mail is. Each place has a word and a sentence, so that colour is never the only sign.
+    public enum Place: String, Sendable, CaseIterable {
+        /// In a local inbox; the chat gets it with its next step, and an idle chat is woken.
+        case waiting
+        /// In a local inbox without waking the chat; it gets it when its next turn starts.
+        case parked
+        /// A hook showed it, and the chat's log has not proven yet that it arrived.
+        case shown
+        /// On this Mac, on its way to the relay.
+        case leaving
+        /// At the relay, until the web chat reads its mail.
+        case atRelay
+        /// Held back for Alexander, who releases or drops it in Waiting for you.
+        case held
+        /// Stopped at the hop limit, for Alexander to continue or dismiss in Waiting for you.
+        case stopped
+        /// Read by its chat, and the sender still waits for the answer.
+        case unanswered
+
+        public var word: String {
+            switch self {
+            case .waiting: "waits"
+            case .parked: "waits quietly"
+            case .shown: "shown"
+            case .leaving: "leaving"
+            case .atRelay: "at the relay"
+            case .held: "held for you"
+            case .stopped: "stopped"
+            case .unanswered: "no answer yet"
+            }
+        }
+
+        /// The full state, for the detail and the accessibility value.
+        public func sentence(recipient: String) -> String {
+            switch self {
+            case .waiting: "Waits in the inbox of \(recipient), which gets it with its next step."
+            case .parked: "Waits in the inbox of \(recipient) without waking it; it gets it when its next turn starts."
+            case .shown: "Was shown to \(recipient); its log has not confirmed yet that the mail arrived."
+            case .leaving: "On this Mac, on its way to the relay for \(recipient)."
+            case .atRelay: "At the relay until \(recipient) reads its mail, which a web chat does when its next turn starts."
+            case .held: "Held back for you. Release or drop it in Waiting for you."
+            case .stopped: "Stopped at the hop limit. Continue or dismiss it in Waiting for you."
+            case .unanswered: "\(recipient) has read it and has not answered yet."
+            }
+        }
+
+        public var group: Group {
+            switch self {
+            case .waiting, .parked, .shown, .leaving, .atRelay: .unread
+            case .unanswered: .unanswered
+            case .held, .stopped: .yours
+            }
+        }
+    }
+
+    /// The three lists of the window.
+    public enum Group: String, Sendable, CaseIterable {
+        case unread, unanswered, yours
+
+        public var title: String {
+            switch self {
+            case .unread: "Not read yet"
+            case .unanswered: "Read, no answer yet"
+            case .yours: "Waiting for you"
+            }
+        }
+    }
+
+    public enum Kind: Equatable, Sendable {
+        case message, request, answer, deadLetter, released, vitalsEvent
+        case other(String)
+
+        public var word: String {
+            switch self {
+            case .message: "Message"
+            case .request: "Request"
+            case .answer: "Answer"
+            case .deadLetter: "Dead letter"
+            case .released: "Release note"
+            case .vitalsEvent: "Checklist event"
+            case .other(let name): name
+            }
+        }
+
+        /// Only a peer's own mail can be taken back; agent-mail's records about a mail cannot.
+        public var isPeerMail: Bool {
+            switch self {
+            case .message, .request, .answer: true
+            case .deadLetter, .released, .vitalsEvent, .other: false
+            }
+        }
+    }
+
+    /// Message and recipient together, because a broadcast shares its message ID among its rows.
+    public let id: String
+    public let messageID: String
+    public let recipientID: String
+    public let senderID: String
+    public let sender: String
+    public let recipient: String
+    public let text: String
+    public let sentAt: Date
+    public let place: Place
+    public let kind: Kind
+    public let urgent: Bool
+    /// The SHA-256 under which agent-mail keeps the full text of a long message.
+    public let longText: String?
+    /// What one of agent-mail's own records tells its recipient, or nil for a peer's mail.
+    public let note: String?
+    let number: Int64
+
+    public var isHosted: Bool { recipientID.hasPrefix("cloud:") }
+
+    /// The first line with text, for the row.
+    public var firstLine: String {
+        let line = text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        return line ?? "(no text)"
+    }
+
+    /// One sentence for a row's accessibility label.
+    public var spoken: String {
+        "\(kind.word) from \(sender) to \(recipient), \(place.word): \(firstLine)"
+    }
+
+    /// Whether the mail belongs to an inbox: sent to it, or sent by it.
+    public func involves(_ inboxID: String) -> Bool {
+        recipientID == inboxID || senderID == inboxID
+    }
+
+    /// Where a stored row is, or nil for one that is no waiting mail between agents: Alexander's own
+    /// mailbox, which Messages shows, and rows agent-mail keeps after their mail was read.
+    public static func place(of row: MailQueueRow) -> Place? {
+        guard row.recipientID != "human:local" else { return nil }
+        switch row.state {
+        case "held": return .held
+        case "stopped": return .stopped
+        case "outbound", "outbound_blob": return .leaving
+        case "forwarded":
+            if !row.seen { return .atRelay }
+            return row.wantsReply ? .unanswered : nil
+        case "active", "parked":
+            if row.shownAt > 0 { return .shown }
+            if !row.seen { return row.state == "parked" || row.quiet ? .parked : .waiting }
+            return row.wantsReply ? .unanswered : nil
+        default:
+            return nil
+        }
+    }
+
+    static func kind(of row: MailQueueRow) -> Kind {
+        switch row.kind {
+        case "", "message":
+            if row.wantsReply { return .request }
+            return row.answers?.isEmpty == false ? .answer : .message
+        case "dead_letter": return .deadLetter
+        case "released": return .released
+        case "vitals_event": return .vitalsEvent
+        default: return .other(row.kind)
+        }
+    }
+
+    init(_ row: MailQueueRow, place: Place, recipient: String, sender: String, note: String? = nil) {
+        id = "\(row.messageID.isEmpty ? "n\(row.number)" : row.messageID)|\(row.recipientID)"
+        messageID = row.messageID
+        recipientID = row.recipientID
+        senderID = row.senderID
+        self.sender = sender
+        self.recipient = recipient
+        text = row.body
+        sentAt = row.sentAt
+        self.place = place
+        kind = Self.kind(of: row)
+        urgent = row.urgent
+        longText = row.blob.isEmpty ? nil : row.blob
+        self.note = note
+        number = row.number
+    }
+
+    func moved(to place: Place) -> QueuedMail {
+        QueuedMail(self, place: place)
+    }
+
+    private init(_ mail: QueuedMail, place: Place) {
+        id = mail.id
+        messageID = mail.messageID
+        recipientID = mail.recipientID
+        senderID = mail.senderID
+        sender = mail.sender
+        recipient = mail.recipient
+        text = mail.text
+        sentAt = mail.sentAt
+        self.place = place
+        kind = mail.kind
+        urgent = mail.urgent
+        longText = mail.longText
+        note = mail.note
+        number = mail.number
+    }
+}
+
+/// The mail between agents that is on its way: what the window lists and the button counts.
+public struct MailQueue: Equatable, Sendable {
+    /// Mail the relay counts as unread for a web chat and that did not pass through this Mac:
+    /// mail from another web chat, or a record the relay wrote itself. Vitals cannot show its text.
+    public struct Elsewhere: Equatable, Identifiable, Sendable {
+        public let recipientID: String
+        public let recipient: String
+        public let count: Int
+        public var id: String { recipientID }
+
+        public var sentence: String {
+            let mail = count == 1 ? "1 more mail waits" : "\(count) more mails wait"
+            return "\(mail) at the relay for \(recipient) that did not pass through this Mac, "
+                + "such as mail from another web chat. Vitals cannot show it."
+        }
+    }
+
+    /// Oldest first within each group.
+    public let mails: [QueuedMail]
+    public let elsewhere: [Elsewhere]
+
+    public static let empty = MailQueue(mails: [], elsewhere: [])
+
+    init(mails: [QueuedMail], elsewhere: [Elsewhere]) {
+        self.mails = mails
+        self.elsewhere = elsewhere
+    }
+
+    /// - Parameter currentName: The name the roster shows now for a stored one, or nil to keep it.
+    public init(rows: [MailQueueRow], peers: [MailQueuePeer], currentName: (String) -> String? = { _ in nil }) {
+        let peerByID = Dictionary(peers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func shown(_ stored: String, id: String) -> String {
+            let name = stored.isEmpty ? (peerByID[id]?.name ?? id) : stored
+            let bare = name.hasPrefix("@") ? String(name.dropFirst()) : name
+            return "@" + (currentName(bare) ?? bare)
+        }
+        var listed = rows.sorted { $0.number < $1.number }.compactMap { row -> QueuedMail? in
+            guard let place = QueuedMail.place(of: row) else { return nil }
+            switch QueuedMail.kind(of: row) {
+            case .deadLetter, .released:
+                // agent-mail writes these itself, and `addressed` names the mail they are about.
+                let recipient = shown("", id: row.recipientID)
+                let about = row.addressed.isEmpty ? "another chat" : shown(row.addressed, id: "")
+                let note = row.kind == "released"
+                    ? "Tells \(recipient) that you released its mail to \(about)."
+                    : "Tells \(recipient) that its mail to \(about) was not delivered"
+                        + (row.reason.isEmpty ? "." : ": \(row.reason).")
+                return QueuedMail(row, place: place, recipient: recipient, sender: "agent-mail", note: note)
+            case .vitalsEvent:
+                return QueuedMail(row, place: place, recipient: shown(row.addressed, id: row.recipientID), sender: "Vitals",
+                                  note: "Tells the chat what you did on a checklist.")
+            case .message, .request, .answer, .other:
+                return QueuedMail(row, place: place, recipient: shown(row.addressed, id: row.recipientID),
+                                  sender: shown(row.sender, id: row.senderID))
+            }
+        }
+
+        // agent-mail marks forwarded mail as read only when the relay reports nothing unread for the
+        // chat. A web chat reads all its mail at once, so when the relay counts fewer unread mails
+        // than this Mac has forwarded, the oldest of them were read.
+        var elsewhere: [Elsewhere] = []
+        for peer in peers.sorted(by: { $0.id < $1.id }) {
+            guard let unread = peer.unreadAtRelay else { continue }
+            let atRelay = listed.indices.filter { listed[$0].recipientID == peer.id && listed[$0].place == .atRelay }
+            if atRelay.count > unread {
+                for index in atRelay.prefix(atRelay.count - unread) {
+                    listed[index] = listed[index].moved(to: .unanswered)
+                }
+            } else if unread > atRelay.count {
+                elsewhere.append(Elsewhere(recipientID: peer.id, recipient: shown("", id: peer.id),
+                                           count: unread - atRelay.count))
+            }
+        }
+        // A read mail stays listed only while its sender waits for the answer.
+        listed.removeAll { $0.place == .unanswered && $0.kind != .request }
+        mails = listed
+        self.elsewhere = elsewhere
+    }
+
+    public func mails(in group: QueuedMail.Group) -> [QueuedMail] {
+        mails.filter { $0.place.group == group }
+    }
+
+    /// The mail of one inbox: what waits for it and what it sent.
+    public func only(_ inboxID: String) -> MailQueue {
+        MailQueue(mails: mails.filter { $0.involves(inboxID) },
+                  elsewhere: elsewhere.filter { $0.recipientID == inboxID })
+    }
+
+    public var isEmpty: Bool { mails.isEmpty && elsewhere.isEmpty }
+
+    public var summary: MailQueueSummary {
+        MailQueueSummary(unread: mails(in: .unread).count + elsewhere.reduce(0) { $0 + $1.count },
+                         unanswered: mails(in: .unanswered).count,
+                         yours: mails(in: .yours).count)
+    }
+}
+
+/// The counts behind the launcher button, kept while the window is closed instead of the mail itself.
+public struct MailQueueSummary: Equatable, Sendable {
+    public let unread: Int
+    public let unanswered: Int
+    public let yours: Int
+
+    public static let empty = MailQueueSummary(unread: 0, unanswered: 0, yours: 0)
+
+    public init(unread: Int, unanswered: Int, yours: Int) {
+        self.unread = max(0, unread)
+        self.unanswered = max(0, unanswered)
+        self.yours = max(0, yours)
+    }
+
+    public var text: String {
+        var parts: [String] = []
+        if unread > 0 { parts.append("\(unread) not read") }
+        if unanswered > 0 { parts.append("\(unanswered) not answered") }
+        if yours > 0 { parts.append("\(yours) held for you") }
+        return parts.isEmpty ? "no mail on its way" : parts.joined(separator: " · ")
+    }
+}
+
+extension LauncherStatus {
+    /// The button counts the mail that no chat has read yet. Mail on its way is no fault, so the
+    /// tone stays neutral. A Mac without agent-mail has nothing to show, and a store that is
+    /// there and cannot be read is a fault.
+    /// - Parameters:
+    ///   - unavailable: Why there is no store to read.
+    ///   - broken: Why the store that is there could not be read.
+    public static func mailQueue(_ summary: MailQueueSummary, unavailable: String? = nil, broken: String? = nil,
+                                 testQueue: Bool = false) -> LauncherStatus {
+        let suffix = testQueue ? " · test queue" : ""
+        if let broken { return LauncherStatus(.bad, broken + suffix) }
+        if let unavailable { return LauncherStatus(.off, unavailable + suffix) }
+        return LauncherStatus(.neutral, summary.text + suffix, count: summary.unread)
+    }
+}

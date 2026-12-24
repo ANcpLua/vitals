@@ -20,6 +20,7 @@ enum MenuInteractionChecks {
         try checkFirstRunBurn()
         try checkServersAndTools()
         try XClipsPanelChecks.run()
+        try MailQueuePanelChecks.run()
     }
 
     private static func checkPlacement(_ snapshot: Snapshot) throws {
