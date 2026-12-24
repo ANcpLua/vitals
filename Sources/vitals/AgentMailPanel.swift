@@ -180,37 +180,14 @@ final class AgentMailModel: ObservableObject {
         Task {
             defer { sending = false }
             do {
-                var accepted: [String] = []
-                let kept = ProtectedSessionStore.shared.current
-                var missed: [String] = []
-                var left: [String] = []
-                if peers.contains(where: kept.protects) {
-                    // agent-mail's `all` knows no protected session, so the others get one mail each. Like
-                    // `all`, this leaves out hosted chats.
-                    for peer in working where peer.harnessKind != .cloud {
-                        if kept.protects(peer) { left.append("@\(peer.messagingName)"); continue }
-                        do {
-                            let receipt = try await client.send(to: peer.name, text: text)
-                            if receipt.acceptedByLocalInbox.isEmpty { missed.append("@\(peer.messagingName)") }
-                            else { accepted.append(peer.messagingName) }
-                        } catch { missed.append("@\(peer.messagingName) (\(Self.reason(error)))") }
-                    }
-                } else {
-                    accepted = try await client.broadcast(text: text).acceptedByLocalInbox
-                }
-                discussionDelivery = receiptSummary(accepted) + (missed.isEmpty ? "" : " Not sent: " + missed.joined(separator: ", ") + ".")
-                    + (left.isEmpty ? "" : " Left out as protected: " + left.joined(separator: ", ") + ".")
-                if !accepted.isEmpty {
+                let receipt = try await client.broadcast(text: text)
+                discussionDelivery = receiptSummary(receipt.acceptedByLocalInbox)
+                if !receipt.acceptedByLocalInbox.isEmpty {
                     discussion = nil
                     discussionDraft = ""
                 }
             } catch { discussionDelivery = error.localizedDescription }
         }
-    }
-
-    /// The first sentence of an error, for a line that names several agents.
-    private static func reason(_ error: Error) -> String {
-        (error.localizedDescription.split(separator: ".").first.map(String.init) ?? "").trimmingCharacters(in: .whitespaces)
     }
 
     var working: [AgentMailPeer] {
@@ -221,7 +198,7 @@ final class AgentMailModel: ObservableObject {
     var recipients: [AgentMailPeer] {
         AgentMailRecipients.select(peers, activity: activity,
                                    filter: AgentMailRecipientFilter(skipSubagents: skipSubagents, skipQuiet: skipQuiet),
-                                   now: .now, leavingOut: ProtectedSessionStore.shared.current.protects)
+                                   now: .now)
     }
     var canSend: Bool {
         !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -332,7 +309,8 @@ final class AgentMailModel: ObservableObject {
                             if receipt.acceptedByLocalInbox.contains(name) { accepted.append(name) }
                             else { skipped.append("@\(name)") }
                         } catch {
-                            skipped.append("@\(name) (\(Self.reason(error)))")
+                            let reason = error.localizedDescription.split(separator: ".").first.map(String.init) ?? ""
+                            skipped.append("@\(name) (\(reason.trimmingCharacters(in: .whitespaces)))")
                         }
                     }
                     delivery = receiptSummary(accepted, unproven: hosted) + (skipped.isEmpty ? "" : " Not sent: " + skipped.joined(separator: ", ") + ".")
@@ -630,29 +608,9 @@ private struct RecipientLabel: View {
                     Text(status?.turnText ?? "no question seen")
                     Text("·")
                     if let cache = status?.cache {
-                        if cache.ttlSource == .estimated {
-                            TimelineView(.periodic(from: .now, by: 30)) { clock in
-                                let idle = PromptCacheText.idle(clock.date.timeIntervalSince(cache.lastRequestAt))
-                                switch cache.implicitWarmth(now: clock.date) {
-                                case .fresh:
-                                    Text("Cache · \(idle) idle")
-                                case .variable:
-                                    Text("Cache · \(idle) idle (no TTL)")
-                                case .likelyCold:
-                                    Text("Cache likely cold (\(idle) idle)")
-                                }
-                            }
-                        } else {
-                            TimelineView(.explicit([Date.now, cache.expiresAt])) { clock in
-                                if cache.isWarm(now: clock.date) {
-                                    HStack(spacing: 3) {
-                                        Text("Cache")
-                                        Text(timerInterval: cache.lastRequestAt...cache.expiresAt, countsDown: true)
-                                            .monospacedDigit()
-                                    }
-                                } else { Text("Cache expired") }
-                            }
-                        }
+                        // Once a minute, for all rows together: a countdown in seconds laid the whole list out again
+                        // with every tick.
+                        TimelineView(.everyMinute) { clock in Text(PromptCacheText.brief(cache, now: clock.date)) }
                     } else { Text("Cache expiry not reported") }
                 }
             }.font(.caption).foregroundStyle(.secondary)

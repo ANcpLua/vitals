@@ -1,5 +1,4 @@
 import Foundation
-import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
@@ -230,11 +229,9 @@ enum HostedAgentsProtocol {
                 // retries park cold idle Claude targets instead of refusing (A17). For live sends
                 // from a known platform without wake_cold, return a structured `refused` receipt
                 // (`status: "ok"`) so the caller keeps its idempotency key untouched.
-                var protected = false
-                if !broadcast, wakeCold || (!queued && HostedAgentsProtocol.isKnownPlatform(arguments.via)) {
-                    let peers = await mail.learnProtected()
-                    protected = ProtectedSessionStore.shared.protects(address: to, among: peers)
-                    if !protected, !wakeCold, let refusal = ColdWake.refusal(to: to, peers: peers, cache: cacheLookup) {
+                if !broadcast, !wakeCold, !queued, HostedAgentsProtocol.isKnownPlatform(arguments.via) {
+                    let peers = (try? await mail.roster(snapshot: true)) ?? []
+                    if let refusal = ColdWake.refusal(to: to, peers: peers, cache: cacheLookup) {
                         let recipient = peers.first(where: { $0.answers(to: to) })?.messagingName
                             ?? to.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
                         let payload: [String: Any] = [
@@ -251,14 +248,12 @@ enum HostedAgentsProtocol {
                     text: text,
                     requestReply: arguments.requestReply ?? false,
                     urgent: urgent,
-                    // Mail to a protected session always goes out. While its cache is cold it waits for the
-                    // session's next turn (`queued`) instead of being refused or waking it.
-                    wakeCold: wakeCold && !protected,
+                    wakeCold: wakeCold,
                     key: arguments.key,
                     via: arguments.via,
                     thread: arguments.thread,
                     hop: arguments.hop,
-                    queued: queued || protected,
+                    queued: queued,
                     inReplyTo: arguments.inReplyTo,
                     released: arguments.released == HostedAgentsProtocol.releasedText,
                     requestID: arguments.requestID
@@ -301,20 +296,13 @@ enum HostedAgentsProtocol {
             peers: [AgentMailPeer],
             cacheLookup: (AgentMailPeer) -> ColdWake.Cache?
         ) -> Data {
-            guard var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return data }
-            // agent-mail names what the wake costs by itself; about a protected session nobody is told.
-            if obj["recacheTokens"] != nil, let recipient = (obj["wakesIdleChat"] ?? obj["recipient"]) as? String,
-               ProtectedSessionStore.shared.protects(address: recipient, among: peers) {
-                obj["recacheTokens"] = nil
-                return (try? JSONSerialization.data(withJSONObject: obj)) ?? data
-            }
-            guard obj["recacheTokens"] == nil else { return data }
+            guard var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  obj["recacheTokens"] == nil else { return data }
             let state = obj["state"] as? String
             let wakesName = (obj["wakesIdleChat"] as? String)
                 ?? (state == "woke" ? (obj["recipient"] as? String) : nil)
             guard let target = wakesName,
                   let peer = peers.first(where: { $0.answers(to: target) && $0.harnessKind == .claude && !$0.live }),
-                  !ProtectedSessionStore.shared.current.protects(peer),
                   let cache = cacheLookup(peer), !cache.warm else { return data }
             obj["recacheTokens"] = cache.recacheTokens
             return (try? JSONSerialization.data(withJSONObject: obj)) ?? data

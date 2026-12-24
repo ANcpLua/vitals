@@ -91,7 +91,7 @@ as another chat's subagent, and **Ignore agents without a response for 60 min or
 out agents whose last activity (a Claude Code session's last API request, an agy chat's last
 transcript step) is an hour old or older, and agents without visible activity unless agent-mail
 reports them live. An agent that refuses the mail, for example because its prompt cache is cold,
-is named under "Not sent" and the others still get it. A protected session (below) is not listed.
+is named under "Not sent" and the others still get it.
 
 **Send as** decides what the agents make of it:
 
@@ -174,7 +174,7 @@ option shows its vote count and the number of inboxes that accepted the poll. An
 keeps counting matching replies while its asker is idle and its question is still open in the
 original session transcript. Questions shows the asker's availability and the agents still
 expected to answer. Vitals replays retained votes for saved polls when it starts.
-**Chat about this** sends a discussion message to all working agents but protected ones. Answer the
+**Chat about this** sends a discussion message to all working agents. Answer the
 original question in the chat that asked it.
 
 For coordination from a chat, run `vitals poll-status REQUEST_ID` with one of the poll's
@@ -191,7 +191,6 @@ Each agent renders as a compact card: a semantic left accent bar, the messaging 
 The **Clean** default scope keeps the list calm while keeping everything reachable in one click:
 - Detached workers (detached shared-server `agy` chats, Claude Code `bg` daemon sessions, and unregistered scratchpad workers under `/private/tmp/claude-*/…/scratchpad/…`) stay tucked behind **`+N detached`** while working or idle for under an hour (unless blocked on `needs you` or `terminal closed`). Once a detached worker has been idle/cold for **1 hour or more**, it surfaces automatically in **Clean** with a `Detached · cold …` alert.
 - Non-detached Claude Code sessions waiting on a cold prompt cache sit behind **`+N cold`** with a two-click **`Close N`** pill beside it: the first click asks, the second ends those sessions and copies the handoff prompt (how many were closed and why, each one's name, folder, log files and resume line, and the task to read the logs, find what is unfinished or forgotten, and remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it). **Exit** on a cold Claude card copies the same prompt for that session.
-- **Protected sessions** are never ended by Vitals. A Claude Code session whose name begins with `cordinator` or `coordinator` has no **Exit**, is not part of **`Close N`**, shows neither cache nor usage, and gets no mail from **All agents** and no poll. The process rows of **System** and `vitals end-session` refuse it too. Mail to it alone still arrives. `cordinator` stays protected after a rename, `/clear` or `--resume`; to lift that, quit Vitals and delete `~/Library/Application Support/Vitals/protected-sessions.json`.
 - Switching to **`All N`** shows every agent; the layout toggle (**`List`** with a list icon in wide multi-column mode, switching to an icon-only columns toggle at 388pt in single-column list mode, and hidden when fewer than two platforms are visible) switches between side-by-side platform columns (**Claude Code**, **agy**, **claude.ai**, **gemini.google.com**) and a single vertical list; **`Details` / `Compact`** toggles every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, an icon-only columns/list segmented picker, the same filters and cards, plus **Reveal** to jump to a transcript `.jsonl` in Finder.
 - **`Copy all`** always exports **every** agent (including hidden detached workers and cold sessions) with full labeled headers (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). Hovering any card or pressing its quick **Copy** icon gives the same full record for that one agent.
 
@@ -231,7 +230,7 @@ counts as yours, because the chat asks you first: both did, also with all tools 
 read 2026-12-22). Vitals can't see that setting, so leave it on **Always ask**. The list records such a write as
 `{"name": "cloud-NAME", "human": true, "via": "claude.ai"}`, where `via` is the platform the
 relay read from the chat's sign-in. Any other platform, or none as from an older relay, stays
-`human: false`. Such a write wakes the session that owns the line, as your click does (a protected one gets it only while it works). A removed
+`human: false`. Such a write wakes the session that owns the line, as your click does. A removed
 line leaves no file in Downloads; **Activity** keeps its text.
 
 On the two lists Vitals keeps for agent mail, **Agent mail: held** and **Agent mail: dead
@@ -251,8 +250,7 @@ A hosted chat's mail wakes an idle Claude Code session. When that session's prom
 cache has expired, the wake would re-read its whole context at full price, so Vitals
 refuses the send: the answer names the idle time, about how many tokens the wake would
 re-read and the sessions that are live. `wake_cold` in the call sends anyway, for the
-one session you named. Mail to a protected session is not refused; it waits for that
-session's next turn. The cache state comes from the session's transcript, the
+one session you named. The cache state comes from the session's transcript, the
 same reading the **Agents** rows show.
 
 Add a file entry named **Agents Relay Link Token** in the [local key registry](docs/agent-setup.md)

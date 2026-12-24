@@ -297,6 +297,12 @@ public struct MailQueue: Equatable, Sendable {
         public let count: Int
         public var id: String { recipientID }
 
+        public init(recipientID: String, recipient: String, count: Int) {
+            self.recipientID = recipientID
+            self.recipient = recipient
+            self.count = count
+        }
+
         public var sentence: String {
             let mail = count == 1 ? "1 more mail waits" : "\(count) more mails wait"
             return "\(mail) at the relay for \(recipient) that did not pass through this Mac, "

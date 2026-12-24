@@ -1,5 +1,4 @@
 import AppKit
-import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
@@ -19,16 +18,6 @@ final class ProcessMenu: NSObject {
     private var networkRates: [Int32: NetworkRate] = [:]
     private var groupRows: [(pid: Int32, name: String, identities: [ProcessCPUHistory.Identity], view: ProcessRowView)] = []
     private var memberRows: [(pid: Int32, name: String, item: NSMenuItem)] = []
-    /// Read once for each opening, for what the rows offer. A click reads again.
-    private var protectedPIDs: Set<Int32> = []
-    private let readProtectedPIDs: () -> Set<Int32>
-    private let send: (Int32, Int32) -> Void
-
-    init(protectedPIDs: @escaping () -> Set<Int32> = { ProtectedSessionStore.shared.protectedPIDs() },
-         send: @escaping (Int32, Int32) -> Void = { _ = Signals.send($0, to: $1) }) {
-        readProtectedPIDs = protectedPIDs
-        self.send = send
-    }
 
     func record(_ snapshot: Snapshot) -> Snapshot {
         history.record(snapshot.processes)
@@ -74,7 +63,6 @@ final class ProcessMenu: NSObject {
 
     func addItems(to menu: NSMenu, snapshot: Snapshot, limit: Int) {
         discardViews()
-        protectedPIDs = readProtectedPIDs()
         menu.addItem(.wrapping(ProcessHeaderView(showsNetwork: networkEnabled), width: width))
         let groups = rankedGroups(snapshot)
         for group in groups.prefix(limit) {
@@ -248,10 +236,6 @@ final class ProcessMenu: NSObject {
     private func actionMenu(for pid: Int32) -> NSMenu {
         let submenu = NSMenu()
         submenu.appearance = NSAppearance(named: .darkAqua)
-        guard !protectedPIDs.contains(pid) else {
-            submenu.addItem(.label("A protected session runs here. Vitals does not stop or end it."))
-            return submenu
-        }
         submenu.addItem(action("Stop (freeze, keep RAM)", #selector(stop(_:)), pid, color: Palette.amber))
         submenu.addItem(action("Resume", #selector(resume(_:)), pid, color: Palette.mint))
         submenu.addItem(.separator())
@@ -278,8 +262,8 @@ final class ProcessMenu: NSObject {
     @objc private func force(_ sender: NSMenuItem) { fire(Signals.force, sender) }
 
     private func fire(_ signal: Int32, _ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? NSNumber, !readProtectedPIDs().contains(value.int32Value) else { return }
-        send(signal, value.int32Value)
+        guard let value = sender.representedObject as? NSNumber else { return }
+        _ = Signals.send(signal, to: value.int32Value)
         onRefresh?()
     }
 }

@@ -125,9 +125,7 @@ per change:
 replaces `You` for web-chat edits. With a resolvable actor name you do not need a watch
 loop: an idle `agy:` session without a waiter sees the line on its next turn, and events
 for names that do not resolve to one reachable `claude:` or `agy:` session are dropped
-without retry. Since 2026-12-24 a Claude Code session whose name begins with `cordinator` or
-`coordinator` gets such a line only while it works, because Vitals does not wake it: such a session
-reads the list again when it starts a turn. Use `vitals checklist changes "$list_id" "$revision" --human` for a
+without retry. Use `vitals checklist changes "$list_id" "$revision" --human` for a
 point-in-time check, or `vitals checklist watch` with the same arguments in scripts or
 without a resolvable actor name.
 

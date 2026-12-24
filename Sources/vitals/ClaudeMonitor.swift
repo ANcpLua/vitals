@@ -35,9 +35,6 @@ final class ClaudeMonitor {
                 presentSessions = present
                 invalidate(discovery: true)
             }
-            // With every reading, windows open or not: a protected session's identity is known before a rename
-            // or a `/clear` could hide it.
-            Task.detached(priority: .utility) { ProtectedSessionStore.shared.follow(pids) }
         }
     }
     private var claudePIDs: Set<Int32> = []
@@ -84,7 +81,6 @@ final class ClaudeMonitor {
 
     func setRoster(_ peers: [AgentMailPeer]) {
         guard self.peers != peers else { return }
-        ProtectedSessionStore.shared.learn([], peers: peers)
         let oldAgyIDs = AgentSessionRow.liveAgySessionIDs(from: self.peers)
         self.peers = peers
         if AgentSessionRow.liveAgySessionIDs(from: peers) != oldAgyIDs {
