@@ -221,7 +221,7 @@ final class ClaudeSectionView: NSView {
     static var closedNote: (text: String, until: Date)?
     var endSessions: @MainActor ([ClaudeSession], @escaping @MainActor @Sendable ([ClaudeSession]) -> Void) -> Void = { sessions, finished in
         DispatchQueue.global(qos: .userInitiated).async {
-            let ended = sessions.filter { ClaudeSessionExit.end($0).ended }
+            let ended = sessions.filter { ClaudeSessionExit.end($0) != .stillRunning }
             DispatchQueue.main.async { finished(ended) }
         }
     }
@@ -1201,7 +1201,7 @@ final class AgentCardView: NSView {
     private var exitKey: String? {
         guard let row else { return nil }
         switch row.subject {
-        case .claude(let session, let peer) where session.kind == "interactive" && !ClaudeSectionModel.isProtected(session, peer: peer):
+        case .claude(let session, _) where session.kind == "interactive":
             return "claude:\(session.sessionId)"
         case .antigravity(let gemini, _) where gemini.pid != nil && !gemini.isSharedServer:
             return "agy:\(gemini.sessionId)"
@@ -1297,7 +1297,7 @@ final class AgentCardView: NSView {
         self.isExpanded = expanded
         self.copiedText = model.copyText(for: row)
         self.logPath = model.primaryTranscriptPath(for: row)
-        self.burn = ClaudeSectionModel.isProtected(row) ? nil : row.session.flatMap { model.burns[$0.pid] }
+        self.burn = row.session.flatMap { model.burns[$0.pid] }
 
         let status = model.status(row)
         let turn = status.turn

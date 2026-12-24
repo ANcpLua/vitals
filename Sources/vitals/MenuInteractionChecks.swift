@@ -55,41 +55,6 @@ enum MenuInteractionChecks {
               allRows.last?.session?.name == "Review notes" else {
             throw CommandError.failure("Clean/All filtering did not apply cold & 1h-cold detached rules cleanly.")
         }
-        // The same cold session under the protected name is no longer one that Close N would end, and
-        // its card says nothing about cache or cost and offers no Exit.
-        let coldRow = model.coldRows[0]
-        let kept = ClaudeSession(pid: 99_010, sessionId: "kept-sample", name: "cordinator", status: .idle, cwd: "/example",
-                                 startedAt: now.addingTimeInterval(-9_000), updatedAt: now.addingTimeInterval(-8_000), version: nil)
-        let neighbour = ClaudeSession(pid: 99_011, sessionId: "neighbour-sample", name: "example", status: .idle, cwd: "/example",
-                                      startedAt: now.addingTimeInterval(-9_000), updatedAt: now.addingTimeInterval(-8_000), version: nil)
-        let coldCache = coldRow.session.flatMap { model.caches[$0.pid] }
-        let guarded = ClaudeSectionModel(telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: [kept, neighbour], capturedAt: now), now: now,
-                                         burns: [kept.pid: SessionBurn(pid: kept.pid, name: kept.name, cwd: kept.cwd, counts: TokenCounts(input: 5_000, output: 700),
-                                                                       minutes: 15, lastContext: 900_000, title: "Sample title")],
-                                         caches: [kept.pid: coldCache, neighbour.pid: coldCache].compactMapValues { $0 })
-        let keptCard = AgentCardView()
-        guard let keptRow = guarded.rows.first(where: { $0.session?.pid == kept.pid }) else { throw CommandError.failure("The protected sample is missing.") }
-        keptCard.update(keptRow, model: guarded, expanded: true)
-        // In the background it is no detached worker that is hidden, or called cold after an hour.
-        let background = ClaudeSectionModel(telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: [
-            ClaudeSession(pid: 99_012, sessionId: "kept-background", name: "cordinator", kind: "bg", status: .idle, cwd: "/example",
-                          startedAt: now.addingTimeInterval(-9_000), updatedAt: now.addingTimeInterval(-8_000), version: nil)
-        ], capturedAt: now), now: now)
-        guard background.rows.count == 1, !background.isDetachedWorker(background.rows[0]), background.cardAlert(background.rows[0]) == nil else {
-            throw CommandError.failure("A protected session in the background counts as a detached worker.")
-        }
-        let keptText = guarded.detailLines(keptRow, width: 300).map(\.plain).joined(separator: "\n")
-        let keptCopy = guarded.sessionCopy(for: keptRow, includeCacheDetail: true)
-        guard !keptText.localizedCaseInsensitiveContains("cache"), keptText.contains("Sample title"),
-              keptCopy.cacheStats == nil, keptCopy.contextBurn == nil else {
-            throw CommandError.failure("The details of a protected session show its cache or cost: \(keptText)")
-        }
-        guard guarded.coldRows.map({ $0.session?.pid }) == [neighbour.pid], guarded.compactCacheChip(keptRow) == nil,
-              guarded.compactContext(keptRow).text.isEmpty, keptCard.exitButton.isHidden,
-              guarded.displayedRows(for: AgentViewOptions()).contains(keptRow),
-              AgentsPanelModel(section: guarded).exitKey(for: keptRow) == nil else {
-            throw CommandError.failure("A protected session is counted as cold, costs something or can be ended.")
-        }
         // Copy all always prints every agent, including hidden detached workers and cold sessions.
         let copyAll = model.copyAllText()
         guard copyAll.contains("Background skill check"),
@@ -439,9 +404,7 @@ enum MenuInteractionChecks {
     }
 
     private static func checkMembers(_ snapshot: Snapshot) throws {
-        var protected: Set<Int32> = []
-        var signals: [Int32] = []
-        let processes = ProcessMenu(protectedPIDs: { protected }, send: { signals.append($1) })
+        let processes = ProcessMenu()
         let menu = NSMenu()
         processes.addItems(to: menu, snapshot: snapshot, limit: 10)
         menu.update()
@@ -458,18 +421,6 @@ enum MenuInteractionChecks {
             }) else {
                 throw CommandError.failure("The hidden process \(expectedPID) lost its process actions.")
             }
-        }
-        // A process whose end would end a protected session: an action from before that is known sends nothing, and
-        // the next opening offers none.
-        let early = hidden.items.compactMap { $0.submenu?.items.first { $0.action != nil } }
-        protected = [1121]
-        for item in early { _ = processes.perform(item.action, with: item) }
-        let again = NSMenu()
-        processes.addItems(to: again, snapshot: snapshot, limit: 10)
-        let rows = again.items.compactMap(\.submenu).first?.item(withTitle: "Show 2 more members")?.submenu?.items ?? []
-        guard signals == [1120], rows.count == 2, rows[0].submenu?.items.contains(where: { $0.action != nil }) == true,
-              rows[1].submenu?.items.contains(where: { $0.action != nil }) == false else {
-            throw CommandError.failure("The row of a protected session's process still sends signals: \(signals)")
         }
     }
 

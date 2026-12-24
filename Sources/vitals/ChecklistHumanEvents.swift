@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 import OSLog
-import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
@@ -211,12 +210,7 @@ final class ChecklistHumanEventDispatcher {
                 Self.log.error("Could not persist checklist human-event cursors: \(error.localizedDescription, privacy: .public)")
             }
         }
-        let peers = planned.isEmpty ? [] : await mail.learnProtected()
         for item in planned {
-            // A click reaches a protected session while it works and does not wake it; what was clicked stands on
-            // its list.
-            if ProtectedSessionStore.shared.protects(address: item.recipient, among: peers),
-               !peers.contains(where: { $0.live && $0.answers(to: ProtectedSessionStore.shared.resolved(item.recipient)) }) { continue }
             do {
                 _ = try await mail.vitalsEvent(to: item.recipient, text: item.text)
             } catch {

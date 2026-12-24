@@ -128,12 +128,6 @@ struct ClaudeSectionModel: Equatable {
         self.transcripts = transcripts
         self.pendingQuestions = pendingQuestions
         self.hostedPeers = peers.filter { $0.harnessKind == .cloud }
-        // What a protected session costs or how warm it is stays out of the model, so no view or rule has it.
-        for row in rows where Self.isProtected(row) {
-            guard let pid = row.session?.pid else { continue }
-            self.caches[pid] = nil
-            self.burns[pid] = burns[pid]?.withoutUsage
-        }
     }
 
     func transcriptGroup(for row: AgentSessionRow) -> AgentTranscriptGroup? {
@@ -161,7 +155,7 @@ struct ClaudeSectionModel: Equatable {
         case .antigravity(let gemini, _):
             return gemini.isDetached
         case .claude(let session, let peer):
-            return !Self.isProtected(session, peer: peer) && (session.kind == "bg" || (peer == nil && session.isScratchpadWorker))
+            return session.kind == "bg" || (peer == nil && session.isScratchpadWorker)
         case .geminiWeb, .webChat, .hosted, .peerOnly:
             return false
         }
@@ -202,22 +196,11 @@ struct ClaudeSectionModel: Equatable {
     /// A non-detached Claude Code session waiting on a cold prompt cache: its next turn would read
     /// its whole context again at full price. Clean mode tucks these behind `+N cold` / `Close N`.
     func isCold(_ row: AgentSessionRow) -> Bool {
-        guard case .claude(let session, let peer) = row.subject, !Self.isProtected(session, peer: peer),
+        guard case .claude(let session, _) = row.subject,
               !isDetachedWorker(row),
               !session.status.isWorking,
               let cache = caches[session.pid]?.main else { return false }
         return !cache.isWarm(now: now)
-    }
-
-    /// No rule about idling, cache or cost looks at such a session.
-    static func isProtected(_ session: ClaudeSession, peer: AgentMailPeer?) -> Bool {
-        let kept = ProtectedSessionStore.shared.current
-        return kept.protects(session) || peer.map(kept.protects) == true
-    }
-
-    static func isProtected(_ row: AgentSessionRow) -> Bool {
-        if case .claude(let session, let peer) = row.subject { return isProtected(session, peer: peer) }
-        return row.peer.map(ProtectedSessionStore.shared.current.protects) == true
     }
 
     /// Detached workers hidden in Clean default mode (working or < 1h idle).
@@ -331,7 +314,6 @@ struct ClaudeSectionModel: Equatable {
 
     /// Compact context/activity readout for the right side of a card's telemetry line.
     func compactContext(_ row: AgentSessionRow) -> (text: String, tone: AgentTone) {
-        if Self.isProtected(row) { return ("", .neutral) }
         switch row.subject {
         case .claude(let session, _):
             guard let burn = burns[session.pid] else { return ("", .neutral) }
@@ -625,7 +607,6 @@ struct ClaudeSectionModel: Equatable {
                 lines.append(SessionLine("its terminal is gone, nobody can type to it · pid \(session.pid)", Palette.coral))
             }
             lines += sessionDetails(session)
-            if Self.isProtected(row) { break }
             lines.append(status.cache.map { cacheLine(cacheText, $0) } ?? SessionLine(cacheText, Palette.detail))
             if let hint = caches[session.pid]?.hint {
                 lines.append(SessionLine(hint, Palette.detail))
@@ -834,9 +815,8 @@ struct ClaudeSectionModel: Equatable {
             }
             workspace = session.cwd
             sessionId = session.sessionId
-            autoFixLines = autoFixSummaryLines(for: session)
-            if Self.isProtected(row) { break }
             if let burn = burns[session.pid] { contextBurn = burn.long }
+            autoFixLines = autoFixSummaryLines(for: session)
             cacheStats = cacheText
             if includeCacheDetail, let detail = cacheTooltip(session) {
                 cacheDetailLines = detail.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
