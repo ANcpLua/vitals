@@ -241,12 +241,19 @@ static bool signal_others(pid_t pid, int number) {
     return others > 0;
 }
 
-/* Stops an adapter. A stop can miss a program that is just being started (seen on macOS 27 on
- * 2026-12-24: it then used 2 s of CPU), so an adapter that has started others is looked at again. */
-static void stop(process *p, uint64_t again_us) {
-    signal_group(p->pid, SIGSTOP);
-    p->look_us = signal_others(p->pid, SIGSTOP) ? vp_now_us() + again_us : 0;
+/* Stops an adapter with all of it, and says whether there is more than itself. A program that is just being started
+ * can be missed (seen on macOS 27 on 2026-12-24: one then used 2 s of CPU). Whoever starts it stands still by then, so
+ * a second time a little later finds it. */
+static bool stop_all(pid_t pid) {
+    signal_group(pid, SIGSTOP);
+    if (!signal_others(pid, SIGSTOP)) return false;
+    vp_nap(1000);
+    signal_others(pid, SIGSTOP);
+    return true;
 }
+
+/* Between two questions. One that has started others is looked at again all the same. */
+static void stop(process *p, uint64_t again_us) { p->look_us = stop_all(p->pid) ? vp_now_us() + again_us : 0; }
 
 static int64_t used_by(struct rusage use) {
     return (int64_t)(use.ru_utime.tv_sec + use.ru_stime.tv_sec) * 1000000 + use.ru_utime.tv_usec + use.ru_stime.tv_usec;
@@ -258,7 +265,7 @@ static int64_t end(process *p) {
     if (!p->pid) return 0;
     struct rusage use = {0};
     int status;
-    signal_group(p->pid, SIGSTOP);
+    stop_all(p->pid);
     const int64_t seen = cost_of(p).cpu_us;     /* a killed child that nobody waits for is missing in `use` */
     signal_others(p->pid, SIGKILL);
     signal_group(p->pid, SIGKILL);

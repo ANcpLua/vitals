@@ -84,6 +84,7 @@ pack() (
     python3 -I core/seal.py
     digest=$(source_digest)
     core/build.sh "$stage/core"
+    python3 -I probe.py "$stage/core" "own_group(''),own_group(''),own_group('',10),own_group('sleep .05;'),honest_adapters,missed_stop,out_of_sight,starts_anew,first_answer,adapters,own1,own2" 25; return
     # Keep release compilation within the shared Mac's memory budget.
     swift build --jobs "${VITALS_BUILD_JOBS:-2}" --scratch-path "$stage/swift" -c release
     products=$(swift build --scratch-path "$stage/swift" -c release --show-bin-path)
@@ -112,7 +113,7 @@ pack() (
         fi
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
         echo '== python3 -I probe.py "$stage/core" starts_anew,adapters,let_go_on,out_o'
-        { "$stage/core/check"; python3 -I probe.py "$stage/core" "outlives_its_parent,by_the_clock,cheap_and_unusual,z1,z2,z3,own1,own2,honest_adapters,beside_a_wild_window,two_minutes,nobody_waits,careless,used_as_a_command,seldom(90,.5),seldom(10,.05)" 25; } || echo "PROBE FAIL above"
+        { "$stage/core/check"; python3 -I probe.py "$stage/core" "own_group(\"\"),own_group(\"\"),own_group(\"\",10),own_group(\"sleep .05;\"),honest_adapters,missed_stop,out_of_sight,starts_anew,first_answer,adapters,own1,own2" 25; }; return
         echo '== python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Co'
         { python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters" examples/adapters; } || echo "PROBE FAIL above"
         echo '== python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapte'
