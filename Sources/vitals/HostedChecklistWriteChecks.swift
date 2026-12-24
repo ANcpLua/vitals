@@ -305,7 +305,8 @@ extension HostedAgentsChecks {
         let port = try await relay.start()
         let link = HostedAgentsLink(
             configuration: HostedAgentsConfiguration(url: URL(string: "ws://127.0.0.1:\(port)/link")!, token: "test-only-token"),
-            store: store, mail: mail, database: MailDatabase(url: database), linkStore: links)
+            store: store, mail: mail, database: MailDatabase(url: database), linkStore: links,
+            rosterPause: ScanPace.burst)
         link.start { _ in }
         defer { link.stop() }
         func frame(_ marker: String) async throws -> String {

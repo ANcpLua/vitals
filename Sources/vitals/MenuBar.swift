@@ -148,6 +148,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 guard let self, let window,
                       window == self.agentsPanel.map(ObjectIdentifier.init) || window == self.mailPanel.map(ObjectIdentifier.init)
                 else { return }
+                self.agentMail.setAgentsOpen(self.agentsPanel?.isInView == true)
+                self.agentMail.setPanelOpen(self.mailPanel?.isInView == true)
                 self.claude.visibilityChanged()
             }
         }
@@ -417,6 +419,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     panel.store.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
                     panel.onVisibilityChange = { [weak self] visible in
                         guard let self else { return }
+                        self.agentMail.setAgentsOpen(visible)
                         if visible {
                             self.claude.refreshSessions()
                         } else {

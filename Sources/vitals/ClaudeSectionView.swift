@@ -622,6 +622,10 @@ final class ClaudeSectionView: NSView {
     private func reconcileContentItems() {
         guard let sectionItem, let menu = sectionItem.menu else { return }
         let displayed = model.displayedRows(for: viewOptions)
+        if viewOptions.layout == .columns, contentItems.count == 1, let board = contentItems[0].view as? AgentsBoardView,
+           board.update(lanes: model.displayedLanes(for: viewOptions), model: model, isExpanded: viewOptions.isExpanded) {
+            return
+        }
         let views = buildContentViews()
 
         while contentItems.count > views.count {
@@ -808,10 +812,7 @@ final class AgentsBoardView: NSView {
 
         let builtColumns = lanes.map { group -> AgentLaneColumnView in
             let cards = group.rows.map { makeCard($0, colW) }
-            let hasAttention = group.rows.contains { model.status($0).turn.needsUser }
-            let hasWorking = group.rows.contains { model.status($0).turn == .working }
-            let accent: NSColor? = hasAttention ? Palette.amber : hasWorking ? Palette.blue : nil
-            return AgentLaneColumnView(lane: group.lane, cards: cards, width: colW, activityDotColor: accent)
+            return AgentLaneColumnView(lane: group.lane, cards: cards, width: colW, activityDotColor: Self.accent(group, model: model))
         }
         let maxColH = builtColumns.map(\.naturalHeight).max() ?? 48
         let totalH = maxColH + Self.topInset + Self.bottomInset
@@ -827,6 +828,27 @@ final class AgentsBoardView: NSView {
 
     var allCards: [AgentCardView] {
         columns.flatMap(\.cards)
+    }
+
+    private static func accent(_ group: ClaudeSectionModel.AgentLaneGroup, model: ClaudeSectionModel) -> NSColor? {
+        let turns = group.rows.map { model.status($0).turn }
+        return turns.contains(where: \.needsUser) ? Palette.amber : turns.contains(.working) ? Palette.blue : nil
+    }
+
+    /// Shows new readings in the cards that are there. False when agents came, went or moved, or a
+    /// card needs another height: then the board is built anew.
+    func update(lanes: [ClaudeSectionModel.AgentLaneGroup], model: ClaudeSectionModel, isExpanded: (String) -> Bool) -> Bool {
+        guard columns.map(\.lane) == lanes.map(\.lane),
+              zip(columns, lanes).allSatisfy({ $0.cards.map(\.rowID) == $1.rows.map(\.stableID) }) else { return false }
+        for (column, group) in zip(columns, lanes) {
+            for (card, row) in zip(column.cards, group.rows) {
+                let height = card.frame.height
+                card.update(row, model: model, expanded: isExpanded(row.stableID))
+                guard card.frame.height == height else { return false }
+            }
+            column.setActivity(Self.accent(group, model: model))
+        }
+        return true
     }
 
     override func layout() {
@@ -882,12 +904,7 @@ final class AgentLaneColumnView: NSView {
 
         activityDot.wantsLayer = true
         activityDot.layer?.cornerRadius = 3
-        if let activityDotColor {
-            activityDot.layer?.backgroundColor = activityDotColor.cgColor
-            activityDot.isHidden = false
-        } else {
-            activityDot.isHidden = true
-        }
+        setActivity(activityDotColor)
 
         countPill.stringValue = "\(cards.count)"
         countPill.font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold)
@@ -911,6 +928,13 @@ final class AgentLaneColumnView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func setActivity(_ color: NSColor?) {
+        activityDot.layer?.backgroundColor = color?.cgColor
+        guard activityDot.isHidden != (color == nil) else { return }
+        activityDot.isHidden = color == nil
+        needsLayout = true
+    }
 
     override func layout() {
         super.layout()

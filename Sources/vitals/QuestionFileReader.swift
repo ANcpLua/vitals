@@ -1,8 +1,16 @@
 import Darwin
 import Foundation
+import os
 import VitalsCore
 
 struct QuestionFileReader {
+    /// How much of a transcript a first reading takes. An agent that asks waits for the answer, so an
+    /// open question stands at the end; transcripts reach more than 100 MB.
+    static let firstReading: UInt64 = 8 << 20
+
+    /// Bytes read so far, for the checks.
+    static let bytesRead = OSAllocatedUnfairLock(initialState: 0)
+
     let peer: AgentMailPeer
     private(set) var transcript: QuestionTranscript
     private var device: dev_t?
@@ -41,8 +49,13 @@ struct QuestionFileReader {
             // Also recognize a truncate and regrow between coalesced events.
             try handle.seek(toOffset: offset - UInt64(suffix.count))
             append = try handle.read(upToCount: suffix.count) == suffix
+            Self.bytesRead.withLock { [count = suffix.count] in $0 += count }
         }
-        if !append { self = QuestionFileReader(peer: peer) }
+        if !append {
+            self = QuestionFileReader(peer: peer)
+            // A line cut off at its start is no JSON and says nothing.
+            offset = size > Self.firstReading ? size - Self.firstReading : 0
+        }
         device = info.st_dev
         inode = info.st_ino
         modified = info.st_mtimespec
@@ -52,6 +65,7 @@ struct QuestionFileReader {
             guard let bytes = try handle.read(upToCount: Int(remaining)), !bytes.isEmpty else { break }
             suffix = Data((suffix + bytes).suffix(128))
             offset += UInt64(bytes.count)
+            Self.bytesRead.withLock { $0 += bytes.count }
             var start = bytes.startIndex
             for newline in bytes.indices where bytes[newline] == 10 {
                 fragment.append(contentsOf: bytes[start..<newline])

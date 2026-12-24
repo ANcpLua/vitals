@@ -80,7 +80,7 @@ func runLauncherChecks() {
 /// Agents write their files several times a second; the readings must not follow every write.
 func runScanPaceChecks() {
     func expect(_ delay: Duration, menuOpen: Bool, since: Duration?, _ message: String) {
-        let read = ScanPace.delay(menuOpen: menuOpen, sinceLastScan: since)
+        let read = ScanPace.delay(pause: menuOpen ? ScanPace.menu : ScanPace.window, sinceLast: since)
         if read != delay { fail("scan pace: \(message): \(read), not \(delay)") }
     }
     expect(.milliseconds(200), menuOpen: false, since: nil, "the first reading waits")
@@ -95,7 +95,7 @@ func runScanPaceChecks() {
     for tick in 0..<600 {
         let now = Duration.milliseconds(100 * tick)
         if let due = next, now >= due { readings += 1; last = now; next = nil }
-        if next == nil { next = now + ScanPace.delay(menuOpen: false, sinceLastScan: last.map { now - $0 }) }
+        if next == nil { next = now + ScanPace.delay(pause: ScanPace.window, sinceLast: last.map { now - $0 }) }
     }
     guard readings == 12 else { fail("scan pace: \(readings) readings in a busy minute, not 12") }
     print("ok    scan pace: a quiet window answers at once, a busy one reads every 5 s")

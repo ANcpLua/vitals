@@ -258,7 +258,8 @@ final class ClaudeMonitor {
         registryDirty = registryDirty || discovery
         detailsDirty = true
         guard isVisible(), registryEvent == nil else { return }
-        let delay = ScanPace.delay(menuOpen: isMenuOpen(), sinceLastScan: lastScanStarted.map { $0.duration(to: .now) })
+        let delay = ScanPace.delay(pause: isMenuOpen() ? ScanPace.menu : ScanPace.window,
+                                   sinceLast: lastScanStarted.map { $0.duration(to: .now) })
         registryEvent = Task { [weak self] in
             do { try await Task.sleep(for: delay, tolerance: delay / 10) } catch { return }
             self?.registryEvent = nil

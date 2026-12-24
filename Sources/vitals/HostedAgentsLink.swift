@@ -104,16 +104,17 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         database: database, includeInbox: false, includeBridgeChanges: true, coalesce: .milliseconds(250)
     ) { [weak self] roster, bridgeChanged in
         guard let self else { return }
-        var flags: Dirty = []
-        if roster { flags.insert(.roster) }
-        if bridgeChanged { flags.insert(.mailBridge) }
-        guard !flags.isEmpty else { return }
+        if roster { self.rosterPace.request() }
+        guard bridgeChanged else { return }
         if let connection = self.connection {
-            connection.mark(flags)
-        } else if bridgeChanged {
+            connection.mark(.mailBridge)
+        } else {
             self.scheduleOfflineBridgeSync()
         }
     }
+    /// Runs all day, and each push runs agent-mail once. Mail does not wait for it.
+    private lazy var rosterPace = Paced { [rosterPause] in rosterPause } action: { [weak self] in self?.connection?.mark(.roster) }
+    private let rosterPause: Duration
     private var loop: Task<Void, Never>?
     private var backoff: Task<Void, Never>?
     private var offlineBridgeTask: Task<Void, Never>?
@@ -123,7 +124,8 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
 
     init(configuration: HostedAgentsConfiguration, store: ChecklistStore = ChecklistStore(),
          mail: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
-         linkStore: AgentMailLinkStore = AgentMailLinkStore()) {
+         linkStore: AgentMailLinkStore = AgentMailLinkStore(), rosterPause: Duration = ScanPace.window) {
+        self.rosterPause = rosterPause
         self.configuration = configuration
         self.store = store
         self.mail = mail
@@ -159,6 +161,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     func stop() {
         monitor.cancel()
         rosterWatch.stop()
+        rosterPace.reset()
         checklistWatch?.cancel()
         checklistWatch = nil
         backoff?.cancel()

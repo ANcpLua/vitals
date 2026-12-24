@@ -3,19 +3,28 @@ import VitalsCore
 
 /// Compact facts retained between scans. Message text and tool payloads are discarded after parsing.
 struct TranscriptTail: Sendable {
-    let facts: TranscriptFacts
-    let events: [TranscriptUsageEvent]
-    private let latestUsage: Date?
+    private(set) var facts = TranscriptFacts()
+    private(set) var events: [TranscriptUsageEvent] = []
+    /// Where the line of each event starts in the file, so that old ones can be dropped.
+    private var offsets: [Int] = []
+    private var latestUsage: Date?
     private static let usageKey = Data("\"usage\"".utf8)
     private static let compactionMarker = Data("compact_boundary".utf8)
     private static let factMarkers = ["\"ai-title\"", "\"custom-title\"", "\"assistant\"", "\"user\""].map { Data($0.utf8) }
 
+    init() {}
+
     init(_ text: String, includesFacts: Bool = true) {
-        var facts = TranscriptFacts()
-        var lastText: String?
-        var events: [TranscriptUsageEvent] = []
-        var latestUsage: Date?
-        for line in text.utf8.split(separator: 10) {
+        append(Data(text.utf8), at: 0, includesFacts: includesFacts)
+    }
+
+    /// Takes in further lines of the same file. A question stays open until a later line answers it.
+    /// - Parameter offset: Where `lines` starts in the file.
+    mutating func append(_ lines: Data, at offset: Int, includesFacts: Bool) {
+        // Nil while no line said anything, .some(nil) after one that ends the last text.
+        var lastText: String??
+        for line in lines.split(separator: 10) {
+            let start = offset + line.startIndex - lines.startIndex
             let data = Data(line)
             guard data.range(of: Self.usageKey) != nil || data.range(of: Self.compactionMarker) != nil
                     || (includesFacts && Self.factMarkers.contains { data.range(of: $0) != nil }),
@@ -40,40 +49,50 @@ struct TranscriptTail: Sendable {
                     if let counts, counts.context > 0 { facts.lastContext = counts.context }
                     for block in message?["content"] as? [[String: Any]] ?? [] {
                         switch block["type"] as? String {
-                        case "text": lastText = block["text"] as? String
-                        case "tool_use": lastText = nil
+                        case "text": lastText = .some(block["text"] as? String)
+                        case "tool_use": lastText = .some(nil)
                         default: break
                         }
                     }
                 case "user":
                     let content = message?["content"]
                     if content is String || (content as? [[String: Any]])?.contains(where: { $0["type"] as? String == "text" }) == true {
-                        lastText = nil
+                        lastText = .some(nil)
                     }
                 default: break
                 }
             }
 
             if type == "system", object["subtype"] as? String == "compact_boundary" {
-                events.append(.compaction(sidechain: sidechain))
+                add(.compaction(sidechain: sidechain), at: start)
             } else if type == "assistant", let usage, let counts,
                       let stamp = object["timestamp"] as? String, let at = ClaudeTranscripts.date(stamp) {
                 latestUsage = max(latestUsage ?? at, at)
                 let id = (message?["id"] as? String) ?? (object["requestId"] as? String)
                 let creation = usage["cache_creation"] as? [String: Any]
-                events.append(.request(TranscriptRequest(
+                add(.request(TranscriptRequest(
                     at: at, burnKey: id ?? (object["uuid"] as? String) ?? stamp, cacheKey: id ?? stamp,
                     sidechain: sidechain, model: message?["model"] as? String, effort: object["effort"] as? String,
                     speed: usage["speed"] as? String, version: object["version"] as? String, counts: counts,
                     write1h: TokenFormat.read(creation?["ephemeral_1h_input_tokens"]),
                     write5m: TokenFormat.read(creation?["ephemeral_5m_input_tokens"])
-                )))
+                )), at: start)
             }
         }
-        facts.asksUser = lastText.map(TranscriptFacts.endsOnQuestion) ?? false
-        self.facts = facts
-        self.events = events
-        self.latestUsage = latestUsage
+        if let lastText { facts.asksUser = lastText.map(TranscriptFacts.endsOnQuestion) ?? false }
+    }
+
+    private mutating func add(_ event: TranscriptUsageEvent, at offset: Int) {
+        events.append(event)
+        offsets.append(offset)
+    }
+
+    /// Forgets the events of lines that start before `offset`. Titles and the last text stay.
+    mutating func drop(before offset: Int) {
+        let old = offsets.firstIndex { $0 >= offset } ?? offsets.count
+        guard old > 0 else { return }
+        events.removeFirst(old)
+        offsets.removeFirst(old)
     }
 
     /// Streaming writes one row per block. Only the last observed usage for a message in the window counts.

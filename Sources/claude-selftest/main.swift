@@ -723,30 +723,29 @@ do {
         let modified = file == stale ? t0.addingTimeInterval(-3600) : t0
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
     }
-    let reads = OSAllocatedUnfairLock(initialState: 0)
-    let scanner = SessionTranscriptScanner { file in
-        reads.withLock { $0 += 1 }
-        return ClaudeTranscripts.tail(file)
-    }
+    let readBefore = SessionTranscriptScanner.bytesRead.withLock { $0 }
+    let everyFileOnce = mainRequest.utf8.count + 3 * child.utf8.count
+    func bytesRead() -> Int { SessionTranscriptScanner.bytesRead.withLock { $0 } - readBefore }
+    let scanner = SessionTranscriptScanner()
     let first = scanner.scan([session], autoFix: [:], home: home, now: t0)
     expect(first.burns.first?.counts.calls == 4 && first.burns.first?.lastContext == 12,
            "burn includes every nested transcript and takes context from the main session")
     expect(first.caches[session.pid]?.subagents.map(\.id) == ["direct"]
-           && first.caches[session.pid]?.subagents.first?.label == "Run tests" && reads.withLock { $0 } == 4,
+           && first.caches[session.pid]?.subagents.first?.label == "Run tests" && bytesRead() == everyFileOnce,
            "cache lists recent direct subagents and shares each transcript read with burn")
     let settings = Data(#"{"promptCacheTtl":"5m"}"#.utf8)
     try settings.write(to: home.settingsURL)
     let configured = CacheTTLConfig.parse(settings: settings, environment: ProcessInfo.processInfo.environment)
     let reconfigured = scanner.scan([session], autoFix: [:], home: home, now: t0)
     expect(reconfigured.caches[session.pid]?.main?.ttl == configured.main
-           && reconfigured.caches[session.pid]?.main?.ttlSource == .setting && reads.withLock { $0 } == 4,
+           && reconfigured.caches[session.pid]?.main?.ttlSource == .setting && bytesRead() == everyFileOnce,
            "a changed TTL setting updates quiet sessions without rereading their transcripts")
     let expired = first.burns(at: t0.addingTimeInterval(ClaudeBurn.window + 1))[session.pid]
-    expect(expired?.counts.calls == 0 && expired?.lastContext == 12 && reads.withLock { $0 } == 4,
+    expect(expired?.counts.calls == 0 && expired?.lastContext == 12 && bytesRead() == everyFileOnce,
            "the clock ages quiet burn counters without reading the filesystem")
     let aged = scanner.scan([session], autoFix: [:], home: home, now: t0.addingTimeInterval(3600))
     expect(aged.burns.first?.counts.calls == 0 && aged.burns.first?.lastContext == 12
-           && aged.caches[session.pid]?.subagents.isEmpty == true && reads.withLock { $0 } == 4,
+           && aged.caches[session.pid]?.subagents.isEmpty == true && bytesRead() == everyFileOnce,
            "quiet files age out of both windows without another transcript read")
 
     // A rotated file can have the same length and modification time as its predecessor.
@@ -754,7 +753,7 @@ do {
     try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: main.path)
     let changed = scanner.scan([session], autoFix: [:], home: home, now: t0)
     expect(changed.burns.first?.lastContext == 22 && changed.caches[session.pid]?.main?.recacheTokens == 22
-           && reads.withLock { $0 } == 5, "rotation refreshes both reports with one read of the changed file")
+           && bytesRead() == everyFileOnce + mainRequest.utf8.count, "rotation refreshes both reports with one read of the changed file")
     let writer = try FileHandle(forWritingTo: main)
     try writer.seekToEnd()
     try writer.write(contentsOf: Data(("\r\n" + request("main", at: t0, read: 30, write: 0)).utf8))
@@ -762,14 +761,15 @@ do {
     let appended = scanner.scan([session], autoFix: [:], home: home, now: t0)
     expect(appended.burns.first?.counts.calls == 4 && appended.burns.first?.lastContext == 32
            && appended.caches[session.pid]?.main?.requests == 1 && appended.caches[session.pid]?.main?.recacheTokens == 32
-           && reads.withLock { $0 } == 6, "a streamed update after CRLF replaces the usage once in both reports")
+           && bytesRead() <= everyFileOnce + 4 * mainRequest.utf8.count, "a streamed update after CRLF replaces the usage once in both reports")
     try FileManager.default.removeItem(at: main)
     let missing = scanner.scan([session], autoFix: [:], home: home, now: t0)
     expect(missing.burns.first?.counts.calls == 3 && missing.burns.first?.lastContext == nil
            && missing.caches[session.pid]?.main == nil, "remaining children supply burn when the main transcript disappears")
     _ = scanner.scan([], autoFix: [:], home: home, now: t0)
+    let readBeforeReopening = bytesRead()
     _ = scanner.scan([session], autoFix: [:], home: home, now: t0)
-    expect(reads.withLock { $0 } == 9, "closing a session releases its cached transcripts")
+    expect(bytesRead() - readBeforeReopening == 3 * child.utf8.count, "closing a session releases its cached transcripts")
 
     let row = #"{"type":"ai-title","aiTitle":"Résumé"}"#
     try Data(("ignored €\n" + row).utf8).write(to: main)
@@ -1013,6 +1013,75 @@ do {
            "stickyCustomTitle did not project onto SessionBurn when tail lacked custom-title")
 } catch {
     failures.append("transcript lineage fixture threw: \(error)")
+}
+
+// A transcript that grows is read on from its last line, and says what a fresh reading says.
+do {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("claude-append-\(UUID().uuidString)", isDirectory: true)
+    defer { try? fm.removeItem(at: root) }
+    let home = ClaudeHome(root: root)
+    let session = ClaudeSession(pid: 4343, sessionId: "grow", name: "grow", status: .busy, cwd: "/example/grow",
+                                startedAt: Date(timeIntervalSince1970: 1_796_400_000), updatedAt: Date(timeIntervalSince1970: 1_796_400_000),
+                                version: nil, processStartedAt: Date(timeIntervalSince1970: 1_796_399_990))
+    let project = root.appendingPathComponent("projects/\(ClaudeTranscripts.slug(session.cwd))", isDirectory: true)
+    try fm.createDirectory(at: project, withIntermediateDirectories: true)
+    let file = project.appendingPathComponent("grow.jsonl")
+    let start = Date(timeIntervalSince1970: 1_796_400_000)
+    let stamps = ISO8601DateFormatter()
+    func request(_ index: Int, text: String, padding: Int = 0) -> String {
+        let at = stamps.string(from: start.addingTimeInterval(Double(index)))
+        return "{\"type\":\"assistant\",\"timestamp\":\"\(at)\",\"uuid\":\"u\(index)\",\"message\":{\"id\":\"m\(index)\",\"model\":\"example\",\"content\":[{\"type\":\"text\",\"text\":\"\(text)\"}],\"usage\":{\"input_tokens\":\(index + 1),\"output_tokens\":2,\"cache_creation_input_tokens\":3000,\"cache_read_input_tokens\":\(1000 * index)}},\"padding\":\"\(String(repeating: "x", count: padding))\"}\n"
+    }
+    func append(_ text: String) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(text.utf8))
+        try handle.close()
+    }
+    func said(_ scanner: SessionTranscriptScanner, at now: Date) -> String {
+        let snapshot = scanner.scan([session], autoFix: [:], home: home, now: now)
+        return "\(String(describing: snapshot.burns.first)) \(String(describing: snapshot.caches[4343]?.main))"
+    }
+    // About 1.5 MB, so that the window has already left the first lines behind.
+    try Data((0..<300).map { request($0, text: "step \($0)", padding: 5_000) }.joined().utf8).write(to: file)
+    let scanner = SessionTranscriptScanner()
+    let now = start.addingTimeInterval(400)
+    _ = said(scanner, at: now)
+    let steps: [(String, String)] = [
+        ("an appended request", request(300, text: "Which one do you want?")),
+        ("half a line", String(request(301, text: "done").dropLast(40))),
+        ("the rest of the line", String(request(301, text: "done").suffix(40))),
+        ("a compaction and a title", "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n{\"type\":\"custom-title\",\"customTitle\":\"Grown\"}\n"),
+        ("a request after it", request(302, text: "And now?")),
+        ("text that leaves the window", (303..<360).map { request($0, text: "step \($0)", padding: 9_000) }.joined()),
+        ("an empty line", "\n")
+    ]
+    for (name, text) in steps {
+        try append(text)
+        let before = SessionTranscriptScanner.bytesRead.withLock { $0 }
+        let grown = said(scanner, at: now)
+        let read = SessionTranscriptScanner.bytesRead.withLock { $0 } - before
+        // The bytes that hold the place and a line that was not complete come on top.
+        expect(read <= text.utf8.count + 1_024, "\(name): \(read) bytes were read for \(text.utf8.count) new ones")
+        let fresh = said(SessionTranscriptScanner(), at: now)
+        // The title is the one thing a growing file keeps when the window has left it behind.
+        expect(grown == fresh || grown.replacingOccurrences(of: "Optional(\"Grown\")", with: "nil") == fresh,
+               "\(name): a transcript read on says \(grown), read anew \(fresh)")
+    }
+    // The same file rewritten in place, and one that got shorter, are read from the start.
+    let rewritten = (0..<400).map { request($0, text: "other \($0)?", padding: 5_000) }.joined()
+    for (name, text) in [("a rewritten file", rewritten), ("a shorter file", request(5, text: "short"))] {
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(text.utf8))
+        try handle.close()
+        let grown = said(scanner, at: now)
+        let fresh = said(SessionTranscriptScanner(), at: now)
+        expect(grown == fresh, "\(name): \(grown), not \(fresh)")
+    }
+} catch {
+    failures.append("growing transcript fixture threw: \(error)")
 }
 
 if failures.isEmpty {

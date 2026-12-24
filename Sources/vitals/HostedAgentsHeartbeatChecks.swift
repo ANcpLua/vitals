@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import SQLite3
+import VitalsCore
 import VitalsKernel
 
 extension HostedAgentsChecks {
@@ -60,7 +61,8 @@ extension HostedAgentsChecks {
             store: ChecklistStore(directory: checklists),
             mail: AgentMailClient(executable: helper),
             database: MailDatabase(url: database),
-            linkStore: AgentMailLinkStore(url: root.appendingPathComponent("links.json"))
+            linkStore: AgentMailLinkStore(url: root.appendingPathComponent("links.json")),
+            rosterPause: ScanPace.burst
         )
         link.start { _ in }
         defer { link.stop() }
@@ -186,7 +188,8 @@ extension HostedAgentsChecks {
             store: ChecklistStore(directory: checklists),
             mail: AgentMailClient(executable: helper),
             database: MailDatabase(url: database),
-            linkStore: AgentMailLinkStore(url: root.appendingPathComponent("links.json"))
+            linkStore: AgentMailLinkStore(url: root.appendingPathComponent("links.json")),
+            rosterPause: ScanPace.burst
         )
         link.start { _ in }
         defer { link.stop() }

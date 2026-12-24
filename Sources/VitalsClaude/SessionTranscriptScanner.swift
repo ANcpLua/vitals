@@ -100,13 +100,10 @@ public enum ClaudeTranscriptLineage {
 /// burn window and cache expiry continue to advance. Closed sessions release their entries.
 public final class SessionTranscriptScanner: Sendable {
     private let state = OSAllocatedUnfairLock(initialState: State())
-    private let readTail: @Sendable (URL) -> String?
+    /// Bytes read from transcripts so far, for the checks.
+    package static let bytesRead = OSAllocatedUnfairLock(initialState: 0)
 
-    public convenience init() { self.init(readTail: { ClaudeTranscripts.tail($0) }) }
-
-    package init(readTail: @escaping @Sendable (URL) -> String?) {
-        self.readTail = readTail
-    }
+    public init() {}
 
     /// Drops cached transcript tails and prompt-cache facts once no UI surface is open.
     public func clearCache() {
@@ -133,7 +130,7 @@ public final class SessionTranscriptScanner: Sendable {
             for session in sessions {
                 let extra = earlierSessionIds[session.pid] ?? []
                 let files = current.load(
-                    session, home: home, previous: state, readTail: readTail, extraSessionIds: extra
+                    session, home: home, previous: state, extraSessionIds: extra
                 )
                 windows[session.pid] = BurnWindow(files: files, now: now)
                 let burn = files.burn(for: session, now: now, window: ClaudeBurn.window)
@@ -160,7 +157,7 @@ public final class SessionTranscriptScanner: Sendable {
     /// The burn CLI only needs the current window and the main transcript's facts.
     static func burn(for session: ClaudeSession, home: ClaudeHome, now: Date, window: TimeInterval) -> SessionBurn {
         var state = State()
-        return state.load(session, home: home, previous: State(), readTail: { ClaudeTranscripts.tail($0) })
+        return state.load(session, home: home, previous: State())
             .burn(for: session, now: now, window: window)
     }
 
@@ -179,7 +176,6 @@ public final class SessionTranscriptScanner: Sendable {
             _ session: ClaudeSession,
             home: ClaudeHome,
             previous: State,
-            readTail: (URL) -> String?,
             extraSessionIds: [String] = []
         ) -> SessionFiles {
             let mainURL = ClaudeTranscriptLineage.resolveTranscriptURL(
@@ -187,13 +183,13 @@ public final class SessionTranscriptScanner: Sendable {
             )
             let project = mainURL.deletingLastPathComponent()
             let nested = project.appendingPathComponent(session.sessionId, isDirectory: true)
-            let mainFile = file(at: mainURL, includesFacts: true, previous: previous, readTail: readTail)
+            let mainFile = file(at: mainURL, includesFacts: true, previous: previous)
             var children: [(file: TranscriptFile, directSubagent: Bool, depth: Int)] = []
             if let files = FileManager.default.enumerator(
                 at: nested, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
             ) {
                 for case let url as URL in files where url.pathExtension == "jsonl" {
-                    if let child = file(at: url, includesFacts: false, previous: previous, readTail: readTail) {
+                    if let child = file(at: url, includesFacts: false, previous: previous) {
                         let direct = files.level == 2 && url.deletingLastPathComponent().lastPathComponent == "subagents"
                         let inferredDepth = max(1, (files.level - 1) / 2 + (direct ? 0 : 1))
                         children.append((child, direct, direct ? 1 : inferredDepth))
@@ -291,15 +287,15 @@ public final class SessionTranscriptScanner: Sendable {
         }
 
         private mutating func file(
-            at url: URL, includesFacts: Bool, previous: State, readTail: (URL) -> String?
+            at url: URL, includesFacts: Bool, previous: State
         ) -> TranscriptFile? {
             guard let revision = TranscriptRevision(url) else { return nil }
-            if let existing = tails[url] ?? previous.tails[url], existing.revision == revision {
+            let existing = tails[url] ?? previous.tails[url]
+            if let existing, existing.revision == revision {
                 tails[url] = existing
                 return existing
             }
-            guard let text = readTail(url) else { return nil }
-            let file = TranscriptFile(url: url, revision: revision, tail: TranscriptTail(text, includesFacts: includesFacts))
+            guard let file = TranscriptFile(url: url, revision: revision, includesFacts: includesFacts, continuing: existing) else { return nil }
             tails[url] = file
             return file
         }
@@ -346,10 +342,70 @@ struct TranscriptRevision: Equatable, Sendable {
     }
 }
 
+/// The last megabyte of a transcript. Claude Code only appends to it, so a changed file is read on
+/// from where the last reading ended: a working agent writes a few kilobytes at a time, and reading
+/// the whole megabyte again for each of them took most of a scan (2026-12-24).
 private struct TranscriptFile: Sendable {
+    static let window = 1 << 20
+
     let url: URL
     let revision: TranscriptRevision
     let tail: TranscriptTail
+    /// What the complete lines say. A last line without its newline counts for `tail` only and is read again.
+    private let complete: TranscriptTail
+    /// The end of the last complete line.
+    private let end: Int
+    /// The bytes before `end`. A file that no longer has them there was rewritten and is read anew.
+    private let anchor: Data
+
+    init?(url: URL, revision: TranscriptRevision, includesFacts: Bool, continuing previous: TranscriptFile?) {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        func read(from start: Int, to end: Int) -> Data? {
+            guard end > start else { return Data() }
+            guard (try? handle.seek(toOffset: UInt64(start))) != nil,
+                  let data = try? handle.read(upToCount: end - start) else { return nil }
+            SessionTranscriptScanner.bytesRead.withLock { $0 += data.count }
+            return data
+        }
+        guard let size = (try? handle.seekToEnd()).map(Int.init) else { return nil }
+
+        var complete = TranscriptTail()
+        var start = max(0, size - Self.window)
+        var anchor = Data()
+        var data: Data
+        if let previous, previous.revision.device == revision.device, previous.revision.inode == revision.inode,
+           previous.end >= start, previous.end <= size,
+           read(from: previous.end - previous.anchor.count, to: previous.end) == previous.anchor {
+            guard let added = read(from: previous.end, to: size) else { return nil }
+            complete = previous.complete
+            anchor = previous.anchor
+            start = previous.end
+            data = added
+        } else {
+            // The preceding byte tells whether a line starts exactly at the boundary.
+            guard let window = read(from: max(0, start - 1), to: size) else { return nil }
+            data = window
+            if start > 0 {
+                let first = window.firstIndex(of: 10).map { $0 + 1 } ?? window.endIndex
+                start = start - 1 + (first - window.startIndex)
+                data = window[first...]
+            }
+        }
+        let lines = data.lastIndex(of: 10).map { data[...$0] } ?? data.prefix(0)
+        complete.append(lines, at: start, includesFacts: includesFacts)
+        complete.drop(before: size - Self.window)
+        var tail = complete
+        let rest = data[lines.endIndex...]
+        if !rest.isEmpty { tail.append(rest, at: start + lines.count, includesFacts: includesFacts) }
+
+        self.url = url
+        self.revision = revision
+        self.tail = tail
+        self.complete = complete
+        self.end = start + lines.count
+        self.anchor = Data((anchor + lines.suffix(64)).suffix(64))
+    }
 }
 
 private struct CachedPromptCache: Sendable {
