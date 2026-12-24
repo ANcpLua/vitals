@@ -367,10 +367,11 @@ struct AgentSessionRow: Equatable, Identifiable {
             return (left.peer?.name ?? "") < (right.peer?.name ?? "")
         }
         rows.append(contentsOf: cloudRows)
-        rows.append(contentsOf: webRows)
-        for link in shadow?.added ?? [] where !webIDs.contains(link.chatID.lowercased()) {
-            rows.append(Self(subject: .webChat(link)))
-        }
+        // A chat added by its address stays while its tab is open: the tab itself is no row of the board.
+        let added = shadow?.added ?? []
+        let addedIDs = Set(added.map { $0.chatID.lowercased() })
+        rows.append(contentsOf: webRows.filter { !addedIDs.contains($0.gemini?.sessionId.lowercased() ?? "") })
+        rows.append(contentsOf: added.map { Self(subject: .webChat($0)) })
         guard let hidden = shadow?.hidden, !hidden.isEmpty else { return rows }
         return rows.filter { row in row.shadowKey.map { !hidden.contains($0) } ?? true }
     }
@@ -464,6 +465,22 @@ struct AgentRowStatus: Equatable, Sendable {
         self.cache = cache
         self.isHosted = isHosted
     }
+
+    /// The state as a shape beside its colour.
+    var mark: String {
+        switch turn {
+        case .working: "▶"
+        case .needsYou, .asksYou: "?"
+        case .done: "✓"
+        case .open: "○"
+        case .terminalClosed: "✕"
+        case .unknown: "·"
+        }
+    }
+
+    /// Mark and word as the board shows them.
+    var boardText: String { "\(mark) \(boardWord)" }
+    var boardWord: String { turn == .terminalClosed ? "closed" : turnText }
 
     var turnText: String {
         if turn == .unknown { return isHosted ? "hosted" : "no question seen" }

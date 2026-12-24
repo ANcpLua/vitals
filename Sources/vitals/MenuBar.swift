@@ -160,7 +160,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             agentMail.setActivity(claude.mailActivity)
             transcripts.refreshWindow()
             if self.agentsPanel?.isInView == true {
-                self.agentsPanel?.update(self.claude.model(), refreshHint: Self.refreshCaption(self.claude.refreshHint))
+                self.agentsPanel?.update(self.claude.model())
             }
             guard menuIsOpen else { return }
             let directories = claude.sessionDirectories
@@ -171,6 +171,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             updateLauncher()
             updateClaudeView()
         }
+        agentMail.onRosterStale = { [weak self] in self?.claude.rosterIsStale() }
         agentMail.onRoster = { [weak self] peers in
             self?.claude.setRoster(peers)
             if self?.checklistPanelLoaded == true {
@@ -412,10 +413,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let snapshot = self.claude.model()
-                let hint = Self.refreshCaption(self.claude.refreshHint)
                 if self.agentsPanel == nil {
                     let panel = AgentsPanel(initialModel: snapshot)
-                    panel.store.onRefresh = { [weak self] in self?.claude.manualRefresh() }
                     panel.store.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
                     panel.onVisibilityChange = { [weak self] visible in
                         guard let self else { return }
@@ -428,7 +427,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     }
                     self.agentsPanel = panel
                 }
-                self.agentsPanel?.update(snapshot, refreshHint: hint)
+                self.agentsPanel?.update(snapshot)
                 self.agentsPanel?.open(options: options)
                 self.claude.refreshSessions()
             }

@@ -312,6 +312,16 @@ public enum Sampler {
     // Test hook for the selftest target: proc_name fetches (cache misses) so far.
     package static let nameFetches = OSAllocatedUnfairLock(initialState: 0)
 
+    /// A running process's parent and name, read now. The process sample is up to 5 s old.
+    public static func process(_ pid: pid_t) -> (parent: pid_t, name: String)? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard pid > 0, sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: 256)
+        return (info.kp_eproc.e_ppid, readName(pid, buffer: &buffer))
+    }
+
     private static func readName(_ pid: pid_t, buffer: inout [UInt8]) -> String {
         let length = buffer.withUnsafeMutableBytes { raw in
             proc_name(pid, raw.baseAddress, UInt32(raw.count))
