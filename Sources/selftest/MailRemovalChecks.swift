@@ -28,9 +28,11 @@ func runMailRemovalChecks() async {
                  #"{"id":"m1","state":"a later state"}"#, #"{"id":"m1"}"#, "[]", "no json"] {
         expect(answer(junk) == nil, "an answer Vitals does not know counted as one: \(junk)")
     }
-    expect(MailRemoval.outcome(of: .removed) == .removed && MailRemoval.outcome(of: .delivered) == .delivered
-           && MailRemoval.outcome(of: .gone) == .gone
-           && MailRemoval.outcome(of: .atRelay(chat: "c", key: "k")) == .underway, "an answer became another outcome")
+    expect(MailRemoval.outcome(of: QueueDropAnswer.removed) == .removed
+           && MailRemoval.outcome(of: QueueDropAnswer.delivered) == .delivered
+           && MailRemoval.outcome(of: QueueDropAnswer.gone) == .gone
+           && MailRemoval.outcome(of: QueueDropAnswer.atRelay(chat: "c", key: "k")) == .underway,
+           "an answer became another outcome")
     expect(MailRemoval.outcome(of: RelayRetractStatus.removed) == .removed
            && MailRemoval.outcome(of: RelayRetractStatus.read) == .readAtRelay
            && MailRemoval.outcome(of: RelayRetractStatus.gone) == .goneAtRelay, "a relay status became another outcome")
