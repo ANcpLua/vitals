@@ -28,6 +28,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let awake = AwakeMenu()
     private let mcp = MCPMenu()
     private let transcripts = TranscriptsMenu()
+    private let adapters = AdapterSlices()
     private let clipboard: ClipboardMonitor = {
         let store = ClipboardMonitor.configuredStore()
         return ClipboardMonitor(url: store.url, isTestHistory: store.isTest)
@@ -63,6 +64,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         transcripts.slice,
         XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() })
     ]
+
+    /// The features above, then a button for each adapter (`adapters/README.md`).
+    private var launcherEntries: [LauncherEntry] { (slices + adapters.slices).compactMap { $0.entry() } }
 
     /// Kept current by a watch on the checklist folder, for the menu bar, the launcher and the banner.
     private var checklistsWaiting = 0
@@ -127,6 +131,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         dotfiles.onStatusChange = launcherChanged
         awake.onStatusChange = launcherChanged
         mcp.onChange = launcherChanged
+        adapters.start(onChange: launcherChanged)
         mcp.sessionDirectories = { [weak self] in self?.claude.sessionDirectories ?? [] }
         transcripts.model = { [weak self] in self?.claude.model() }
         system.onVisibilityChange = { [weak self] visible in
@@ -188,8 +193,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                let interval: Duration = self.showsLiveNumbers ? .seconds(2) : .seconds(5)
-                let tolerance: Duration = self.showsLiveNumbers ? .milliseconds(300) : .seconds(1)
+                // The alarms hang on these readings, so they are never further apart than 5 seconds.
+                let live = self.showsLiveNumbers && !self.claude.isSlowed
+                let interval: Duration = live ? .seconds(2) : .seconds(5)
+                let tolerance: Duration = live ? .milliseconds(300) : .seconds(1)
                 let sleepTask = Task<Void, Never> {
                     try? await Task.sleep(for: interval, tolerance: tolerance)
                 }
@@ -279,6 +286,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         sampling = true
         // Only the System window shows what a process holds in memory.
         let includeFootprint = system.isVisible
+        let report = GuardReportFile.read()
+        claude.isSlowed = report?.isSlowed == true
+        system.show(report)
         if system.isVisible { system.processes.refreshNetwork() }
         let previous = previous
         Task { [weak self] in
@@ -340,7 +350,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         clearMenu()
         menu.minimumWidth = targetWidth
-        let entries = slices.compactMap { $0.entry() }
+        let entries = launcherEntries
         let launcherWidth: CGFloat = wide ? 352 : targetWidth
         let launcher = LauncherView(entries: entries, width: launcherWidth) { [weak self] in
             self?.menu.cancelTracking()
@@ -385,7 +395,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func updateLauncher() {
         guard menuIsOpen else { return }
-        if launcherView?.update(slices.compactMap { $0.entry() }) != true { render() }
+        if launcherView?.update(launcherEntries) != true { render() }
     }
 
     private func updateClaudeView() {

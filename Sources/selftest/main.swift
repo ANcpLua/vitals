@@ -633,6 +633,7 @@ runAgentSessionCopyChecks()
 runTranscriptLedgerChecks()
 
 do {
+    await runAdapterChecks()
     try await runAgentMailChecks()
     await runHumanSignatureChecks()
     try await runXClipChecks()

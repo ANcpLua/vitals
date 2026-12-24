@@ -332,7 +332,7 @@ remotes surface a non-fatal inline warning without failing the local clip.
 | Dotfiles | The button shows **In sync** or how many checks failed. The window lists deployed files, Brewfile dependencies and the checkout's upstream status. Results are reused for five minutes. **Check Again** refreshes them immediately. |
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
-`vitals checklist list` or `vitals dotfiles` for the corresponding terminal
+`vitals adapters`, `vitals checklist list` or `vitals dotfiles` for the corresponding terminal
 view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
 Anthropic agent key. The shared credential skill resolves its file on demand for
 Claude Code API work. See [credential setup](docs/agent-setup.md#restore-local-credentials).

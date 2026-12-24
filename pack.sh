@@ -92,11 +92,7 @@ pack() (
     cp -R "$products/vitals_VitalsKernel.bundle" "$app/Contents/Resources/"
     cp PrivacyInfo.xcprivacy "$app/Contents/Resources/"
     cp "$stage/core/vitals-host" "$app/Contents/MacOS/vitals-host"
-    mkdir "$app/Contents/Resources/adapters"
-    for adapter in adapters/*/; do
-        [[ -x ${adapter}run ]] || continue
-        cp -R "${adapter%/}" "$app/Contents/Resources/adapters/"
-    done
+    adapters/build.sh "$app/Contents/Resources/adapters"
     plutil -insert VitalsSourceDigest -string "$digest" -o "$app/Contents/Info.plist" Info.plist
     plutil -insert VitalsCoreSeal -string "$("$stage/core/vitals-guard" --seal)" "$app/Contents/Info.plist"
     if [[ $(source_digest) != "$digest" ]]; then
@@ -118,8 +114,8 @@ pack() (
         "$stage/core/check"
         python3 -I core/test/seal_test.py
         python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25
-        python3 -I adapters/check.py --host "$stage/core/vitals-host" adapters examples/adapters
-        python3 scripts/test_agents_adapter.py
+        python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters" examples/adapters
+        python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapters"
         python3 scripts/test_credential_health.py
         python3 scripts/test_example_registry.py
         python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"
@@ -131,6 +127,9 @@ pack() (
         "$products/mcp-selftest"
         "$app/Contents/MacOS/vitals" snapshot >/dev/null
         "$app/Contents/MacOS/vitals" numbers-selftest
+        # The packed app, its host and its adapters together, then an adapter from outside of it.
+        "$app/Contents/MacOS/vitals" adapters
+        "$app/Contents/MacOS/vitals" adapters examples/adapters
         # The AppKit checks run from the build products: outside a bundle a process stays out of
         # the Dock, while the packed app shows there for half a second each time it starts.
         "$products/vitals" activation-selftest

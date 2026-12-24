@@ -59,6 +59,8 @@ def problem(line, name=''):
         return f'has a "state" that is none of {", ".join(STATES)}'
     if not all(isinstance(row, dict) and isinstance(row.get('text'), str) for row in answer.get('rows', [])):
         return 'has "rows" that are not objects with a "text"'
+    if not re.fullmatch(r'\d{1,6}', str(answer.get('badge', 0))):
+        return 'has a "badge" that is not a count'
     return agents_problem(answer) if name == 'agents' else None
 
 
@@ -129,7 +131,8 @@ def try_out(host, adapter, seconds, say):
         return False
     cost = max(total - first, 0) / (len(many) - 1) if len(many) > 1 else first
     share = cost / wished
-    text = f'ok    {name}: about {1000 * cost:.1f} ms CPU time per answer, every {wished} s'
+    about = f'about {1000 * cost:.0f}' if cost >= 0.0015 else 'about 1' if cost >= 0.0005 else 'under 0.5'
+    text = f'ok    {name}: {about} ms CPU time per answer, every {wished} s'
     if share > SHARE:
         text += f'. That would be {100 * share:.1f} % of a core, so Vitals asks only about every {cost / SHARE:.0f} s'
     say(text)

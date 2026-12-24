@@ -10,6 +10,7 @@ import tempfile
 import time
 
 root = pathlib.Path(__file__).resolve().parents[1]
+program = pathlib.Path(sys.argv[1]).resolve() / 'agents/run'     # sys.argv[1]: where adapters/build.sh wrote
 sys.path.insert(0, str(root / 'adapters'))
 sys.dont_write_bytecode = True
 from check import problem  # noqa: E402
@@ -27,7 +28,7 @@ with tempfile.TemporaryDirectory() as folder:
     for place in (state, sessions, agy):
         place.mkdir(parents=True)
     environment = {'HOME': folder, 'PATH': '/usr/bin:/bin'}
-    adapter = subprocess.Popen([root / 'adapters/agents/run'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment)
+    adapter = subprocess.Popen([program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment)
 
     def ask():
         adapter.stdin.write('now\n')

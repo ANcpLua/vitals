@@ -70,6 +70,8 @@ final class ClaudeMonitor {
     private var registryDirty = true
     private var registryEvent: Task<Void, Never>?
     private var lastScanStarted: ContinuousClock.Instant?
+    /// The guard outside of the app asks Vitals to use less, so what can wait does.
+    var isSlowed = false
     private var cacheReleaseTask: Task<Void, Never>?
     private var detailsDirty = true
     private var scanInFlight = false
@@ -275,7 +277,7 @@ final class ClaudeMonitor {
         detailsDirty = true
         guard isVisible(), registryEvent == nil else { return }
         let delay = ScanPace.delay(pause: isMenuOpen() ? ScanPace.menu : ScanPace.window,
-                                   sinceLast: lastScanStarted.map { $0.duration(to: .now) })
+                                   sinceLast: lastScanStarted.map { $0.duration(to: .now) }, slowed: isSlowed)
         registryEvent = Task { [weak self] in
             do { try await Task.sleep(for: delay, tolerance: delay / 10) } catch { return }
             self?.registryEvent = nil

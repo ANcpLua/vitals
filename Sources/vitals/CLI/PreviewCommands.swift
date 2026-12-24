@@ -108,8 +108,15 @@ enum PreviewCommands {
                       LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips"))
             ]
         }
-        for (name, calm) in [("launcher-calm", true), ("launcher-attention", false)] {
-            let launcher = LauncherView(entries: entries(calm: calm), width: MenuBarController.menuWidth) {}
+        // One adapter beside the built-in features, as adapters/README.md describes it.
+        var board = AdapterBoard()
+        board.take("disk\t{\"text\": \"81 % of the disk is used\", \"state\": \"look\", \"rows\": [{\"text\": \"Projects\", \"detail\": \"212 GB\"}, {\"text\": \"Library\", \"detail\": \"96 GB\"}]}")
+        let said = board.entries["disk"]
+        let disk = entry("adapter.disk", "Disk", "Disk", .symbol("internaldrive"), .adapter(said))
+        let launchers = [("launcher-calm", entries(calm: true)), ("launcher-attention", entries(calm: false)),
+                         ("launcher-adapter", entries(calm: true) + [disk])]
+        for (name, buttons) in launchers {
+            let launcher = LauncherView(entries: buttons, width: MenuBarController.menuWidth) {}
             let container = NSView(frame: launcher.frame)
             container.appearance = NSAppearance(named: .darkAqua)
             container.wantsLayer = true
@@ -127,9 +134,11 @@ enum PreviewCommands {
         }
         try write(SystemWindow().previewImage(MenuInteractionChecks.processSnapshot()), "system-window")
         try write(MenuInteractionChecks.sampleListPanel().previewImage(), "list-window")
+        try write(MenuListPanel(title: "Disk", autosaveName: "VitalsAdapterPreview", height: 240,
+                                source: { AdapterSlices.menu(said) }).previewImage(), "adapter-window")
         let checklists = try ChecklistPanel.previewImages()
         for (name, image) in checklists { try write(image, name) }
-        let names = ["launcher-calm", "launcher-attention", "system-window", "list-window"] + checklists.map(\.name)
+        let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }
 

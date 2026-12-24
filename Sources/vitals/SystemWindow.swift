@@ -22,6 +22,9 @@ final class SystemWindow {
     /// Set before the window is on screen, so that the first sample for it already carries
     /// what a process holds in memory.
     private(set) var isVisible = false
+    /// What Vitals itself costs. No row while no guard runs, because then nobody measures it.
+    private var guardReport: GuardReport?
+    private let guardItem = NSMenuItem.label("")
 
     init() {
         // The network switch changes the table's width, so the window is built again.
@@ -59,6 +62,18 @@ final class SystemWindow {
         }
         if pressureChanged { onStatusChange?() }
         return display
+    }
+
+    func show(_ report: GuardReport?) {
+        guard isVisible, report != guardReport else { return }
+        guardReport = report
+        updateGuardItem()
+    }
+
+    private func updateGuardItem() {
+        guardItem.isHidden = guardReport == nil
+        guard let guardReport else { return }
+        guardItem.setTitle(guardReport.text, color: guardReport.isSlowed ? Palette.amber : Palette.secondary, size: 12)
     }
 
     func fail(_ error: MetricsError) {
@@ -110,6 +125,8 @@ final class SystemWindow {
         }
         menu.addItem(.separator())
         menu.addItem(processes.networkToggleItem())
+        updateGuardItem()
+        menu.addItem(guardItem)
     }
 }
 

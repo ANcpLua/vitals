@@ -16,7 +16,11 @@ done
 ```
 
 Try it: `adapters/check.py adapters/disk` says whether Vitals can show the answer and what it costs.
-That is all. `./install.sh` puts it into the app.
+That is all. `./install.sh` puts it into the app, where it gets a button in the menu and a window behind
+it, without a line of Swift. `vitals adapters` prints what each adapter says at the moment.
+
+A program that starts slowly is better written in C: `run.c` in place of `run`, and the build compiles it
+([agents](agents/run.c) is one). Python needed more than a second for its first start on macOS.
 
 ## The answer
 
@@ -49,7 +53,7 @@ holds paths, one per line. When one of them changes, Vitals asks at once instead
 
 ## The agent list
 
-The adapter [agents](agents/run) lists who works on this Mac, from agent-mail's database and Claude Code's
+The adapter [agents](agents/run.c) lists who works on this Mac, from agent-mail's database and Claude Code's
 session files. `adapters/check.py` refuses a row that breaks this:
 
 | Row | Fields |

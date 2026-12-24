@@ -13,9 +13,11 @@ public enum ScanPace {
     /// A window can stay open all day.
     public static let window: Duration = .seconds(5)
 
-    /// - Parameter sinceLast: Nil when nothing was read yet.
-    public static func delay(pause: Duration, sinceLast: Duration?) -> Duration {
+    /// - Parameters:
+    ///   - sinceLast: Nil when nothing was read yet.
+    ///   - slowed: Vitals has used more than half of what it may, so the readings keep three times the distance.
+    public static func delay(pause: Duration, sinceLast: Duration?, slowed: Bool = false) -> Duration {
         guard let sinceLast else { return burst }
-        return max(burst, pause - sinceLast)
+        return max(burst, pause * (slowed ? 3 : 1) - sinceLast)
     }
 }
