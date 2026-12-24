@@ -45,9 +45,23 @@ enum SessionsPreview {
         try png.write(to: url)
     }
 
+    /// The Agents window with the same rows, drawn without showing it.
+    static func writeWindow(_ model: ClaudeSectionModel, to url: URL) throws {
+        let panel = AgentsPanel(initialModel: model, rememberingAutosave: false)
+        panel.setContentSize(NSSize(width: 1_180, height: 620))
+        panel.attachContentIfNeeded()
+        guard let content = panel.contentView else { throw CocoaError(.fileWriteUnknown) }
+        content.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }
+        content.cacheDisplay(in: content.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+        try png.write(to: url)
+    }
+
     /// Warm, a background session waiting for input, about to expire, cold,
-    /// an auto-fix PR whose CI fails, a standalone agy chat, a detached warm agy worker (<1h, hidden in Clean),
-    /// and a detached cold agy worker (1h+, surfaced in Clean).
+    /// an auto-fix PR whose CI fails, a standalone agy chat, a detached warm agy worker (<1h)),
+    /// and a detached cold agy worker (1h+).
     static func samples(now: Date, telemetry: ClaudeTelemetrySnapshot) -> ClaudeSectionModel {
         func session(
             _ pid: Int32, _ name: String, _ cwd: String, _ status: ClaudeSession.Status, hours: Double,
@@ -107,6 +121,25 @@ enum SessionsPreview {
             via: "claude.ai", lastCallAt: now.addingTimeInterval(-300),
             unreadCount: 2, openRequests: 1
         )
+        let geminiWebPeer = AgentMailPeer(
+            name: "cloud-neon-web-7k2p", label: "neon-web-7k2p", harness: "cloud",
+            session: "neon-web-7k2p", live: true, cwd: "",
+            via: "gemini-web", lastCallAt: now.addingTimeInterval(-90)
+        )
+        // Everyone is in the mail roster but `unlisted`. The background session reports
+        // to the first one, which also gave a worker its order, and the detached chats are helpers without one.
+        let unlisted = session(41_007, "Name nobody should read", home + "/RiderProjects/example", .idle, hours: 0.02)
+        let helper = session(41_008, "Another title", home + "/RiderProjects/vitals", .busy, hours: 0.5)
+        func peer(_ session: String, _ address: String, _ harness: String = "claude", reportTo: String? = nil, chain: [String] = []) -> AgentMailPeer {
+            AgentMailPeer(name: "\(harness)-example-\(address)", label: "Label of \(address)", harness: harness, session: session, live: true,
+                          cwd: home + "/RiderProjects", address: address, aliases: ["earlier-\(address)"], reportTo: reportTo, chain: chain)
+        }
+        let localPeers = [
+            peer(warm.sessionId, "local-01", chain: ["@local-01"]), peer(waiting.sessionId, "nightly-analyzer", reportTo: "@local-01"),
+            peer(expiring.sessionId, "RefTrace-21"), peer(cold.sessionId, "example-6b"), peer(failing.sessionId, "example-build"),
+            peer(helper.sessionId, "localWorker-02", chain: ["@local-01", "@localWorker-02"]), peer(neon.sessionId, "neon-review", "agy"),
+            peer(detachedWarm.sessionId, "neon-skill-check", "agy"), peer(detachedCold.sessionId, "helium-refactor", "agy")
+        ]
         let pr = BoundPullRequest(number: 700, repo: "example-org/example", branch: "bugfix/example-branch", baseRef: "develop")
         let sampleGeminiUsage = GeminiUsageSnapshot(
             usage: .available([
@@ -115,10 +148,10 @@ enum SessionsPreview {
             ]),
             capturedAt: now
         )
-        return ClaudeSectionModel(
+        var model = ClaudeSectionModel(
             telemetry: telemetry,
             geminiUsage: sampleGeminiUsage,
-            sessions: ClaudeSessionsSnapshot(sessions: [warm, waiting, expiring, cold, failing], capturedAt: now),
+            sessions: ClaudeSessionsSnapshot(sessions: [warm, waiting, expiring, cold, failing, unlisted, helper], capturedAt: now),
             now: now,
             burns: [
                 warm.pid: SessionBurn(pid: warm.pid, name: warm.name, cwd: warm.cwd,
@@ -151,7 +184,10 @@ enum SessionsPreview {
             ],
             processes: [failing.pid: ProcessUsage(cpuPercent: 0.3, footprintBytes: 274_726_912)],
             gemini: [neon, detachedWarm, detachedCold, geminiWeb],
-            peers: [claudeWebPeer]
+            peers: [claudeWebPeer, geminiWebPeer] + localPeers,
+            starters: [helper.pid: .agent(warm.pid), unlisted.pid: .tmux]
         )
+        if let row = model.rows.first(where: { $0.session?.pid == unlisted.pid }) { model.offers[row.stableID] = .choice }
+        return model
     }
 }

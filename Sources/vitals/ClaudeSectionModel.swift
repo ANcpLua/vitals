@@ -26,8 +26,6 @@ struct AgentViewOptions: Equatable, Sendable {
     var scope: Scope = .clean
     /// Default is side-by-side platform columns (`Claude Code`, `agy`, `claude.ai`, `gemini.google.com`).
     var layout: LayoutMode = .columns
-    /// In `.clean` mode, reveals active/warm detached workers (< 1h idle) without switching to `.all`.
-    var includeActiveDetached = false
     /// In `.clean` mode, reveals cold interactive Claude sessions without switching to `.all`.
     var includeCold = false
     /// Default is compact 2-line cards; true expands every card's details.
@@ -104,6 +102,16 @@ struct ClaudeSectionModel: Equatable {
     var processes: [Int32: ProcessUsage] = [:]
     /// By row ``AgentSessionRow/transcriptKey``; `.jsonl` files kept for each agent entity and its subagents.
     var transcripts: [String: AgentTranscriptGroup] = [:]
+    /// By pid; who started an agent, for those another agent did.
+    private let starters: [Int32: AgentStarter]
+    /// By row; computed once, because every view asks several times.
+    private var places: [String: AgentPlace] = [:]
+    /// By row; the rows of the agents above it, nearest first.
+    private var above: [String: [String]] = [:]
+    /// By row; what an agent without a mail address offers (``RoleDesk``).
+    var offers: [String: RoleOffer] = [:]
+    /// False until agent-mail has answered once; until then nobody is known not to be in the mail list.
+    var rosterRead = true
     let pendingQuestions: Set<String>
     /// All hosted relay peers from the roster, kept so `mailActivity` feeds `lastCallAt` to Message agents'
     /// 60-min quiet filter even after a hosted chat leaves Active Sessions.
@@ -115,19 +123,31 @@ struct ClaudeSectionModel: Equatable {
          autoFix: [Int32: AutoFixSession] = [:], processes: [Int32: ProcessUsage] = [:],
          gemini: [GeminiSession] = [],
          peers: [AgentMailPeer] = [], pendingQuestions: Set<String> = [], hiddenSessions: Set<String> = [],
-         shadow: WebChatShadow? = nil, transcripts: [String: AgentTranscriptGroup] = [:]) {
+         shadow: WebChatShadow? = nil, transcripts: [String: AgentTranscriptGroup] = [:],
+         starters: [Int32: AgentStarter] = [:], awaited: Set<String> = []) {
         self.telemetry = telemetry
         self.geminiUsage = geminiUsage
         self.rows = AgentSessionRow.merge(sessions.sessions, gemini: gemini, peers: peers, hiddenSessions: hiddenSessions,
-                                          shadow: shadow, now: now)
+                                          shadow: shadow, now: now).filter { row in
+            switch row.subject {
+            // A browser tab has no mail address and cannot get one.
+            case .geminiWeb: false
+            // Signed in a moment ago; the reading under way tells who started it.
+            case .peerOnly(let peer): !awaited.contains(peer.session.lowercased())
+            default: true
+            }
+        }
         self.now = now
         self.burns = burns
         self.caches = caches
         self.autoFix = autoFix
         self.processes = processes
         self.transcripts = transcripts
+        self.starters = starters
         self.pendingQuestions = pendingQuestions
         self.hostedPeers = peers.filter { $0.harnessKind == .cloud }
+        self.places = Dictionary(rows.map { ($0.stableID, placed($0)) }, uniquingKeysWith: { first, _ in first })
+        self.above = orderers()
     }
 
     func transcriptGroup(for row: AgentSessionRow) -> AgentTranscriptGroup? {
@@ -144,12 +164,102 @@ struct ClaudeSectionModel: Equatable {
     static let detailLineHeight: CGFloat = 14
     @MainActor static let detailFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
     static let bottomPadding: CGFloat = 6
-    /// Detached workers (detached shared-server `agy`, Claude `bg` daemon, scratchpad workers) stay
-    /// hidden in the Clean default view until they have been idle/cold for at least one hour.
+    /// A detached worker (detached shared-server `agy`, Claude `bg` daemon, scratchpad worker) idle
+    /// for this long gets an alert.
     static let detachedColdThreshold: TimeInterval = 3_600
 
-    /// True for background/detached workers that shouldn't clutter the Clean default view while
-    /// actively working or recently idle (< 1h).
+    /// Where the row stands on the board: main agent, helper, or not in the mail roster.
+    func place(_ row: AgentSessionRow) -> AgentPlace { places[row.stableID] ?? placed(row) }
+
+    private func placed(_ row: AgentSessionRow) -> AgentPlace {
+        // Who signed out has no address any more; agent-mail keeps its row for a day.
+        let peer = row.peer.flatMap { $0.signedOut == nil ? $0 : nil }
+        func place(_ starter: AgentStarter? = nil, detached: Bool = false) -> AgentPlace {
+            AgentPlace.of(address: peer?.messagingName, chain: peer?.chain ?? [], starter: starter, detached: detached)
+        }
+        switch row.subject {
+        case .claude(let session, _):
+            return place(starters[session.pid], detached: session.kind == "bg" || session.isScratchpadWorker)
+        case .antigravity(let gemini, _):
+            return place(ownPID(row).flatMap { starters[$0] }, detached: gemini.isDetached)
+        case .hosted, .peerOnly:
+            return place()
+        case .webChat(let link):
+            // Alexander put it here with +. It says what it is; it has no name to send to.
+            return .main(name: "\(link.site) chat")
+        case .geminiWeb:
+            return .unlisted
+        }
+    }
+
+    /// The process of this agent alone. All chats on the shared agy server have the server's.
+    private func ownPID(_ row: AgentSessionRow) -> Int32? {
+        row.session?.pid ?? row.gemini.flatMap { $0.isSharedServer ? nil : $0.pid }
+    }
+
+    /// The row's name on the board. An agent that is not in the mail roster has none.
+    func boardName(_ row: AgentSessionRow) -> String {
+        switch place(row) {
+        case .main(let name), .helper(let name): name
+        case .unlisted: rosterRead ? "Not in the mail list" : "The mail list is not read yet"
+        }
+    }
+
+    /// What runs inside an agent, without an address of its own: how many, never a name.
+    func subagentLine(_ row: AgentSessionRow) -> String? {
+        let working: [Bool]
+        switch row.subject {
+        case .claude(let session, _):
+            working = (caches[session.pid]?.subagents ?? []).map { now.timeIntervalSince($0.cache.lastRequestAt) < Self.subagentQuiet }
+        case .antigravity(let gemini, _):
+            working = gemini.subagents.compactMap { child in
+                guard let modified = child.modifiedAt, now.timeIntervalSince(modified) < PromptCacheScanner.subagentWindow else { return nil }
+                return now.timeIntervalSince(modified) < Self.subagentQuiet
+            }
+        default:
+            return nil
+        }
+        guard !working.isEmpty else { return nil }
+        let busy = working.filter { $0 }.count
+        return "↳ \(working.count) \(working.count == 1 ? "subagent" : "subagents") · " + (busy > 0 ? "▶ \(busy) working" : "✓ done")
+    }
+
+    /// A subagent that asked its model nothing for this long is taken for done.
+    static let subagentQuiet: TimeInterval = 90
+
+    /// For each row the rows above it, nearest first: agent-mail's word, then the agent that started it.
+    private func orderers() -> [String: [String]] {
+        var addresses: [String: String] = [:], others: [String: String] = [:], processes: [Int32: String] = [:]
+        for row in rows {
+            if let pid = ownPID(row) { processes[pid] = row.stableID }
+            guard let peer = row.peer else { continue }
+            for name in [peer.messagingName, peer.name] { addresses[AgentMailPeer.target(name).key] = row.stableID }
+            for name in peer.aliases { others[AgentMailPeer.target(name).key] = row.stableID }
+        }
+        return rows.reduce(into: [:]) { result, row in
+            let named = (AgentPlace.orderers(row.peer?.chain ?? []) + [row.peer?.reportTo].compactMap { $0 }).compactMap { name in
+                let key = AgentMailPeer.target(name).key
+                return addresses[key] ?? others[key]
+            }
+            var starter: String?
+            if let pid = ownPID(row), case .agent(let process) = starters[pid] { starter = processes[process] }
+            let found = (named + [starter].compactMap { $0 }).filter { $0 != row.stableID }
+            if !found.isEmpty { result[row.stableID] = found }
+        }
+    }
+
+    /// The main agent a helper stands below among these rows, over the helpers between them.
+    private func boss(of row: AgentSessionRow, in shown: Set<String>) -> String? {
+        var current = row.stableID
+        var passed: Set<String> = [current]
+        while let next = above[current]?.first(where: shown.contains), passed.insert(next).inserted {
+            if case .main = places[next] { return next }
+            current = next
+        }
+        return nil
+    }
+
+    /// True for background/detached workers.
     func isDetachedWorker(_ row: AgentSessionRow) -> Bool {
         switch row.subject {
         case .antigravity(let gemini, _):
@@ -179,18 +289,10 @@ struct ClaudeSectionModel: Equatable {
         }
     }
 
-    /// True when a detached worker has been idle/cold for at least 1 hour and should surface in Clean view.
+    /// True when a detached worker has been idle/cold for at least 1 hour.
     func isDetachedCold(_ row: AgentSessionRow) -> Bool {
         guard let idle = detachedIdleSeconds(row) else { return false }
         return idle >= Self.detachedColdThreshold
-    }
-
-    /// True when a detached worker is tucked away in the Clean default view (working or idle < 1h,
-    /// and not blocked waiting on the user or orphaned with a closed terminal).
-    func isHiddenDetachedWorker(_ row: AgentSessionRow) -> Bool {
-        guard isDetachedWorker(row), !isDetachedCold(row) else { return false }
-        let turn = status(row).turn
-        return turn != .needsYou && turn != .terminalClosed
     }
 
     /// A non-detached Claude Code session waiting on a cold prompt cache: its next turn would read
@@ -203,10 +305,16 @@ struct ClaudeSectionModel: Equatable {
         return !cache.isWarm(now: now)
     }
 
-    /// Detached workers hidden in Clean default mode (working or < 1h idle).
-    var hiddenDetachedRows: [AgentSessionRow] { rows.filter(isHiddenDetachedWorker) }
     /// Cold non-detached Claude Code sessions eligible for one-click handoff close.
     var coldRows: [AgentSessionRow] { rows.filter(isCold) }
+
+    /// The cold ones that Clean leaves out. An agent without a name waits for a role, cold or not, and a main agent
+    /// stays while somebody works for it.
+    var tuckedRows: [AgentSessionRow] {
+        let all = Set(rows.map(\.stableID))
+        let needed = Set(rows.filter { !isCold($0) }.compactMap { boss(of: $0, in: all) })
+        return coldRows.filter { place($0) != .unlisted && !needed.contains($0.stableID) }
+    }
 
     /// Rows shown for the active view options. `copyAllText()` never uses this filter and always
     /// exports every row in `rows`.
@@ -216,22 +324,16 @@ struct ClaudeSectionModel: Equatable {
         case .all:
             // Keep active/open rows ahead of cold interactive Claude sessions so the list stays scannable.
             let nonCold = rows.filter { !isCold($0) }
-            scoped = nonCold + coldRows
+            scoped = arranged(nonCold + coldRows)
         case .clean:
-            scoped = rows.filter { row in
-                if isHiddenDetachedWorker(row) && !options.includeActiveDetached { return false }
-                if isCold(row) && !options.includeCold { return false }
-                return true
-            }
+            let tucked = options.includeCold ? [] : Set(tuckedRows.map(\.stableID))
+            scoped = arranged(rows.filter { !tucked.contains($0.stableID) })
         }
         let query = options.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return scoped }
         return scoped.filter { row in
             let fields: [String] = [
-                row.primary(title: title(row)),
-                row.originalAddress ?? "",
-                row.earlierNames.joined(separator: " "),
-                title(row) ?? "",
+                boardName(row),
                 row.harnessBadge,
                 row.context,
                 row.fullWorkspace ?? "",
@@ -241,38 +343,48 @@ struct ClaudeSectionModel: Equatable {
         }
     }
 
+    private func arranged(_ rows: [AgentSessionRow]) -> [AgentSessionRow] {
+        let indices = Dictionary(rows.enumerated().map { ($1.stableID, $0) }, uniquingKeysWith: { first, _ in first })
+        let shown = Set(indices.keys)
+        return AgentBoardOrder.arranged(rows, place: place, boss: { boss(of: $0, in: shown).flatMap { indices[$0] } })
+    }
+
+    /// The helpers that stand below their own main agent in a list of rows. The others belong to an
+    /// agent of another column or to none here, and must not look like its neighbour's.
+    func attachedHelpers(in shown: [AgentSessionRow]) -> Set<String> {
+        let ids = Set(shown.map(\.stableID))
+        var main: String?
+        var attached: Set<String> = []
+        for row in shown {
+            switch place(row) {
+            case .main: main = row.stableID
+            case .helper: if let main, boss(of: row, in: ids) == main { attached.insert(row.stableID) }
+            case .unlisted: main = nil
+            }
+        }
+        return attached
+    }
+
     /// Primary transcript path (if any) for quick Copy log / Reveal actions.
     func primaryTranscriptPath(for row: AgentSessionRow) -> String? {
         transcriptGroup(for: row)?.current?.path
     }
 
-    /// Compact identity subtitle shown only when it adds real recognition on a collapsed card
-    /// (for example a human title under a hash-based `@neon-…` address, or a Claude `waitingFor` reason).
+    /// A second line under the name: what the agent waits for, its mail, or its subagents. Never a
+    /// title or another name; only the mail address names an agent here (Alexander, 2026-12-24).
     func cardSubtitle(_ row: AgentSessionRow) -> String? {
         switch row.subject {
-        case .antigravity(let gemini, let peer):
-            guard let title = gemini.title, !title.isEmpty else { return nil }
-            let primary = row.primary(title: self.title(row))
-            if primary == title { return nil }
-            // Show the title cleanly whenever the top address is an auto-generated peer hash or differs.
-            if peer != nil { return title }
-            return nil
         case .claude(let session, _):
-            if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty {
-                return reason
-            }
-            return nil
-        case .geminiWeb(let gemini):
-            return gemini.shortURL
+            if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { return reason }
+            return subagentLine(row)
+        case .antigravity:
+            return subagentLine(row)
         case .hosted(let peer):
             var parts: [String] = []
             if peer.openRequests > 0 { parts.append("\(peer.openRequests) open") }
             if peer.unreadCount > 0 { parts.append("\(peer.unreadCount) unread") }
-            if !peer.hasRedundantCloudLabel, !peer.label.isEmpty {
-                parts.insert(peer.label, at: 0)
-            }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
-        case .webChat, .peerOnly:
+        case .geminiWeb, .webChat, .peerOnly:
             return nil
         }
     }
@@ -397,7 +509,7 @@ struct ClaudeSectionModel: Equatable {
     func displayedLanes(for options: AgentViewOptions = AgentViewOptions()) -> [AgentLaneGroup] {
         let visible = displayedRows(for: options)
         return AgentPlatformLane.allCases.compactMap { lane in
-            let laneRows = visible.filter { $0.platformLane == lane }
+            let laneRows = arranged(visible.filter { $0.platformLane == lane })
             return laneRows.isEmpty ? nil : AgentLaneGroup(lane: lane, rows: laneRows)
         }
     }
@@ -591,16 +703,6 @@ struct ClaudeSectionModel: Equatable {
         let cacheText = status.cacheText(at: now)
         if row.addressOnly { return [SessionLine(cacheText, Palette.detail)] }
         var lines: [SessionLine] = []
-        // Only the top line is the name to send to. Each value under it says what it is.
-        let primary = row.primary(title: title(row))
-        for title in titles(row) where title.text != primary {
-            lines.append(SessionLine(segments: [.init("\(title.label): ", Palette.detail),
-                                                .init(title.text, Palette.secondary)]))
-        }
-        if let original = row.originalAddress { lines.append(SessionLine("original address: \(original)", Palette.detail)) }
-        if !row.earlierNames.isEmpty {
-            lines.append(SessionLine("earlier name: \(row.earlierNames.joined(separator: ", "))", Palette.detail))
-        }
         switch row.subject {
         case .claude(let session, _):
             if session.terminalClosed {

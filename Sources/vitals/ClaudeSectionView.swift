@@ -193,7 +193,6 @@ final class ClaudeSectionView: NSView {
     private let scopeTrack = NSView()
     private let cleanScopeButton = PillButton(symbol: nil, title: "Clean", accessibility: "Show clean agent list")
     private let allScopeButton = PillButton(symbol: nil, title: "All", accessibility: "Show all agents")
-    private let detachedFilterButton = PillButton(symbol: nil, title: "", accessibility: "Toggle detached workers")
     private let coldFilterButton = PillButton(symbol: nil, title: "", accessibility: "Toggle cold sessions")
     private let closeColdButton = PillButton(symbol: nil, title: "", accessibility: "Close cold sessions")
     private let layoutButton = PillButton(symbol: "rectangle.split.3x1", title: "Lanes", accessibility: "Toggle platform columns or single list")
@@ -205,6 +204,7 @@ final class ClaudeSectionView: NSView {
     var onShadowChange: (@MainActor () -> Void)?
     /// Closes the menu and opens the standalone SwiftUI Agents window.
     var onOpenWindow: (@MainActor () -> Void)?
+    var onRole: (@MainActor (AgentSessionRow, AgentRole) -> Void)?
     /// Called whenever the user toggles filter/layout/density/expanded state so the menu controller remembers it while open.
     var onOptionsChange: (@MainActor (AgentViewOptions) -> Void)?
     /// Asked when a filter/layout change alters the required menu width so the menu controller can rebuild cleanly in place.
@@ -282,15 +282,8 @@ final class ClaudeSectionView: NSView {
         allScopeButton.usesSegmentStyle = true
         cleanScopeButton.onClick = { [weak self] in self?.setScope(.clean) }
         allScopeButton.onClick = { [weak self] in self?.setScope(.all) }
-        cleanScopeButton.toolTip = "Clean default: active agents plus detached workers cold for 1h+"
-        allScopeButton.toolTip = "Show every agent, including active detached workers and cold sessions"
-
-        detachedFilterButton.onClick = { [weak self] in
-            guard let self else { return }
-            self.viewOptions.includeActiveDetached.toggle()
-            self.optionsChanged(mayChangeWidth: true)
-        }
-        detachedFilterButton.toolTip = "Toggle active/warm detached workers (< 1h idle)"
+        cleanScopeButton.toolTip = "Every agent but the cold Claude Code sessions"
+        allScopeButton.toolTip = "Every agent, cold sessions too"
 
         coldFilterButton.onClick = { [weak self] in
             guard let self else { return }
@@ -319,7 +312,7 @@ final class ClaudeSectionView: NSView {
         addButton.toolTip = "Copy a claude.ai or gemini.google.com chat address, then click + to list that chat"
         addButton.onClick = { [weak self] in self?.addWebChat() }
 
-        copyAllButton.toolTip = "Copy every agent (including hidden detached & cold) with full transcript paths"
+        copyAllButton.toolTip = "Copy every agent, cold ones too, with full transcript paths"
         copyAllButton.onClick = { [weak self] in
             guard let self else { return }
             self.copyText(self.model.copyAllText())
@@ -347,7 +340,6 @@ final class ClaudeSectionView: NSView {
         scopeTrack.addSubview(cleanScopeButton)
         scopeTrack.addSubview(allScopeButton)
         addSubview(scopeTrack)
-        addSubview(detachedFilterButton)
         addSubview(coldFilterButton)
         addSubview(closeColdButton)
         addSubview(layoutButton)
@@ -387,7 +379,8 @@ final class ClaudeSectionView: NSView {
         if viewOptions.layout == .columns, lanes.count >= 2 {
             return [makeBoardView(lanes: lanes)]
         }
-        return displayed.map { makeCardView(for: $0, width: frame.width, outerHorizontalInset: 12) }
+        let attached = model.attachedHelpers(in: displayed)
+        return displayed.map { makeCardView(for: $0, width: frame.width, outerHorizontalInset: 12, attached: attached.contains($0.stableID)) }
     }
 
     /// Updates in place while header height, usage bars, and width stay unchanged; returns false if menu should rebuild.
@@ -542,7 +535,7 @@ final class ClaudeSectionView: NSView {
             : turns.contains(.working) ? Palette.blue : Palette.detail
 
         copyAllButton.isHidden = model.rows.isEmpty
-        copyAllButton.toolTip = "Copy all \(model.rows.count) agents (including hidden detached & cold) with transcript paths"
+        copyAllButton.toolTip = "Copy all \(model.rows.count) agents, cold ones too, with transcript paths"
         applyFilterBar()
         needsLayout = true
     }
@@ -556,18 +549,13 @@ final class ClaudeSectionView: NSView {
         allScopeButton.setContent(symbol: nil, title: "All \(model.rows.count)")
         allScopeButton.isActive = viewOptions.scope == .all
 
-        let hiddenDetached = model.hiddenDetachedRows.count
         let cold = model.coldRows.count
         let inClean = viewOptions.scope == .clean
         let isWide = frame.width >= 560
 
-        detachedFilterButton.isHidden = !hasRows || !inClean || hiddenDetached == 0
-        detachedFilterButton.setContent(symbol: nil, title: (cold > 0 && !isWide) ? "+\(hiddenDetached) det" : "+\(hiddenDetached) detached")
-        detachedFilterButton.isActive = viewOptions.includeActiveDetached
-        detachedFilterButton.accentTone = .blue
-
-        coldFilterButton.isHidden = !hasRows || !inClean || cold == 0
-        coldFilterButton.setContent(symbol: nil, title: "+\(cold) cold")
+        let tucked = model.tuckedRows.count
+        coldFilterButton.isHidden = !hasRows || !inClean || tucked == 0
+        coldFilterButton.setContent(symbol: nil, title: "+\(tucked) cold")
         coldFilterButton.isActive = viewOptions.includeCold
         coldFilterButton.accentTone = .amber
 
@@ -627,6 +615,7 @@ final class ClaudeSectionView: NSView {
             return
         }
         let views = buildContentViews()
+        let attached = model.attachedHelpers(in: displayed)
 
         while contentItems.count > views.count {
             menu.removeItem(contentItems.removeLast())
@@ -640,7 +629,7 @@ final class ClaudeSectionView: NSView {
                existing.rowID == nextCard.rowID,
                offset < displayed.count {
                 let row = displayed[offset]
-                existing.update(row, model: model, expanded: viewOptions.isExpanded(row.stableID))
+                existing.update(row, model: model, expanded: viewOptions.isExpanded(row.stableID), attached: attached.contains(row.stableID))
                 continue
             }
             let item = NSMenuItem.wrapping(view, width: frame.width)
@@ -656,17 +645,18 @@ final class ClaudeSectionView: NSView {
     }
 
     private func makeBoardView(lanes: [ClaudeSectionModel.AgentLaneGroup]) -> AgentsBoardView {
-        AgentsBoardView(width: frame.width, lanes: lanes, model: model) { [weak self] row, columnWidth in
+        AgentsBoardView(width: frame.width, lanes: lanes, model: model) { [weak self] row, columnWidth, attached in
             guard let self else { return AgentCardView(width: columnWidth, outerHorizontalInset: 6) }
-            return self.makeCardView(for: row, width: columnWidth, outerHorizontalInset: 6)
+            return self.makeCardView(for: row, width: columnWidth, outerHorizontalInset: 6, attached: attached)
         }
     }
 
-    private func makeCardView(for row: AgentSessionRow, width: CGFloat, outerHorizontalInset: CGFloat) -> AgentCardView {
+    private func makeCardView(for row: AgentSessionRow, width: CGFloat, outerHorizontalInset: CGFloat, attached: Bool) -> AgentCardView {
         let expanded = viewOptions.isExpanded(row.stableID)
         let card = AgentCardView(width: width, outerHorizontalInset: outerHorizontalInset)
         card.copyText = { [weak self] text in self?.copyText(text) }
         card.onHide = { [weak self] key in self?.hideRow(key) }
+        card.onRole = { [weak self] row, role in self?.onRole?(row, role) }
         card.onToggleExpand = { [weak self] id in
             guard let self else { return }
             self.viewOptions.toggleExpanded(id)
@@ -690,17 +680,13 @@ final class ClaudeSectionView: NSView {
             self.copyText(AgySessionExit.resumeCommand(gemini))
             self.endAgySession(gemini, finished)
         }
-        card.update(row, model: model, expanded: expanded)
+        card.update(row, model: model, expanded: expanded, attached: attached)
         return card
     }
 
     private func makeEmptyStateView() -> AgentEmptyStateView {
-        let detached = model.hiddenDetachedRows.count
-        let cold = model.coldRows.count
-        var parts: [String] = []
-        if detached > 0 { parts.append("\(detached) detached") }
-        if cold > 0 { parts.append("\(cold) cold") }
-        let message = parts.isEmpty ? "No matching agents" : "All quiet · \(parts.joined(separator: " · ")) hidden"
+        let cold = model.tuckedRows.count
+        let message = cold == 0 ? "No matching agents" : "All quiet · \(cold) cold hidden"
         return AgentEmptyStateView(width: frame.width, message: message) { [weak self] in
             self?.setScope(.all)
         }
@@ -775,7 +761,7 @@ final class ClaudeSectionView: NSView {
             }
 
             var chipX = scopeTrack.frame.maxX + 6
-            for button in [detachedFilterButton, coldFilterButton, closeColdButton] where !button.isHidden {
+            for button in [coldFilterButton, closeColdButton] where !button.isHidden {
                 let w = button.fittingWidth
                 if chipX + w <= rightBarX {
                     button.frame = NSRect(x: chipX, y: barY + 1, width: w, height: 20)
@@ -803,7 +789,7 @@ final class AgentsBoardView: NSView {
         width: CGFloat,
         lanes: [ClaudeSectionModel.AgentLaneGroup],
         model: ClaudeSectionModel,
-        makeCard: (AgentSessionRow, CGFloat) -> AgentCardView
+        makeCard: (AgentSessionRow, CGFloat, Bool) -> AgentCardView
     ) {
         let gap: CGFloat = lanes.count >= 4 ? 8 : 10
         self.columnGap = gap
@@ -811,7 +797,8 @@ final class AgentsBoardView: NSView {
         let colW = floor(usableW / CGFloat(max(1, lanes.count)))
 
         let builtColumns = lanes.map { group -> AgentLaneColumnView in
-            let cards = group.rows.map { makeCard($0, colW) }
+            let attached = model.attachedHelpers(in: group.rows)
+            let cards = group.rows.map { makeCard($0, colW, attached.contains($0.stableID)) }
             return AgentLaneColumnView(lane: group.lane, cards: cards, width: colW, activityDotColor: Self.accent(group, model: model))
         }
         let maxColH = builtColumns.map(\.naturalHeight).max() ?? 48
@@ -841,9 +828,10 @@ final class AgentsBoardView: NSView {
         guard columns.map(\.lane) == lanes.map(\.lane),
               zip(columns, lanes).allSatisfy({ $0.cards.map(\.rowID) == $1.rows.map(\.stableID) }) else { return false }
         for (column, group) in zip(columns, lanes) {
+            let attached = model.attachedHelpers(in: group.rows)
             for (card, row) in zip(column.cards, group.rows) {
                 let height = card.frame.height
-                card.update(row, model: model, expanded: isExpanded(row.stableID))
+                card.update(row, model: model, expanded: isExpanded(row.stableID), attached: attached.contains(row.stableID))
                 guard card.frame.height == height else { return false }
             }
             column.setActivity(Self.accent(group, model: model))
@@ -978,6 +966,7 @@ final class AgentCardView: NSView {
     private static let telemetryRowHeight: CGFloat = 18
     private static let alertRowHeight: CGFloat = 20
     private static let actionBarHeight: CGFloat = 22
+    private static let helperIndent: CGFloat = 18
 
     private let cardSurface = NSView()
     private let accentBar = NSView()
@@ -1000,6 +989,14 @@ final class AgentCardView: NSView {
     let copyLogButton = PillButton(symbol: "doc.text", title: "Copy log", accessibility: "Copy transcript path")
     let exitButton = PillButton(symbol: "xmark.circle", title: "Exit", accessibility: "Exit session")
     let hideButton = PillButton(symbol: "eye.slash", title: "Hide today", accessibility: "Hide for today")
+    /// The choice of an agent without a mail address, one button for each role.
+    let roleButtons: [AgentRole: PillButton] = [
+        .orchestrator: PillButton(symbol: nil, title: "Orchestrator", accessibility: "Sign in as orchestrator"),
+        .worker: PillButton(symbol: nil, title: "Worker", accessibility: "Sign in as worker")
+    ]
+    private let roleNote = NSTextField(labelWithString: "")
+    private let dashedEdge = CAShapeLayer()
+    private var place: AgentPlace = .unlisted
 
     private var tracking: NSTrackingArea?
     private var hovered = false { didSet { updateCardChrome() } }
@@ -1016,6 +1013,7 @@ final class AgentCardView: NSView {
 
     var onToggleExpand: (@MainActor (String) -> Void)?
     var onHide: (@MainActor (String) -> Void)?
+    var onRole: (@MainActor (AgentSessionRow, AgentRole) -> Void)?
     var copyText: @MainActor (String) -> Void = Clipboard.copy
     var endSession: @MainActor (ClaudeSession, @escaping @MainActor @Sendable (ClaudeSessionExit.Outcome) -> Void) -> Void = { session, finished in
         Clipboard.copy(ClaudeSessionExit.resumeCommand(session))
@@ -1127,8 +1125,23 @@ final class AgentCardView: NSView {
         }
         exitButton.onClick = { [weak self] in self?.exitClicked() }
         hideButton.onClick = { [weak self] in self?.hideClicked() }
+        for (role, button) in roleButtons {
+            button.onClick = { [weak self] in
+                guard let self, let row = self.row else { return }
+                self.onRole?(row, role)
+            }
+        }
+        roleNote.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        roleNote.textColor = Palette.secondary
+        roleNote.lineBreakMode = .byTruncatingTail
+        dashedEdge.fillColor = nil
+        dashedEdge.lineWidth = 1
+        dashedEdge.lineDashPattern = [5, 4]
 
         addSubview(cardSurface)
+        cardSurface.layer?.addSublayer(dashedEdge)
+        cardSurface.addSubview(roleNote)
+        roleButtons.values.forEach(cardSurface.addSubview)
         cardSurface.addSubview(accentBar)
         cardSurface.addSubview(nameLabel)
         cardSurface.addSubview(subtitleLabel)
@@ -1178,12 +1191,25 @@ final class AgentCardView: NSView {
         let highContrast = Palette.increaseContrast
         let fillAlpha: CGFloat = hovered ? 0.095 : isExpanded ? 0.075 : 0.055
         let borderAlpha: CGFloat = highContrast ? (hovered ? 0.45 : 0.28) : (hovered || isExpanded ? 0.17 : 0.09)
-        cardSurface.layer?.backgroundColor = NSColor.white.withAlphaComponent(fillAlpha).cgColor
-        cardSurface.layer?.borderColor = NSColor.white.withAlphaComponent(borderAlpha).cgColor
+        let edge = NSColor.white.withAlphaComponent(borderAlpha).cgColor
+        // Only a main agent is a card. A helper is a line, an agent without a name a dashed frame.
+        switch place {
+        case .main:
+            cardSurface.layer?.backgroundColor = NSColor.white.withAlphaComponent(fillAlpha).cgColor
+            cardSurface.layer?.borderColor = edge
+        case .helper:
+            cardSurface.layer?.backgroundColor = NSColor.white.withAlphaComponent(hovered ? 0.05 : 0).cgColor
+            cardSurface.layer?.borderColor = NSColor.clear.cgColor
+        case .unlisted:
+            cardSurface.layer?.backgroundColor = NSColor.clear.cgColor
+            cardSurface.layer?.borderColor = NSColor.clear.cgColor
+        }
+        dashedEdge.isHidden = place != .unlisted
+        dashedEdge.strokeColor = NSColor.white.withAlphaComponent(highContrast ? 0.6 : 0.3).cgColor
     }
 
     @objc private func cardClicked() {
-        guard let row else { return }
+        guard let row, place != .unlisted else { return }
         onToggleExpand?(row.stableID)
     }
 
@@ -1257,7 +1283,7 @@ final class AgentCardView: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard let row else { return false }
+        guard let row, place != .unlisted else { return false }
         if onToggleExpand != nil {
             onToggleExpand?(row.stableID)
         } else {
@@ -1268,7 +1294,8 @@ final class AgentCardView: NSView {
 
     override func accessibilityValue() -> Any? {
         guard let row else { return nil }
-        var parts = [statusPill.stringValue, row.context].filter { !$0.isEmpty }
+        if place == .unlisted { return roleNote.isHidden ? "choose orchestrator or worker" : roleNote.stringValue }
+        var parts = [statusWord, row.context].filter { !$0.isEmpty }
         switch row.subject {
         case .claude(let session, _):
             if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { parts.append(reason) }
@@ -1291,9 +1318,12 @@ final class AgentCardView: NSView {
         return parts.joined(separator: "\n")
     }
 
-    func update(_ row: AgentSessionRow, model: ClaudeSectionModel, expanded: Bool) {
+    /// - Parameter attached: A helper that stands below its own main agent.
+    func update(_ row: AgentSessionRow, model: ClaudeSectionModel, expanded: Bool, attached: Bool = false) {
         self.row = row
         self.rowID = row.stableID
+        self.place = model.place(row)
+        let expanded = expanded && place != .unlisted
         self.isExpanded = expanded
         self.copiedText = model.copyText(for: row)
         self.logPath = model.primaryTranscriptPath(for: row)
@@ -1313,20 +1343,28 @@ final class AgentCardView: NSView {
             ? Palette.secondary.withAlphaComponent(0.45).cgColor
             : accentColor.cgColor
 
-        nameLabel.stringValue = row.primary(title: model.title(row))
-        nameLabel.textColor = Palette.primary
+        let helper = place.isHelper
+        nameLabel.stringValue = (helper ? (attached ? "↳ " : "◦ ") : "") + model.boardName(row)
+        nameLabel.font = NSFont.systemFont(ofSize: helper ? 11 : 12.5, weight: helper ? .medium : .semibold)
+        nameLabel.textColor = place == .unlisted ? Palette.secondary : helper ? Palette.primary.withAlphaComponent(0.85) : Palette.primary
+        accentBar.isHidden = helper || place == .unlisted
 
-        statusPill.stringValue = turn == .terminalClosed ? "closed" : status.turnText
+        statusPill.isHidden = place == .unlisted
+        statusPill.stringValue = status.boardText
+        statusWord = status.boardWord
         statusPill.textColor = accentColor
-        statusPill.layer?.backgroundColor = accentColor.withAlphaComponent(Palette.increaseContrast ? 0.24 : 0.14).cgColor
-        statusPill.layer?.borderColor = accentColor.withAlphaComponent(Palette.increaseContrast ? 0.55 : 0.30).cgColor
+        statusPill.layer?.backgroundColor = helper ? NSColor.clear.cgColor
+            : accentColor.withAlphaComponent(Palette.increaseContrast ? 0.24 : 0.14).cgColor
+        statusPill.layer?.borderColor = helper ? NSColor.clear.cgColor
+            : accentColor.withAlphaComponent(Palette.increaseContrast ? 0.55 : 0.30).cgColor
+        updateRoleChoice(model.offers[row.stableID] ?? RoleOffer())
 
         let chevronName = expanded ? "chevron.down" : "chevron.right"
         let chevronCfg = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
         chevronView.image = NSImage(systemSymbolName: chevronName, accessibilityDescription: expanded ? "Collapse" : "Expand")?
             .withSymbolConfiguration(chevronCfg)
 
-        if let subtitle = model.cardSubtitle(row) {
+        if case .main = place, let subtitle = model.cardSubtitle(row) {
             subtitleLabel.stringValue = subtitle
             subtitleLabel.isHidden = false
             hasSubtitle = true
@@ -1348,15 +1386,21 @@ final class AgentCardView: NSView {
             detachedPill.isHidden = true
         }
 
+        // A helper and an agent without a name have one line; what more there is stands in the details.
+        let isCard = if case .main = place { true } else { false }
+        harnessPill.isHidden = !isCard
+        if !isCard { detachedPill.isHidden = true }
+        copyButton.isHidden = !isCard
+        chevronView.isHidden = place == .unlisted
         workspaceLabel.stringValue = row.shortWorkspace ?? ""
-        workspaceLabel.isHidden = (row.shortWorkspace ?? "").isEmpty
+        workspaceLabel.isHidden = !isCard || (row.shortWorkspace ?? "").isEmpty
 
         let ctx = model.compactContext(row)
         contextLabel.stringValue = ctx.text
         contextLabel.textColor = ctx.tone == .neutral ? Palette.detail : ctx.tone.color
-        contextLabel.isHidden = ctx.text.isEmpty
+        contextLabel.isHidden = !isCard || ctx.text.isEmpty
 
-        if let chip = model.compactCacheChip(row) {
+        if isCard, let chip = model.compactCacheChip(row) {
             let chipColor = chip.tone.color
             let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
             let attr = NSMutableAttributedString()
@@ -1377,7 +1421,7 @@ final class AgentCardView: NSView {
             cacheChipLabel.isHidden = true
         }
 
-        if let alert = model.cardAlert(row) {
+        if isCard, let alert = model.cardAlert(row) {
             let alertColor = alert.tone.color
             alertLabel.stringValue = "  \(alert.text)  "
             alertLabel.textColor = alertColor
@@ -1458,10 +1502,12 @@ final class AgentCardView: NSView {
         hideButton.isHidden = !expanded || row.shadowKey == nil
         hideButton.toolTip = "Hide this chat until tomorrow or until the Mac restarts; + shows an added one again"
 
-        toolTip = (model.tooltipLines(for: row) + ["Click to expand · Copy icon copies details"]).joined(separator: "\n")
-        setAccessibilityLabel(nameLabel.stringValue)
+        setAccessibilityLabel(helper ? "Helper \(model.boardName(row))" : model.boardName(row))
+        setAccessibilityRole(place == .unlisted ? .group : .button)
+        setAccessibilityHelp(place == .unlisted ? nil : "Press to expand or collapse agent details")
         setAccessibilityExpanded(expanded)
-        var children: [Any] = [copyButton]
+        var children: [Any] = place == .unlisted ? AgentRole.allCases.compactMap { roleButtons[$0] }.filter { !$0.isHidden } : []
+        if isCard { children.append(copyButton) }
         if expanded {
             children.append(drawerCopyButton)
             if !copyLogButton.isHidden { children.append(copyLogButton) }
@@ -1475,8 +1521,23 @@ final class AgentCardView: NSView {
         needsLayout = true
     }
 
+    private func updateRoleChoice(_ offer: RoleOffer) {
+        let unlisted = place == .unlisted
+        for button in roleButtons.values { button.isHidden = !unlisted || !offer.choice }
+        roleNote.isHidden = !unlisted || offer.note.isEmpty
+        roleNote.stringValue = offer.note
+    }
+
+    /// The state as it is spoken, without the mark.
+    private var statusWord = ""
+    private static let noteHeight: CGFloat = 18
+    /// After a wake that led to nothing: what happened, and the choice again.
+    private var showsNoteAndChoice: Bool { !roleNote.isHidden && roleButtons.values.contains { !$0.isHidden } }
+
     private func computedHeight() -> CGFloat {
         var h = Self.cardTopPadding + Self.topRowHeight + 4 + Self.telemetryRowHeight + Self.cardBottomPadding
+        if place.isHelper { h = Self.topRowHeight + 2 }
+        if place == .unlisted { h += 4 + (showsNoteAndChoice ? Self.noteHeight : 0) }
         if hasSubtitle { h += Self.subtitleHeight + 1 }
         if hasAlert { h += Self.alertRowHeight + 5 }
         if isExpanded {
@@ -1489,8 +1550,16 @@ final class AgentCardView: NSView {
 
     override func layout() {
         super.layout()
-        let cardFrame = bounds.insetBy(dx: outerHorizontalInset, dy: Self.outerVerticalInset)
+        let helper = place.isHelper
+        var cardFrame = bounds.insetBy(dx: outerHorizontalInset, dy: Self.outerVerticalInset)
+        if helper {
+            cardFrame.origin.x += Self.helperIndent
+            cardFrame.size.width -= Self.helperIndent
+        }
         cardSurface.frame = cardFrame
+        dashedEdge.frame = cardSurface.bounds
+        dashedEdge.path = CGPath(roundedRect: cardSurface.bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: Self.cardCornerRadius,
+                                 cornerHeight: Self.cardCornerRadius, transform: nil)
         let cardW = cardFrame.width
         let cardH = cardFrame.height
         accentBar.frame = NSRect(x: 4, y: 8, width: 3, height: max(12, cardH - 16))
@@ -1499,7 +1568,7 @@ final class AgentCardView: NSView {
         let rightEdge = cardW - Self.cardRightPadding
         let innerW = max(0, rightEdge - leftX)
 
-        var y = cardH - Self.cardTopPadding - Self.topRowHeight
+        var y = cardH - (helper ? 1 : Self.cardTopPadding) - Self.topRowHeight
         let chevronW: CGFloat = 13
         chevronView.frame = NSRect(x: rightEdge - chevronW, y: y + 3, width: chevronW, height: 14)
 
@@ -1510,14 +1579,25 @@ final class AgentCardView: NSView {
         let copyW: CGFloat = 20
         copyButton.frame = NSRect(x: statusPill.frame.minX - 3 - copyW, y: y + 1, width: copyW, height: 18)
 
-        nameLabel.frame = NSRect(x: leftX, y: y + 1, width: max(36, copyButton.frame.minX - leftX - 5), height: 18)
+        let nameEnd = copyButton.isHidden ? statusPill.frame.minX : copyButton.frame.minX
+        nameLabel.frame = NSRect(x: helper ? 4 : leftX, y: y + 1, width: max(36, nameEnd - (helper ? 4 : leftX) - 5), height: 18)
+        if place == .unlisted {
+            y -= (6 + Self.actionBarHeight)
+            roleNote.frame = NSRect(x: leftX, y: y + 3, width: innerW, height: 16)
+            if showsNoteAndChoice { y -= Self.noteHeight }
+            let half = (innerW - 8) / 2
+            for (index, role) in AgentRole.allCases.enumerated() {
+                roleButtons[role]?.frame = NSRect(x: leftX + CGFloat(index) * (half + 8), y: y, width: half, height: Self.actionBarHeight)
+            }
+            return
+        }
 
         if hasSubtitle {
             y -= (Self.subtitleHeight + 1)
             subtitleLabel.frame = NSRect(x: leftX, y: y, width: innerW, height: Self.subtitleHeight)
         }
 
-        y -= (4 + Self.telemetryRowHeight)
+        if !helper { y -= (4 + Self.telemetryRowHeight) }
         var rightCursor = rightEdge
         if !cacheChipLabel.isHidden {
             let measured = ceil(cacheChipLabel.attributedStringValue.size().width) + 6
@@ -1592,7 +1672,7 @@ final class AgentCardView: NSView {
 extension AgentCardView: NSGestureRecognizerDelegate {
     func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
         let point = cardSurface.convert(event.locationInWindow, from: nil)
-        let buttons = [copyButton, drawerCopyButton, copyLogButton, exitButton, hideButton]
+        let buttons = [copyButton, drawerCopyButton, copyLogButton, exitButton, hideButton] + roleButtons.values
         return !buttons.contains { !$0.isHidden && $0.frame.contains(point) }
     }
 }

@@ -12,7 +12,6 @@ private typealias ViewState<Value> = SwiftUI.State<Value>
 final class AgentsPanelModel: ObservableObject {
     @Published var section: ClaudeSectionModel
     @Published var options = AgentViewOptions()
-    @Published var refreshHint = ""
     @Published var copyAllNotice: String?
     @Published var addNotice: String?
     @Published var closeColdArmedUntil: Date?
@@ -23,7 +22,7 @@ final class AgentsPanelModel: ObservableObject {
     @Published var exitingKeys: Set<String> = []
     @Published var exitedMessages: [String: String] = [:]
 
-    var onRefresh: (@MainActor () -> Void)?
+    var onRole: (@MainActor (AgentSessionRow, AgentRole) -> Void)?
     var onShadowChange: (@MainActor () -> Void)?
     var updateShadow: @MainActor (@escaping (inout WebChatShadow) -> Void) -> Void = { change in
         _ = try? WebChatShadowStore().update(change)
@@ -190,9 +189,8 @@ final class AgentsPanel: NSPanel {
         }
     }
 
-    func update(_ model: ClaudeSectionModel, refreshHint: String) {
+    func update(_ model: ClaudeSectionModel) {
         store.section = model
-        store.refreshHint = refreshHint
     }
 
     func open(options: AgentViewOptions? = nil) {
@@ -299,15 +297,6 @@ private struct AgentsBrowser: View {
             .accessibilityLabel("Add web chat from clipboard")
 
             Button {
-                store.onRefresh?()
-            } label: {
-                Label(store.refreshHint.isEmpty ? "Refresh" : store.refreshHint, systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("Refresh usage and sessions")
-
-            Button {
                 store.copyAll()
             } label: {
                 Label(store.copyAllNotice ?? "Copy all (\(store.section.rows.count))",
@@ -316,7 +305,7 @@ private struct AgentsBrowser: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .disabled(store.section.rows.isEmpty)
-            .help("Copy every agent (including hidden detached & cold) with full transcript paths")
+            .help("Copy every agent, cold ones too, with full transcript paths")
             .accessibilityLabel("Copy all agents")
         }
         .padding(.horizontal, 16)
@@ -330,7 +319,7 @@ private struct AgentsBrowser: View {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                         .font(.system(size: 11))
-                    TextField("Search name, title, workspace, model…", text: $store.options.searchQuery)
+                    TextField("Search name, workspace, model…", text: $store.options.searchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                     if !store.options.searchQuery.isEmpty {
@@ -377,28 +366,20 @@ private struct AgentsBrowser: View {
                 .tint(store.options.showAllDetails ? .blue : nil)
             }
 
-            let hiddenDetached = store.section.hiddenDetachedRows.count
             let coldCount = store.section.coldRows.count
-            if store.options.scope == .clean && (hiddenDetached > 0 || coldCount > 0 || store.closedColdNote != nil) {
+            if store.options.scope == .clean && (coldCount > 0 || store.closedColdNote != nil) {
                 HStack(spacing: 8) {
-                    if hiddenDetached > 0 {
-                        Toggle(isOn: $store.options.includeActiveDetached) {
-                            Text("+\(hiddenDetached) detached (<1h)")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .toggleStyle(.button)
-                        .controlSize(.small)
-                        .tint(.blue)
-                    }
-                    if coldCount > 0 {
+                    let tuckedCount = store.section.tuckedRows.count
+                    if tuckedCount > 0 {
                         Toggle(isOn: $store.options.includeCold) {
-                            Text("+\(coldCount) cold")
+                            Text("+\(tuckedCount) cold")
                                 .font(.system(size: 11, weight: .medium))
                         }
                         .toggleStyle(.button)
                         .controlSize(.small)
                         .tint(.orange)
-
+                    }
+                    if coldCount > 0 {
                         let armed = (store.closeColdArmedUntil ?? .distantPast) > Date()
                         Button {
                             store.closeColdClicked()
@@ -464,7 +445,7 @@ private struct AgentsBrowser: View {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(lanes) { group in
                         laneColumn(group)
-                            .frame(minWidth: 268, maxWidth: 340, alignment: .top)
+                            .frame(minWidth: 316, maxWidth: 360, alignment: .top)
                     }
                 }
                 .padding(14)
@@ -472,8 +453,9 @@ private struct AgentsBrowser: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 8) {
+                    let attached = store.section.attachedHelpers(in: rows)
                     ForEach(rows) { row in
-                        AgentSwiftUICard(row: row, store: store)
+                        AgentBoardRow(row: row, attached: attached.contains(row.stableID), store: store)
                     }
                 }
                 .padding(14)
@@ -508,8 +490,9 @@ private struct AgentsBrowser: View {
             .padding(.horizontal, 4)
 
             LazyVStack(spacing: 7) {
+                let attached = store.section.attachedHelpers(in: group.rows)
                 ForEach(group.rows) { row in
-                    AgentSwiftUICard(row: row, store: store)
+                    AgentBoardRow(row: row, attached: attached.contains(row.stableID), store: store)
                 }
             }
         }
@@ -519,18 +502,91 @@ private struct AgentsBrowser: View {
     }
 }
 
-private struct AgentSwiftUICard: View {
+/// A main agent is a card, a helper one indented line, and an agent without a mail address only the
+/// choice of its role.
+private struct AgentBoardRow: View {
+    let row: AgentSessionRow
+    let attached: Bool
+    @ObservedObject var store: AgentsPanelModel
+
+    var body: some View {
+        switch store.section.place(row) {
+        case .main: AgentSwiftUICard(row: row, store: store)
+        case .helper: AgentHelperLine(row: row, attached: attached, store: store)
+        case .unlisted: AgentRoleChoice(row: row, store: store)
+        }
+    }
+}
+
+private struct AgentHelperLine: View {
+    let row: AgentSessionRow
+    /// Below its own main agent.
+    let attached: Bool
+    @ObservedObject var store: AgentsPanelModel
+
+    var body: some View {
+        let status = store.section.status(row)
+        let name = store.section.boardName(row)
+        let expanded = store.options.isExpanded(row.stableID)
+        VStack(alignment: .leading, spacing: 4) {
+            Button { store.options.toggleExpanded(row.stableID) } label: {
+                HStack(spacing: 6) {
+                    Text(attached ? "↳" : "◦").foregroundStyle(.secondary)
+                    Text(name)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .layoutPriority(1)
+                    Spacer(minLength: 6)
+                    Text(status.boardText).foregroundStyle(status.turn.boardColor).fixedSize()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Helper \(name)")
+            .accessibilityValue("\(status.turnText), \(expanded ? "expanded" : "collapsed")")
+            if expanded { AgentDrawer(row: row, store: store) }
+        }
+        .font(.system(size: 11))
+        .padding(.leading, 26)
+        .padding(.trailing, 12)
+    }
+}
+
+private struct AgentRoleChoice: View {
     let row: AgentSessionRow
     @ObservedObject var store: AgentsPanelModel
-    @ViewState private var hovered = false
-    @ViewState private var copiedFlash = false
-    @ViewState private var copiedLogFlash = false
 
-    private var model: ClaudeSectionModel { store.section }
-    private var expanded: Bool { store.options.isExpanded(row.stableID) }
-    private var rowStatus: AgentRowStatus { model.status(row) }
-    private var accentColor: Color {
-        switch rowStatus.turn {
+    var body: some View {
+        let offer = store.section.offers[row.stableID] ?? RoleOffer()
+        VStack(alignment: .leading, spacing: 7) {
+            Text(store.section.boardName(row))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            if !offer.note.isEmpty { Text(offer.note).font(.system(size: 11)).foregroundStyle(.secondary) }
+            if offer.choice {
+                HStack(spacing: 8) {
+                    ForEach(AgentRole.allCases, id: \.self) { role in
+                        Button { store.onRole?(row, role) } label: {
+                            Text(role.rawValue.capitalized).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("Sign in as \(role.rawValue)")
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(store.section.boardName(row))
+    }
+}
+
+private extension ClaudeSessionsSnapshot.Turn {
+    @MainActor var boardColor: Color {
+        switch self {
         case .working: Color(nsColor: Palette.blue)
         case .needsYou, .asksYou: Color(nsColor: Palette.amber)
         case .done: Color(nsColor: Palette.mint)
@@ -538,6 +594,18 @@ private struct AgentSwiftUICard: View {
         case .open, .unknown: Color(nsColor: Palette.secondary)
         }
     }
+}
+
+private struct AgentSwiftUICard: View {
+    let row: AgentSessionRow
+    @ObservedObject var store: AgentsPanelModel
+    @ViewState private var hovered = false
+    @ViewState private var copiedFlash = false
+
+    private var model: ClaudeSectionModel { store.section }
+    private var expanded: Bool { store.options.isExpanded(row.stableID) }
+    private var rowStatus: AgentRowStatus { model.status(row) }
+    private var accentColor: Color { rowStatus.turn.boardColor }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -566,7 +634,7 @@ private struct AgentSwiftUICard: View {
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: alert.tone.color).opacity(0.14)))
                 }
                 if expanded {
-                    expandedDrawer
+                    AgentDrawer(row: row, store: store)
                 }
             }
             .padding(.leading, 10)
@@ -588,16 +656,17 @@ private struct AgentSwiftUICard: View {
             }
         }
         .onHover { hovered = $0 }
-        .help(model.tooltipLines(for: row).joined(separator: "\n"))
     }
 
     private var headerRow: some View {
         HStack(spacing: 6) {
-            Text(row.primary(title: model.title(row)))
+            Text(model.boardName(row))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                // Before the empty space beside it, which would otherwise take half.
+                .layoutPriority(1)
             Spacer(minLength: 6)
             Button {
                 store.copyText(model.copyText(for: row))
@@ -614,8 +683,9 @@ private struct AgentSwiftUICard: View {
             .help("Copy agent summary and transcript paths")
             .accessibilityLabel("Copy agent details")
 
-            Text(rowStatus.turn == .terminalClosed ? "closed" : rowStatus.turnText)
+            Text(rowStatus.boardText)
                 .font(.system(size: 10, weight: .bold))
+                .fixedSize()
                 .foregroundStyle(accentColor)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
@@ -688,6 +758,8 @@ private struct AgentSwiftUICard: View {
                 }
                 .frame(width: 28, height: 5)
                 Text(chip.text)
+                    .lineLimit(1)
+                    .fixedSize()
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(color)
             }
@@ -704,8 +776,18 @@ private struct AgentSwiftUICard: View {
                 .background(Capsule().fill(color.opacity(0.16)))
         }
     }
+}
 
-    private var expandedDrawer: some View {
+/// What a click on a card or a helper's line opens.
+private struct AgentDrawer: View {
+    let row: AgentSessionRow
+    @ObservedObject var store: AgentsPanelModel
+    @ViewState private var copiedFlash = false
+    @ViewState private var copiedLogFlash = false
+
+    private var model: ClaudeSectionModel { store.section }
+
+    var body: some View {
         let lines = model.detailLines(row, width: 520)
         let logPath = model.primaryTranscriptPath(for: row)
         let exitKey = store.exitKey(for: row)

@@ -14,6 +14,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var menuIsOpen = false
     private let claude = ClaudeMonitor()
     private let agentMail = AgentMailModel()
+    private let roles = RoleDesk(appointed: Set(UserDefaults.standard.stringArray(forKey: "AppointedOrchestrators") ?? []),
+                                 keep: { UserDefaults.standard.set($0.sorted(), forKey: "AppointedOrchestrators") })
     private var mailPanel: AgentMailPanel?
     private var agentsPanel: AgentsPanel?
     private var mcpDirectories: [String] = []
@@ -139,6 +141,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.isVisible = { [weak self] in
             self?.menuIsOpen == true || self?.mailPanel?.isInView == true || self?.agentsPanel?.isInView == true
         }
+        roles.onChange = { [weak self] in self?.claude.onChange?() }
         claude.isMenuOpen = { [weak self] in self?.menuIsOpen == true }
         NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
@@ -160,7 +163,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             agentMail.setActivity(claude.mailActivity)
             transcripts.refreshWindow()
             if self.agentsPanel?.isInView == true {
-                self.agentsPanel?.update(self.claude.model(), refreshHint: Self.refreshCaption(self.claude.refreshHint))
+                self.agentsPanel?.update(self.boardModel())
             }
             guard menuIsOpen else { return }
             let directories = claude.sessionDirectories
@@ -171,6 +174,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             updateLauncher()
             updateClaudeView()
         }
+        agentMail.onRosterStale = { [weak self] in self?.claude.rosterIsStale() }
         agentMail.onRoster = { [weak self] peers in
             self?.claude.setRoster(peers)
             if self?.checklistPanelLoaded == true {
@@ -334,7 +338,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// the Claude/Gemini quota panel so the multi-lane Agents board fills the width below cleanly.
     private func render() {
         let options = menuIsOpen ? activeAgentViewOptions : AgentViewOptions()
-        let model = claude.model()
+        let model = boardModel()
         let wide = model.usesMultiColumnLayout(for: options)
         let targetWidth = model.menuWidth(for: options, maxWidth: maxMenuWidth)
 
@@ -363,6 +367,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         let view = ClaudeSectionView(model: model, width: targetWidth, options: options, showsUsageSection: !wide)
         view.onRefresh = { [weak self] in self?.claude.manualRefresh() }
+        view.onRole = { [weak self] row, role in self?.roles.assign(role, to: row) }
         view.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
         view.onOptionsChange = { [weak self] updated in self?.activeAgentViewOptions = updated }
         view.onRequestRebuild = { [weak self] in self?.render() }
@@ -390,7 +395,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func updateClaudeView() {
         guard menuIsOpen else { return }
-        let model = claude.model()
+        let model = boardModel()
         let targetWidth = model.menuWidth(for: activeAgentViewOptions, maxWidth: maxMenuWidth)
         let wide = model.usesMultiColumnLayout(for: activeAgentViewOptions)
         let refreshText = Self.refreshCaption(claude.refreshHint)
@@ -407,15 +412,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if claudeView?.update(model, options: activeAgentViewOptions, targetWidth: targetWidth) != true { render() }
     }
 
+    /// The agents with what those without a mail address offer.
+    private func boardModel() -> ClaudeSectionModel {
+        var model = claude.model()
+        model.offers = roles.offers(for: model, roster: claude.roster)
+        return model
+    }
+
     private func openAgentsWindow(options: AgentViewOptions) {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let snapshot = self.claude.model()
-                let hint = Self.refreshCaption(self.claude.refreshHint)
+                let snapshot = self.boardModel()
                 if self.agentsPanel == nil {
                     let panel = AgentsPanel(initialModel: snapshot)
-                    panel.store.onRefresh = { [weak self] in self?.claude.manualRefresh() }
+                    panel.store.onRole = { [weak self] row, role in self?.roles.assign(role, to: row) }
                     panel.store.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
                     panel.onVisibilityChange = { [weak self] visible in
                         guard let self else { return }
@@ -428,7 +439,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     }
                     self.agentsPanel = panel
                 }
-                self.agentsPanel?.update(snapshot, refreshHint: hint)
+                self.agentsPanel?.update(snapshot)
                 self.agentsPanel?.open(options: options)
                 self.claude.refreshSessions()
             }

@@ -88,6 +88,10 @@ func runScanPaceChecks() {
     expect(.seconds(4), menuOpen: false, since: .seconds(1), "a window reads again too soon or too late")
     expect(.seconds(1), menuOpen: true, since: .seconds(1), "the open menu reads again too soon or too late")
     expect(.milliseconds(200), menuOpen: false, since: .milliseconds(4_900), "a burst at the end of the pause is split")
+    guard ScanPace.hurried(sinceLast: nil) == .zero, ScanPace.hurried(sinceLast: .seconds(9)) == .zero,
+          ScanPace.hurried(sinceLast: .milliseconds(500)) == .milliseconds(1_500) else {
+        fail("scan pace: an agent that signed in waits for more than 2 s, or not at all right after a reading")
+    }
     // A change every 100 ms for a minute.
     var last: Duration?
     var next: Duration?

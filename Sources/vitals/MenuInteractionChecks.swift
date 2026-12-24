@@ -1,7 +1,9 @@
 import AppKit
 import CoreServices
+import os
 import VitalsClaude
 import VitalsCore
+import VitalsKernel
 import VitalsMCP
 
 @MainActor
@@ -35,9 +37,8 @@ enum MenuInteractionChecks {
         try checkListWindow()
     }
 
-    /// Clean mode tucks away cold interactive Claude sessions and warm/active detached workers (< 1h),
-    /// surfaces detached workers once they reach 1h cold, keeps Copy all complete over every row,
-    /// and offers 2-click "Close N" for cold Claude sessions.
+    /// Names come from the mail roster only, a helper is never a card, an agent without an address has
+    /// nothing but the choice of its role, and Clean leaves out the cold Claude sessions.
     private static func checkColdSessions() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "SAMPLE", detail: ""),
@@ -45,46 +46,29 @@ enum MenuInteractionChecks {
         let model = SessionsPreview.samples(now: now, telemetry: telemetry)
         let cleanRows = model.displayedRows(for: AgentViewOptions())
         let allRows = model.displayedRows(for: AgentViewOptions(scope: .all))
+        let nobody = "Not in the mail list"
+        let clean = cleanRows.map(model.boardName)
         guard model.coldRows.map({ $0.session?.name }) == ["Review notes"],
-              model.hiddenDetachedRows.map({ $0.gemini?.title }) == ["Background skill check"],
-              !cleanRows.contains(where: { $0.session?.name == "Review notes" }),
-              !cleanRows.contains(where: { $0.gemini?.title == "Background skill check" }),
-              cleanRows.contains(where: { $0.gemini?.title == "Stale detached refactor" && model.isDetachedCold($0) }),
-              allRows.count == model.rows.count,
-              allRows.last?.session?.name == "Review notes" else {
-            throw CommandError.failure("Clean/All filtering did not apply cold & 1h-cold detached rules cleanly.")
+              clean == ["@local-01", "@nightly-analyzer", "@localWorker-02", "@RefTrace-21", "@example-build", "@neon-review",
+                        "@cloud-neon-web-7k2p", "@cloud-opus-review-4r8t", "@neon-skill-check", "@helium-refactor", nobody],
+              allRows.map(model.boardName).filter({ !clean.contains($0) }) == ["@example-6b"],
+              model.isDetachedCold(cleanRows[9]), !model.isDetachedCold(cleanRows[8]) else {
+            throw CommandError.failure("The board does not list main agents with their helpers below and the nameless last: \(clean).")
         }
+        try checkBoardLooks(model, rows: allRows)
+        // In its own column a helper of another column's agent stands alone.
+        guard let agy = model.displayedLanes().first(where: { $0.lane == .antigravity }), model.attachedHelpers(in: agy.rows).isEmpty else {
+            throw CommandError.failure("The detached agy chats look like helpers of the agy chat above them.")
+        }
+        try checkBoardOrder(now: now, telemetry: telemetry)
+        try checkRoleDesk(now: now, telemetry: telemetry)
+        try checkTyping()
         // Copy all always prints every agent, including hidden detached workers and cold sessions.
         let copyAll = model.copyAllText()
         guard copyAll.contains("Background skill check"),
               copyAll.contains("Stale detached refactor"),
-              copyAll.contains("Review notes") else {
-            throw CommandError.failure("Copy all dropped a hidden detached or cold agent.")
-        }
-
-        // Detached scratchpad Claude worker (<1h hidden in Clean, >=1h surfaced in Clean, always in Copy all).
-        let scratchWarm = ClaudeSession(
-            pid: 99_001, sessionId: "scratch-warm", name: "h-ls2-1f", status: .busy,
-            cwd: "/private/tmp/claude-501/s/123/scratchpad/wave/projects/h-ls2",
-            startedAt: now.addingTimeInterval(-300), updatedAt: now, version: "2.1.357"
-        )
-        let scratchCold = ClaudeSession(
-            pid: 99_002, sessionId: "scratch-cold", name: "h-sl2-b5", status: .idle,
-            cwd: "/private/tmp/claude-501/s/123/scratchpad/wave/projects/h-sl2",
-            startedAt: now.addingTimeInterval(-7_200), updatedAt: now.addingTimeInterval(-4_000), version: "2.1.357"
-        )
-        let scratchModel = ClaudeSectionModel(
-            telemetry: telemetry,
-            sessions: ClaudeSessionsSnapshot(sessions: [scratchWarm, scratchCold], capturedAt: now),
-            now: now
-        )
-        let scratchClean = scratchModel.displayedRows(for: AgentViewOptions())
-        guard scratchModel.isHiddenDetachedWorker(scratchModel.rows[0]),
-              scratchModel.isDetachedCold(scratchModel.rows[1]),
-              scratchClean.map({ $0.session?.name }) == ["h-sl2-b5"],
-              scratchModel.copyAllText().contains("h-ls2-1f"),
-              scratchModel.copyAllText().contains("h-sl2-b5") else {
-            throw CommandError.failure("Scratchpad detached worker 1h-cold visibility or Copy all failed.")
+              copyAll.contains("@example-6b"), copyAll.contains("Name nobody should read") else {
+            throw CommandError.failure("Copy all dropped a detached or cold agent.")
         }
 
         let cleanLanes = model.displayedLanes(for: AgentViewOptions())
@@ -122,25 +106,10 @@ enum MenuInteractionChecks {
               board.allCards.count == cleanRows.count else {
             throw CommandError.failure("Columns mode did not render 4 platform lane columns with \(cleanRows.count) cards.")
         }
-        guard let detachedBtn = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Toggle detached workers" }),
-              !detachedBtn.isHidden, detachedBtn.currentTitle == "+1 det" || detachedBtn.currentTitle == "+1 detached" else {
-            throw CommandError.failure("Clean mode did not expose the +1 detached toggle pill.")
-        }
         // A new reading of the same agents changes the cards that are there.
         guard view.update(SessionsPreview.samples(now: now.addingTimeInterval(1), telemetry: telemetry)),
               menu.items[1].view === board, board.allCards.count == cleanRows.count else {
             throw CommandError.failure("The columns were built anew for a reading of the same agents.")
-        }
-        detachedBtn.press()
-        guard let updatedBoard = menu.items[1].view as? AgentsBoardView,
-              updatedBoard.allCards.count == cleanRows.count + 1,
-              updatedBoard.allCards.contains(where: { $0.accessibilityLabel() == "Background skill check" }) else {
-            throw CommandError.failure("Toggling +1 detached did not reveal the active detached worker in place.")
-        }
-        detachedBtn.press()
-        guard let restoredBoard = menu.items[1].view as? AgentsBoardView,
-              restoredBoard.allCards.count == cleanRows.count else {
-            throw CommandError.failure("Toggling +1 detached off did not hide the active detached worker again.")
         }
 
         // Switching to List mode renders each card as its own menu item cleanly.
@@ -167,11 +136,285 @@ enum MenuInteractionChecks {
         close.press()
         guard log.ended == [[41_003]], log.copied.count == 1, close.currentTitle == "closed 1 · copied",
               log.copied[0].hasPrefix("1 Claude Code session was closed because its prompt cache was cold."),
-              log.copied[0].contains("Review notes · /Users/example/RiderProjects/example"),
+              log.copied[0].contains("@example-6b · /Users/example/RiderProjects/example"),
               log.copied[0].contains("resume: cd '/Users/example/RiderProjects/example' && claude --resume 'sample-41003'") else {
             throw CommandError.failure("The second click did not end the cold session and copy its handoff prompt: \(log.ended), \(log.copied.first?.prefix(200) ?? "nothing copied").")
         }
         ClaudeSectionView.closedNote = nil
+    }
+
+    /// What each place looks like and says, open and closed, and that no other name shows up.
+    private static func checkBoardLooks(_ model: ClaudeSectionModel, rows: [AgentSessionRow]) throws {
+        let foreign = ["Label of", "earlier-", "-example-", "Name nobody", "Another title", "Sessions view", "Review notes", "Track prompt",
+                       "Review today's", "Background skill", "Explore desktop", "Nightly analyzer run", "Rename the interfaces"]
+        var heights: [String: Set<CGFloat>] = [:]
+        let attached = model.attachedHelpers(in: rows)
+        guard Set(rows.filter { attached.contains($0.stableID) }.map(model.boardName)) == ["@nightly-analyzer", "@localWorker-02"] else {
+            throw CommandError.failure("A helper stands below an agent that is not its own.")
+        }
+        for row in rows {
+            let place = model.place(row)
+            for expanded in [false, true] {
+                let card = AgentCardView(width: 320)
+                card.update(row, model: model, expanded: expanded, attached: attached.contains(row.stableID))
+                card.layoutSubtreeIfNeeded()
+                func texts(_ view: NSView) -> [String] {
+                    (view.isHidden ? [] : [(view as? NSTextField)?.stringValue, view.toolTip].compactMap { $0 }
+                        + view.subviews.filter { !$0.isHidden }.flatMap(texts)) + [view.accessibilityLabel() ?? ""]
+                }
+                let shown = texts(card)
+                if let name = foreign.first(where: { name in shown.contains { $0.contains(name) } }) {
+                    throw CommandError.failure("The board shows \(name) beside the mail address of \(model.boardName(row)): \(shown).")
+                }
+                let choices = AgentRole.allCases.filter { card.roleButtons[$0]?.isHidden == false }
+                switch place {
+                case .main(let name):
+                    if !expanded { heights["main", default: []].insert(card.frame.height) }
+                    guard card.accessibilityLabel() == name, choices.isEmpty, !card.copyButton.isHidden else {
+                        throw CommandError.failure("The main agent \(name) reads \(String(describing: card.accessibilityLabel())).")
+                    }
+                case .helper(let name):
+                    if !expanded { heights["helper", default: []].insert(card.frame.height) }
+                    guard card.accessibilityLabel() == "Helper \(name)", shown.contains((attached.contains(row.stableID) ? "↳ " : "◦ ") + name), choices.isEmpty, card.copyButton.isHidden else {
+                        throw CommandError.failure("The helper \(name) reads \(String(describing: card.accessibilityLabel())), \(shown).")
+                    }
+                case .unlisted:
+                    guard choices == AgentRole.allCases, card.exitButton.isHidden, card.drawerCopyButton.isHidden, card.copyButton.isHidden,
+                          card.accessibilityChildren()?.count == 2 else {
+                        throw CommandError.failure("An agent without a mail address offers more or less than its two roles: \(shown).")
+                    }
+                }
+            }
+        }
+        guard let card = heights["main"]?.min(), let line = heights["helper"]?.max(), line * 2 < card else {
+            throw CommandError.failure("A helper takes as much room as a main agent: \(heights).")
+        }
+    }
+
+    /// One click gives one role: the pane gets one prompt, a second click changes nothing, and the
+    /// row says what happens until the name is in the roster.
+    private static func checkRoleDesk(now: Date, telemetry: ClaudeTelemetrySnapshot) throws {
+        func session(_ pid: Int32, _ status: ClaudeSession.Status) -> ClaudeSession {
+            ClaudeSession(pid: pid, sessionId: "role-\(pid)", name: "role-\(pid)", status: status, cwd: "/example",
+                          startedAt: now, updatedAt: now, version: nil)
+        }
+        func model(_ sessions: [ClaudeSession], peers: [AgentMailPeer] = []) -> ClaudeSectionModel {
+            ClaudeSectionModel(telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: sessions, capturedAt: now), now: now, peers: peers)
+        }
+        guard let pane = TmuxPane(environment: ["TMUX": "/tmp/example,71,0", "TMUX_PANE": "%3"]), pane.server == 71,
+              TmuxPane(environment: ["TMUX": "/tmp/example,71,0", "TMUX_PANE": "%3; rm"]) == nil, TmuxPane(environment: ["TMUX": "/tmp/example", "TMUX_PANE": "%3"]) == nil,
+              TmuxPane(environment: [:]) == nil else {
+            throw CommandError.failure("A tmux pane is not read from its two variables.")
+        }
+        let sent = OSAllocatedUnfairLock(initialState: [String]())
+        let refusal = OSAllocatedUnfairLock<TmuxPane.Refusal?>(initialState: nil)
+        var kept: Set<String> = []
+        let desk = RoleDesk(keep: { kept = $0 }, pane: { $0 == 3 ? nil : pane }, submit: { _, _, line in
+            sent.withLock { $0.append(line) }
+            return refusal.withLock { $0 }
+        })
+        func local(_ address: String, session: String, signedOut: Date? = nil) -> AgentMailPeer {
+            AgentMailPeer(name: "claude-example-\(address)", label: "x", harness: "claude", session: session, live: true, cwd: "/example", address: address, signedOut: signedOut)
+        }
+        // Everybody with orchestrator in one of the names, also a web chat that is no longer on the board and that
+        // agent-mail calls by a number, but not who signed out or whose inbox has closed.
+        let web = AgentMailPeer(name: "cloud-orchestrator", label: "orchestrator", harness: "cloud", session: "orchestrator", live: false, cwd: "",
+                                address: "cloud-07", lastCallAt: now.addingTimeInterval(-3 * 3_600))
+        let closed = AgentMailPeer(name: "claude-example-closed", label: "orchestrator-old", harness: "claude", session: "closed", live: false, cwd: "/example",
+                                   address: "local-43", reachable: false)
+        let named = AgentMailPeer(name: "claude-example-named", label: "orchestrator-main", harness: "claude", session: "named", live: true, cwd: "/example",
+                                  address: "local-42", aliases: ["orchestrator-main"])
+        let roster = [web, closed, named, local("localOrchestrator-46", session: "o"), local("localWorker-47", session: "w"),
+                      local("localOrchestrator-44", session: "gone", signedOut: now), local("cordinator", session: "c")]
+        let sessions = [session(1, .idle), session(2, .busy), session(3, .idle), session(4, .waiting), session(5, .idle)]
+        let asking = SessionBurn(pid: 5, name: "asks", cwd: "/example", counts: TokenCounts(), minutes: 15, asksUser: true)
+        var board = ClaudeSectionModel(telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: sessions, capturedAt: now), now: now, burns: [5: asking], peers: roster)
+        func offers(_ at: Date = .now) -> [RoleOffer?] {
+            let all = desk.offers(for: board, roster: roster, now: at)
+            return sessions.map { session in board.rows.first { $0.session?.pid == session.pid }.flatMap { all[$0.stableID] } }
+        }
+        func row(_ pid: Int32) -> AgentSessionRow { board.rows.first { $0.session?.pid == pid }! }
+        // One that ended its turn with a question would take the prompt for the answer.
+        guard offers() == [.choice, .busy, .unreachable, .asksFirst, .asksFirst] else {
+            throw CommandError.failure("The offers of an idle, a working, an unreachable, a waiting and an asking agent read \(offers()).")
+        }
+        // Until agent-mail has answered, nobody is known not to be signed in.
+        board.rosterRead = false
+        guard desk.offers(for: board, roster: nil).isEmpty, board.boardName(row(1)) == "The mail list is not read yet" else {
+            throw CommandError.failure("Agents are offered a role before the mail list was read.")
+        }
+        desk.assign(.worker, to: row(1))
+        board.rosterRead = true
+        _ = offers()
+        func settle(_ done: () -> Bool) { let end = Date().addingTimeInterval(3); while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } }
+        for pid in 1...5 { desk.assign(.worker, to: row(Int32(pid))) }
+        desk.assign(.orchestrator, to: row(1))
+        settle { !sent.withLock { $0.isEmpty } }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let targets = RoleDesk.orchestrators(in: roster)
+        guard targets == ["cloud-07", "local-42", "localOrchestrator-46"], sent.withLock({ $0 }) == [RoleDesk.prompt(.worker, orchestrators: targets)],
+              offers() == [.waking(.worker), .busy, .unreachable, .asksFirst, .asksFirst],
+              offers(.now.addingTimeInterval(RoleDesk.patience + 5)).first == .noAnswer(.worker, choice: true) else {
+            throw CommandError.failure("Two clicks on one agent, or one on a busy one, sent \(sent.withLock { $0 }); offers \(offers()).")
+        }
+        // After a minute without an answer, or after a wake that was not typed, the choice is there again.
+        refusal.withLock { $0 = .notInFront }
+        _ = offers(.now.addingTimeInterval(RoleDesk.patience + 5))
+        desk.assign(.orchestrator, to: row(1))
+        settle { offers().first == .refused(.notInFront, choice: true) }
+        guard offers().first == .refused(.notInFront, choice: true), kept.isEmpty, sent.withLock({ $0.count }) == 2 else {
+            throw CommandError.failure("A prompt that was not typed reads as under way: \(offers()).")
+        }
+        // A click makes an orchestrator, whatever agent-mail calls it, and the next worker reports to it, also after a
+        // `/clear`. Once it carries out an order itself it is none any more.
+        refusal.withLock { $0 = nil }
+        desk.assign(.orchestrator, to: row(1))
+        settle { sent.withLock { $0.count } == 3 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        _ = desk.offers(for: board, roster: roster + [local("local-48", session: "role-1")])
+        guard kept == ["48"], RoleDesk.orchestrators(in: [local("local-48", session: "after-clear")], appointed: kept) == ["local-48"] else {
+            throw CommandError.failure("An appointed orchestrator is not known: \(kept).")
+        }
+        _ = desk.offers(for: board, roster: roster + [local("localWorker-48", session: "after-clear")])
+        guard kept.isEmpty else { throw CommandError.failure("A worker is still an appointed orchestrator: \(kept).") }
+        let worker = RoleDesk.prompt(.worker, orchestrators: ["cloud-07", "localOrchestrator-46"]), alone = RoleDesk.prompt(.worker, orchestrators: [])
+        let orchestrator = RoleDesk.prompt(.orchestrator, orchestrators: targets)
+        guard worker.hasPrefix("Report to: @cloud-07, @localOrchestrator-46. Vitals: "),
+              worker.contains("`agent-mail report-to @cloud-07 @localOrchestrator-46` and then `agent-mail join`"),
+              alone.contains("`Human:` line"), !alone.contains("report-to"),
+              orchestrator.contains("Run `agent-mail report-to --clear` and then `agent-mail join`"), !orchestrator.contains("Report to:"),
+              [worker, alone, orchestrator].allSatisfy({ !$0.contains("\n") }),
+              RoleDesk.orchestrators(in: [local("orchestrator;x", session: "e")]).isEmpty else {
+            throw CommandError.failure("The prompt for a role names the wrong command or report target: \(worker) | \(orchestrator)")
+        }
+        // Once the name is in the roster, the row is an agent like any other; once it signed out, it has none again.
+        let joined = model([sessions[0]], peers: [local("localWorker-02", session: "role-1")])
+        let left = model([sessions[0]], peers: [local("localWorker-02", session: "role-1", signedOut: now)])
+        guard desk.offers(for: joined, roster: roster).isEmpty, joined.rows.first.map(joined.boardName) == "@localWorker-02",
+              left.rows.first.map(left.place) == .unlisted else {
+            throw CommandError.failure("An agent that signed in still offers a role, or one that signed out keeps its name.")
+        }
+    }
+
+    /// Who stands below whom, and which rows count.
+    private static func checkBoardOrder(now: Date, telemetry: ClaudeTelemetrySnapshot) throws {
+        func session(_ pid: Int32) -> ClaudeSession {
+            ClaudeSession(pid: pid, sessionId: "s\(pid)", name: "s\(pid)", status: .idle, cwd: "/example", startedAt: now, updatedAt: now, version: nil)
+        }
+        func peer(_ pid: Int32, _ chain: String...) -> AgentMailPeer {
+            AgentMailPeer(name: "claude-example-\(pid)", label: "x", harness: "claude", session: "s\(pid)", live: true, cwd: "/example",
+                          address: String(chain.last!.dropFirst()), chain: chain)
+        }
+        func agy(_ id: String, shared: Bool = true, environment: GeminiEnvironment = .antigravity) -> GeminiSession {
+            GeminiSession(environment: environment, sessionId: id, pid: environment == .antigravity ? 90 : nil, status: .idle, isSharedServer: shared)
+        }
+        func agyPeer(_ id: String, _ address: String, reportTo: String? = nil) -> AgentMailPeer {
+            AgentMailPeer(name: "neon-example-\(id)", label: "x", harness: "agy", session: id, live: true, cwd: "/example", address: address, reportTo: reportTo)
+        }
+        let tab = "0123456789abcdef"
+        let added = WebChatShadow(day: WebChatShadow.day(of: now), added: [WebChatLink(url: "https://gemini.google.com/app/\(tab)", addedAt: now)])
+        let model = ClaudeSectionModel(
+            telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: [1, 2, 3, 4, 5].map(session), capturedAt: now), now: now,
+            gemini: [agy("a"), agy("b"), agy(tab, environment: .geminiApp), agy("fedcba9876543210", environment: .geminiApp)],
+            peers: [peer(1, "@local-01"), peer(2, "@local-01", "@localOrchestrator-02"), peer(3, "@local-01", "@localOrchestrator-02", "@localWorker-03"),
+                    peer(4, "@local-04"), peer(5, "@unbekannt", "@localWorker-05"),
+                    agyPeer("a", "local-06"), agyPeer("b", "local-07"),
+                    AgentMailPeer(name: "claude-example-9", label: "x", harness: "claude", session: "s9", live: true, cwd: "/example", address: "local-09")],
+            shadow: added,
+            // The shared agy server hangs below agent 4, and agent 4 runs in tmux.
+            starters: [4: .tmux, 90: .agent(4)], awaited: ["s9"])
+        let shown = model.displayedRows(for: AgentViewOptions(scope: .all))
+        let names = shown.map(model.boardName)
+        guard names == ["@local-01", "@localOrchestrator-02", "@localWorker-03", "@local-04", "@local-06", "@local-07", "gemini.app chat", "@localWorker-05"],
+              Set(shown.filter { model.attachedHelpers(in: shown).contains($0.stableID) }.map(model.boardName)) == ["@localOrchestrator-02", "@localWorker-03"],
+              model.rows.count == shown.count else {
+            throw CommandError.failure("The board reads \(names), counted as \(model.rows.count).")
+        }
+    }
+
+    /// Typing into a terminal, with a tmux of its own: only what the agent itself reads gets the line.
+    private static func checkTyping() throws {
+        guard let tmux = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"].first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            Printer.out("skip  typing into tmux: no tmux here")
+            return
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vt-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let socket = folder.appendingPathComponent("s").path
+        @discardableResult func run(_ arguments: [String]) -> String {
+            let task = Process()
+            let output = Pipe()
+            task.executableURL = URL(fileURLWithPath: tmux)
+            task.arguments = ["-S", socket] + arguments
+            task.standardOutput = output
+            task.standardError = FileHandle.nullDevice
+            guard (try? task.run()) != nil else { return "" }
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        defer {
+            run(["kill-server"])
+            try? FileManager.default.removeItem(at: folder)
+        }
+        // A stand-in for an agent: it shows an empty input line and writes down what it reads. Its child has no
+        // terminal of its own but the same variables, as a session has that another agent started.
+        let script = folder.appendingPathComponent("agent.sh")
+        try Data("""
+        sleep 60 < /dev/null > /dev/null 2>&1 &
+        echo $! > "\(folder.path)/child"
+        prompt() { printf '\\r\\033[K\\342\\235\\257 \\n\\033[K──────\\033[1A\\r\\033[2C'; }
+        prompt
+        while IFS= read -r line; do printf '%s\\n' "$line" >> "\(folder.path)/heard"; prompt; done
+        """.utf8).write(to: script)
+        run(["-f", "/dev/null", "new-session", "-d", "-x", "120", "-y", "20", "-s", "check", "exec /bin/sh \(script.path)"])
+        func text(_ name: String) -> String { ((try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        func until(_ done: () -> Bool) -> Bool { let end = Date().addingTimeInterval(10); while !done(), Date() < end { usleep(50_000) }; return done() }
+        guard until({ !text("child").isEmpty && run(["capture-pane", "-p", "-t", "check"]).contains("❯") }), let child = Int32(text("child")),
+              let agent = Int32(run(["display-message", "-p", "-t", "check", "#{pane_pid}"])),
+              // What both have in their environment. macOS hides that of its own programs, so it is put together here.
+              let pane = TmuxPane(environment: ["TMUX": "\(socket),\(run(["display-message", "-p", "-t", "check", "#{pid}"])),0",
+                                                "TMUX_PANE": run(["display-message", "-p", "-t", "check", "#{pane_id}"])]) else {
+            throw CommandError.failure("The stand-in agent did not start in tmux.")
+        }
+        let program = URL(fileURLWithPath: tmux)
+        var asked = 0
+        guard pane.submit("one line", to: child, tmux: program, isReady: { true }) == .notInFront else {
+            throw CommandError.failure("A line for a child went to its parent's terminal.")
+        }
+        guard pane.submit("one line", to: agent, tmux: program, isReady: { asked += 1; return false }) == .changed, asked == 1 else {
+            throw CommandError.failure("A line went to an agent that no longer waits, asked \(asked) times.")
+        }
+        run(["send-keys", "-t", "check", "-l", "half a sentence"])
+        guard until({ run(["capture-pane", "-p", "-t", "check"]).contains("half") }), pane.submit("one line", to: agent, tmux: program, isReady: { true }) == .noPrompt else {
+            throw CommandError.failure("A line was added to a draft.")
+        }
+        run(["send-keys", "-t", "check", "C-u"])
+        run(["copy-mode", "-t", "check"])
+        guard until({ !run(["capture-pane", "-p", "-t", "check"]).contains("half") }), pane.submit("one line", to: agent, tmux: program, isReady: { true }) == .scrolledBack else {
+            throw CommandError.failure("A line went to a terminal that is scrolled back.")
+        }
+        run(["send-keys", "-t", "check", "-X", "cancel"])
+        guard text("heard").isEmpty, pane.submit("one line", to: agent, tmux: program, isReady: { true }) == nil, until({ text("heard") == "one line" }) else {
+            throw CommandError.failure("The agent heard: \(text("heard"))")
+        }
+        // Synchronized panes all get what one of them gets.
+        run(["split-window", "-d", "-t", "check", "sleep 60"])
+        run(["set-option", "-w", "-t", "check", "synchronize-panes", "on"])
+        guard pane.submit("another line", to: agent, tmux: program, isReady: { true }) == .notInFront else {
+            throw CommandError.failure("A line went to every pane of the window.")
+        }
+        run(["set-option", "-w", "-t", "check", "synchronize-panes", "off"])
+        // It stops waiting between the text and the Return: the text is taken back.
+        var looks = 0
+        guard pane.submit("another line", to: agent, tmux: program, isReady: { looks += 1; return looks == 1 }) == .changed,
+              until({ !run(["capture-pane", "-p", "-t", pane.pane]).contains("another line") }), text("heard") == "one line" else {
+            throw CommandError.failure("A line was sent to an agent that no longer waits, or stayed in its input: \(text("heard"))")
+        }
+        guard let other = TmuxPane(environment: ["TMUX": "\(socket),1,0", "TMUX_PANE": pane.pane]),
+              other.submit("one line", to: agent, tmux: program, isReady: { true }) == .unreachable else {
+            throw CommandError.failure("A line went to a tmux server that is not the agent's.")
+        }
     }
 
     /// The launcher's buttons: each is one accessibility element with its feature's name and its
@@ -440,15 +683,16 @@ enum MenuInteractionChecks {
         section.add(to: menu)
         // All 7 agents render immediately as card items (no "Show more" fold button).
         guard menu.items.count == 8,
-              let lastCard = menu.items.last?.view as? AgentCardView,
-              lastCard.accessibilityLabel() == "@reviewer",
-              let collapsedValue = lastCard.accessibilityValue() as? String,
+              let card = menu.items[1].view as? AgentCardView,
+              card.accessibilityLabel() == "@reviewer",
+              menu.items.dropFirst(2).allSatisfy({ ($0.view as? AgentCardView)?.accessibilityLabel() == "Not in the mail list" }),
+              let collapsedValue = card.accessibilityValue() as? String,
               collapsedValue.contains("asks you") else {
             throw CommandError.failure("The redesigned Agents section did not render all seven cards directly: items=\(menu.items.count).")
         }
-        let collapsedHeight = lastCard.frame.height
-        guard lastCard.accessibilityPerformPress(),
-              let expandedCard = menu.items.last?.view as? AgentCardView,
+        let collapsedHeight = card.frame.height
+        guard card.accessibilityPerformPress(),
+              let expandedCard = menu.items[1].view as? AgentCardView,
               expandedCard.frame.height > collapsedHeight,
               let expandedValue = expandedCard.accessibilityValue() as? String,
               expandedValue.contains("Cache expiry not reported") else {
@@ -473,7 +717,7 @@ enum MenuInteractionChecks {
         let panelModel = AgentsPanelModel(section: SessionsPreview.samples(now: now, telemetry: telemetry))
         var panelCopied: String?
         panelModel.copyText = { panelCopied = $0 }
-        panelModel.options.searchQuery = "Stale detached"
+        panelModel.options.searchQuery = "helium-ref"
         guard panelModel.displayedRows.count == 1,
               panelModel.displayedRows[0].gemini?.title == "Stale detached refactor" else {
             throw CommandError.failure("AgentsPanel search did not match the detached cold agent.")
@@ -481,7 +725,7 @@ enum MenuInteractionChecks {
         panelModel.copyAll()
         guard let copied = panelCopied,
               copied.contains("Background skill check"),
-              copied.contains("Review notes") else {
+              copied.contains("@example-6b") else {
             throw CommandError.failure("AgentsPanel Copy all did not export every agent regardless of search/filter.")
         }
     }
@@ -539,10 +783,9 @@ enum MenuInteractionChecks {
             burns: sample.burns, caches: sample.caches, peers: [renamed])
         let labeled = named.rows.first.map { named.detailLines($0, width: 320).map(\.plain) } ?? []
         guard let row = named.rows.first, row.primary(title: named.title(row)) == "@Onboarding-guide",
-              Array(labeled.prefix(3)) == ["auto title: Track prompt cache changes in the menu",
-                                           "original address: @claude-example-0123456789", "earlier name: example-6b"],
+              !labeled.contains(where: { $0.contains("Track prompt") || $0.contains("0123456789") || $0.contains("example-6b") }),
               row.record(title: named.title(row)).hasPrefix("@Onboarding-guide") else {
-            throw CommandError.failure("A renamed session does not lead with its messaging name and label the rest.")
+            throw CommandError.failure("A renamed session does not lead with its mail address, or shows another name: \(labeled).")
         }
         let renamedView = AgentCardView()
         var renamedCopied: String?
@@ -557,19 +800,16 @@ enum MenuInteractionChecks {
               claudeCopied.contains("Workspace: \(sessions[0].cwd)"),
               claudeCopied.contains("Session: \(sessions[0].sessionId)"),
               claudeCopied.contains("Auto title: Track prompt cache changes in the menu"),
-              claudeCopied.contains("Cache stats: "),
-              let claudeTip = renamedView.toolTip,
-              claudeTip.contains("Address & harness: @Onboarding-guide · claude ("),
-              claudeTip.contains("prompt cache: TTL "),
-              claudeTip.hasSuffix("\nClick to expand · Copy icon copies details") else {
-            throw CommandError.failure("Renamed Claude card copy or tooltip lost labeled headers: \(renamedCopied ?? "nil")")
+              claudeCopied.contains("Cache stats: "), renamedView.toolTip == nil else {
+            throw CommandError.failure("Renamed Claude card copy lost labeled headers: \(renamedCopied ?? "nil")")
         }
 
         let orphan = ClaudeSession(pid: 9, sessionId: "orphan", name: "closed-tab", status: .waiting, cwd: "/example",
                                    startedAt: now, updatedAt: now, version: nil, waitingFor: "dialog open",
                                    terminalClosed: true)
         let closed = ClaudeSectionModel(telemetry: telemetry,
-            sessions: ClaudeSessionsSnapshot(sessions: [orphan], capturedAt: now), now: now)
+            sessions: ClaudeSessionsSnapshot(sessions: [orphan], capturedAt: now), now: now,
+            peers: [peer("closed-tab", "claude", "orphan")])
         guard let lost = closed.rows.first, closed.status(lost).turn == .terminalClosed,
               !closed.status(lost).turn.needsUser,
               lost.record(title: nil).contains("terminal closed, was waiting: dialog open"),
@@ -685,24 +925,24 @@ enum MenuInteractionChecks {
             peers: [agyPeer, staleAgyPeer, neonCloud, claudeCloud],
             transcripts: ["agy:\(agySession.sessionId)": agyTranscript]
         )
-        guard model.rows.count == 4,
+        // A tab without a mail address is no agent of the board; `vitals gemini` still lists it.
+        guard model.rows.count == 3, !model.rows.contains(where: { $0.gemini?.environment == .geminiApp }),
               !model.rows.contains(where: { $0.peer?.name == "neon-stale-deadbeef00" }),
               let agyRow = model.rows.first(where: { $0.gemini?.environment == .antigravity }),
               agyRow.primary(title: model.title(agyRow)) == "@neon-example-0123456789",
               agyRow.context == "agy · neon xhigh · ~/example",
               model.status(agyRow).turn == .working,
               model.detailLines(agyRow, width: 320).map(\.plain) == [
-                  "title: agy-neon-sample",
                   "cache ◐ 22m idle (no TTL) · hit 91% · misses 1",
                   "jsonl: transcript.jsonl (+full)"
               ],
               // An agy chat draws no fake countdown gauge bar: the variable band (5-90m) is amber
               // and the tooltip explains that Gemini has no fixed TTL.
-              model.detailLines(agyRow, width: 320)[1].segments.contains(where: {
+              model.detailLines(agyRow, width: 320)[0].segments.contains(where: {
                   $0.color == Palette.amber && $0.text == "◐ 22m idle (no TTL)" && $0.gauge == nil
               }),
               model.tooltipLines(for: agyRow).contains(where: { $0.contains("implicit cache (no fixed TTL)") }),
-              let webRow = model.rows.first(where: { $0.gemini?.environment == .geminiApp }),
+              let webRow = AgentSessionRow.merge([], gemini: [webSession], peers: [], hiddenSessions: []).first,
               webRow.primary(title: model.title(webRow)) == "Fixture Web Chat",
               webRow.context == "gemini.app · Chrome",
               model.status(webRow).turn == .open,
@@ -723,7 +963,7 @@ enum MenuInteractionChecks {
               let allText = copiedAll,
               allText.contains("Address & harness: @neon-example-0123456789 · agy\nModel & effort: neon xhigh\nState & PID: working · pid 55001\n"),
               allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (18%) ctx\nCache stats: cache ◐ 22m idle (no TTL) · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
-              allText.contains("\n\nName & harness: Fixture Web Chat · gemini.app · Chrome\nState: active tab\nURL: https://gemini.google.com/app/deadbeef12345678"),
+              !allText.contains("Fixture Web Chat"),
               allText.contains("Address & harness: @cloud-neon-web-1a2b · gemini.app · cloud\nState: hosted · hosted relay inbox") else {
             throw CommandError.failure("Copy all did not emit labeled multi-block headers: \(copiedAll ?? "nil")")
         }
@@ -833,8 +1073,8 @@ enum MenuInteractionChecks {
               model.compactContext(agyRow).text == "×6 · 18%",
               (rowView.accessibilityValue() as? String)?.contains("×6 · 180k (18%) ctx") == true,
               rowView.copyButton.accessibilityPerformPress(),
-              agyCopied == model.copyText(for: agyRow),
-              rowView.toolTip?.contains("Model & effort: neon xhigh") == true else {
+              agyCopied == model.copyText(for: agyRow), agyCopied?.contains("Model & effort: neon xhigh") == true,
+              rowView.toolTip == nil else {
             throw CommandError.failure("Standalone agy cards must offer Exit when expanded, show 1M-base percentage, and copy labeled headers.")
         }
         rowView.exitButton.press()
@@ -896,7 +1136,8 @@ enum MenuInteractionChecks {
             telemetry: telemetry,
             sessions: ClaudeSessionsSnapshot(sessions: [claudeSession], capturedAt: now),
             now: now,
-            burns: [claudeSession.pid: claudeBurn]
+            burns: [claudeSession.pid: claudeBurn],
+            peers: [AgentMailPeer(name: "claude-1m", label: "claude-1m", harness: "claude", session: claudeSession.sessionId, live: true, cwd: "/example")]
         )
         let claudeRow = claudeModel.rows[0]
         rowView.update(claudeRow, model: claudeModel, expanded: false)
@@ -943,13 +1184,11 @@ enum MenuInteractionChecks {
         guard lines.contains("jsonl: 22222222….jsonl · +1 earlier · 1 subagent") else {
             throw CommandError.failure("Compact transcript line missing on agent row: \(lines)")
         }
-        let rowView = AgentCardView()
-        rowView.update(row, model: model, expanded: true)
-        guard let tip = rowView.toolTip,
-              tip.contains("22222222-2222-4222-8222-222222222222.jsonl"),
+        let tip = model.copyText(for: row)
+        guard tip.contains("22222222-2222-4222-8222-222222222222.jsonl"),
               tip.contains("earlier jsonl: /example/11111111-1111-4111-8111-111111111111.jsonl"),
               tip.contains("Explore fixture: /example/subagents/agent-1.jsonl") else {
-            throw CommandError.failure("Row tooltip did not list current, earlier and subagent .jsonl paths.")
+            throw CommandError.failure("The copied record did not list current, earlier and subagent .jsonl paths: \(tip)")
         }
         let transcriptsMenu = TranscriptsMenu()
         guard let rootItem = transcriptsMenu.makeItem(model: model),
