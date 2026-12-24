@@ -1,5 +1,4 @@
 import VitalsCore
-import VitalsKernel
 
 // The board must never show a helper like a main agent, nor any name but the one in the mail roster.
 
@@ -23,10 +22,9 @@ func runAgentPlaceChecks() {
     expect(starter(131) == .tmux && starter(133) == .tmux, "an agent in tmux does not count as a helper")
     expect(starter(999) == nil && starter(150) == .agent(150), "a missing process or a loop breaks the walk")
 
-    expect(AgentRole.of(address: "localWorker-47") == .worker && AgentRole.of(address: "localorchestrator-46") == .orchestrator,
-           "a role name is not recognized")
-    expect(["local-45", "worker-1", "localWorker", "localWorker-", "localWorker-x1", "localWorker-1a", "localCoworker-1", "cloud-orchestrator", "cloud-07"].allSatisfy { AgentRole.of(address: $0) == nil },
-           "a name that only looks like a role counts as one")
+    expect(["@local-45", "localWorker-45", "@localOrchestrator-45 [00cf40]"].allSatisfy { AgentPlace.key($0) == "local-45" }
+           && AgentPlace.key("@cloud-07") == "cloud-07" && AgentPlace.key("cordinator") == "cordinator" && AgentPlace.key("vitals-45") == "vitals-45",
+           "an agent's number is not its key in every spelling")
 
     // agent-mail's word comes first, then the process list.
     func place(_ address: String?, _ chain: [String] = [], _ starter: AgentStarter? = nil, detached: Bool = false) -> AgentPlace {
@@ -36,24 +34,16 @@ func runAgentPlaceChecks() {
     expect(place("local-45", ["@local-45"], .tmux) == .main(name: "@local-45") && place("local-45", ["@local-45"], detached: true) == .main(name: "@local-45"),
            "a chat Alexander talks to is a helper in tmux or in the background")
     expect(place("local-48", ["@local-48"], .agent(7)) == .helper(name: "@local-48"), "an agent that another one started looks like a main agent")
-    expect(place("localWorker-47", ["@local-45", "@localWorker-47"]).isHelper && place("localWorker-47", ["@unbekannt", "@localWorker-47"]).isHelper
-           && place("localWorker-47").isHelper, "a worker looks like a main agent")
-    expect(place("localOrchestrator-46", ["@local-45", "@localOrchestrator-46"]).isHelper, "an orchestrator with somebody above it looks like a main agent")
-    expect(place("localOrchestrator-46", ["@unbekannt", "@localOrchestrator-46"]).isHelper, "an orchestrator whose orderer has no name looks like a main agent")
+    expect(place("localWorker-47", ["@localOrchestrator-45", "@localWorker-47"]).isHelper && place("localWorker-47", ["@unbekannt", "@localWorker-47"]).isHelper,
+           "a worker looks like a main agent")
+    expect(place("localOrchestrator-46", ["@localOrchestrator-45", "@localOrchestrator-46"]).isHelper
+           && place("localOrchestrator-46", ["@unbekannt", "@localOrchestrator-46"]).isHelper, "an orchestrator with somebody above it looks like a main agent")
+    expect(place("localOrchestrator-45", ["@localOrchestrator-45"], .tmux) == .main(name: "@localOrchestrator-45"), "an orchestrator that nobody stands above is no main agent")
     expect(place("vitals-08") == .main(name: "@vitals-08") && place("vitals-08", [], .tmux).isHelper && place("vitals-08", [], detached: true).isHelper,
            "a name from before the numbers is judged wrong")
     expect(place(nil, [], .agent(7)) == .unlisted && place("") == .unlisted, "an agent without an address got a name")
     expect(AgentPlace.orderers(["@unbekannt", "@localOrchestrator-46", "@localWorker-47"]) == ["@localOrchestrator-46"]
            && AgentPlace.orderers(["@local-45", "@localOrchestrator-46", "@localWorker-47"]) == ["@localOrchestrator-46", "@local-45"], "the agents above are read wrong")
-
-    // Before typing into a terminal: only the agent's own empty input line will do.
-    let esc = "\u{1B}[", border = "\u{1B}[38;5;244m──────"
-    func input(_ line: String, below: String? = nil) -> String? { TmuxPane.input("text\n\(border)\n\(line)\n\(below ?? border)\n  auto mode on") }
-    expect(input("\(esc)39m❯\u{A0}\(esc)2mTry \"fix lint errors\"\(esc)0m") == "" && input("❯ ") == "", "an empty input line is not recognized")
-    expect(input("\(esc)39m❯\u{A0}half a sentence") == "half a sentence", "a draft is not read")
-    expect(input("❯ ", below: "  half a sentence") == nil, "a draft that goes on below counts as an empty line")
-    expect(TmuxPane.input("Do you want to proceed?\n❯ 1. Yes\n  2. No") == nil && TmuxPane.input("$ ") == nil && TmuxPane.input("") == nil,
-           "a dialog or a shell counts as the agent's input")
 
     let rows = ["a", "w1", "?", "b", "w2", "lost"]
     let places: [String: AgentPlace] = ["a": .main(name: "@a"), "b": .main(name: "@b"), "?": .unlisted,

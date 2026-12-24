@@ -1,6 +1,7 @@
 import AppKit
 import VitalsClaude
 import VitalsCore
+import VitalsKernel
 
 struct UsageBarItem: Equatable {
     let id: String
@@ -108,8 +109,6 @@ struct ClaudeSectionModel: Equatable {
     private var places: [String: AgentPlace] = [:]
     /// By row; the rows of the agents above it, nearest first.
     private var above: [String: [String]] = [:]
-    /// By row; what an agent without a mail address offers (``RoleDesk``).
-    var offers: [String: RoleOffer] = [:]
     /// False until agent-mail has answered once; until then nobody is known not to be in the mail list.
     var rosterRead = true
     let pendingQuestions: Set<String>
@@ -233,12 +232,12 @@ struct ClaudeSectionModel: Equatable {
         for row in rows {
             if let pid = ownPID(row) { processes[pid] = row.stableID }
             guard let peer = row.peer else { continue }
-            for name in [peer.messagingName, peer.name] { addresses[AgentMailPeer.target(name).key] = row.stableID }
-            for name in peer.aliases { others[AgentMailPeer.target(name).key] = row.stableID }
+            for name in [peer.messagingName, peer.name] { addresses[AgentPlace.key(name)] = row.stableID }
+            for name in peer.aliases { others[AgentPlace.key(name)] = row.stableID }
         }
         return rows.reduce(into: [:]) { result, row in
             let named = (AgentPlace.orderers(row.peer?.chain ?? []) + [row.peer?.reportTo].compactMap { $0 }).compactMap { name in
-                let key = AgentMailPeer.target(name).key
+                let key = AgentPlace.key(name)
                 return addresses[key] ?? others[key]
             }
             var starter: String?
@@ -370,23 +369,39 @@ struct ClaudeSectionModel: Equatable {
         transcriptGroup(for: row)?.current?.path
     }
 
-    /// A second line under the name: what the agent waits for, its mail, or its subagents. Never a
-    /// title or another name; only the mail address names an agent here (Alexander, 2026-12-24).
+    /// The small second line: what the chat is about, since its address alone does not tell one from another
+    /// (Alexander, 2026-12-24). A blocked turn says first what it waits for, and a hosted chat has only its mail.
     func cardSubtitle(_ row: AgentSessionRow) -> String? {
+        var parts: [String] = []
         switch row.subject {
         case .claude(let session, _):
-            if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { return reason }
-            return subagentLine(row)
-        case .antigravity:
-            return subagentLine(row)
+            if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { parts.append(reason) }
         case .hosted(let peer):
-            var parts: [String] = []
             if peer.openRequests > 0 { parts.append("\(peer.openRequests) open") }
             if peer.unreadCount > 0 { parts.append("\(peer.unreadCount) unread") }
-            return parts.isEmpty ? nil : parts.joined(separator: " · ")
-        case .geminiWeb, .webChat, .peerOnly:
-            return nil
+        case .antigravity, .geminiWeb, .webChat, .peerOnly:
+            break
         }
+        if let title = chatTitle(row) { parts.append(title) }
+        if let subagents = subagentLine(row) { parts.append(subagents) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// What the chat is called where it runs: the person's own name for it, else its automatic title.
+    func chatTitle(_ row: AgentSessionRow) -> String? {
+        let known = row.peer.map { [$0.name, $0.messagingName].map { $0.lowercased() } } ?? []
+        let burn = row.session.flatMap { burns[$0.pid] }
+        let names = [burn?.customTitle, burn?.title, row.session?.registryName, row.gemini?.title, row.peer?.label]
+        return names.compactMap { $0 }.first { name in !name.isEmpty && !known.contains { $0 == name.lowercased() || $0 == "cloud-" + name.lowercased() } }
+    }
+
+    /// The command that opens this conversation again. The ID is the one the running session has now, so it is
+    /// right after a `/clear`, a `/resume` and a restart too.
+    func resumeCommand(_ row: AgentSessionRow) -> String? {
+        if let session = row.session, !session.sessionId.isEmpty { return "claude --resume \(session.sessionId)" }
+        if let peer = row.peer, peer.harnessKind == .claude, !peer.session.isEmpty { return "claude --resume \(peer.session)" }
+        guard let gemini = row.gemini, gemini.environment == .antigravity else { return nil }
+        return AgySessionExit.resumeCommand(gemini)
     }
 
     /// High-signal alert strip shown on collapsed cards for critical states only.

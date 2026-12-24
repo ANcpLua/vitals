@@ -33,19 +33,6 @@ final class RosterNames {
 
     func forget() { last = nil }
 
-    /// Whether agent-mail has a session as signed in right now.
-    nonisolated static func isSignedIn(_ session: String, in store: URL) -> Bool {
-        var connection: OpaquePointer?
-        defer { sqlite3_close(connection) }
-        guard sqlite3_open_v2(store.path, &connection, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return false }
-        sqlite3_busy_timeout(connection, 250)
-        var statement: OpaquePointer?
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_prepare_v2(connection, "SELECT 1 FROM peers WHERE lower(id)=? AND signed_out=0", -1, &statement, nil) == SQLITE_OK else { return false }
-        sqlite3_bind_text(statement, 1, "claude:" + session.lowercased(), -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-        return sqlite3_step(statement) == SQLITE_ROW
-    }
-
     /// Who is signed in under which name, who has which number and role, and who signed out: nothing that a turn
     /// changes.
     nonisolated static func read(_ store: URL) -> [String]? {

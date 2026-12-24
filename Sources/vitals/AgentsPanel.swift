@@ -22,7 +22,6 @@ final class AgentsPanelModel: ObservableObject {
     @Published var exitingKeys: Set<String> = []
     @Published var exitedMessages: [String: String] = [:]
 
-    var onRole: (@MainActor (AgentSessionRow, AgentRole) -> Void)?
     var onShadowChange: (@MainActor () -> Void)?
     var updateShadow: @MainActor (@escaping (inout WebChatShadow) -> Void) -> Void = { change in
         _ = try? WebChatShadowStore().update(change)
@@ -511,9 +510,8 @@ private struct AgentBoardRow: View {
 
     var body: some View {
         switch store.section.place(row) {
-        case .main: AgentSwiftUICard(row: row, store: store)
+        case .main, .unlisted: AgentSwiftUICard(row: row, store: store)
         case .helper: AgentHelperLine(row: row, attached: attached, store: store)
-        case .unlisted: AgentRoleChoice(row: row, store: store)
         }
     }
 }
@@ -537,6 +535,9 @@ private struct AgentHelperLine: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .layoutPriority(1)
+                    if let title = store.section.chatTitle(row) {
+                        Text(title).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    }
                     Spacer(minLength: 6)
                     Text(status.boardText).foregroundStyle(status.turn.boardColor).fixedSize()
                 }
@@ -550,37 +551,6 @@ private struct AgentHelperLine: View {
         .font(.system(size: 11))
         .padding(.leading, 26)
         .padding(.trailing, 12)
-    }
-}
-
-private struct AgentRoleChoice: View {
-    let row: AgentSessionRow
-    @ObservedObject var store: AgentsPanelModel
-
-    var body: some View {
-        let offer = store.section.offers[row.stableID] ?? RoleOffer()
-        VStack(alignment: .leading, spacing: 7) {
-            Text(store.section.boardName(row))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-            if !offer.note.isEmpty { Text(offer.note).font(.system(size: 11)).foregroundStyle(.secondary) }
-            if offer.choice {
-                HStack(spacing: 8) {
-                    ForEach(AgentRole.allCases, id: \.self) { role in
-                        Button { store.onRole?(row, role) } label: {
-                            Text(role.rawValue.capitalized).frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("Sign in as \(role.rawValue)")
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(store.section.boardName(row))
     }
 }
 
@@ -606,6 +576,7 @@ private struct AgentSwiftUICard: View {
     private var expanded: Bool { store.options.isExpanded(row.stableID) }
     private var rowStatus: AgentRowStatus { model.status(row) }
     private var accentColor: Color { rowStatus.turn.boardColor }
+    private var isListed: Bool { model.place(row) != .unlisted }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -647,7 +618,8 @@ private struct AgentSwiftUICard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(.white.opacity(hovered || expanded ? 0.17 : 0.09), lineWidth: 1)
+                .strokeBorder(.white.opacity(isListed ? (hovered || expanded ? 0.17 : 0.09) : 0.3),
+                              style: StrokeStyle(lineWidth: 1, dash: isListed ? [] : [5, 4]))
         )
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .onTapGesture {
@@ -784,6 +756,7 @@ private struct AgentDrawer: View {
     @ObservedObject var store: AgentsPanelModel
     @ViewState private var copiedFlash = false
     @ViewState private var copiedLogFlash = false
+    @ViewState private var copiedResumeFlash = false
 
     private var model: ClaudeSectionModel { store.section }
 
@@ -817,6 +790,23 @@ private struct AgentDrawer: View {
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+            }
+
+            if let resume = model.resumeCommand(row) {
+                Button {
+                    store.copyText(resume)
+                    copiedResumeFlash = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedResumeFlash = false }
+                } label: {
+                    Label(copiedResumeFlash ? "Copied: paste it in a terminal" : resume, systemImage: copiedResumeFlash ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10.5).monospaced())
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Copies the command that opens this conversation again")
+                .accessibilityLabel("Copy the command that resumes this session")
             }
 
             HStack(spacing: 8) {

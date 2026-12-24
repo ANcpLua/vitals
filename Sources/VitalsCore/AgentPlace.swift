@@ -23,24 +23,6 @@ public enum AgentStarter: Equatable, Sendable {
     }
 }
 
-/// The role in a mail address, `localWorker-47` or `localOrchestrator-46`, which agent-mail settles by who
-/// gave whom an order. `local-45` has none: a chat that Alexander talks to.
-public enum AgentRole: String, CaseIterable, Sendable {
-    case orchestrator
-    case worker
-
-    public static func of(address: String) -> AgentRole? {
-        let parts = address.lowercased().split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[1].isEmpty, parts[1].allSatisfy({ ("0"..."9").contains($0) }) else { return nil }
-        return allCases.first { parts[0] == "local" + $0.rawValue }
-    }
-
-    /// Whether an address is one of agent-mail's numbers, with a role or, as `local-45`, without.
-    public static func isNumbered(_ address: String) -> Bool {
-        address.wholeMatch(of: /local(Worker|Orchestrator)?-[0-9]+/.ignoresCase()) != nil
-    }
-}
-
 /// Where an agent stands on the board. Names come from the mail roster and from nowhere else.
 public enum AgentPlace: Equatable, Sendable {
     /// Nobody stands above it.
@@ -61,16 +43,25 @@ public enum AgentPlace: Equatable, Sendable {
     public static func of(address: String?, chain: [String] = [], starter: AgentStarter? = nil, detached: Bool = false) -> AgentPlace {
         guard let address, !address.isEmpty else { return .unlisted }
         let name = "@" + address
-        // agent-mail gives a role only to those who carry out an order, also when it cannot name who gave it.
-        if !orderers(chain).isEmpty || AgentRole.of(address: address) != nil { return .helper(name: name) }
+        // agent-mail names whoever stands above, or `@unbekannt` when it cannot. The role in the address does not say it:
+        // a chat that Alexander talks to is called an orchestrator too.
+        if chain.count > 1 { return .helper(name: name) }
         if case .agent = starter { return .helper(name: name) }
-        // agent-mail knows this one and nobody above it: a chat that Alexander talks to, in tmux or not.
-        if AgentRole.isNumbered(address) { return .main(name: name) }
+        // agent-mail knows this one and nobody above it, in tmux or not.
+        if chain.count == 1 { return .main(name: name) }
         return starter != nil || detached ? .helper(name: name) : .main(name: name)
     }
 
     /// The agents above, nearest first.
     public static func orderers(_ chain: [String]) -> [String] { chain.dropLast().reversed().filter { $0 != unknown } }
+
+    /// One key for every spelling of an address. The number in it stays while the role before it changes:
+    /// `@local-45`, `@localWorker-45` and `@localOrchestrator-45` are the same agent.
+    public static func key(_ address: String) -> String {
+        let name = AgentMailPeer.target(address).key
+        guard let match = name.wholeMatch(of: /(local|cloud)(worker|orchestrator)?-([0-9]+)/) else { return name }
+        return "\(match.1)-\(match.3)"
+    }
 
     public var isHelper: Bool { if case .helper = self { true } else { false } }
 }

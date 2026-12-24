@@ -128,16 +128,16 @@ enum SessionsPreview {
         )
         // Everyone is in the mail roster but `unlisted`. The background session reports
         // to the first one, which also gave a worker its order, and the detached chats are helpers without one.
-        let unlisted = session(41_007, "Name nobody should read", home + "/RiderProjects/example", .idle, hours: 0.02)
+        let unlisted = session(41_007, "Sort the example files", home + "/RiderProjects/example", .idle, hours: 0.02)
         let helper = session(41_008, "Another title", home + "/RiderProjects/vitals", .busy, hours: 0.5)
         func peer(_ session: String, _ address: String, _ harness: String = "claude", reportTo: String? = nil, chain: [String] = []) -> AgentMailPeer {
             AgentMailPeer(name: "\(harness)-example-\(address)", label: "Label of \(address)", harness: harness, session: session, live: true,
                           cwd: home + "/RiderProjects", address: address, aliases: ["earlier-\(address)"], reportTo: reportTo, chain: chain)
         }
         let localPeers = [
-            peer(warm.sessionId, "local-01", chain: ["@local-01"]), peer(waiting.sessionId, "nightly-analyzer", reportTo: "@local-01"),
+            peer(warm.sessionId, "localOrchestrator-01", chain: ["@localOrchestrator-01"]), peer(waiting.sessionId, "nightly-analyzer", reportTo: "@localOrchestrator-01"),
             peer(expiring.sessionId, "RefTrace-21"), peer(cold.sessionId, "example-6b"), peer(failing.sessionId, "example-build"),
-            peer(helper.sessionId, "localWorker-02", chain: ["@local-01", "@localWorker-02"]), peer(neon.sessionId, "neon-review", "agy"),
+            peer(helper.sessionId, "localWorker-02", chain: ["@localOrchestrator-01", "@localWorker-02"]), peer(neon.sessionId, "neon-review", "agy"),
             peer(detachedWarm.sessionId, "neon-skill-check", "agy"), peer(detachedCold.sessionId, "helium-refactor", "agy")
         ]
         let pr = BoundPullRequest(number: 700, repo: "example-org/example", branch: "bugfix/example-branch", baseRef: "develop")
@@ -148,7 +148,7 @@ enum SessionsPreview {
             ]),
             capturedAt: now
         )
-        var model = ClaudeSectionModel(
+        let model = ClaudeSectionModel(
             telemetry: telemetry,
             geminiUsage: sampleGeminiUsage,
             sessions: ClaudeSessionsSnapshot(sessions: [warm, waiting, expiring, cold, failing, unlisted, helper], capturedAt: now),
@@ -187,7 +187,6 @@ enum SessionsPreview {
             peers: [claudeWebPeer, geminiWebPeer] + localPeers,
             starters: [helper.pid: .agent(warm.pid), unlisted.pid: .tmux]
         )
-        if let row = model.rows.first(where: { $0.session?.pid == unlisted.pid }) { model.offers[row.stableID] = .choice }
         return model
     }
 }
