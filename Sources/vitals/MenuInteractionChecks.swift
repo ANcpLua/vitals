@@ -198,7 +198,7 @@ enum MenuInteractionChecks {
                     // It opens like any other card, by click and by VoiceOver.
                     var toggled = 0
                     card.onToggleExpand = { _ in toggled += 1 }
-                    _ = card.perform(Selector(("cardClicked")))
+                    card.cardClicked()
                     guard card.accessibilityPerformPress(), toggled == 2 else {
                         throw CommandError.failure("An agent without a mail address cannot be expanded (\(toggled) of 2).")
                     }

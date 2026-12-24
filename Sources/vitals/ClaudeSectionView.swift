@@ -1197,7 +1197,7 @@ final class AgentCardView: NSView {
         dashedEdge.strokeColor = NSColor.white.withAlphaComponent(highContrast ? 0.6 : 0.3).cgColor
     }
 
-    @objc private func cardClicked() {
+    @objc func cardClicked() {
         guard let row else { return }
         onToggleExpand?(row.stableID)
     }
