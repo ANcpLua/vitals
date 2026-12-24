@@ -630,29 +630,9 @@ private struct RecipientLabel: View {
                     Text(status?.turnText ?? "no question seen")
                     Text("·")
                     if let cache = status?.cache {
-                        if cache.ttlSource == .estimated {
-                            TimelineView(.periodic(from: .now, by: 30)) { clock in
-                                let idle = PromptCacheText.idle(clock.date.timeIntervalSince(cache.lastRequestAt))
-                                switch cache.implicitWarmth(now: clock.date) {
-                                case .fresh:
-                                    Text("Cache · \(idle) idle")
-                                case .variable:
-                                    Text("Cache · \(idle) idle (no TTL)")
-                                case .likelyCold:
-                                    Text("Cache likely cold (\(idle) idle)")
-                                }
-                            }
-                        } else {
-                            TimelineView(.explicit([Date.now, cache.expiresAt])) { clock in
-                                if cache.isWarm(now: clock.date) {
-                                    HStack(spacing: 3) {
-                                        Text("Cache")
-                                        Text(timerInterval: cache.lastRequestAt...cache.expiresAt, countsDown: true)
-                                            .monospacedDigit()
-                                    }
-                                } else { Text("Cache expired") }
-                            }
-                        }
+                        // Once a minute, for all rows together: a countdown in seconds laid the whole list out again
+                        // with every tick.
+                        TimelineView(.everyMinute) { clock in Text(PromptCacheText.brief(cache, now: clock.date)) }
                     } else { Text("Cache expiry not reported") }
                 }
             }.font(.caption).foregroundStyle(.secondary)
