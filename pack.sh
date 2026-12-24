@@ -119,6 +119,7 @@ pack() (
         python3 -I core/test/seal_test.py
         python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25
         python3 -I adapters/check.py --host "$stage/core/vitals-host" adapters examples/adapters
+        python3 scripts/test_agents_adapter.py
         python3 scripts/test_credential_health.py
         python3 scripts/test_example_registry.py
         python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"

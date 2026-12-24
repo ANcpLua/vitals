@@ -40,7 +40,7 @@ holds paths, one per line. When one of them changes, Vitals asks at once instead
 - All adapters together get 0.4 % of one CPU core and 100 MB, each an equal part of it, and what one does
   not need goes to the others. If yours is expensive, it is asked less often. Nobody else notices, and
   Vitals never gets slower. [greedy](../examples/adapters/greedy/run)
-  shows it: it burns 0.3 s per answer, wants to be asked every second and is asked every 77.
+  shows it: it burns 0.3 s per answer, wants to be asked every second and is asked about every 75.
 - An answer may take 5 seconds and use 1 second of CPU time. A program that suddenly needs much more than
   last time is ended and asked again with more room, so keep nothing in memory that you cannot lose. After three failures in a row the adapter
   is asked once a minute until it answers again.
@@ -49,11 +49,12 @@ holds paths, one per line. When one of them changes, Vitals asks at once instead
 
 ## The agent list
 
-The adapter `agents` lists who works on this Mac. `adapters/check.py` refuses a row that breaks this:
+The adapter [agents](agents/run) lists who works on this Mac, from agent-mail's database and Claude Code's
+session files. `adapters/check.py` refuses a row that breaks this:
 
 | Row | Fields |
 | --- | --- |
-| a main agent on the mail list | `"kind": "main"`, `"address": "@name"`, and `"role"`: `orchestrator` or `worker`, once it has one |
+| a main agent on the mail list | `"kind": "main"`, `"address": "@name"`, and `"role"`: `orchestrator` or `worker`, once its name is `orchestratorN` or `workerN` |
 | a main agent without an address | `"kind": "main"`, `"pid"`: the window shows only the button that wakes it |
 | a subagent | `"kind": "subagent"`, `"parent": "@name"`, never an address or a role of its own |
 

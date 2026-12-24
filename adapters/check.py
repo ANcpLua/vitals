@@ -62,33 +62,52 @@ def problem(line, name=''):
     return agents_problem(answer) if name == 'agents' else None
 
 
-def try_out(host, adapter, seconds, say):
-    name = adapter.name
-    every = adapter / 'every'
-    wished = int(every.read_text()) if every.is_file() and every.read_text().strip().isdigit() else 60
+def ask(host, adapter, seconds, enough):
+    """What it answers within `seconds`, at most about `enough` lines, and the CPU time of all that."""
     with tempfile.TemporaryDirectory() as folder:
         # Asked every second here, so that there is something to measure.
-        place = pathlib.Path(folder) / name
+        place = pathlib.Path(folder) / adapter.name
         place.mkdir()
         (place / 'run').symlink_to((adapter / 'run').resolve())
         (place / 'every').write_text('1\n')
         process = subprocess.Popen([host, folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        lines = []
-        reader = threading.Thread(target=lambda: lines.extend(process.stdout))
+        lines, done = [], threading.Event()
+
+        def read():
+            for line in process.stdout:
+                lines.append(line.rstrip('\n').split('\t', 1)[1])
+                if len(lines) >= enough:
+                    done.set()
+
+        reader = threading.Thread(target=read)
         reader.start()
-        time.sleep(seconds)
+        done.wait(seconds)
         process.stdin.close()
         _, _, used = os.wait4(process.pid, 0)
         process.returncode = 0
         reader.join()
-    answers = [line.rstrip('\n').split('\t', 1)[1] for line in lines]
+    return lines, used.ru_utime + used.ru_stime
+
+
+def try_out(host, adapter, seconds, say):
+    name = adapter.name
+    every = adapter / 'every'
+    wished = int(every.read_text()) if every.is_file() and every.read_text().strip().isdigit() else 60
+    # Once until the first answer, once for longer: the difference is what an answer costs later on.
+    runs = [None, None]
+    threads = [threading.Thread(target=lambda k=k, n=n: runs.__setitem__(k, ask(host, adapter, seconds, n))) for k, n in ((0, 1), (1, 1000))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    (_, first), (answers, total) = runs
     good = [a for a in answers if problem(a, name) is None]
     if not good:
         say(f'FAIL  {name}: ' + (f'its answer {problem(answers[0], name)}' if answers else 'no answer'))
         return False
-    cost = (used.ru_utime + used.ru_stime) / len(good)
+    cost = max(total - first, 0) / (len(good) - 1) if len(good) > 1 else total
     share = cost / wished
-    text = f'ok    {name}: about {1000 * cost:.0f} ms CPU time per answer, every {wished} s'
+    text = f'ok    {name}: about {1000 * cost:.1f} ms CPU time per answer, every {wished} s'
     if share > SHARE:
         text += f'. That would be {100 * share:.1f} % of a core, so Vitals asks only about every {cost / SHARE:.0f} s'
     say(text)
