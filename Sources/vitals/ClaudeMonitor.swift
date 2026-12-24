@@ -68,9 +68,6 @@ final class ClaudeMonitor {
     private let observer = SessionRegistryObserver()
     private var registryDirty = true
     private var registryEvent: Task<Void, Never>?
-    private var registryEventDue: ContinuousClock.Instant?
-    /// An agent signed in or out, so the next scan does not wait for the window's pause.
-    private var memberDirty = false
     private var lastScanStarted: ContinuousClock.Instant?
     private var cacheReleaseTask: Task<Void, Never>?
     private var detailsDirty = true
@@ -87,7 +84,6 @@ final class ClaudeMonitor {
         let oldAgyIDs = AgentSessionRow.liveAgySessionIDs(from: self.peers)
         self.peers = peers
         if AgentSessionRow.liveAgySessionIDs(from: peers) != oldAgyIDs {
-            memberDirty = true
             invalidate(discovery: true)
         }
         onChange?()
@@ -252,6 +248,7 @@ final class ClaudeMonitor {
             do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(10)) } catch { return }
             guard let self, !self.isVisible() else { return }
             self.transcriptScanner.clearCache()
+            Task.detached(priority: .utility) { [transcriptLedger = self.transcriptLedger] in transcriptLedger.release() }
             GeminiSessionStore.clearCaches()
             self.detailsDirty = true
             self.cacheReleaseTask = nil
@@ -261,18 +258,11 @@ final class ClaudeMonitor {
     private func invalidate(discovery: Bool) {
         registryDirty = registryDirty || discovery
         detailsDirty = true
-        guard isVisible() else { return }
-        let pause = ScanPace.pause(isMenuOpen() ? ScanPace.menu : ScanPace.window, for: memberDirty ? .members : .turns)
-        let delay = ScanPace.delay(pause: pause, sinceLast: lastScanStarted.map { $0.duration(to: .now) })
-        let due = ContinuousClock.now + delay
-        if let registryEvent {
-            guard let waiting = registryEventDue, due < waiting else { return }
-            registryEvent.cancel()
-        }
-        registryEventDue = due
+        guard isVisible(), registryEvent == nil else { return }
+        let delay = ScanPace.delay(pause: isMenuOpen() ? ScanPace.menu : ScanPace.window,
+                                   sinceLast: lastScanStarted.map { $0.duration(to: .now) })
         registryEvent = Task { [weak self] in
             do { try await Task.sleep(for: delay, tolerance: delay / 10) } catch { return }
-            guard !Task.isCancelled else { return }
             self?.registryEvent = nil
             self?.scanIfNeeded()
         }
@@ -285,7 +275,6 @@ final class ClaudeMonitor {
         let prior = registryDirty ? nil : lastScan?.discovery
         registryDirty = false
         detailsDirty = false
-        memberDirty = false
         let candidates = Array(claudePIDs)
         let agyCandidates = Array(agyPIDs)
         let browsers = runningBrowsers

@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 import SQLite3
-import VitalsCore
 
 struct MailDatabase: Sendable {
     let url: URL
@@ -25,19 +24,11 @@ struct MailDatabase: Sendable {
     }
 
     struct Signature: Sendable {
-        /// Who is on the list and under which name.
-        let members: [[String]]
-        /// Their titles, folders, turns and waiters.
-        let turns: [[String]]
+        let roster: [[String]]
         let incoming: Set<String>
         let bridge: BridgeSignature
         let nextExpiry: TimeInterval?
         let dataVersion: Int64
-
-        func rosterChange(since previous: Signature?) -> RosterChange {
-            guard let previous, members == previous.members else { return .members }
-            return turns == previous.turns ? .none : .turns
-        }
     }
 
     // Read a transactionally consistent projection. Exclude lease heartbeats,
@@ -66,8 +57,6 @@ final class MailDatabaseReader: @unchecked Sendable {
     private var dataVersionStmt: OpaquePointer?
     private var schemaVersionStmt: OpaquePointer?
     private var peersStmt: OpaquePointer?
-    /// How many of its first columns say who is on the list.
-    private var memberColumns = 0
     private var incomingStmt: OpaquePointer?
     private var outboundStmt: OpaquePointer?
     private var noticesStmt: OpaquePointer?
@@ -224,8 +213,7 @@ final class MailDatabaseReader: @unchecked Sendable {
         // Renewing a live or idle peer can move the deadline without changing a displayed row.
         let nextExpiry = peers.compactMap { $0.last.flatMap { TimeInterval($0) } }.min()
         let signature = MailDatabase.Signature(
-            members: peers.map { Array($0.prefix(memberColumns)) },
-            turns: peers.map { Array($0.dropFirst(memberColumns).dropLast()) },
+            roster: peers.map { Array($0.dropLast()) },
             incoming: incomingTags,
             bridge: bridge,
             nextExpiry: nextExpiry,
@@ -270,10 +258,6 @@ final class MailDatabaseReader: @unchecked Sendable {
         // `signed_out`, `oneshot`, and waiter presence: idle reachable agy/claude peers already
         // have `live = 0`, so a lazy sign-out, quiet lease expiry, or waiter change must still
         // perturb the roster signature while steady-state lease renewals do not.
-        // A Claude Code session keeps its address when its lease lapses between two turns; any
-        // other chat has left the list then.
-        let member = "id,name,\(address)\(oneshot)\(signedOutCol)(unexpired OR id LIKE 'claude:%') AS listed"
-        memberColumns = member.split(separator: ",").count
         let peersSQL = """
             WITH leases AS (
                 SELECT id,name,label,cwd,\(address)\(oneshot)\(signedOutExpr)until,
@@ -281,7 +265,7 @@ final class MailDatabaseReader: @unchecked Sendable {
                        active AND until>(julianday('now')-2440587.5)*86400 AS live
                 FROM peers
             )
-            SELECT \(member),label,cwd,unexpired,live,\(waiterCol)
+            SELECT id,name,label,cwd,\(address)\(oneshot)\(signedOutCol)unexpired,live,\(waiterCol)
                    CASE WHEN unexpired AND id<>'human:local' AND id NOT LIKE 'cloud:%' THEN until END
             FROM leases ORDER BY id
             """
@@ -484,7 +468,7 @@ final class AgentMailObservation {
     private let includeInbox: Bool
     private let includeBridgeChanges: Bool
     private let coalesce: Duration
-    private let changed: (RosterChange, Bool) -> Void
+    private let changed: (Bool, Bool) -> Void
     private var watches: [String: DispatchSourceFileSystemObject] = [:]
     private var pending: Task<Void, Never>?
     private var expiryTimer: DispatchSourceTimer?
@@ -494,7 +478,7 @@ final class AgentMailObservation {
     private var running = false
 
     init(database: MailDatabase, includeInbox: Bool = true, includeBridgeChanges: Bool = false,
-         coalesce: Duration = .milliseconds(60), changed: @escaping (RosterChange, Bool) -> Void) {
+         coalesce: Duration = .milliseconds(60), changed: @escaping (Bool, Bool) -> Void) {
         self.database = database
         self.reader = MailDatabaseReader(url: database.url)
         self.includeInbox = includeInbox
@@ -546,7 +530,7 @@ final class AgentMailObservation {
                     return
                 }
                 if let snapshot {
-                    let roster = snapshot.rosterChange(since: previous)
+                    let roster = snapshot.roster != previous?.roster
                     let inbox = includeInbox && (previous == nil || !snapshot.incoming.isSubset(of: previous?.incoming ?? []))
                     // Only wake the relay bridge when outbound rows, unsynced notices, or cancellations
                     // actually appear or change — ignore peers.until lease heartbeats and unrelated writes.
@@ -556,11 +540,11 @@ final class AgentMailObservation {
                         scheduleExpiry(snapshot.nextExpiry)
                     }
                     previous = snapshot
-                    if roster != .none || inbox || bridgeChanged { changed(roster, inbox || bridgeChanged) }
+                    if roster || inbox || bridgeChanged { changed(roster, inbox || bridgeChanged) }
                 } else if firstInspection || (previous != nil && !Self.pathExists(database.url.path)) {
                     cancelExpiry()
                     previous = nil
-                    changed(.members, includeInbox)
+                    changed(true, includeInbox)
                 }
                 firstInspection = false
             } while dirty

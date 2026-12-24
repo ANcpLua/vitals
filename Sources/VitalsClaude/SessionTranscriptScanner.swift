@@ -157,7 +157,7 @@ public final class SessionTranscriptScanner: Sendable {
     /// The burn CLI only needs the current window and the main transcript's facts.
     static func burn(for session: ClaudeSession, home: ClaudeHome, now: Date, window: TimeInterval) -> SessionBurn {
         var state = State()
-        return state.load(session, home: home, previous: State())
+        return state.load(session, home: home, previous: State(), namesSubagents: false)
             .burn(for: session, now: now, window: window)
     }
 
@@ -166,17 +166,58 @@ public final class SessionTranscriptScanner: Sendable {
         let sessionIds: [String]
     }
 
+    /// What the `.meta.json` beside a subagent's transcript says.
+    private struct CachedMeta: Sendable {
+        let revision: TranscriptRevision
+        let label: String
+        let depth: Int?
+    }
+
     private struct State: Sendable {
         var tails: [URL: TranscriptFile] = [:]
         var caches: [URL: CachedPromptCache] = [:]
         var events: [URL: AutoFixEventReader] = [:]
         var ancestors: [URL: CachedAncestors] = [:]
+        var metas: [URL: CachedMeta] = [:]
+
+        /// The transcripts below a session's folder. The saved results of its tools lie there too and
+        /// are none.
+        private static func transcripts(below folder: URL) -> [(url: URL, level: Int)] {
+            guard let files = FileManager.default.enumerator(
+                at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+            ) else { return [] }
+            var found: [(url: URL, level: Int)] = []
+            for case let url as URL in files {
+                if url.lastPathComponent == "tool-results" {
+                    files.skipDescendants()
+                } else if url.pathExtension == "jsonl" {
+                    found.append((url, files.level))
+                }
+            }
+            return found
+        }
+
+        /// A session keeps the files of every subagent it ever started, so they are parsed once.
+        private mutating func meta(for transcript: URL, previous: State) -> (id: String, label: String, depth: Int?) {
+            let stem = transcript.deletingPathExtension()
+            let id = stem.lastPathComponent
+            let url = stem.appendingPathExtension("meta.json")
+            guard let revision = TranscriptRevision(url) else { return (id, id, nil) }
+            if let cached = metas[url] ?? previous.metas[url], cached.revision == revision {
+                metas[url] = cached
+                return (id, cached.label, cached.depth)
+            }
+            let info = PromptCacheScanner.metaInfo(meta: url, id: id)
+            metas[url] = CachedMeta(revision: revision, label: info.label, depth: info.depth)
+            return (id, info.label, info.depth)
+        }
 
         mutating func load(
             _ session: ClaudeSession,
             home: ClaudeHome,
             previous: State,
-            extraSessionIds: [String] = []
+            extraSessionIds: [String] = [],
+            namesSubagents: Bool = true
         ) -> SessionFiles {
             let mainURL = ClaudeTranscriptLineage.resolveTranscriptURL(
                 sessionId: session.sessionId, cwd: session.cwd, home: home
@@ -184,17 +225,14 @@ public final class SessionTranscriptScanner: Sendable {
             let project = mainURL.deletingLastPathComponent()
             let nested = project.appendingPathComponent(session.sessionId, isDirectory: true)
             let mainFile = file(at: mainURL, includesFacts: true, previous: previous)
-            var children: [(file: TranscriptFile, directSubagent: Bool, depth: Int)] = []
-            if let files = FileManager.default.enumerator(
-                at: nested, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-            ) {
-                for case let url as URL in files where url.pathExtension == "jsonl" {
-                    if let child = file(at: url, includesFacts: false, previous: previous) {
-                        let direct = files.level == 2 && url.deletingLastPathComponent().lastPathComponent == "subagents"
-                        let inferredDepth = max(1, (files.level - 1) / 2 + (direct ? 0 : 1))
-                        children.append((child, direct, direct ? 1 : inferredDepth))
-                    }
-                }
+            var children: [SessionFiles.Child] = []
+            for (url, level) in Self.transcripts(below: nested) {
+                guard let child = file(at: url, includesFacts: false, previous: previous) else { continue }
+                let direct = level == 2 && url.deletingLastPathComponent().lastPathComponent == "subagents"
+                let inferredDepth = direct ? 1 : max(1, (level - 1) / 2 + 1)
+                let info: (id: String, label: String, depth: Int?) = namesSubagents ? meta(for: url, previous: previous) : ("", "", nil)
+                children.append(SessionFiles.Child(file: child, directSubagent: direct, id: info.id, label: info.label,
+                                                   depth: info.depth ?? inferredDepth))
             }
 
             // Walk `derived-from` continuation links (e.g. `fork`), up to depth 8.
@@ -237,26 +275,19 @@ public final class SessionTranscriptScanner: Sendable {
                 guard !lower.isEmpty, inspectedSessions.insert(lower).inserted else { continue }
                 let sidURL = ClaudeTranscriptLineage.resolveTranscriptURL(sessionId: sid, cwd: session.cwd, home: home)
                 let sidNested = sidURL.deletingLastPathComponent().appendingPathComponent(sid, isDirectory: true)
-                if let files = FileManager.default.enumerator(
-                    at: sidNested, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-                ) {
-                    for case let url as URL in files where url.pathExtension == "jsonl" {
-                        guard let rev = TranscriptRevision(url) else { continue }
-                        let id = url.deletingPathExtension().lastPathComponent
-                        let meta = url.deletingPathExtension().appendingPathExtension("meta.json")
-                        let info = PromptCacheScanner.metaInfo(meta: meta, id: id)
-                        let direct = files.level == 2 && url.deletingLastPathComponent().lastPathComponent == "subagents"
-                        let depth = info.depth ?? (direct ? 1 : max(2, files.level - 1))
-                        extraSubagents.append(SubagentTranscript(
-                            id: id,
-                            label: info.label,
-                            parentSessionId: sid,
-                            path: url.path,
-                            depth: depth,
-                            modifiedAt: rev.modified,
-                            exists: true
-                        ))
-                    }
+                for (url, level) in Self.transcripts(below: sidNested) {
+                    guard let rev = TranscriptRevision(url) else { continue }
+                    let info = meta(for: url, previous: previous)
+                    let direct = level == 2 && url.deletingLastPathComponent().lastPathComponent == "subagents"
+                    extraSubagents.append(SubagentTranscript(
+                        id: info.id,
+                        label: info.label,
+                        parentSessionId: sid,
+                        path: url.path,
+                        depth: info.depth ?? (direct ? 1 : max(2, level - 1)),
+                        modifiedAt: rev.modified,
+                        exists: true
+                    ))
                 }
             }
 
@@ -415,10 +446,18 @@ private struct CachedPromptCache: Sendable {
 }
 
 private struct SessionFiles {
+    struct Child {
+        let file: TranscriptFile
+        let directSubagent: Bool
+        let id: String
+        let label: String
+        let depth: Int
+    }
+
     let project: URL
     let mainURL: URL
     let main: TranscriptFile?
-    let children: [(file: TranscriptFile, directSubagent: Bool, depth: Int)]
+    let children: [Child]
     let ancestors: [TranscriptLink]
     let extraSubagents: [SubagentTranscript]
 
@@ -435,17 +474,16 @@ private struct SessionFiles {
         promptCache: (TranscriptFile, Bool) -> PromptCache?
     ) -> SessionCache {
         let mainCache = main.flatMap { promptCache($0, false) }
-        var recent: [(file: URL, cache: PromptCache)] = []
-        for (child, direct, _) in children where direct && now.timeIntervalSince(child.revision.modified) < PromptCacheScanner.subagentWindow {
-            if let cache = promptCache(child, true) {
-                recent.append((child.url, cache))
+        var recent: [(child: Child, cache: PromptCache)] = []
+        for child in children where child.directSubagent
+            && now.timeIntervalSince(child.file.revision.modified) < PromptCacheScanner.subagentWindow {
+            if let cache = promptCache(child.file, true) {
+                recent.append((child, cache))
             }
         }
         recent.sort { $0.cache.lastRequestAt > $1.cache.lastRequestAt }
-        let subagents = recent.prefix(PromptCacheScanner.maxSubagents).map { file, cache in
-            let id = file.deletingPathExtension().lastPathComponent
-            let meta = file.deletingPathExtension().appendingPathExtension("meta.json")
-            return SubagentCache(id: id, label: PromptCacheScanner.label(meta: meta, id: id), cache: cache, path: file.path)
+        let subagents = recent.prefix(PromptCacheScanner.maxSubagents).map { child, cache in
+            SubagentCache(id: child.id, label: child.label, cache: cache, path: child.file.url.path)
         }
         let instructions = PromptCacheScanner.instructionFiles(home: home, cwd: session.cwd, agentsFiles: agentsFiles)
         let hint = PromptCacheText.hint(mainCache, runningVersion: session.version,
@@ -465,17 +503,13 @@ private struct SessionFiles {
                 isCurrent: true
             )
         }
-        let currentSubs = children.map { entry -> SubagentTranscript in
-            let url = entry.file.url
-            let id = url.deletingPathExtension().lastPathComponent
-            let meta = url.deletingPathExtension().appendingPathExtension("meta.json")
-            let info = PromptCacheScanner.metaInfo(meta: meta, id: id)
-            return SubagentTranscript(
-                id: id,
-                label: info.label,
+        let currentSubs = children.map { entry in
+            SubagentTranscript(
+                id: entry.id,
+                label: entry.label,
                 parentSessionId: session.sessionId,
-                path: url.path,
-                depth: info.depth ?? entry.depth,
+                path: entry.file.url.path,
+                depth: entry.depth,
                 modifiedAt: entry.file.revision.modified,
                 exists: true
             )

@@ -327,10 +327,6 @@ public enum PromptCacheScanner {
         }
     }
 
-    static func label(meta: URL, id: String) -> String {
-        metaInfo(meta: meta, id: id).label
-    }
-
     static func metaInfo(meta: URL, id: String) -> (label: String, depth: Int?) {
         guard let data = try? Data(contentsOf: meta),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]

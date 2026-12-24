@@ -344,7 +344,7 @@ enum AgentMailPanelChecks {
             includeBridgeChanges: true,
             coalesce: .milliseconds(60)
         ) { roster, bridge in
-            if roster != .none { rosterCalls += 1 }
+            if roster { rosterCalls += 1 }
             if bridge { bridgeCalls += 1 }
         }
         observer.start()
@@ -434,14 +434,13 @@ enum AgentMailPanelChecks {
             """)
 
         var rosterCalls = 0
-        var lastChange = RosterChange.none
         let observer = AgentMailObservation(
             database: MailDatabase(url: db),
             includeInbox: false,
             includeBridgeChanges: false,
             coalesce: .milliseconds(60)
         ) { roster, _ in
-            if roster != .none { rosterCalls += 1; lastChange = roster }
+            if roster { rosterCalls += 1 }
         }
         observer.start()
         defer { observer.stop() }
@@ -462,12 +461,10 @@ enum AgentMailPanelChecks {
         // Lazy sign-out on an already-idle agy peer (active stays 0) must wake the roster watch.
         try execute("UPDATE peers SET until = \(now - 1), signed_out = \(now) WHERE id = 'agy:idle-1'")
         try wait { rosterCalls == 2 }
-        guard lastChange == .members else { throw CommandError.failure("A sign-out reads as \(lastChange).") }
 
         // Waiter arm and release on an idle claude peer must each wake the roster watch.
         try execute("INSERT INTO waiters(id, token, armed) VALUES('claude:idle-c', 'tok-1', \(now))")
         try wait { rosterCalls == 3 }
-        guard lastChange == .turns else { throw CommandError.failure("A waiter reads as \(lastChange).") }
         try execute("DELETE FROM waiters WHERE id = 'claude:idle-c'")
         try wait { rosterCalls == 4 }
 
@@ -478,9 +475,7 @@ enum AgentMailPanelChecks {
             VALUES('agy:expiring', 'neon-exp', 'neon-exp', '/work', 0, \(expiring), 0, 0)
             """)
         try wait { rosterCalls == 5 }
-        guard lastChange == .members else { throw CommandError.failure("A sign-in reads as \(lastChange).") }
         try wait { rosterCalls == 6 }
-        guard lastChange == .members else { throw CommandError.failure("A lapsed agy address reads as \(lastChange).") }
         guard Date().timeIntervalSince1970 >= expiring else {
             throw CommandError.failure("Quiet idle lease expiry fired before the deadline.")
         }

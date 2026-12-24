@@ -241,6 +241,38 @@ func runTranscriptLedgerChecks() {
             fail("TranscriptLedgerStore rewrote disk on unchanged observation or lost data on round-trip")
         }
 
+        // The file is decoded once, also by another store's write only once more. A transcript that
+        // merely grew waits in memory; a new title goes to disk at once, and release() writes the rest.
+        func observe(_ seconds: TimeInterval, title: String? = nil) {
+            store.update { state in
+                _ = state.record(AgentTranscriptObservation(
+                    harness: "claude", pid: 777, processStartedAt: procStartB,
+                    sessionId: "22222222-2222-4222-8222-222222222222",
+                    currentFile: TranscriptLink(sessionId: "22222222-2222-4222-8222-222222222222", path: s2.path,
+                                                firstSeenAt: t0.addingTimeInterval(400), modifiedAt: t0.addingTimeInterval(seconds)),
+                    customTitle: title, observedAt: t0.addingTimeInterval(seconds)
+                ))
+            }
+        }
+        func inode() throws -> NSNumber? { try fm.attributesOfItem(atPath: storeURL.path)[.systemFileNumber] as? NSNumber }
+        func onDisk() -> TranscriptEntityLedger { TranscriptLedgerStore(fileURL: storeURL).load() }
+        for seconds in 420..<440 { observe(TimeInterval(seconds)) }
+        guard try inode() == inode1, store.load() != onDisk(), store.load().recordsTheSame(as: onDisk()),
+              store.decodings.withLock({ $0 }) == 0 else {
+            fail("a transcript that only grew was written, or the ledger was decoded again (\(store.decodings.withLock { $0 }))")
+        }
+        observe(440, title: "a-new-title")
+        guard try inode() != inode1, store.load() == onDisk() else { fail("a new title did not reach the disk at once") }
+        observe(441)
+        store.release()
+        guard onDisk().entities.contains(where: { $0.files.contains { $0.modifiedAt == t0.addingTimeInterval(441) } }) else {
+            fail("release() lost the times that waited")
+        }
+        TranscriptLedgerStore(fileURL: storeURL).update { $0.entities.removeAll { $0.stickyCustomTitle == "a-new-title" } }
+        guard !store.load().entities.contains(where: { $0.stickyCustomTitle == "a-new-title" }), store.decodings.withLock({ $0 }) == 1 else {
+            fail("what another process wrote was not read")
+        }
+
         // 6. Pruning drops only retired entities whose tracked .jsonl files are all gone.
         var prunable = ledger
         prunable.prune(now: t0.addingTimeInterval(40 * 86_400))
