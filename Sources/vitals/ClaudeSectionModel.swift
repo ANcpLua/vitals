@@ -333,6 +333,7 @@ struct ClaudeSectionModel: Equatable {
         return scoped.filter { row in
             let fields: [String] = [
                 boardName(row),
+                chatTitle(row) ?? "",
                 row.harnessBadge,
                 row.context,
                 row.fullWorkspace ?? "",
@@ -387,20 +388,33 @@ struct ClaudeSectionModel: Equatable {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// What the chat is called where it runs: the person's own name for it, else its automatic title.
+    /// What the chat is called where it runs: the name it was given, else its automatic title.
     func chatTitle(_ row: AgentSessionRow) -> String? {
-        let known = row.peer.map { [$0.name, $0.messagingName].map { $0.lowercased() } } ?? []
         let burn = row.session.flatMap { burns[$0.pid] }
-        let names = [burn?.customTitle, burn?.title, row.session?.registryName, row.gemini?.title, row.peer?.label]
-        return names.compactMap { $0 }.first { name in !name.isEmpty && !known.contains { $0 == name.lowercased() || $0 == "cloud-" + name.lowercased() } }
+        // The registry has the name of the conversation that runs now. A title given with `/rename` is remembered
+        // for the process, so after a `/clear` or a `/resume` it can be the one before.
+        let current = row.session?.registryName
+        let given = [burn?.customTitle].compactMap { $0 }.first { current == nil || $0 == current }
+        let own = row.session.flatMap { Self.isDerived($0) ? nil : $0.registryName }
+        let names = [given, own, burn?.title, current, row.gemini?.title, row.peer?.label]
+        let shown = row.peer?.messagingName.lowercased()
+        return names.compactMap { $0 }.first { !$0.isEmpty && $0.lowercased() != shown && "cloud-" + $0.lowercased() != shown }
+    }
+
+    /// Claude Code calls a session without a name after its folder, `vitals-08`, which says nothing about it.
+    private static func isDerived(_ session: ClaudeSession) -> Bool {
+        guard let name = session.registryName else { return true }
+        let folder = URL(fileURLWithPath: session.cwd).lastPathComponent
+        return name.hasPrefix(folder + "-") && name.count == folder.count + 3
     }
 
     /// The command that opens this conversation again. The ID is the one the running session has now, so it is
-    /// right after a `/clear`, a `/resume` and a restart too.
+    /// right after a `/clear`, a `/resume` and a restart too. It goes into a terminal, so only a UUID will do.
     func resumeCommand(_ row: AgentSessionRow) -> String? {
-        if let session = row.session, !session.sessionId.isEmpty { return "claude --resume \(session.sessionId)" }
-        if let peer = row.peer, peer.harnessKind == .claude, !peer.session.isEmpty { return "claude --resume \(peer.session)" }
-        guard let gemini = row.gemini, gemini.environment == .antigravity else { return nil }
+        func claude(_ id: String) -> String? { UUID(uuidString: id) == nil ? nil : "claude --resume \(id)" }
+        if let session = row.session { return claude(session.sessionId) }
+        if let peer = row.peer, peer.harnessKind == .claude { return claude(peer.session) }
+        guard let gemini = row.gemini, gemini.environment == .antigravity, UUID(uuidString: gemini.sessionId) != nil else { return nil }
         return AgySessionExit.resumeCommand(gemini)
     }
 

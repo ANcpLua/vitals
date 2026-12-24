@@ -29,7 +29,7 @@ public enum AgentPlace: Equatable, Sendable {
     case main(name: String)
     /// It works for another agent.
     case helper(name: String)
-    /// A local agent that is not in the mail roster: it has no name, only the choice of a role.
+    /// A local agent that is not in the mail roster: it has no name.
     case unlisted
 
     /// Whom agent-mail names above an agent whose orderer it does not know.

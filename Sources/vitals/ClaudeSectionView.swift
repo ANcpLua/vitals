@@ -1116,6 +1116,7 @@ final class AgentCardView: NSView {
             self.copyText(path)
             self.copyLogButton.flashSuccess("Copied")
         }
+        resumeButton.showsWhatIsCut = true
         resumeButton.onClick = { [weak self] in
             guard let self, let command = self.resumeCommand else { return }
             self.copyText(command)
@@ -1197,7 +1198,7 @@ final class AgentCardView: NSView {
     }
 
     @objc private func cardClicked() {
-        guard let row, place != .unlisted else { return }
+        guard let row else { return }
         onToggleExpand?(row.stableID)
     }
 
@@ -1271,7 +1272,7 @@ final class AgentCardView: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard let row, place != .unlisted else { return false }
+        guard let row else { return false }
         if onToggleExpand != nil {
             onToggleExpand?(row.stableID)
         } else {
@@ -1285,7 +1286,8 @@ final class AgentCardView: NSView {
         var parts = [statusWord, subtitleLabel.isHidden ? "" : subtitleLabel.stringValue, row.context].filter { !$0.isEmpty }
         switch row.subject {
         case .claude(let session, _):
-            if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { parts.append(reason) }
+            // A card says it in its second line, a helper has none.
+            if subtitleLabel.isHidden, session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { parts.append(reason) }
             if let burn { parts.append(burn.long) }
         case .antigravity(let gemini, _):
             if !gemini.shortBurn.isEmpty { parts.append(gemini.shortBurn) }
@@ -1726,6 +1728,8 @@ final class PillButton: NSView {
     var usesSegmentStyle = false { didSet { updateAppearance() } }
     var accentTone: AgentTone = .neutral { didSet { updateAppearance() } }
     var currentTitle: String { titleLabel.stringValue }
+    /// For a title that may be longer than the button, so that a cut one does not look complete.
+    var showsWhatIsCut = false { didSet { titleLabel.lineBreakMode = showsWhatIsCut ? .byTruncatingMiddle : .byClipping } }
 
     init(symbol: String?, title: String, accessibility: String) {
         self.savedSymbol = symbol
@@ -1909,7 +1913,7 @@ final class PillButton: NSView {
             x += iconSize + gap
         }
         if hasTitle {
-            titleLabel.frame = NSRect(x: x - 3, y: floor((bounds.height - 14) / 2), width: min(fieldW, bounds.width), height: 14)
+            titleLabel.frame = NSRect(x: x - 3, y: floor((bounds.height - 14) / 2), width: min(fieldW, bounds.width - x), height: 14)
         }
     }
 }

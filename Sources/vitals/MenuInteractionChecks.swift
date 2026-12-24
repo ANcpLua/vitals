@@ -37,8 +37,8 @@ enum MenuInteractionChecks {
         try checkListWindow()
     }
 
-    /// Names come from the mail roster only, a helper is never a card, an agent without an address has
-    /// nothing but the choice of its role, and Clean leaves out the cold Claude sessions.
+    /// Names come from the mail roster only, a helper is never a card, an agent without an address says
+    /// so, and Clean leaves out the cold Claude sessions.
     private static func checkColdSessions() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "SAMPLE", detail: ""),
@@ -61,6 +61,7 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The detached agy chats look like helpers of the agy chat above them.")
         }
         try checkBoardOrder(now: now, telemetry: telemetry)
+        try checkTitles(now: now, telemetry: telemetry)
         // Copy all always prints every agent, including hidden detached workers and cold sessions.
         let copyAll = model.copyAllText()
         guard copyAll.contains("Background skill check"),
@@ -135,7 +136,7 @@ enum MenuInteractionChecks {
         guard log.ended == [[41_003]], log.copied.count == 1, close.currentTitle == "closed 1 · copied",
               log.copied[0].hasPrefix("1 Claude Code session was closed because its prompt cache was cold."),
               log.copied[0].contains("@example-6b · /Users/example/RiderProjects/example"),
-              log.copied[0].contains("resume: cd '/Users/example/RiderProjects/example' && claude --resume 'sample-41003'") else {
+              log.copied[0].contains("resume: cd '/Users/example/RiderProjects/example' && claude --resume '00000000-0000-4000-8000-000000041003'") else {
             throw CommandError.failure("The second click did not end the cold session and copy its handoff prompt: \(log.ended), \(log.copied.first?.prefix(200) ?? "nothing copied").")
         }
         ClaudeSectionView.closedNote = nil
@@ -145,7 +146,7 @@ enum MenuInteractionChecks {
     private static func checkBoardLooks(_ model: ClaudeSectionModel, rows: [AgentSessionRow]) throws {
         // The title stands in the second line of a card and nowhere in the first; other names never show.
         let foreign = ["Label of", "earlier-", "-example-", "Explore desktop"]
-        let titles = ["@localOrchestrator-01": "Track prompt cache changes in the menu", "Not in the mail list": "Sort the example files"]
+        let titles = ["@localOrchestrator-01": "Sessions view", "Not in the mail list": "Sort the example files"]
         var heights: [String: Set<CGFloat>] = [:]
         let attached = model.attachedHelpers(in: rows)
         guard Set(rows.filter { attached.contains($0.stableID) }.map(model.boardName)) == ["@nightly-analyzer", "@localWorker-02"] else {
@@ -173,8 +174,9 @@ enum MenuInteractionChecks {
                 if let session = row.session {
                     var copied: String?
                     card.copyText = { copied = $0 }
-                    if expanded { card.resumeButton.press() }
-                    guard card.resumeButton.isHidden == !expanded, copied == (expanded ? "claude --resume \(session.sessionId)" : nil) else {
+                    if expanded, !card.resumeButton.isHidden { card.resumeButton.press() }
+                    let command = UUID(uuidString: session.sessionId) == nil ? nil : "claude --resume \(session.sessionId)"
+                    guard card.resumeButton.isHidden == (!expanded || command == nil), copied == (expanded ? command : nil) else {
                         throw CommandError.failure("The details of \(name) copy \(copied ?? "nothing") to resume it.")
                     }
                 }
@@ -190,6 +192,13 @@ enum MenuInteractionChecks {
                         throw CommandError.failure("The helper \(name) reads \(String(describing: card.accessibilityLabel())), \(shown).")
                     }
                 case .unlisted:
+                    // It opens like any other card, by click and by VoiceOver.
+                    var toggled = 0
+                    card.onToggleExpand = { _ in toggled += 1 }
+                    _ = card.perform(Selector(("cardClicked")))
+                    guard card.accessibilityPerformPress(), toggled == 2 else {
+                        throw CommandError.failure("An agent without a mail address cannot be expanded (\(toggled) of 2).")
+                    }
                     guard card.accessibilityLabel() == "Not in the mail list", !card.copyButton.isHidden else {
                         throw CommandError.failure("An agent without a mail address reads \(shown).")
                     }
@@ -198,6 +207,36 @@ enum MenuInteractionChecks {
         }
         guard let card = heights["main"]?.min(), let line = heights["helper"]?.max(), line * 2 < card else {
             throw CommandError.failure("A helper takes as much room as a main agent: \(heights).")
+        }
+    }
+
+    /// The title on the card: found by search, of the conversation that runs now, and also for a web chat that
+    /// agent-mail calls by a number. Only a UUID goes into a command.
+    private static func checkTitles(now: Date, telemetry: ClaudeTelemetrySnapshot) throws {
+        func session(_ pid: Int32, _ id: String, _ name: String?) -> ClaudeSession {
+            ClaudeSession(pid: pid, sessionId: id, name: name, status: .idle, cwd: "/work/example", startedAt: now, updatedAt: now, version: nil)
+        }
+        func burn(_ pid: Int32, title: String?, given: String?) -> SessionBurn {
+            SessionBurn(pid: pid, name: "x", cwd: "/work/example", counts: TokenCounts(), minutes: 15, title: title, customTitle: given)
+        }
+        let id = "11111111-1111-4111-8111-111111111111"
+        let web = AgentMailPeer(name: "cloud-opus-plan-1a2b", label: "opus-plan-1a2b", harness: "cloud", session: "opus-plan-1a2b", live: true, cwd: "",
+                                address: "cloud-07", lastCallAt: now)
+        let model = ClaudeSectionModel(telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: [
+            session(1, id, "after the clear"), session(2, "$(touch x)", "example-0a"), session(3, "", "renamed here")
+        ], capturedAt: now), now: now, burns: [1: burn(1, title: "Automatic", given: "before the clear"), 2: burn(2, title: "Automatic title", given: nil),
+                                               3: burn(3, title: "Automatic", given: "renamed here")], peers: [web])
+        func row(_ pid: Int32) -> AgentSessionRow { model.rows.first { $0.session?.pid == pid }! }
+        let titles = [1, 2, 3].map { model.chatTitle(row($0)) }
+        guard titles == ["after the clear", "Automatic title", "renamed here"],
+              model.rows.first(where: { $0.peer != nil }).flatMap(model.chatTitle) == "opus-plan-1a2b" else {
+            throw CommandError.failure("The titles read \(titles).")
+        }
+        guard model.displayedRows(for: AgentViewOptions(scope: .all, searchQuery: "automatic title")).map({ $0.session?.pid }) == [2] else {
+            throw CommandError.failure("A title on the board is not found by search.")
+        }
+        guard model.resumeCommand(row(1)) == "claude --resume \(id)", model.resumeCommand(row(2)) == nil, model.resumeCommand(row(3)) == nil else {
+            throw CommandError.failure("Something else than a session ID goes into a command.")
         }
     }
 

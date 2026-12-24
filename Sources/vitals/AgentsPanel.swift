@@ -501,8 +501,8 @@ private struct AgentsBrowser: View {
     }
 }
 
-/// A main agent is a card, a helper one indented line, and an agent without a mail address only the
-/// choice of its role.
+/// A main agent is a card, a helper one indented line, and an agent without a mail address a card in a
+/// dashed frame.
 private struct AgentBoardRow: View {
     let row: AgentSessionRow
     let attached: Bool

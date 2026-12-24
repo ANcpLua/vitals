@@ -67,7 +67,7 @@ enum SessionsPreview {
             _ pid: Int32, _ name: String, _ cwd: String, _ status: ClaudeSession.Status, hours: Double,
             kind: String = "interactive", waitingFor: String? = nil
         ) -> ClaudeSession {
-            ClaudeSession(pid: pid, sessionId: "sample-\(pid)", name: name, kind: kind, status: status, cwd: cwd,
+            ClaudeSession(pid: pid, sessionId: String(format: "00000000-0000-4000-8000-%012d", pid), name: name, kind: kind, status: status, cwd: cwd,
                           startedAt: now.addingTimeInterval(-hours * 3_600), updatedAt: now, version: "2.1.292",
                           waitingFor: waitingFor)
         }
