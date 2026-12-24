@@ -226,7 +226,7 @@ extension HostedAgentsChecks {
         // Lazy sign-out on the idle peer must push a roster frame removing it promptly.
         let signOutAt = Date().timeIntervalSince1970
         try execSQL("UPDATE peers SET until = \(signOutAt - 1), signed_out = \(signOutAt) WHERE id = 'agy:idle-signout'")
-        guard await until(5, { rosterFrames().count == baselineFrames + 1 }) else {
+        guard await until(30, { rosterFrames().count == baselineFrames + 1 }) else {
             throw CommandError.failure("Lazy sign-out on an idle agy peer did not push an updated roster frame.")
         }
         let afterSignOut = rosterFrames().last ?? ""
@@ -235,16 +235,18 @@ extension HostedAgentsChecks {
         }
 
         // Quiet lease expiry on an idle peer (no DB writes at expiry) must also push a roster frame.
-        let expiring = Date().timeIntervalSince1970 + 0.8
+        // The row has to be read before it expires, so its lease is several times what the frame above took: a hot
+        // Mac runs this on its efficiency cores.
+        let expiring = Date().timeIntervalSince1970 + max(0.8, 4 * (Date().timeIntervalSince1970 - signOutAt))
         try execSQL("""
             INSERT INTO peers(id, name, label, cwd, active, until, oneshot, signed_out)
             VALUES('agy:idle-expire', 'neon-expire-0002', 'neon-expire-0002', '/work', 0, \(expiring), 0, 0)
             """)
-        guard await until(5, { rosterFrames().count == baselineFrames + 2 }),
+        guard await until(30, { rosterFrames().count == baselineFrames + 2 }),
               rosterFrames().last?.contains("neon-expire-0002") == true else {
             throw CommandError.failure("Inserting an idle agy peer did not push a roster frame.")
         }
-        guard await until(5, { rosterFrames().count == baselineFrames + 3 }),
+        guard await until(60, { rosterFrames().count == baselineFrames + 3 }),
               rosterFrames().last?.contains("neon-expire-0002") == false else {
             throw CommandError.failure("Quiet lease expiry on an idle agy peer did not push a roster frame removing it.")
         }

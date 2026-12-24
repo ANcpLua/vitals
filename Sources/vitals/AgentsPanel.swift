@@ -35,7 +35,7 @@ final class AgentsPanelModel: ObservableObject {
     }
     var endSessions: @MainActor ([ClaudeSession], @escaping @MainActor @Sendable ([ClaudeSession]) -> Void) -> Void = { sessions, finished in
         DispatchQueue.global(qos: .userInitiated).async {
-            let ended = sessions.filter { ClaudeSessionExit.end($0) != .stillRunning }
+            let ended = sessions.filter { ClaudeSessionExit.end($0).ended }
             DispatchQueue.main.async { finished(ended) }
         }
     }
@@ -110,7 +110,7 @@ final class AgentsPanelModel: ObservableObject {
 
     func exitKey(for row: AgentSessionRow) -> String? {
         switch row.subject {
-        case .claude(let session, _) where session.kind == "interactive":
+        case .claude(let session, let peer) where session.kind == "interactive" && !ClaudeSectionModel.isProtected(session, peer: peer):
             return "claude:\(session.sessionId)"
         case .antigravity(let gemini, _) where gemini.pid != nil && !gemini.isSharedServer:
             return "agy:\(gemini.sessionId)"

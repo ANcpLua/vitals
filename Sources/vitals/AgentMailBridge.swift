@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import os
+import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
@@ -200,6 +201,8 @@ final class AgentMailBridge {
     private let mail: AgentMailClient
     private let linkStore: AgentMailLinkStore
     private let workspace: String
+    /// As of the last notice that names a cost; empty when it can't be read.
+    private var roster: [AgentMailPeer] = []
 
     init(
         store: ChecklistStore,
@@ -274,6 +277,7 @@ final class AgentMailBridge {
         let data = try await mail.noticesPop()
         let payload = try JSONDecoder().decode(LocalNoticesPayload.self, from: data)
         guard !payload.notices.isEmpty || !payload.cancellations.isEmpty else { return }
+        if payload.notices.contains(where: { $0.recacheTokens != nil }) { roster = await mail.learnProtected() }
         var ackIDs: [String] = []
         try projectLocalNotices(payload.notices)
         ackIDs.append(contentsOf: payload.notices.map(\.id))
@@ -312,7 +316,8 @@ final class AgentMailBridge {
                     recipient: notice.recipient,
                     preview: notice.preview,
                     idleSeconds: notice.idleSeconds,
-                    recacheTokens: notice.recacheTokens
+                    // What a protected session costs stays out of its line too.
+                    recacheTokens: ProtectedSessionStore.shared.protects(address: notice.recipient, among: roster) ? nil : notice.recacheTokens
                 )
                 let itemID = try addItem(text, toListTitled: Self.heldListTitle)
                 links[itemID] = AgentMailLinkStore.Entry(
@@ -576,5 +581,14 @@ final class AgentMailBridge {
             links.removeValue(forKey: itemID)
             changed = true
         }
+    }
+}
+
+extension AgentMailClient {
+    /// The roster as it is now, before an address decides how Vitals writes. Empty when it can't be read.
+    func learnProtected() async -> [AgentMailPeer] {
+        guard let peers = try? await roster(snapshot: true) else { return [] }
+        ProtectedSessionStore.shared.learn([], peers: peers)
+        return peers
     }
 }

@@ -42,6 +42,9 @@ enum ClaudeCommands {
     static func endSession(_ arguments: [String]) throws {
         guard arguments.count == 1, let pid = Int32(arguments[0]) else { throw CommandError.usage("end-session PID") }
         if let session = ClaudeSessionStore.load(home: ClaudeHome()).sessions.first(where: { $0.pid == pid }) {
+            guard !ProtectedSessionStore.shared.current.protects(session) else {
+                throw CommandError.failure("PID \(pid) is a protected session. Vitals never ends it.")
+            }
             Printer.out("resume    \(ClaudeSessionExit.resumeCommand(session))")
             let outcome = ClaudeSessionExit.end(session)
             Printer.out("session   \(session.name) pid \(pid)  \(outcome.rawValue)")
@@ -125,6 +128,10 @@ enum ClaudeCommands {
         if printed.isEmpty { Printer.out("session   none running") }
         for row in printed {
             if let session = row.session {
+                if ClaudeSectionModel.isProtected(session, peer: row.peer) {
+                    Printer.out("session   \(row.primary(title: nil)) pid \(session.pid)  protected, usage not shown · \(session.abbreviatedCwd())")
+                    continue
+                }
                 let burn = ClaudeTranscripts.burn(for: session, home: home, now: now)
                 Printer.out("session   \(row.primary(title: burn.title)) pid \(session.pid)  \(burn.long) · \(session.abbreviatedCwd())")
             } else if let gemini = row.gemini, gemini.environment == .antigravity {
