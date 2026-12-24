@@ -63,6 +63,7 @@ final class ClaudeMonitor {
     private var usageSuspended = false
 
     private var lastScan: Scan?
+    private var recent: (until: ContinuousClock.Instant, model: ClaudeSectionModel)?
     private var peers: [AgentMailPeer] = []
     private var pendingQuestions: Set<String> = []
     private let observer = SessionRegistryObserver()
@@ -86,14 +87,14 @@ final class ClaudeMonitor {
         if AgentSessionRow.liveAgySessionIDs(from: peers) != oldAgyIDs {
             invalidate(discovery: true)
         }
-        onChange?()
+        changed()
     }
 
     /// Replace the complete set on each question scanner update, including clears.
     func setPendingQuestions(_ names: Set<String>) {
         guard pendingQuestions != names else { return }
         pendingQuestions = names
-        onChange?()
+        changed()
     }
 
     var refreshHint: String {
@@ -127,14 +128,14 @@ final class ClaudeMonitor {
     /// What **+** or **×** changed in Active Sessions: draws the block again from local data, without
     /// asking the usage endpoint.
     func shadowChanged() {
-        onChange?()
+        changed()
     }
 
     func manualRefresh() {
         usageSuspended = false
         refreshTelemetry(forceCredentialReload: true)
         refreshGeminiUsage(force: true)
-        onChange?()
+        changed()
     }
 
     private func refreshGeminiUsage(force: Bool) {
@@ -152,7 +153,7 @@ final class ClaudeMonitor {
             let decision = GeminiUsageAlerts.evaluate(snapshot: snapshot, previous: geminiAlertState)
             geminiAlertState = decision.state
             for alert in decision.triggered { Notifier.deliver(alert) }
-            onChange?()
+            changed()
         }
     }
 
@@ -175,14 +176,28 @@ final class ClaudeMonitor {
             for alert in decision.triggered { Notifier.deliver(alert) }
             // Refresh can re-enable usage while a status-only poll is in flight.
             if !includeUsage && !usageSuspended { refreshTelemetry() }
-            onChange?()
+            changed()
         }
     }
 
     var statusByPeerName: [String: AgentRowStatus] { model().statusByPeerName }
     var mailActivity: AgentMailActivity { model().mailActivity }
 
+    private func changed() {
+        recent = nil
+        onChange?()
+    }
+
+    /// One change asks for the model up to six times, for agent-mail, the windows and the menu. They
+    /// get the same one; the ages in it are at most a tenth of a second old.
     func model() -> ClaudeSectionModel {
+        if let recent, ContinuousClock.now < recent.until { return recent.model }
+        let model = buildModel()
+        recent = (ContinuousClock.now + .milliseconds(100), model)
+        return model
+    }
+
+    private func buildModel() -> ClaudeSectionModel {
         let telemetry = telemetry ?? ClaudeTelemetrySnapshot(
             health: ClaudeHealth(level: .unavailable, label: "PENDING", detail: ""),
             usage: .unavailable("Fetching usage…"), capturedAt: .distantPast)
@@ -303,7 +318,7 @@ final class ClaudeMonitor {
                 registryDirty = true
                 detailsDirty = true
             }
-            onChange?()
+            changed()
             if detailsDirty && isVisible() { invalidate(discovery: registryDirty) }
         }
     }
@@ -466,7 +481,7 @@ final class ClaudeMonitor {
             guard let self else { return }
             pullRequestFetchInFlight = false
             pullRequests.merge(statuses) { _, new in new }
-            onChange?()
+            changed()
         }
     }
 }

@@ -56,7 +56,8 @@ public final class TranscriptLedgerStore: Sendable {
                     let written = identity()
                     if let written, updated.recordsTheSame(as: original),
                        Int(Date().timeIntervalSince1970) - written.seconds < Self.timesWait {
-                        memory.withLock { $0 = Memory(file: written, ledger: updated, unsaved: true) }
+                        let waiting = Memory(file: written, ledger: updated, unsaved: true)
+                        memory.withLock { $0 = waiting }
                     } else {
                         try save(updated)
                     }
