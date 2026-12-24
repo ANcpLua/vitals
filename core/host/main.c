@@ -6,7 +6,8 @@
  * holds a number of seconds. DIRECTORY/<name>/watch, if there is one, holds paths, one per line:
  * a change to any of them asks at once instead of waiting for the next turn. The host asks by writing "now" and a newline to its input, passes the
  * answer on as "<name> TAB <line>", and stops the adapter (SIGSTOP) until the next question: an
- * adapter cannot work between questions, because it is not running. When a question is due is
+ * adapter cannot work between questions, because it is not running, and one that finds a way is
+ * ended. When a question is due is
  * decided by core/rule from what the last answer cost. A program that answers once and exits is
  * started again for the next question. The host ends with its input, so with the app. */
 #ifdef __linux__
@@ -39,6 +40,7 @@ typedef struct {
     int in, out;
     uint64_t asked_us;
     int64_t before_us;        /* its CPU time after its last answer, so work in between is paid too */
+    uint64_t look_us;         /* when to look whether it really stands still; 0 when it does */
     char *watched[MAX_WATCHED];
     bool armed[MAX_WATCHED];
     size_t length;
@@ -184,11 +186,20 @@ static int64_t cpu_of(const process *p) {
     return cpu;
 }
 
-/* Everything below `pid`, also what left its process group. */
-static void kill_below(pid_t pid, int depth) {
+/* Everything below `pid`, also what left its process group. Returns how many it found. */
+static int signal_below(pid_t pid, int number, int depth) {
     pid_t children[64];
     const int n = depth > 8 ? 0 : vp_children(pid, children, 64);
-    for (int i = 0; i < n; i++) { kill_below(children[i], depth + 1); kill(children[i], SIGKILL); }
+    int all = n;
+    for (int i = 0; i < n; i++) { all += signal_below(children[i], number, depth + 1); kill(children[i], number); }
+    return all;
+}
+
+/* Stops an adapter. A stop can miss a program that is just being started (seen on macOS 27 on
+ * 2026-12-24: it then used 2 s of CPU), so an adapter that has started others is looked at again. */
+static void stop(process *p, uint64_t again_us) {
+    kill(-p->pid, SIGSTOP);
+    p->look_us = signal_below(p->pid, SIGSTOP, 0) > 0 ? vp_now_us() + again_us : 0;
 }
 
 static int64_t used_by(struct rusage use) {
@@ -201,13 +212,15 @@ static int64_t end(process *p) {
     struct rusage use = {0};
     int status;
     kill(-p->pid, SIGSTOP);
-    kill_below(p->pid, 0);
+    const int64_t seen = cpu_of(p);     /* a killed child that nobody waits for is missing in `use` */
+    signal_below(p->pid, SIGKILL, 0);
     kill(-p->pid, SIGKILL);
     while (wait4(p->pid, &status, 0, &use) < 0 && errno == EINTR) {}
     close(p->in);
     close(p->out);
     p->pid = 0;
-    return used_by(use);
+    p->look_us = 0;
+    return used_by(use) > seen ? used_by(use) : seen;
 }
 
 static void say(const char *name, const char *line) {
@@ -235,13 +248,14 @@ static void settle(int i, outcome what, bool ended) {
     if (what == NEEDS_MORE) adapters[i].woken = true;
     p->length = 0;
     p->before_us = ended ? 0 : total;
-    if (!ended) kill(-p->pid, SIGSTOP);
+    if (!ended) stop(p, VC_LOOK_AGAIN_US);
     if (adapters[i].strikes >= VC_MAX_STRIKES) say(p->name, "!failing");
 }
 
 static void ask(int i, uint64_t now) {
     process *p = processes[i];
     p->asked_us = now;
+    p->look_us = 0;
     p->length = 0;
     arm(i);
     if (!p->pid && !start(p)) {
@@ -269,6 +283,25 @@ static void hear(int i) {
     } else if (got == 0 || p->length == ANSWER_BYTES - 1) {
         settle(i, FAILED, true);
     }
+}
+
+/* Between two questions nothing of an adapter may run. What it used all the same it pays, and it
+ * is ended. The looks get rarer, up to ten seconds after the answer. */
+static void look_again(int i, uint64_t now) {
+    process *p = processes[i];
+    const int64_t used = cpu_of(p) - p->before_us;
+    if (used <= VC_STILL_US) {
+        const uint64_t since_answer = now - p->asked_us;
+        stop(p, since_answer * 3);
+        if (since_answer > 3000000) p->look_us = 0;
+        return;
+    }
+    say(p->name, "!costly");
+    const int64_t before = p->before_us;
+    const int64_t total = end(p);
+    purse = vc_pay(purse, adapters, i, total - before + asking());
+    adapters[i] = vc_answered(adapters[i], p->asked_us, total - before, false);
+    p->before_us = 0;
 }
 
 static void hold_memory(uint64_t now) {
@@ -315,6 +348,11 @@ int main(int argc, char **argv) {
             }
         }
         for (int i = 0; i < count; i++) {
+            if (!adapters[i].busy && processes[i]->look_us != 0 && now >= processes[i]->look_us) look_again(i, now);
+            if (processes[i]->look_us != 0) {
+                const uint64_t left = processes[i]->look_us > now ? processes[i]->look_us - now : 0;
+                if (left < wait) wait = left;
+            }
             if (!adapters[i].busy) continue;
             /* Too late or too expensive ends it. Most answers are here long before the first look. */
             const uint64_t taken = now - processes[i]->asked_us;

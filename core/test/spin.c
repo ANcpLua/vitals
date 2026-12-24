@@ -4,6 +4,7 @@
  *   spin load PERCENT              uses about PERCENT of one core
  *   spin ticks FILE                writes the time into FILE four times a second
  *   spin hold MEGABYTES            holds that much memory
+ *   spin away                      leaves its process group and uses one core
  *   spin children                  starts short processes that each use 50 ms, one after another */
 #ifdef __linux__
 #define _GNU_SOURCE
@@ -39,6 +40,7 @@ int main(int argc, char **argv) {
         for (int i = 1; i < atoi(argv[2]); i++) pthread_create(&t, NULL, burn, NULL);
         burn(NULL);
     }
+    if (strcmp(argv[1], "away") == 0) { setsid(); burn(NULL); }
     if (strcmp(argv[1], "load") == 0) {
         for (;;) { busy((uint64_t)atoi(argv[2]) * 1000); nap((uint64_t)(100 - atoi(argv[2])) * 1000); }
     }

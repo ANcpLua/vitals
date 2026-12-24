@@ -110,6 +110,10 @@ typedef enum { VC_LANE_SHARED = 0, VC_LANE_ALARM = 1, VC_LANE_LIVE = 2, VC_LANES
 /* How far cheap adapters may go on while an expensive one has emptied the shared purse. */
 #define VC_SHARED_FLOOR_US INT64_C(-300000)
 #define VC_ANSWER_US INT64_C(5000000)
+/* Between two questions an adapter stands still. The host looks after this long whether it does, and
+ * ends one that used more than this. */
+#define VC_LOOK_AGAIN_US INT64_C(100000)
+#define VC_STILL_US INT64_C(20000)
 /* An adapter that failed this often in a row is asked once a minute until it answers again. */
 #define VC_RETRY_US INT64_C(60000000)
 enum { VC_MAX_STRIKES = 3, VC_MAX_ADAPTERS = 64 };

@@ -593,13 +593,13 @@ private func checkGeminiSessionStoreEndToEnd() {
 
         // A transcript above the 4 MiB of a first reading is read on as well, also across a line that
         // arrives in two halves. One that is written anew at a greater length is read from its tail.
-        let transcript = gHome.transcriptURL(for: liveID)
-        let small = try Data(contentsOf: transcript)
+        let growing = gHome.transcriptURL(for: liveID)
+        let small = try Data(contentsOf: growing)
         func step(_ minute: Int, _ cached: Int, _ content: String) -> String {
             #"{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:\#(minute):00Z","model":"gemini-4-neon-xhigh","input_tokens":5000,"cache_read_tokens":\#(cached),"content":"\#(content)"}"# + "\n"
         }
         let filler = #"{"type":"SYSTEM_MESSAGE","content":""# + String(repeating: "x", count: 1_000) + "\"}\n"
-        try Data((String(repeating: filler, count: 5_000) + step(50, 45_000, "Done.")).utf8).write(to: transcript)
+        try Data((String(repeating: filler, count: 5_000) + step(50, 45_000, "Done.")).utf8).write(to: growing)
         let cut = step(52, 50_000, "Half a line").utf8.count / 2
         let halves = (Data(step(52, 50_000, "Half a line").utf8.prefix(cut)), Data(step(52, 50_000, "Half a line").utf8.dropFirst(cut)))
         func read() -> [GeminiSession] {
@@ -611,7 +611,7 @@ private func checkGeminiSessionStoreEndToEnd() {
         for (name, more, readsOn) in [("a line", Data(step(51, 50_000, "Next.").utf8), true), ("half a line", halves.0, true),
                                       ("its other half", halves.1 + Data(step(53, 55_000, "All done?").utf8), true), ("a new text", anew, false)] {
             let before = GeminiSessionStore.incrementalTranscriptReads.withLock { $0 }
-            let writer = try FileHandle(forUpdating: transcript)
+            let writer = try FileHandle(forUpdating: growing)
             if readsOn { try writer.seekToEnd() }
             try writer.write(contentsOf: more)
             try writer.close()
@@ -623,7 +623,7 @@ private func checkGeminiSessionStoreEndToEnd() {
                 fail("a long agy transcript after \(name): read on \(readOn) times, \(warm), a fresh reading says \(fresh)")
             }
         }
-        try small.write(to: transcript)
+        try small.write(to: growing)
         GeminiSessionStore.clearCaches()
 
         // Shared local CLI server: locked sessions owned by the server PID are tagged isSharedServer,

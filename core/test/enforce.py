@@ -254,6 +254,7 @@ def adapters():
     adapter('crash', 1, '#!/bin/sh\nexit 1\n')
     adapter('greedy', 1, f'#!/bin/sh\nwhile read -r _; do "{spin}" burn 1 & w=$!; sleep 0.6; kill $w; echo "costly"; done\n')
     adapter('works-on-in-secret', 1, f'#!/bin/sh\n"{spin}" burn 1 &\nwhile read -r _; do echo "innocent"; done\n')
+    adapter('works-on-elsewhere', 5, f'#!/bin/sh\n"{spin}" away &\nwhile read -r _; do echo "innocent"; done\n')
 
     app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
     os.set_blocking(app.stdout.fileno(), False)
@@ -294,7 +295,7 @@ def adapters():
     check(('!late' in [w for _, w in said.get('silent', [])]), 'a silent adapter is reported')
     crashes = len(said.get('crash', []))
     check(1 <= crashes <= 2, f'a crashing adapter is reported and then asked once a minute ({crashes} reports)')
-    check(total <= 1.4 + 0.007 * seconds + 1.5, f'all seven adapters together used {total:.1f} s CPU in {seconds} s')
+    check(total <= 1.4 + 0.007 * seconds + 1.5, f'all eight adapters together used {total:.1f} s CPU in {seconds} s')
     check(not [p for p in children if p in rows and 'Z' not in rows[p][2]], 'no adapter outlives the app')
     shutil.rmtree(folder)
 

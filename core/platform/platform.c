@@ -151,13 +151,20 @@ int vp_all(pid_t *out, int capacity) {
 }
 
 int vp_children(pid_t parent, pid_t *out, int capacity) {
-    static pid_t all[65536];
-    const int total = vp_all(all, 65536);
+    char name[64];
+    snprintf(name, sizeof name, "/proc/%d/task", (int)parent);
+    DIR *dir = opendir(name);
+    if (!dir) return 0;
     int count = 0;
-    vp_usage use;
-    for (int i = 0; i < total && count < capacity; i++) {
-        if (vp_read(all[i], &use) && use.parent == parent) out[count++] = all[i];
+    for (struct dirent *e; (e = readdir(dir));) {
+        char list[384];
+        snprintf(list, sizeof list, "%s/%s/children", name, e->d_name);
+        FILE *file = e->d_name[0] == '.' ? NULL : fopen(list, "r");
+        if (!file) continue;
+        for (int pid; count < capacity && fscanf(file, "%d", &pid) == 1;) out[count++] = pid;
+        fclose(file);
     }
+    closedir(dir);
     return count;
 }
 
