@@ -6,6 +6,8 @@
  * the app is, only what it costs, so no change to a window can get around it. A child of the menu
  * bar with everything below it is one window or tool, held and continued as one.
  *
+ * With --only-watch it measures and says what it would do, and touches nothing. That needs no root.
+ *
  * Installed by core/install-guard.sh as a LaunchDaemon owned by root. It starts no program that
  * an agent can write; the only program it runs is Apple's caffeinate. */
 #ifdef __linux__
@@ -50,6 +52,7 @@ static int member_count;
 static const char *program = "/Vitals.app/Contents/MacOS/vitals";
 static const char *adapter_host = "vitals-host";   /* next to the program */
 static const char *state_file = "/var/run/vitals-guard.state";
+static bool only_watch;
 static bool any_parent;     /* tests: the watched program is not a child of launchd there */
 static volatile sig_atomic_t leaving;
 
@@ -62,7 +65,7 @@ static bool alive(const member *m) {
 
 /* A process number can be given out again, so look before every signal. */
 static void tell(member *m, int number) {
-    if (alive(m)) kill(m->pid, number);
+    if (!only_watch && alive(m)) kill(m->pid, number);
 }
 
 /* Parents stop first and continue last: the adapter host stops its adapters again when it goes on,
@@ -253,7 +256,7 @@ static void end_guest(vc_group group, bool for_memory) {
         if (!worst || (for_memory ? m->ram > worst->ram : m->episode_us > worst->episode_us)) worst = m;
     }
     if (!worst) return;
-    fprintf(stderr, "ended guest %d: %.1f s CPU, %.0f MB\n", (int)worst->pid,
+    fprintf(stderr, "%s guest %d: %.1f s CPU, %.0f MB\n", only_watch ? "would end" : "ended", (int)worst->pid,
             (double)worst->episode_us / 1e6, (double)worst->ram / 1e6);
     tell(worst, SIGKILL);
     worst->stopped = false;
@@ -262,6 +265,7 @@ static void end_guest(vc_group group, bool for_memory) {
 /* launchd starts the menu bar again. Vitals keeps the Mac awake with its lid closed, so hold that
  * for the seconds in between. */
 static void restart_host(void) {
+    if (only_watch) return;
 #ifdef __APPLE__
     char *const arguments[] = {"/usr/bin/caffeinate", "-di", "-t", "30", NULL};
     pid_t helper;
@@ -325,9 +329,10 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--seal") == 0) { printf("%016" PRIx64 "\n", vc_seal()); return 0; }
         else if (strcmp(argv[i], "--program") == 0 && i + 1 < argc) program = argv[++i];
         else if (strcmp(argv[i], "--state") == 0 && i + 1 < argc) state_file = argv[++i];
+        else if (strcmp(argv[i], "--only-watch") == 0) only_watch = true;
         else if (strcmp(argv[i], "--any-parent") == 0) any_parent = true;
         else {
-            fprintf(stderr, "usage: vitals-guard [--seal] [--program PATH-SUFFIX] [--state FILE] [--any-parent]\n");
+            fprintf(stderr, "usage: vitals-guard [--seal] [--only-watch] [--program PATH-SUFFIX] [--state FILE] [--any-parent]\n");
             return 2;
         }
     }

@@ -49,6 +49,9 @@ is told to read its mail, after four it is ended with what it started. Both mess
 
 The core only says what is due. Sending, ending and cleaning up is outside of it.
 
+`vitals-guard --only-watch --state FILE` measures the same without touching anything and without root. It
+writes the mean of the last ten minutes and the memory into FILE, and what it would have done to stderr.
+
 ## Checks
 
 `./pack.sh check` runs all of them. `core/build.sh DIRECTORY` builds the core alone, on macOS and Linux.
