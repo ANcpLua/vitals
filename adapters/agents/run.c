@@ -304,17 +304,20 @@ static const char *column(const char *name, const char *otherwise) {
  * counts: for two hours it is listed, as in the menu, and for ten minutes it is working, as for agent-mail. */
 enum { HOSTED_LISTED_S = 7200, HOSTED_WORKING_S = 600 };
 static const char *const LISTING =
-    "WITH every AS (SELECT id, live.pid AS pid, %s AS oneshot, %s AS signed_out, name AS original, %s AS ref, "
-    "    substr(id, 1, instr(id || ':', ':') - 1) AS harness, substr(id, instr(id || ':', ':') + 1) AS session, "
-    "    CASE WHEN id LIKE 'cloud:%%' THEN min(until, %s + %d) ELSE until END AS until, "
-    "    CASE WHEN id LIKE 'cloud:%%' THEN %s + %d > ?1 ELSE active AND until > ?1 END AS working, "
-    "    '@' || ltrim(replace(replace(replace(replace(coalesce(address_for(called, name), nullif(%s, ''), name), "
+    "WITH called AS (SELECT id, %s AS given, %s AS duty FROM mail.peers), "
+    "every AS (SELECT peers.id AS id, live.pid AS pid, %s AS oneshot, %s AS signed_out, name AS original, %s AS ref, given, duty, "
+    "    substr(peers.id, 1, instr(peers.id || ':', ':') - 1) AS harness, substr(peers.id, instr(peers.id || ':', ':') + 1) AS session, "
+    "    CASE WHEN peers.id LIKE 'cloud:%%' THEN min(until, %s + %d) ELSE until END AS until, "
+    "    CASE WHEN peers.id LIKE 'cloud:%%' THEN %s + %d > ?1 ELSE active AND until > ?1 END AS working, "
+    "    coalesce(address_for(live.called, name), nullif(%s, ''), name) AS own, "
+    "    '@' || ltrim(replace(replace(replace(replace(coalesce(given, address_for(live.called, name), nullif(%s, ''), name), "
     "      ' ', ''), char(9), ''), char(10), ''), char(13), ''), '@') AS address, "
     /* Everything it is or was called, so that whoever asks vc_touch_of leaves no name out: an address can be a
      * mere number, and then the name of the chat is among the aliases. */
     "    (SELECT json_group_array(DISTINCT said) FROM (SELECT value AS said FROM json_each(coalesce(live.names, '[]')) "
     "      UNION ALL SELECT name UNION ALL SELECT %s UNION ALL SELECT %s%s) WHERE said IS NOT '') AS names "
-    "  FROM mail.peers LEFT JOIN live ON id LIKE 'claude:%%' AND live.session = lower(substr(id, 8))), "
+    "  FROM mail.peers JOIN called ON called.id = peers.id "
+    "  LEFT JOIN live ON peers.id LIKE 'claude:%%' AND live.session = lower(substr(peers.id, 8))), "
     "shown AS (SELECT every.*, parents.parent AS parent FROM every "
     "    LEFT JOIN parents ON harness = 'agy' AND child = lower(every.session) "
     "  WHERE harness <> 'human' AND (pid IS NOT NULL "
@@ -325,11 +328,15 @@ static const char *const LISTING =
     "    CASE WHEN said LIKE '%% [%%]' THEN rtrim(substr(said, instr(said, ' [') + 2), ']') ELSE '' END AS ref FROM chosen), "
     "agents AS ("
     "  SELECT 'main' AS kind, address, names, NULL AS parent, harness, session, working, pid, "
-    "    CASE WHEN EXISTS(SELECT 1 FROM leader WHERE leader.name IN (lower(substr(address, 2)), lower(original)) "
+    /* `@localWorker-46` still names the agent that has become `@localOrchestrator-46`. */
+    "    CASE WHEN EXISTS(SELECT 1 FROM leader WHERE (leader.name IN (lower(substr(address, 2)), lower(own), lower(original)) "
+    "          OR replace(replace(leader.name, 'localorchestrator-', 'local-'), 'localworker-', 'local-') "
+    "           = replace(replace(lower(given), 'localorchestrator-', 'local-'), 'localworker-', 'local-')) "
     "        AND (substr(lower(coalesce(shown.ref, '')), 1, length(leader.ref)) = leader.ref "
     /* Without a ref of Claude Code's own the ref is a digest of the id; it only matters where two have one name. */
     "          OR NOT EXISTS(SELECT 1 FROM shown AS twin WHERE twin.id <> shown.id AND twin.address = shown.address COLLATE NOCASE))) "
     "      THEN 'orchestrator' "
+    "      WHEN duty IN ('Orchestrator', 'Worker') THEN lower(duty) "
     "      WHEN rtrim(rtrim(lower(substr(address, 2)), '0123456789'), '-') IN ('orchestrator', 'worker') "
     "      THEN rtrim(rtrim(lower(substr(address, 2)), '0123456789'), '-') END AS role FROM shown WHERE parent IS NULL "
     "  UNION ALL SELECT 'subagent', NULL, NULL, coalesce((SELECT address FROM every WHERE lower(id) = 'agy:' || shown.parent), "
@@ -359,14 +366,24 @@ static bool read_parents(other *agy) {
     return false;
 }
 
+/* agent-mail numbers every chat since 2026-12-24 and calls it by its role: `localWorker-47`, `localOrchestrator-46`,
+ * and `local-45` for a chief, the one Alexander talks to (mail_names.py: spell, by_id). `@cordinator` has no number. */
+#define NUMBERED(what) "(SELECT " what " FROM mail.names WHERE names.id = peers.id AND held = 1 AND n > 0 " \
+    "AND NOT (lower(peers.address) = 'cordinator' AND EXISTS(SELECT 1 FROM mail.names AS kept WHERE kept.id = peers.id " \
+    "AND kept.n = 0 AND kept.held = 1)) ORDER BY since, n LIMIT 1)"
+
 /* The whole answer, and when the next row lapses without anybody writing to the database. */
 static char *listing(double now, double *lapse) {
     const char *const called = column("last_call", "until"), *const address = column("address", "''");
-    sqlite3_int64 aliases = 0;
+    sqlite3_int64 aliases = 0, names = 0;
     number("SELECT count(*) FROM pragma_table_info('aliases', 'mail') WHERE name IN ('id', 'kind', 'address')", &aliases);
-    char *sql = sqlite3_mprintf(LISTING, column("oneshot", "0"), column("signed_out", "0"), column("ref", "''"),
-                                called, HOSTED_LISTED_S, called, HOSTED_WORKING_S, address, address, column("label", "''"),
-                                aliases == 3 ? " UNION ALL SELECT address FROM mail.aliases WHERE id = peers.id AND kind = 'name'" : "");
+    number("SELECT count(*) FROM pragma_table_info('names', 'mail') WHERE name IN ('n', 'id', 'role', 'since', 'held')", &names);
+    const bool numbered = names == 5 && *address == 'a';
+    char *sql = sqlite3_mprintf(LISTING,
+                                numbered ? NUMBERED("'local' || iif(role IN ('Orchestrator', 'Worker'), role, '') || printf('-%02d', n)") : "NULL",
+                                numbered ? NUMBERED("role") : "NULL", column("oneshot", "0"), column("signed_out", "0"), column("ref", "''"),
+                                called, HOSTED_LISTED_S, called, HOSTED_WORKING_S, address, address, address, column("label", "''"),
+                                aliases == 3 ? " UNION ALL SELECT address FROM mail.aliases WHERE aliases.id = peers.id AND kind = 'name'" : "");
     sqlite3_stmt *statement = NULL;
     char *answer = NULL;
     if (sql && sqlite3_prepare_v2(db, sql, -1, &statement, NULL) == SQLITE_OK) {

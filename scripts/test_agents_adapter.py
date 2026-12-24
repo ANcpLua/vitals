@@ -174,6 +174,38 @@ with tempfile.TemporaryDirectory() as folder:
     if any(a.get('role') == 'orchestrator' and a['address'] != '@orchestrator-0' for a in ask()['agents']):
         fail('@orchestrator stays after it was cleared')
 
+    # agent-mail gives each chat a number and calls it by its role; what it was called before is kept with its names.
+    with database:
+        database.execute("CREATE TABLE names(n INTEGER, id TEXT, role TEXT DEFAULT '', boss TEXT DEFAULT '', since REAL, held INTEGER DEFAULT 1)")
+        database.executemany('INSERT INTO names(n,id,role,since,held) VALUES(?,?,?,?,?)', [
+            (7, 'claude:dddddddd-0000', 'Worker', 2, 1), (6, 'agy:' + LEADER, 'Chief', 1, 1),
+            (5, 'agy:' + LEADER, 'Worker', 0, 0), (8, 'agy:twin', 'Worker', 1, 1), (0, 'agy:twin', '', 3, 1),
+            (9, 'agy:twin/child', 'Worker', 1, 1)])
+    register('agy:twin', 'neon-twin', address='Cordinator')
+    found = rows()
+    if {'@localWorker-07', '@local-06', '@Cordinator'} - set(found) or '@worker-5' in found:
+        fail(f'the numbered names are not shown: {sorted(map(str, found))}')
+    if found['@localWorker-07']['role'] != 'worker' or 'worker-5' not in found['@localWorker-07']['names'] or 'role' in found['@Cordinator']:
+        fail(f'wrong role or a lost name: {found["@localWorker-07"]}')
+    if [a['parent'] for a in ask()['agents'] if a['kind'] == 'subagent'] != ['@local-06']:
+        fail('a subagent does not stand below the numbered name')
+    with database:
+        database.execute("UPDATE names SET role='Orchestrator' WHERE n=7")
+    if rows().get('@localOrchestrator-07', {}).get('role') != 'orchestrator':
+        fail('a new role is not in the next answer')
+    for said, leads in (('@localWorker-07', '@localOrchestrator-07'), ('@worker-5', '@localOrchestrator-07'), ('local-06', '@local-06'),
+                        ('@localWorker-06', '@local-06')):
+        (state / 'orchestrator.json').write_text(json.dumps({'address': said}))
+        roles = {a['address']: a.get('role') for a in ask()['agents'] if 'address' in a}
+        if roles[leads] != 'orchestrator' or (leads != '@local-06' and roles['@local-06']):
+            fail(f'@orchestrator is {said}, and the roles are {roles}')
+    (state / 'orchestrator.json').unlink()
+    register('agy:twin', 'neon-twin', address='renamed')
+    if '@localWorker-08' not in rows():
+        fail('a chat that gave up the name @cordinator has no number')
+    with database:
+        database.execute('DROP TABLE names')
+
     # agy's own database: a child that only appears there later, no agy that has it open (then its -wal and -shm
     # files are gone), one that cannot be read, and an agy that starts again.
     register('agy:LATER', 'neon-later')
