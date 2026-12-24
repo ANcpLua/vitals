@@ -12,10 +12,28 @@ public enum ScanPace {
     public static let menu: Duration = .seconds(2)
     /// A window can stay open all day.
     public static let window: Duration = .seconds(5)
+    /// Somebody signed in, signed out or took another name. That is rare, and the dashboard shows
+    /// it within 3 s: up to 1.1 s until agent-mail is asked, its answer, and up to 1.1 s until the
+    /// agents' files are read for the new row.
+    public static let member: Duration = .seconds(1)
+
+    /// The pause that holds for a change: what a window or the menu asks for, or less.
+    public static func pause(_ usual: Duration, for change: RosterChange) -> Duration {
+        change == .members ? min(member, usual) : usual
+    }
 
     /// - Parameter sinceLast: Nil when nothing was read yet.
     public static func delay(pause: Duration, sinceLast: Duration?) -> Duration {
         guard let sinceLast else { return burst }
         return max(burst, pause - sinceLast)
     }
+}
+
+/// What a reading of agent-mail's database found changed in its roster.
+public enum RosterChange: Sendable {
+    case none
+    /// Somebody began or ended a turn, waits for mail or has another title.
+    case turns
+    /// Somebody signed in, signed out or has another name.
+    case members
 }

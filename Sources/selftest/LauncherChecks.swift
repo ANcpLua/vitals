@@ -98,5 +98,9 @@ func runScanPaceChecks() {
         if next == nil { next = now + ScanPace.delay(pause: ScanPace.window, sinceLast: last.map { now - $0 }) }
     }
     guard readings == 12 else { fail("scan pace: \(readings) readings in a busy minute, not 12") }
-    print("ok    scan pace: a quiet window answers at once, a busy one reads every 5 s")
+    // Signing in is shown within 3 s: the pause for agent-mail and the one for the files, each a tenth late.
+    guard ScanPace.pause(ScanPace.window, for: .members) == .seconds(1), ScanPace.pause(ScanPace.menu, for: .members) == .seconds(1),
+          ScanPace.pause(ScanPace.burst, for: .members) == ScanPace.burst, ScanPace.pause(ScanPace.window, for: .turns) == ScanPace.window,
+          ScanPace.member * 2.2 < .seconds(2.5) else { fail("scan pace: a sign-in waits as long as a turn") }
+    print("ok    scan pace: a quiet window answers at once, a busy one reads every 5 s, a sign-in waits 1 s at most")
 }

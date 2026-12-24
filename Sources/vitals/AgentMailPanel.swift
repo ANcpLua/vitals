@@ -27,7 +27,7 @@ final class AgentMailModel: ObservableObject {
     private var listAgain = false
     private var readAgain = false
     private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
-        if roster { self?.rosterPace.request() }
+        self?.rosterPace.request(for: roster)
         if inbox { self?.readInbox() }
     }
     /// Working agents change the roster with every turn, and each reading runs agent-mail once.

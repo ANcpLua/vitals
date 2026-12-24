@@ -104,7 +104,8 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         database: database, includeInbox: false, includeBridgeChanges: true, coalesce: .milliseconds(250)
     ) { [weak self] roster, bridgeChanged in
         guard let self else { return }
-        if roster { self.rosterPace.request() }
+        // Hosted chats read the mirror when they ask; who joined can wait for the usual pause here.
+        if roster != .none { self.rosterPace.request() }
         guard bridgeChanged else { return }
         if let connection = self.connection {
             connection.mark(.mailBridge)

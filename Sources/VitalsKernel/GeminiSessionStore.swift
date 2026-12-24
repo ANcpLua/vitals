@@ -108,10 +108,29 @@ public enum GeminiSessionStore {
 
     private struct CachedTranscript: Sendable {
         let revision: FileRevision
+        /// The finished lines before `end`, where the next change is read on.
+        let finished: GeminiSessionParser.ParsedAgyTranscript
+        let end: off_t
+        /// The last bytes before `end`, which tell a file that grew from one that was written anew.
+        let mark: Data
+        /// `finished` and a last line that has no line feed yet.
         let parsed: GeminiSessionParser.ParsedAgyTranscript
-        let parsedBytes: off_t
-        let wasFullFile: Bool
-        let endsWithNewline: Bool
+
+        /// `raw` begins at `offset`, right behind what `earlier` holds.
+        init(revision: FileRevision, raw: Data = Data(), offset: off_t = 0,
+             after earlier: GeminiSessionParser.ParsedAgyTranscript = .empty, mark: Data = Data()) {
+            let split = raw.lastIndex(of: 10).map { raw.index(after: $0) } ?? raw.startIndex
+            let lines = raw[..<split], rest = raw[split...]
+            var finished = earlier
+            if !lines.isEmpty { finished.append(String(decoding: lines, as: UTF8.self)) }
+            var parsed = finished
+            if !rest.isEmpty { parsed.append(String(decoding: rest, as: UTF8.self)) }
+            self.revision = revision
+            self.finished = finished
+            self.parsed = parsed
+            self.end = offset + off_t(lines.count)
+            self.mark = lines.isEmpty ? mark : Data(lines.suffix(64))
+        }
     }
 
     private struct CachedAnnotation: Sendable {
@@ -146,86 +165,52 @@ public enum GeminiSessionStore {
         if let existing, existing.revision == revision {
             return existing.parsed
         }
-        if let existing,
-           existing.wasFullFile,
-           existing.endsWithNewline,
-           existing.revision.dev == revision.dev,
-           existing.revision.ino == revision.ino,
-           revision.size > existing.parsedBytes,
-           revision.size <= off_t(maxTranscriptReadBytes),
-           let appended = readAppendedBytes(url, from: existing.parsedBytes, maxTotalBytes: maxTranscriptReadBytes, expected: existing.revision) {
-            var updated = existing.parsed
-            updated.append(String(decoding: appended.data, as: UTF8.self))
-            let entry = CachedTranscript(
-                revision: appended.revision,
-                parsed: updated,
-                parsedBytes: existing.parsedBytes + off_t(appended.data.count),
-                wasFullFile: true,
-                endsWithNewline: appended.data.last == 10
-            )
-            transcriptCache.withLock { $0[path] = entry }
-            incrementalTranscriptReads.withLock { $0 += 1 }
-            return updated
-        }
-        let snapshot = readTailSnapshot(url, maxBytes: maxTranscriptReadBytes)
-        let parsed = GeminiSessionParser.parseAgyTranscriptBody(snapshot?.text ?? "")
-        let entry = CachedTranscript(
-            revision: snapshot?.revision ?? revision,
-            parsed: parsed,
-            parsedBytes: snapshot?.bytesRead ?? 0,
-            wasFullFile: snapshot?.wasFullFile ?? false,
-            endsWithNewline: snapshot?.endsWithNewline ?? false
-        )
+        let entry = existing.flatMap { readOn(url, from: $0) } ?? readTail(url) ?? CachedTranscript(revision: revision)
         transcriptCache.withLock { $0[path] = entry }
-        return parsed
+        return entry.parsed
     }
 
-    private static func readAppendedBytes(
-        _ url: URL,
-        from offset: off_t,
-        maxTotalBytes: Int,
-        expected: FileRevision
-    ) -> (data: Data, revision: FileRevision)? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    /// Reads only what was written since, however long the file is. Nil when the file is another
+    /// one, was cut or written anew, or grew by more than a first reading takes.
+    private static func readOn(_ url: URL, from cached: CachedTranscript) -> CachedTranscript? {
+        guard let (handle, revision) = openTranscript(url) else { return nil }
         defer { try? handle.close() }
-        var info = stat()
-        guard fstat(handle.fileDescriptor, &info) == 0,
-              info.st_dev == expected.dev,
-              info.st_ino == expected.ino,
-              info.st_size > offset,
-              info.st_size <= off_t(maxTotalBytes) else { return nil }
-        let delta = Int(info.st_size - offset)
-        guard (try? handle.seek(toOffset: UInt64(offset))) != nil,
-              let data = try? handle.read(upToCount: delta), data.count == delta else { return nil }
-        return (data, FileRevision(info: info))
+        guard revision.dev == cached.revision.dev, revision.ino == cached.revision.ino,
+              revision.size > cached.revision.size, revision.size > cached.end,
+              revision.size - cached.end <= off_t(maxTranscriptReadBytes),
+              let raw = read(handle, from: cached.end - off_t(cached.mark.count), to: revision.size),
+              raw.prefix(cached.mark.count) == cached.mark else { return nil }
+        incrementalTranscriptReads.withLock { $0 += 1 }
+        return CachedTranscript(revision: revision, raw: raw.dropFirst(cached.mark.count), offset: cached.end,
+                                after: cached.finished, mark: cached.mark)
     }
 
-    private static func readTailSnapshot(
-        _ url: URL,
-        maxBytes: Int
-    ) -> (text: String, revision: FileRevision, bytesRead: off_t, wasFullFile: Bool, endsWithNewline: Bool)? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    /// The first reading: the last 4 MiB, from the first line that begins in them.
+    private static func readTail(_ url: URL) -> CachedTranscript? {
+        guard let (handle, revision) = openTranscript(url) else { return nil }
         defer { try? handle.close() }
+        let start = max(0, revision.size - off_t(maxTranscriptReadBytes))
+        guard let raw = read(handle, from: start, to: revision.size) else { return nil }
+        let skipped = start == 0 ? 0 : raw.firstIndex(of: 10).map { raw.distance(from: raw.startIndex, to: $0) + 1 } ?? 0
+        return CachedTranscript(revision: revision, raw: raw.dropFirst(skipped), offset: start + off_t(skipped))
+    }
+
+    private static func openTranscript(_ url: URL) -> (FileHandle, FileRevision)? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         var info = stat()
-        guard fstat(handle.fileDescriptor, &info) == 0 else { return nil }
-        let revision = FileRevision(info: info)
-        guard info.st_size > 0 else {
-            return ("", revision, 0, true, true)
+        guard fstat(handle.fileDescriptor, &info) == 0 else {
+            try? handle.close()
+            return nil
         }
-        let truncated = info.st_size > off_t(maxBytes)
-        let offset = truncated ? UInt64(info.st_size) - UInt64(maxBytes) : 0
-        guard (try? handle.seek(toOffset: offset)) != nil,
-              let raw = try? handle.read(upToCount: maxBytes), !raw.isEmpty else {
-            return ("", revision, 0, !truncated, true)
-        }
-        let endsWithNewline = raw.last == 10
-        let slice: Data
-        if truncated, let firstNewline = raw.firstIndex(of: 10) {
-            slice = raw[raw.index(after: firstNewline)...]
-        } else {
-            slice = raw
-        }
-        return (String(decoding: slice, as: UTF8.self), revision, off_t(raw.count), !truncated && off_t(raw.count) == info.st_size, endsWithNewline)
+        return (handle, FileRevision(info: info))
+    }
+
+    private static func read(_ handle: FileHandle, from start: off_t, to end: off_t) -> Data? {
+        let count = Int(end - start)
+        guard count > 0 else { return Data() }
+        guard (try? handle.seek(toOffset: UInt64(start))) != nil,
+              let raw = try? handle.read(upToCount: count), raw.count == count else { return nil }
+        return raw
     }
 
     private static func cachedAnnotationTitle(at url: URL) -> String? {

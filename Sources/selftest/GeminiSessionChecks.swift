@@ -591,6 +591,41 @@ private func checkGeminiSessionStoreEndToEnd() {
             fail("incremental agy transcript read mismatch: count \(beforeIncremental)->\(afterIncremental), inc=\(incremental.sessions), cold=\(cold.sessions)")
         }
 
+        // A transcript above the 4 MiB of a first reading is read on as well, also across a line that
+        // arrives in two halves. One that is written anew at a greater length is read from its tail.
+        let transcript = gHome.transcriptURL(for: liveID)
+        let small = try Data(contentsOf: transcript)
+        func step(_ minute: Int, _ cached: Int, _ content: String) -> String {
+            #"{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:\#(minute):00Z","model":"gemini-4-neon-xhigh","input_tokens":5000,"cache_read_tokens":\#(cached),"content":"\#(content)"}"# + "\n"
+        }
+        let filler = #"{"type":"SYSTEM_MESSAGE","content":""# + String(repeating: "x", count: 1_000) + "\"}\n"
+        try Data((String(repeating: filler, count: 5_000) + step(50, 45_000, "Done.")).utf8).write(to: transcript)
+        let cut = step(52, 50_000, "Half a line").utf8.count / 2
+        let halves = (Data(step(52, 50_000, "Half a line").utf8.prefix(cut)), Data(step(52, 50_000, "Half a line").utf8.dropFirst(cut)))
+        func read() -> [GeminiSession] {
+            GeminiSessionStore.load(home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now,
+                                    lostTerminal: { _ in false }).sessions
+        }
+        _ = read()
+        let anew = Data((String(repeating: filler, count: 5_100) + step(58, 60_000, "Written anew?")).utf8)
+        for (name, more, readsOn) in [("a line", Data(step(51, 50_000, "Next.").utf8), true), ("half a line", halves.0, true),
+                                      ("its other half", halves.1 + Data(step(53, 55_000, "All done?").utf8), true), ("a new text", anew, false)] {
+            let before = GeminiSessionStore.incrementalTranscriptReads.withLock { $0 }
+            let writer = try FileHandle(forUpdating: transcript)
+            if readsOn { try writer.seekToEnd() }
+            try writer.write(contentsOf: more)
+            try writer.close()
+            let warm = read()
+            let readOn = GeminiSessionStore.incrementalTranscriptReads.withLock { $0 } - before
+            GeminiSessionStore.clearCaches()
+            let fresh = read()
+            guard warm == fresh, readOn == (readsOn ? 1 : 0) else {
+                fail("a long agy transcript after \(name): read on \(readOn) times, \(warm), a fresh reading says \(fresh)")
+            }
+        }
+        try small.write(to: transcript)
+        GeminiSessionStore.clearCaches()
+
         // Shared local CLI server: locked sessions owned by the server PID are tagged isSharedServer,
         // and detached running or agent-mail-tracked conversations stay visible without a presence flock.
         let detachedRunID = "44444444-4444-4444-8444-444444444444"
