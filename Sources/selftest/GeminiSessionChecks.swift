@@ -550,6 +550,25 @@ private func checkGeminiSessionStoreEndToEnd() {
             fail("end-to-end agy discovery mismatch: \(cliOnly.sessions)")
         }
 
+        // Only a file that a running agy has open is asked for its lock, however many old ones there are.
+        // One that is open and not locked is no conversation either.
+        for old in 0..<50 { try Data().write(to: gHome.presenceDirectory.appendingPathComponent("old-\(old).lock")) }
+        let staleFD = Darwin.open(staleLock.path, O_RDONLY | O_CLOEXEC)
+        var asked: [String] = []
+        let few = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now,
+            isLockHeld: { asked.append($0.lastPathComponent); return GeminiSessionStore.fileIsFlocked($0) },
+            lostTerminal: { _ in false }
+        )
+        close(staleFD)
+        guard staleFD >= 0, few.sessions == cliOnly.sessions,
+              asked.sorted() == [liveLock, staleLock, childLock].map(\.lastPathComponent).sorted() else {
+            fail("agy lock files: asked \(asked), found \(few.sessions)")
+        }
+        guard GeminiSessionStore.load(home: gHome, browsers: [browser], agyPIDs: [], runningProcessNames: [], now: now).sessions.isEmpty else {
+            fail("a conversation without a running agy")
+        }
+
         // When Chrome is running, both agy and gemini.app sessions are returned.
         let both = GeminiSessionStore.load(
             home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy", "Google Chrome"], now: now,

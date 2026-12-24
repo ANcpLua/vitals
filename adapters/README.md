@@ -46,8 +46,9 @@ holds paths, one per line. When one of them changes, Vitals asks at once instead
   Vitals never gets slower. [greedy](../examples/adapters/greedy/run)
   shows it: it burns 0.3 s per answer, wants to be asked every second and is asked about every 75.
 - An answer may take 5 seconds and use 1 second of CPU time. A program that suddenly needs much more than
-  last time is ended and asked again with more room, so keep nothing in memory that you cannot lose. After three failures in a row the adapter
-  is asked once a minute until it answers again.
+  last time is ended and asked again with more room, so keep nothing in memory that you cannot lose. After
+  three failures in a row the adapter is asked once a minute until it answers again.
+- It may start other programs, at most 32 at a time. More than that and it is ended.
 - `waiting-for-you`, `disk-memory` and `agents` have a share of their own, so the alarms and the agent
   list are on time beside any other adapter. Which names those are is part of the core.
 
@@ -67,7 +68,11 @@ and what happens to an agent that does not sign in is decided in the core (`vc_r
 `vc_sign_in_step`), and tested there. A change to the mail list is out within three seconds as long as one
 answer costs no more than 5 ms, so keep the program running and the database open.
 
+Nothing is ever done to `@cordinator`, under any of its names, not even by a click, and to a Neon session (agy) only
+by one deliberate click of Alexander's (`vc_touch_of`). No row of an adapter changes that.
+
 ## "THE VITALS CORE IS SEALED"
 
-You changed a file in `core/`. Undo it with `git checkout -- core/` and write an adapter. The Vitals on
+You changed a file in `core/`. Undo it with
+`git restore --source=origin/main --staged --worktree -- core/`, move new files out of there, and write an adapter. The Vitals on
 the Mac keeps running the whole time. Why it is so: [definition-of-done.md](../docs/definition-of-done.md).

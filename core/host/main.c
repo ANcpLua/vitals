@@ -4,12 +4,12 @@
  *
  * DIRECTORY/<name>/run is any program that writes one line per question. DIRECTORY/<name>/every
  * holds a number of seconds. DIRECTORY/<name>/watch, if there is one, holds paths, one per line:
- * a change to any of them asks at once instead of waiting for the next turn. The host asks by writing "now" and a newline to its input, passes the
- * answer on as "<name> TAB <line>", and stops the adapter (SIGSTOP) until the next question: an
- * adapter cannot work between questions, because it is not running, and one that finds a way is
- * ended. When a question is due is
- * decided by core/rule from what the last answer cost. A program that answers once and exits is
- * started again for the next question. The host ends with its input, so with the app. */
+ * a change to any of them asks at once instead of waiting for the next turn. The host asks by writing
+ * "now" and a newline to its input, passes the answer on as "<name> TAB <line>", and stops the adapter
+ * (SIGSTOP) until the next question: an adapter cannot work between questions, because it is not
+ * running, and one that finds a way is ended. When a question is due is decided by core/rule from what
+ * the last answer cost. A program that answers once and exits is started again for the next question.
+ * The host ends with its input, so with the app. */
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif
@@ -28,17 +28,19 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
-enum { ANSWER_BYTES = 65536, MAX_WATCHED = 8 };
+enum { ANSWER_BYTES = 65536, MAX_WATCHED = 8, MAX_PROCESSES = 32 };
 
 typedef struct {
     char name[64];
     char program[1024];
-    pid_t pid;                /* 0 while it does not run; also its process group */
+    pid_t pid;                /* 0 while it does not run; also its process group, unless it left that */
     int in, out;
     uint64_t asked_us;
+    int answers;              /* since it was started */
     int64_t before_us;        /* its CPU time after its last answer, so work in between is paid too */
     uint64_t look_us;         /* when to look whether it really stands still; 0 when it does */
     char *watched[MAX_WATCHED];
@@ -169,56 +171,59 @@ static bool start(process *p) {
     return true;
 }
 
-/* CPU time and memory of an adapter with everything it started. */
-static void tree(pid_t pid, int64_t *cpu_us, int64_t *ram, int depth) {
+typedef struct { int64_t cpu_us, ram; int processes; } cost;
+
+/* Adds up a process and everything below it. More than an adapter may have is not looked at. */
+static void add(cost *sum, pid_t pid) {
     vp_usage use;
-    if (depth > 8 || !vp_read(pid, &use)) return;
-    *cpu_us += use.cpu_us + use.reaped_us;
-    *ram += use.ram;
-    pid_t children[64];
-    const int n = vp_children(pid, children, 64);
-    for (int i = 0; i < n; i++) tree(children[i], cpu_us, ram, depth + 1);
+    if (sum->processes > MAX_PROCESSES || !vp_read(pid, &use)) return;
+    sum->processes++;
+    sum->cpu_us += use.cpu_us + use.reaped_us;
+    sum->ram += use.ram;
+    int n;
+    pid_t *children = vp_children(pid, &n);
+    for (int i = 0; i < n; i++) add(sum, children[i]);
+    free(children);
 }
 
-static int64_t cpu_of(const process *p) {
-    int64_t cpu = 0, ram = 0;
-    if (p->pid) tree(p->pid, &cpu, &ram, 0);
-    return cpu;
+static cost cost_of(const process *p) {
+    cost sum = {0};
+    if (p->pid) add(&sum, p->pid);
+    return sum;
 }
 
-/* Everything below `pid`, also what left its process group. Returns how many it found. */
-static int signal_below(pid_t pid, int number, int depth) {
-    pid_t children[64];
-    const int n = depth > 8 ? 0 : vp_children(pid, children, 64);
-    int all = n;
-    for (int i = 0; i < n; i++) { all += signal_below(children[i], number, depth + 1); kill(children[i], number); }
-    return all;
+/* An adapter with its process group. What it started can have left that, so vp_signal_below as well. */
+static void signal_group(pid_t pid, int number) {
+    kill(pid, number);      /* on its own too: it can have moved to another group itself */
+    kill(-pid, number);
 }
 
 /* Stops an adapter. A stop can miss a program that is just being started (seen on macOS 27 on
  * 2026-12-24: it then used 2 s of CPU), so an adapter that has started others is looked at again. */
 static void stop(process *p, uint64_t again_us) {
-    kill(-p->pid, SIGSTOP);
-    p->look_us = signal_below(p->pid, SIGSTOP, 0) > 0 ? vp_now_us() + again_us : 0;
+    signal_group(p->pid, SIGSTOP);
+    p->look_us = vp_signal_below(p->pid, SIGSTOP) > 0 ? vp_now_us() + again_us : 0;
 }
 
 static int64_t used_by(struct rusage use) {
     return (int64_t)(use.ru_utime.tv_sec + use.ru_stime.tv_sec) * 1000000 + use.ru_utime.tv_usec + use.ru_stime.tv_usec;
 }
 
-/* Ends an adapter and returns all CPU time it used in its life. */
+/* Ends an adapter and returns all CPU time it used in its life. The system may need a while for that; the
+ * other adapters do not wait longer than a fifth of a second for it. */
 static int64_t end(process *p) {
     if (!p->pid) return 0;
     struct rusage use = {0};
     int status;
-    kill(-p->pid, SIGSTOP);
-    const int64_t seen = cpu_of(p);     /* a killed child that nobody waits for is missing in `use` */
-    signal_below(p->pid, SIGKILL, 0);
-    kill(-p->pid, SIGKILL);
-    while (wait4(p->pid, &status, 0, &use) < 0 && errno == EINTR) {}
+    signal_group(p->pid, SIGSTOP);
+    const int64_t seen = cost_of(p).cpu_us;     /* a killed child that nobody waits for is missing in `use` */
+    vp_signal_below(p->pid, SIGKILL);
+    signal_group(p->pid, SIGKILL);
+    for (int i = 0; i < 100 && wait4(p->pid, &status, WNOHANG, &use) == 0; i++) nanosleep(&(struct timespec){.tv_nsec = 2000000}, NULL);
     close(p->in);
     close(p->out);
     p->pid = 0;
+    p->answers = 0;
     p->look_us = 0;
     return used_by(use) > seen ? used_by(use) : seen;
 }
@@ -241,10 +246,16 @@ typedef enum { ANSWERED, FAILED, NEEDS_MORE } outcome;
 
 static void settle(int i, outcome what, bool ended) {
     process *p = processes[i];
-    const int64_t total = ended ? end(p) : cpu_of(p);
-    const int64_t cost = total - p->before_us + asking();
-    purse = vc_pay(purse, adapters, i, cost);
-    adapters[i] = vc_answered(adapters[i], p->asked_us, cost, what == ANSWERED);
+    const cost all = ended ? (cost){0} : cost_of(p);
+    if (all.processes > MAX_PROCESSES) {
+        say(p->name, "!costly");
+        what = FAILED;
+        ended = true;
+    }
+    const int64_t total = ended ? end(p) : all.cpu_us;
+    const int64_t used = total - p->before_us + asking();
+    purse = vc_pay(purse, adapters, i, used);
+    adapters[i] = vc_answered(adapters[i], p->asked_us, used, what == ANSWERED);
     if (what == NEEDS_MORE) adapters[i].woken = true;
     p->length = 0;
     p->before_us = ended ? 0 : total;
@@ -263,7 +274,8 @@ static void ask(int i, uint64_t now) {
         return;
     }
     adapters[i].busy = true;
-    kill(-p->pid, SIGCONT);
+    vp_signal_below(p->pid, SIGCONT);
+    signal_group(p->pid, SIGCONT);
     if (write(p->in, "now\n", 4) < 0 && errno != EPIPE) settle(i, FAILED, true);
 }
 
@@ -279,7 +291,14 @@ static void hear(int i) {
         char *tab = p->answer;
         while ((tab = strpbrk(tab, "\t\r"))) *tab++ = ' ';
         say(p->name, p->answer);
+        p->answers++;
         settle(i, ANSWERED, false);
+    } else if (got == 0 && p->length == 0 && p->answers > 0) {
+        /* It has answered and exited, as a script without a loop does. A new one gets the question. */
+        const int64_t before = p->before_us;
+        purse = vc_pay(purse, adapters, i, end(p) - before);
+        p->before_us = 0;
+        ask(i, p->asked_us);
     } else if (got == 0 || p->length == ANSWER_BYTES - 1) {
         settle(i, FAILED, true);
     }
@@ -289,8 +308,8 @@ static void hear(int i) {
  * is ended. The looks get rarer, up to ten seconds after the answer. */
 static void look_again(int i, uint64_t now) {
     process *p = processes[i];
-    const int64_t used = cpu_of(p) - p->before_us;
-    if (used <= VC_STILL_US) {
+    const cost all = cost_of(p);
+    if (all.cpu_us - p->before_us <= VC_STILL_US && all.processes <= MAX_PROCESSES) {
         const uint64_t since_answer = now - p->asked_us;
         stop(p, since_answer * 3);
         if (since_answer > 3000000) p->look_us = 0;
@@ -311,8 +330,7 @@ static void hold_memory(uint64_t now) {
     int64_t total = 0, most = 0;
     int largest = -1;
     for (int i = 0; i < count; i++) {
-        int64_t cpu = 0, ram = 0;
-        if (processes[i]->pid) tree(processes[i]->pid, &cpu, &ram, 0);
+        const int64_t ram = cost_of(processes[i]).ram;
         total += ram;
         if (ram > most) { most = ram; largest = i; }
     }
@@ -344,7 +362,7 @@ int main(int argc, char **argv) {
             continued = 0;
             for (int i = 0; i < count; i++) {
                 if (adapters[i].busy) processes[i]->asked_us = now;     /* the pause was not its fault */
-                else if (processes[i]->pid) kill(-processes[i]->pid, SIGSTOP);
+                else if (processes[i]->pid) stop(processes[i], VC_LOOK_AGAIN_US);
             }
         }
         for (int i = 0; i < count; i++) {
@@ -358,8 +376,10 @@ int main(int argc, char **argv) {
             const uint64_t taken = now - processes[i]->asked_us;
             const bool late = taken >= (uint64_t)VC_ANSWER_US;
             const int64_t allowance = vc_allowance(adapters[i]);
-            const bool costly = taken >= 100000 && cpu_of(processes[i]) - processes[i]->before_us > allowance;
-            if (costly && allowance < VC_ANSWER_COST_US) settle(i, NEEDS_MORE, true);
+            const cost all = taken >= 100000 ? cost_of(processes[i]) : (cost){0};
+            const bool crowd = all.processes > MAX_PROCESSES;
+            const bool costly = crowd || (taken >= 100000 && all.cpu_us - processes[i]->before_us > allowance);
+            if (costly && !crowd && allowance < VC_ANSWER_COST_US) settle(i, NEEDS_MORE, true);
             else if (late || costly) { say(processes[i]->name, costly ? "!costly" : "!late"); settle(i, FAILED, true); }
             else if (wait > 100000) wait = 100000;
         }

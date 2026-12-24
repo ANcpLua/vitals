@@ -37,27 +37,64 @@ vc_budget vc_budget_full(uint64_t now_us) {
     return b;
 }
 
+enum { MINUTES = VC_PROMISE_WINDOW_S / 60 + 1 };
+
+/* Books `cost` into the minute it was found in and returns what is left of the promise. */
+static int64_t left_of_promise(vc_budget *b, uint64_t before_us, int64_t cost) {
+    const uint64_t last = before_us / 60000000u, now = b->at_us / 60000000u;
+    for (uint64_t m = last + 1; m <= now && m <= last + MINUTES; m++) b->minute_us[m % MINUTES] = 0;
+    b->minute_us[now % MINUTES] += cost;
+    int64_t left = (int64_t)VC_PROMISE_WINDOW_S * VC_PROMISE_PPM;
+    for (int m = 0; m < MINUTES; m++) left -= b->minute_us[m];
+    return left;
+}
+
+/* Pauses an empty group and lets it go on. Only the menu bar goes on in slices while it is in debt:
+ * windows can wait, and the adapter host has paid for its adapters before the guard sees it. */
+static void take_turns(vc_budget *b, int g) {
+    const int64_t left = b->left_us[g];
+    if (!b->paused[g]) b->turn_us[g] = most(b->turn_us[g], least(0, left - VC_SLICE_US));   /* a slice does not grow */
+    if (b->paused[g] ? left < b->turn_us[g] : left > b->turn_us[g] + VC_SLICE_US / 16) return;
+    if (b->paused[g]) {
+        b->turn_us[g] = least(0, left - VC_SLICE_US);
+    } else {
+        const int64_t slice = VC_SLICE_US + (b->turn_us[g] < 0 ? b->turn_us[g] - left : 0);
+        b->turn_us[g] = g == VC_MENU_BAR ? least(VC_RESUME_US, left + slice * 3 / 2) : VC_RESUME_US;
+    }
+    b->paused[g] = !b->paused[g];
+}
+
 vc_verdict vc_judge(vc_budget b, vc_sample s) {
-    const uint64_t elapsed = since(s.now_us, b.at_us);
+    const uint64_t elapsed = since(s.now_us, b.at_us), before = b.at_us;
+    const int64_t cores = s.cores > 0 ? s.cores : 16;
     if (s.now_us > b.at_us) b.at_us = s.now_us;
     vc_verdict v = {.check_in_us = 1000000};
-    int64_t flows_on = 0, used = 0, ram = 0, income = 0;
+    int64_t flows_on = 0, owed = 0, used = 0, ram = 0, nap = (int64_t)v.check_in_us;
     for (int g = 0; g < VC_GROUPS; g++) ram += s.ram[g];
 
     for (int g = 0; g < VC_GROUPS; g++) {
         /* What no longer fits goes to the next group. Never back and never as debt, so what one
-         * group does cannot take anything from another. */
+         * group does takes nothing from another. The one exception: a guest that is held and whose debt
+         * still grows has helpers that get away, a new one each time. Whoever starts them pays, which is
+         * the menu bar. */
         const int64_t filled = b.left_us[g] + saved(elapsed, group_rate[g]) + flows_on;
         const int64_t cost = most(0, s.cpu_us[g]);
         flows_on = most(0, filled - group_purse[g]);
         b.left_us[g] = filled - flows_on - cost;
         used += cost;
-        income += group_rate[g];
+        if (g == VC_MENU_BAR) b.left_us[g] -= owed;
+        else if (b.left_us[g] < -group_purse[g]) {
+            owed -= b.left_us[g] + group_purse[g];
+            b.left_us[g] = -group_purse[g];
+        }
 
+        take_turns(&b, g);
         const int64_t left = b.left_us[g];
-        b.paused[g] = b.paused[g] ? left < VC_RESUME_US : left <= 0;
         if (left >= group_purse[g] / 2) b.over_since_us[g] = 0;
-        else if (b.paused[g] && b.over_since_us[g] == 0) b.over_since_us[g] = b.at_us;
+        else if (b.over_since_us[g] == 0 ? b.paused[g] : left > b.over_left_us[g] + 2 * VC_RESUME_US) {
+            b.over_since_us[g] = b.at_us;
+            b.over_left_us[g] = left;
+        }
 
         v.action[g] = b.paused[g] ? VC_PAUSE
             : left < group_purse[g] / 2 || ram > VC_RAM_SOFT_BYTES ? VC_SLOW : VC_RUN;
@@ -67,14 +104,15 @@ vc_verdict vc_judge(vc_budget b, vc_sample s) {
             b.over_since_us[g] = 0;     /* the next one gets its own two minutes */
         }
 
-        /* Look again after a second; sooner while little is left or a pause is about to end. */
-        const uint64_t resume = until(left, VC_RESUME_US, group_rate[g]);
-        const uint64_t nap = b.paused[g] ? (resume < 200000 ? resume : 200000)
-            : left < 100000 ? 50000 : left < group_purse[g] / 4 ? 200000 : 1000000;
-        if (nap < v.check_in_us) v.check_in_us = nap;
+        /* Look again after a second; sooner when a pause ends, when one core could empty the purse, or
+         * when all of them could put the group as deep into debt as its purse is large. */
+        if (b.paused[g]) nap = least(nap, least(200000, (int64_t)until(left, b.turn_us[g], group_rate[g])));
+        else if (cost > 0 || s.ram[g] > 0 || g != VC_ADAPTERS) nap = least(nap, most(left - b.turn_us[g], VC_SLICE_US));
+        if (cost > 0 || !b.paused[g]) nap = least(nap, (left + group_purse[g]) / cores);
     }
-    if (used > saved(elapsed, 4 * income) && v.check_in_us > 200000) v.check_in_us = 200000;
-    if (v.check_in_us < 50000) v.check_in_us = 50000;
+    /* And before all cores together could use up what is left of the ten minutes. */
+    nap = least(nap, left_of_promise(&b, before, used) / cores);
+    v.check_in_us = (uint64_t)most(nap, VC_NAP_US);
 
     /* Memory cannot be slowed, only given back: first by the largest guest, by the menu bar only
      * when ending guests cannot help. */
@@ -125,18 +163,47 @@ vc_purse vc_purse_full(int count, uint64_t now_us) {
     return p;
 }
 
+/* What an answer will cost: what the last one did. Before the first, a guess that most stay below. */
+static int64_t price(const vc_adapter *a) { return a->cost_us > 0 ? least(a->cost_us, VC_ANSWER_COST_US) : VC_FIRST_COST_US / 4; }
+
+/* When the adapter wants to be asked again. */
+static uint64_t due_at(const vc_adapter *a) {
+    const uint64_t wished = a->woken || a->every_us < (uint64_t)VC_MIN_EVERY_US ? (uint64_t)VC_MIN_EVERY_US : a->every_us;
+    const uint64_t every = a->strikes >= VC_MAX_STRIKES && wished < (uint64_t)VC_RETRY_US ? (uint64_t)VC_RETRY_US : wished;
+    return a->asked_us == 0 ? 0 : a->asked_us + every;
+}
+
+/* An answer that costs more than a full part has to be saved for. One adapter at a time does so, whoever
+ * has begun, else whoever was asked longest ago: so all purses together stay small and each has its turn. */
+static int saver(const vc_purse *p, const vc_adapter *adapters, int count, uint64_t now_us) {
+    int found = -1;
+    for (int i = 0; i < count; i++) {
+        if (price(&adapters[i]) <= own_size(count) || due_at(&adapters[i]) > now_us) continue;
+        if (p->own_us[i] > own_size(count)) return i;
+        if (found < 0 || adapters[i].asked_us < adapters[found].asked_us) found = i;
+    }
+    return found;
+}
+
 /* Equal parts for everybody whose purse is not full, until all is given out or all are full. */
-static vc_purse share_out(vc_purse p, int count, int64_t income) {
-    const int64_t size = own_size(count);
+static vc_purse share_out(vc_purse p, const vc_adapter *adapters, int count, int64_t income, uint64_t now_us) {
+    const int saves = saver(&p, adapters, count, now_us);
+    int64_t sizes[VC_MAX_ADAPTERS];
+    for (int i = 0; i < count; i++) {
+        sizes[i] = i == saves ? price(&adapters[i]) : own_size(count);
+        const int64_t over = most(0, p.own_us[i] - sizes[i]);     /* saved for an answer that then cost less */
+        p.own_us[i] -= over;
+        p.left_us[VC_LANE_SHARED] -= over;
+    }
     while (income > 0) {
         int open = 0;
-        for (int i = 0; i < count; i++) open += p.own_us[i] < size;
+        for (int i = 0; i < count; i++) open += p.own_us[i] < sizes[i];
         if (open == 0) break;
         const int64_t each = income / open;
         int64_t odd = income % open;
         for (int i = 0; i < count; i++) {
-            if (p.own_us[i] >= size) continue;
-            const int64_t part = least(size - p.own_us[i], each + (odd > 0));
+            if (p.own_us[i] >= sizes[i]) continue;
+            const int64_t part = least(sizes[i] - p.own_us[i], each + (odd > 0));
             odd -= odd > 0;
             p.own_us[i] += part;
             p.left_us[VC_LANE_SHARED] += part;
@@ -157,13 +224,10 @@ int64_t vc_allowance(vc_adapter a) {
     return least(most(4 * least(a.cost_us, VC_ANSWER_COST_US), VC_FIRST_COST_US), VC_ANSWER_COST_US);
 }
 
-/* How long until the shared purse can pay for this one. Cheap ones need their own part only. One
- * that costs more than that needs its part to be full, and enough in all that the others can go
- * on after it. */
+/* How long until the shared purse can pay for this one, out of its own part. */
 static uint64_t until_paid(const vc_purse *p, const vc_adapter *a, int i, int count) {
-    const int64_t cost = a->cost_us > 0 ? least(a->cost_us, VC_ANSWER_COST_US) : VC_FIRST_COST_US, size = own_size(count);
-    const uint64_t own = until(p->own_us[i], least(cost, size), VC_SHARED_RATE_PPM);
-    const uint64_t all = until(p->left_us[VC_LANE_SHARED], cost <= size ? VC_SHARED_FLOOR_US : cost - 200000, VC_SHARED_RATE_PPM);
+    const uint64_t own = until(p->own_us[i], price(a), VC_SHARED_RATE_PPM);
+    const uint64_t all = price(a) > own_size(count) ? 0 : until(p->left_us[VC_LANE_SHARED], VC_SHARED_FLOOR_US, VC_SHARED_RATE_PPM);
     /* A guess from the full income; the others may get part of it, so look again and not too often. */
     const uint64_t later = own > all ? own : all;
     return later > 0 && later < 50000 ? 50000 : later;
@@ -171,7 +235,7 @@ static uint64_t until_paid(const vc_purse *p, const vc_adapter *a, int i, int co
 
 vc_turn vc_next(vc_purse p, const vc_adapter *adapters, int count, uint64_t now_us) {
     const uint64_t elapsed = since(now_us, p.at_us);
-    p = share_out(p, count, saved(elapsed, VC_SHARED_RATE_PPM));
+    p = share_out(p, adapters, count, saved(elapsed, VC_SHARED_RATE_PPM), now_us);
     for (int l = VC_LANE_SHARED + 1; l < VC_LANES; l++) p.left_us[l] = refill(p.left_us[l], lane_purse[l], lane_rate[l], elapsed);
     if (now_us > p.at_us) p.at_us = now_us;
 
@@ -184,9 +248,7 @@ vc_turn vc_next(vc_purse p, const vc_adapter *adapters, int count, uint64_t now_
     for (int i = 0; i < count; i++) {
         const vc_adapter *a = &adapters[i];
         if (a->busy || (shared_busy && a->lane == VC_LANE_SHARED)) continue;
-        const uint64_t wished = a->woken || a->every_us < (uint64_t)VC_MIN_EVERY_US ? (uint64_t)VC_MIN_EVERY_US : a->every_us;
-        const uint64_t every = a->strikes >= VC_MAX_STRIKES && wished < (uint64_t)VC_RETRY_US ? (uint64_t)VC_RETRY_US : wished;
-        const uint64_t due = a->asked_us == 0 ? 0 : a->asked_us + every;
+        const uint64_t due = due_at(a);
         /* One with a lane of its own waits for whichever purse is ready sooner. */
         const bool first = pays(a, &p) != VC_LANE_SHARED;
         uint64_t broke = first ? 0 : until_paid(&p, a, i, count);
@@ -229,12 +291,33 @@ vc_adapter vc_answered(vc_adapter a, uint64_t asked_us, int64_t cost_us, bool ok
 /* ---- Agents ---- */
 
 static bool fresh(vc_mail_list lists, uint64_t now_us) {
-    return lists.readable && since(now_us, lists.read_us) <= (uint64_t)VC_LIST_FRESH_US;
+    return lists.readable && lists.read_us <= now_us && now_us - lists.read_us <= (uint64_t)VC_LIST_FRESH_US;
+}
+
+/* Whether `name` begins with `wanted` when only letters and digits count, in any case. */
+static bool begins(const char *name, const char *wanted) {
+    for (; *wanted; name++) {
+        const char c = *name >= 'A' && *name <= 'Z' ? (char)(*name + ('a' - 'A')) : *name;
+        if (c == 0) return false;
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) continue;
+        if (c != *wanted++) return false;
+    }
+    return true;
+}
+
+vc_touch vc_touch_of(vc_platform platform, const char *const *names, int count, bool was_protected) {
+    if (was_protected) return VC_TOUCH_NEVER;
+    for (int i = 0; i < count; i++) {
+        /* Also in the usual spelling: too many protected sessions do no harm, one too few does. */
+        if (!names[i] || begins(names[i], "cordinator") || begins(names[i], "coordinator")) return VC_TOUCH_NEVER;
+    }
+    return platform == VC_PLATFORM_CLAUDE ? VC_TOUCH_FREELY : VC_TOUCH_BY_HAND;
 }
 
 vc_row vc_row_of(vc_agent a, vc_mail_list lists, uint64_t now_us) {
     if (a.subagent) return VC_ROW_SUBAGENT;
     if (!fresh(lists, now_us)) return VC_ROW_UNKNOWN;
+    if (a.touch == VC_TOUCH_NEVER && (!a.listed || a.role == VC_ROLE_NONE)) return VC_ROW_PROTECTED;
     if (!a.listed) return VC_ROW_WAKE;
     return a.role == VC_ROLE_ORCHESTRATOR ? VC_ROW_ORCHESTRATOR : a.role == VC_ROLE_WORKER ? VC_ROW_WORKER : VC_ROW_CHOOSE;
 }
@@ -245,8 +328,18 @@ vc_sign_in vc_sign_in_step(vc_deadline d, vc_agent a, vc_mail_list lists, vc_rec
     /* Being on a list counts even when that list is old: it can only save an agent. */
     if (a.listed) d.immune = true;
     vc_sign_in s = {.deadline = d, .left_us = most(0, VC_END_AGENT_US - d.waited_us)};
-    if (d.immune || d.ended || a.subagent || !a.on_this_mac) return s;
-    if (!fresh(lists, now_us) || a.asks_human) return s;
+    if (a.touch != VC_TOUCH_FREELY) { s.clock = VC_CLOCK_PROTECTED; return s; }
+    if (d.immune || a.subagent || !a.on_this_mac) return s;
+    s.clock = d.ended ? VC_CLOCK_ENDED : !a.reachable ? VC_CLOCK_UNREACHABLE : a.asks_human ? VC_CLOCK_ASKS_HUMAN : VC_CLOCK_STANDS;
+    if (d.ended || !a.reachable) return s;
+    if (a.asks_human) {
+        /* It did as it was told. When the answer comes, it has the last minute to act on it. */
+        s.deadline.waited_us = least(d.waited_us, VC_TELL_READ_MAIL_US);
+        s.deadline.over_us = 0;
+        s.left_us = VC_END_AGENT_US - s.deadline.waited_us;
+        return s;
+    }
+    if (!fresh(lists, now_us)) return s;
 
     if (d.told != VC_DO_NOTHING && receipt == VC_NOT_DELIVERED) {
         if (since(d.at_us, d.told_us) < (uint64_t)VC_SEND_AGAIN_US) return s;
@@ -256,16 +349,26 @@ vc_sign_in vc_sign_in_step(vc_deadline d, vc_agent a, vc_mail_list lists, vc_rec
         return s;
     }
 
-    /* A gap longer than a list stays fresh was sleep or a pause and does not count in full. */
-    d.waited_us += (int64_t)(gap < (uint64_t)VC_LIST_FRESH_US ? gap : (uint64_t)VC_LIST_FRESH_US);
-    if (d.told == VC_DO_NOTHING && d.waited_us >= VC_TELL_SIGN_IN_US) s.due = VC_DO_TELL_SIGN_IN;
-    else if (d.told == VC_DO_TELL_SIGN_IN && d.waited_us >= VC_TELL_READ_MAIL_US) s.due = VC_DO_TELL_READ_MAIL;
-    else if (d.told == VC_DO_TELL_READ_MAIL && d.waited_us >= VC_END_AGENT_US) {
+    /* A gap longer than a list stays fresh was sleep or a pause and does not count. */
+    if (gap <= (uint64_t)VC_LIST_FRESH_US) d.waited_us += (int64_t)gap;
+    const bool cold = a.idle && a.cold;
+    s.clock = cold ? VC_CLOCK_COLD : VC_CLOCK_RUNS;
+    s.left_us = cold ? 0 : most(0, VC_END_AGENT_US - d.waited_us);
+    if (cold || (d.told == VC_DO_TELL_READ_MAIL && d.waited_us >= VC_END_AGENT_US)) {
         if (d.over_us == 0) d.over_us = d.at_us;
-        else if (lists.read_us > d.over_us) { s.due = VC_DO_END_AGENT; d.ended = true; }
+        else if (lists.read_us > d.over_us) { s.due = VC_DO_END_AGENT; s.clock = VC_CLOCK_ENDED; d.ended = true; }
+    } else {
+        d.over_us = 0;
+        if (d.told == VC_DO_NOTHING && d.waited_us >= VC_TELL_SIGN_IN_US) s.due = VC_DO_TELL_SIGN_IN;
+        else if (d.told == VC_DO_TELL_SIGN_IN && d.waited_us >= VC_TELL_READ_MAIL_US) s.due = VC_DO_TELL_READ_MAIL;
+        if (s.due != VC_DO_NOTHING) { d.told = s.due; d.told_us = d.at_us; }
     }
-    if (s.due == VC_DO_TELL_SIGN_IN || s.due == VC_DO_TELL_READ_MAIL) { d.told = s.due; d.told_us = d.at_us; }
-    s.left_us = most(0, VC_END_AGENT_US - d.waited_us);
     s.deadline = d;
     return s;
+}
+
+bool vc_may_end_child(vc_agent orchestrator, vc_agent child, bool started, vc_mail_list lists, uint64_t now_us) {
+    return started && fresh(lists, now_us)
+        && orchestrator.listed && orchestrator.role == VC_ROLE_ORCHESTRATOR && !orchestrator.subagent && orchestrator.on_this_mac
+        && child.touch == VC_TOUCH_FREELY && child.role != VC_ROLE_ORCHESTRATOR && child.on_this_mac;
 }

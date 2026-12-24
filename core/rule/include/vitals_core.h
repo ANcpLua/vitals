@@ -31,18 +31,24 @@ enum {
  * host with its adapters (alarms and the agent list come through it), and everything else the menu
  * bar starts, which is windows and tools. What a group leaves unused flows on: adapters, windows,
  * menu bar. Over any time T all of Vitals can use at most all sizes + all rates * T, plus what one
- * check overlooks: 5.6 s + 3.9 % of 600 s = 29 s, which leaves 1 s of the promised 30 s for that. */
+ * look overlooks: 9.4 s + 3.2 % of 600 s = 28.6 s. The rest of the promised 30 s is for that, and the
+ * guard looks again before all cores together could use more than what is left of the 30 s. */
 typedef enum { VC_ADAPTERS = 0, VC_WINDOWS = 1, VC_MENU_BAR = 2, VC_GROUPS = 3 } vc_group;
 #define VC_ADAPTERS_RATE_PPM INT64_C(8000)
-#define VC_ADAPTERS_PURSE_US INT64_C(2000000)
-#define VC_WINDOWS_RATE_PPM INT64_C(13000)
-#define VC_WINDOWS_PURSE_US INT64_C(1600000)
-#define VC_MENU_BAR_RATE_PPM INT64_C(18000)
-#define VC_MENU_BAR_PURSE_US INT64_C(2000000)
-/* A paused group continues once this much is saved. Small on purpose: a group without debt then
- * pauses for less than three seconds at a time, so even a throttled Vitals moves that often. */
+#define VC_ADAPTERS_PURSE_US INT64_C(2400000)
+#define VC_WINDOWS_RATE_PPM INT64_C(8000)
+#define VC_WINDOWS_PURSE_US INT64_C(3000000)
+#define VC_MENU_BAR_RATE_PPM INT64_C(16000)
+#define VC_MENU_BAR_PURSE_US INT64_C(4000000)
+/* A paused group continues once this much is saved. Small on purpose, so that even a throttled Vitals
+ * moves every three seconds. */
 #define VC_RESUME_US INT64_C(36000)
-/* A window that never recovers is ended after this time. The menu bar is never ended for CPU. */
+/* A menu bar in debt, as after one expensive second, does not stand still until all of it is paid. It
+ * runs for this long each time it has saved half as much again, so it answers and the debt shrinks. */
+#define VC_SLICE_US INT64_C(24000)
+#define VC_NAP_US INT64_C(20000)            /* the guard never looks more often than this */
+/* A window that goes on spending all it gets is ended after this time. One that only pays for what is
+ * over is not, and the menu bar is never ended for CPU. */
 #define VC_END_AFTER_US INT64_C(120000000)
 
 #define VC_RAM_SOFT_BYTES INT64_C(400000000)
@@ -52,8 +58,11 @@ typedef enum { VC_ADAPTERS = 0, VC_WINDOWS = 1, VC_MENU_BAR = 2, VC_GROUPS = 3 }
 
 typedef struct {
     int64_t left_us[VC_GROUPS];         /* what is in each purse; below zero is debt */
+    int64_t turn_us[VC_GROUPS];         /* the level at which a running group pauses, a paused one goes on */
     uint64_t over_since_us[VC_GROUPS];  /* since when a group has not recovered; 0 while it is fine */
+    int64_t over_left_us[VC_GROUPS];    /* and what was in its purse then */
     bool paused[VC_GROUPS];
+    int64_t minute_us[VC_PROMISE_WINDOW_S / 60 + 1];  /* used by all, in the last minutes */
     uint64_t at_us;                     /* time of the last step */
 } vc_budget;
 
@@ -61,6 +70,7 @@ typedef struct {
     uint64_t now_us;                    /* any clock that only moves forward */
     int64_t cpu_us[VC_GROUPS];          /* CPU time used since the last step */
     int64_t ram[VC_GROUPS];             /* bytes held now */
+    int cores;                          /* how many can work at the same time; 0 if that is not known */
 } vc_sample;
 
 typedef enum {
@@ -94,12 +104,14 @@ void vc_hold(const int64_t *recent_us, bool *held, int count);
  * which has to show a change within three seconds. */
 typedef enum { VC_LANE_SHARED = 0, VC_LANE_ALARM = 1, VC_LANE_LIVE = 2, VC_LANES = 3 } vc_lane;
 #define VC_SHARED_RATE_PPM INT64_C(4000)
-#define VC_SHARED_PURSE_US INT64_C(1000000)
+#define VC_SHARED_PURSE_US INT64_C(600000)
 #define VC_ALARM_RATE_PPM INT64_C(1000)
 #define VC_ALARM_PURSE_US INT64_C(200000)
 #define VC_LIVE_RATE_PPM INT64_C(2000)
 #define VC_LIVE_PURSE_US INT64_C(200000)
-/* A live answer that costs no more than this comes at least every three seconds, whatever else runs. */
+/* A live answer that costs no more than this comes at least every three seconds, whatever else runs. The
+ * list of agents costs 0.6 ms. On the efficiency cores, where a hot Mac runs it, the same work took up to
+ * six times the CPU time (the scans of Vitals: 11.3 % instead of 1.7 to 2.5 %, on the Mac on 2026-12-24). */
 #define VC_LIVE_ANSWER_US INT64_C(5000)
 #define VC_LIVE_WITHIN_US INT64_C(3000000)
 /* One answer may take this long, and cost this much CPU time, before the adapter is ended. What it
@@ -178,13 +190,33 @@ typedef enum {
     VC_NACK = 3,              /* answered that it cannot: a "Human:" line should follow */
 } vc_receipt;
 
+typedef enum {
+    VC_TOUCH_NEVER = 0,       /* @cordinator: nothing ever, not even when Alexander clicks by mistake */
+    VC_TOUCH_BY_HAND = 1,     /* Neon, and what is not known: only one deliberate click for one session */
+    VC_TOUCH_FREELY = 2,
+} vc_touch;
+
 typedef struct {
     bool subagent;            /* started by another agent; it answers to that one */
     bool on_this_mac;         /* a process on this Mac that a signal can reach */
-    bool listed;              /* any mail list names it, local or cloud */
+    bool listed;              /* any mail list names it, local or cloud, also when its time there has run out */
     vc_role role;             /* what the mail list says it is */
     bool asks_human;          /* it has an open "Human:" line, or that cannot be told right now */
+    bool reachable;           /* Vitals has a way to wake it and to see its ack. Unknown is no */
+    bool idle;                /* it waits for its next prompt. Unknown is no */
+    bool cold;                /* its prompt cache has run out. Unknown is no */
+    vc_touch touch;           /* from vc_touch_of. Unknown is never */
 } vc_agent;
+
+typedef enum { VC_PLATFORM_UNKNOWN = 0, VC_PLATFORM_CLAUDE = 1, VC_PLATFORM_NEON = 2 } vc_platform;
+
+/* What may be done to a session. Touching is a message, waking it, compacting it, ending it. Alexander
+ * looks after @cordinator and the Neon sessions (agy) without Vitals (2026-12-24). This comes before every
+ * other rule here. `names` is everything the session is called: address, chat title, tmux session; a name
+ * that could not be read is NULL. `was_protected` says that the session with this id was called @cordinator
+ * once: a new name takes nothing away. Whoever asks keeps those ids, on the Mac and never in the
+ * repository. */
+vc_touch vc_touch_of(vc_platform platform, const char *const *names, int count, bool was_protected);
 
 typedef struct {
     bool readable;            /* the last attempt to read all mail lists succeeded */
@@ -198,13 +230,14 @@ typedef enum {
     VC_ROW_ORCHESTRATOR = 3,
     VC_ROW_WORKER = 4,
     VC_ROW_SUBAGENT = 5,      /* under its main agent, never a row of its own */
+    VC_ROW_PROTECTED = 6,     /* no address or role yet, and never to be touched: its name without any button */
 } vc_row;
 
 vc_row vc_row_of(vc_agent agent, vc_mail_list lists, uint64_t now_us);
 
 typedef enum {
     VC_DO_NOTHING = 0,
-    VC_DO_TELL_SIGN_IN = 1,   /* "sign in as orchestratorN or workerN; if you cannot tell which, add a
+    VC_DO_TELL_SIGN_IN = 1,   /* "sign in as orchestrator-N or worker-N; if you cannot tell which, add a
                                  Human: line that explains the problem". Needs an ack or nack. */
     VC_DO_TELL_READ_MAIL = 2, /* "read your mail". Wakes it. Needs an ack or nack. */
     VC_DO_END_AGENT = 3,      /* end it and what it started. Said once in the life of a process. */
@@ -216,22 +249,44 @@ typedef struct {
     uint64_t at_us;           /* the last step */
     uint64_t told_us;         /* when the last message was due */
     vc_due told;              /* the last message */
-    uint64_t over_us;         /* when the time was up; 0 before */
+    uint64_t over_us;         /* when it was to be ended first; 0 while it is not */
     bool immune;              /* it was on a list once. Stays so while the process lives */
     bool ended;
 } vc_deadline;
 
+/* What to show beside an agent. */
+typedef enum {
+    VC_CLOCK_IMMUNE = 0,      /* on a list, or not meant: a subagent, an agent elsewhere */
+    VC_CLOCK_RUNS = 1,        /* `left_us` is the time it still has */
+    VC_CLOCK_UNREACHABLE = 2, /* Vitals cannot talk to it. It is never ended for that */
+    VC_CLOCK_ASKS_HUMAN = 3,  /* stands while its "Human:" line is open */
+    VC_CLOCK_STANDS = 4,      /* stands because the lists cannot be read or the last message has not arrived */
+    VC_CLOCK_COLD = 5,        /* idle and cold: ended as soon as the lists were read once more */
+    VC_CLOCK_ENDED = 6,
+    VC_CLOCK_PROTECTED = 7,   /* nothing happens to it by itself, see vc_touch */
+} vc_clock;
+
 typedef struct {
     vc_deadline deadline;
     vc_due due;               /* to do now */
+    vc_clock clock;
     int64_t left_us;          /* time left on its clock, to show beside the button */
 } vc_sign_in;
 
 /* The clock only runs while the lists are readable and fresh, no "Human:" line of the agent is open
  * and its last message has arrived. So a broken list, a lost message, sleep or a throttled Vitals
  * can end nobody, and after each message it has the full time. Before the end the lists have to be
- * read once more. `receipt` belongs to the message in `before.told`. An ack alone stops nothing. */
+ * read once more. `receipt` belongs to the message in `before.told`. An ack alone stops nothing. An agent
+ * whose "Human:" line is closed has a full minute to act on the answer. One that is on no list, idle and
+ * cold is ended without the four minutes, and one that Vitals cannot reach is never ended. For one that is
+ * protected nothing is ever due, and its clock stands. All times come from one clock. */
 vc_sign_in vc_sign_in_step(vc_deadline before, vc_agent agent, vc_mail_list lists, vc_receipt receipt, uint64_t now_us);
+
+/* Whether an orchestrator may have `child` ended: only what it started itself. `started` means that the
+ * process tree shows it; what is not known, as for an agent in tmux, was started by somebody else. Being
+ * on a mail list protects from the clock above, not from this. Another orchestrator is never a child, and
+ * a protected session is never ended. */
+bool vc_may_end_child(vc_agent orchestrator, vc_agent child, bool started, vc_mail_list lists, uint64_t now_us);
 
 /* ---- The seal ------------------------------------------------------------------------------ */
 

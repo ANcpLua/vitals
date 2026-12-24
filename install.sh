@@ -40,15 +40,20 @@ PY
 # The guard was installed with Alexander's password and carries the seal of the core they installed. A
 # bundle built from another core is not installed, and the Vitals that is running stays.
 guard=/Library/PrivilegedHelperTools/dev.ancplua.vitals-guard
-check_core() {
+sealed_core() {
+    local seal
+    seal=$(sed -n 's/^#define VITALS_SEAL 0x\([0-9a-f]*\)ull$/0000000000000000\1/p' core/rule/SEAL.h)
+    echo "${seal: -16}"
+}
+check_core() {  # SEAL
     [[ -x $guard ]] || return 0
-    local installed built
+    local installed built=$1
     installed=$("$guard" --seal)
-    built=$(plutil -extract VitalsCoreSeal raw -o - "$1/Contents/Info.plist")
     [[ $built == "$installed" ]] && return 0
     echo "THE VITALS CORE IS SEALED. This build has the core $built, Alexander installed $installed." >&2
     echo 'It is not installed; the Vitals on this Mac keeps running.' >&2
-    echo 'Undo the change with: git checkout origin/main -- core/   Add features as adapters: adapters/README.md' >&2
+    echo 'Undo the change with: git restore --source=origin/main --staged --worktree -- core/' >&2
+    echo 'Add features as adapters: adapters/README.md' >&2
     echo 'Human: only if you changed the core on purpose: sudo core/install-guard.sh' >&2
     return 1
 }
@@ -274,6 +279,7 @@ PY
         echo "LaunchAgent $label is registered (not currently running)."
     fi
     echo "Verified  $bundle_count Vitals.app bundle(s) in Applications; $ls_count LaunchServices entry(ies) for $label."
+    [[ -x $guard ]] || echo 'Not held  No guard holds Vitals to 5 % and 500 MB yet. Human: once, with your password: sudo core/install-guard.sh'
 }
 
 installed_bundle_id() {
@@ -391,8 +397,10 @@ fi
 stage=$(mktemp -d "$apps/.vitals-install.XXXXXXXX")
 packed=no
 if [[ $mode == install ]] || ! bundle_current; then
+    # Before the build and its checks, which take minutes, and again for what was built.
+    check_core "$(sealed_core)"
     pack check "$stage"
-    check_core "$stage/Vitals.app"
+    check_core "$(plutil -extract VitalsCoreSeal raw -o - "$stage/Vitals.app/Contents/Info.plist")"
     packed=yes
 fi
 # The install lock covers this check, the unload, atomic swap and launchd bootstrap.

@@ -5,12 +5,15 @@
     core/seal.py --break    writes a new seal. Alexander's step, see docs/definition-of-done.md.
     core/seal.py --expanded prints rule/seal.cpp with the bytes in place, for compilers without #embed
 """
+import fnmatch
 import pathlib
 import re
 import sys
 
 CORE = pathlib.Path(__file__).resolve().parent
 SEAL = CORE / 'rule/SEAL.h'
+# What the Finder, a copy to another disk and editors leave behind. No build reads any of it.
+LITTER = ('.DS_Store', '._*', '*~', '.*.sw?')
 
 MESSAGE = """
 THE VITALS CORE IS SEALED.
@@ -21,7 +24,8 @@ The core decides what Vitals may cost: at most 5 % of one CPU core and 500 MB, f
 stays as it is, so that no feature can make Vitals slow. This build stops here. The version that
 is installed on the Mac keeps running.
 
-  1. Undo the change:   git checkout -- core/
+  1. Undo the change:   git restore --source=origin/main --staged --worktree -- core/
+                        and move any new file out of core/
   2. Add your feature:  adapters/README.md  (a folder with two small files, in any language)
 
 Do not edit core/rule/SEAL.h. Only Alexander breaks the seal.
@@ -49,9 +53,13 @@ def broken():
     missing = [f for f in files if not f.is_file()]
     if missing:
         return 'Missing: ' + ', '.join(str(f.relative_to(CORE.parent)) for f in missing)
+    here = [f for f in sorted(CORE.rglob('*')) if '__pycache__' not in f.parts
+            and not any(fnmatch.fnmatch(f.name, name) for name in LITTER)]
+    links = [f for f in here if f.is_symlink()]
+    if links:   # what it points to could be another file between this check and the build
+        return 'Links in core/: ' + ', '.join(str(f.relative_to(CORE.parent)) for f in links)
     known = set(files) | {SEAL}
-    extra = [f for f in sorted(CORE.rglob('*')) if f.is_file() and f not in known
-             and f.name != '.DS_Store' and '__pycache__' not in f.parts]
+    extra = [f for f in here if f.is_file() and f not in known]
     if extra:
         return 'New files in core/: ' + ', '.join(str(f.relative_to(CORE.parent)) for f in extra)
     if f'{digest(files):#x}ull' not in SEAL.read_text():

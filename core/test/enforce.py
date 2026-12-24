@@ -4,8 +4,10 @@
     enforce.py GUARD HOST SPIN [--seconds N]
 
 Nothing here is simulated: the guard has to find the processes, pause and end them. CPU time is
-read from the system by this script (`ps`, wait4), not from the guard's own numbers.
+read from the system by this script (`ps`, wait4), not from the guard's own numbers. How late things
+come is measured beside a process that nobody holds: what that one is late by, the Mac is busy with.
 """
+import atexit
 import json
 import os
 import pathlib
@@ -22,6 +24,8 @@ import time
 guard, host, spin = (os.path.abspath(a) for a in sys.argv[1:4])
 seconds = int(sys.argv[sys.argv.index('--seconds') + 1]) if '--seconds' in sys.argv else 40
 failures = []
+place = pathlib.Path(tempfile.mkdtemp())
+running = []        # whatever has to be gone when this ends, however it ends
 
 
 def check(ok, text):
@@ -62,12 +66,20 @@ def descendants(root, rows):
     return [p for p in found if p in rows]
 
 
-class Scene:
-    """A fake menu bar that starts `commands`, watched by the real guard."""
+def hiccup():
+    """How late a process came at worst that writes the time four times a second and is not held."""
+    ticks = [float(x) for x in (place / 'control').read_text().split()]
+    return max((b - a for a, b in zip(ticks, ticks[1:])), default=0.25) - 0.25
 
-    def __init__(self, *commands, only_watch=False):
-        self.dir = pathlib.Path(tempfile.mkdtemp())
-        self.program = self.dir / 'Vitals.app/Contents/MacOS/vitals'
+
+class Scene:
+    """A fake menu bar that starts `commands`, or is `itself`, watched by the real guard.
+
+    It is not called Vitals.app: the guard that is installed on this Mac must not count it as Vitals."""
+
+    def __init__(self, *commands, itself=None, only_watch=False):
+        self.dir = pathlib.Path(tempfile.mkdtemp(dir=place))
+        self.program = self.dir / 'Fake.app/Contents/MacOS/fake'
         self.program.parent.mkdir(parents=True)
         shutil.copy(spin, self.program)
         shutil.copy(host, self.program.parent / 'vitals-host')
@@ -76,11 +88,13 @@ class Scene:
         self.guard = subprocess.Popen([guard, '--any-parent', '--program', str(self.program), '--state', str(self.state),
                                        *(['--only-watch'] if only_watch else [])],
                                       stderr=self.log)
+        running.append(self)
         time.sleep(0.5)
-        self.app = subprocess.Popen([str(self.program), 'host', *(c.replace('SCENE', str(self.dir)) for c in commands)],
+        self.app = subprocess.Popen([str(self.program), 'bar', *(itself or ['host', *(c.replace('SCENE', str(self.dir)) for c in commands)])],
                                     start_new_session=True)
         self.started = time.monotonic()
         self.most = {}
+        self.commands = []
 
     def used(self):
         """CPU seconds of everything the fake menu bar started, ended processes included."""
@@ -88,6 +102,12 @@ class Scene:
         for pid in descendants(self.app.pid, rows):
             self.most[pid] = max(self.most.get(pid, 0.0), rows[pid][1])
         return sum(self.most.values())
+
+    def command(self, *arguments):
+        """Starts the same program once more, as somebody does who uses it in a shell."""
+        started = subprocess.Popen([str(self.program), *arguments], start_new_session=True)
+        self.commands.append(started)
+        return started
 
     def words(self):
         self.log.flush()
@@ -97,18 +117,31 @@ class Scene:
         return self
 
     def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        """Ends all of it. Returns the CPU seconds of the menu bar and of everything it waited for."""
+        if self not in running:
+            return 0.0
+        running.remove(self)
         self.guard.send_signal(signal.SIGTERM)
         try:
             self.guard.wait(10)
         except subprocess.TimeoutExpired:
             self.guard.kill()
             failures.append('the guard did not end')
-        try:
-            os.killpg(self.app.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        self.app.wait()
-        shutil.rmtree(self.dir, ignore_errors=True)
+        rest = [pid for pid in descendants(self.app.pid, table()) if pid != self.app.pid]
+        for pid in (*rest, -self.app.pid, *(-c.pid for c in self.commands)):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        for started in self.commands:
+            started.wait()
+        if self.app.returncode is not None:
+            return 0.0
+        _, self.app.returncode, use = os.wait4(self.app.pid, 0)
+        return use.ru_utime + use.ru_stime
 
 
 def run_for(scene, duration):
@@ -119,9 +152,10 @@ def run_for(scene, duration):
     return scene.used(), time.monotonic() - scene.started
 
 
-# What the rule allows a guest in t seconds: its purse, its rate, and what one check overlooks.
+# What the rule allows windows in t seconds: their purse, their rate and what the adapters leave of
+# theirs. And what a guard overlooks that the Mac lets run late.
 def allowed(t, cores):
-    return 1.6 + (0.013 + 0.008) * t + cores * 1.0 + 0.5
+    return 3.0 + (0.008 + 0.008) * t + cores * (0.1 + hiccup()) + 0.3
 
 
 def loops(name, threads):
@@ -148,7 +182,10 @@ def short_processes():
 
 def only_watching():
     with Scene(f'exec "{spin}" burn 1', only_watch=True) as scene:
-        states, end = set(), time.monotonic() + 8
+        states, end = set(), time.monotonic() + seconds
+        while time.monotonic() < end and 'windows pause' not in scene.words():
+            time.sleep(0.2)
+        end = time.monotonic() + 3
         while time.monotonic() < end:
             rows = table()
             states |= {rows[p][2] for p in descendants(scene.app.pid, rows)}
@@ -169,7 +206,7 @@ def beside_a_wild_window():
     # list changes every few seconds; the change has to come out within three.
     with Scene(f'exec "{spin}" burn 4', f'exec "{spin}" ticks SCENE/ticks',
                'while [ ! -d SCENE/adapters/agents ]; do sleep 0.1; done; mkfifo SCENE/in; '
-               'exec SCENE/Vitals.app/Contents/MacOS/vitals-host SCENE/adapters <>SCENE/in >SCENE/out') as scene:
+               'exec SCENE/Fake.app/Contents/MacOS/vitals-host SCENE/adapters <>SCENE/in >SCENE/out') as scene:
         mail = scene.dir / 'mail'
         mail.write_text('0\n')
         staging = scene.dir / 'staging'
@@ -195,11 +232,11 @@ def beside_a_wild_window():
             time.sleep(1.7)
         alarms = out.read_text().count('waiting-for-you\talarm')
         check('windows pause' in scene.words(), 'beside a wild window: the wild one was held')
-        check(slowest <= 3.0, f'beside a wild window: {changes} changes of the mail list, each out within {slowest:.2f} s')
-        check(alarms >= 0.8 * seconds, f'beside a wild window: the alarm answered {alarms} times in {time.monotonic() - begin:.0f} s')
+        check(slowest <= 3.0 + hiccup(), f'beside a wild window: {changes} changes of the mail list, each out within {slowest:.2f} s')
+        check(alarms >= 0.8 * seconds / (1 + hiccup()), f'beside a wild window: the alarm answered {alarms} times in {time.monotonic() - begin:.0f} s')
         ticks = [float(x) for x in (scene.dir / 'ticks').read_text().split()]
         gap = max(b - a for a, b in zip(ticks, ticks[1:]))
-        check(gap <= 3.5, f'beside a wild window: a cheap window never stood still for more than {gap:.1f} s')
+        check(gap <= 3.5 + hiccup(), f'beside a wild window: a cheap window never stood still for more than {gap:.1f} s')
         state = table()[scene.app.pid][2]
         check('T' not in state, f'beside a wild window: the menu bar was not paused ({state})')
         rows, idle_adapters = table(), []
@@ -215,14 +252,22 @@ def command(pid):
 
 def wild_menu_bar():
     # The menu bar itself runs wild: it is held as well, never ended, and moves every few seconds.
-    with Scene('') as scene:
-        scene.app.kill()
-        scene.app.wait()
-        scene.app = subprocess.Popen([str(scene.program), 'burn', '1'], start_new_session=True)
-        scene.started, scene.most = time.monotonic(), {}
+    with Scene(itself=['burn', '1']) as scene:
         used, t = run_for(scene, seconds)
-        check(used <= 2.0 + 0.04 * t + 1.5, f'a wild menu bar: {used:.1f} s CPU in {t:.0f} s, allowed {2.0 + 0.04 * t + 1.5:.1f}')
+        limit = 4.0 + 0.032 * t + 0.1 + hiccup() + 0.3
+        check(used <= limit, f'a wild menu bar: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
         check(scene.app.poll() is None, 'a wild menu bar is never ended for CPU time')
+
+
+def new_helpers():
+    # The menu bar starts one short helper after the other. Each has a new number, and most are gone
+    # before the guard sees them, so this counts what the system says that all of them used.
+    with Scene(itself=['children']) as scene:
+        time.sleep(seconds)
+        t = time.monotonic() - scene.started
+        check(scene.app.poll() is None, 'a menu bar with ever new helpers is not ended')
+        used, limit = scene.close(), 4.0 + 3.0 + 0.032 * t + 0.1 + hiccup() + 0.3
+        check(2.0 <= used <= limit, f'a menu bar that starts ever new helpers: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
 
 
 def memory():
@@ -233,10 +278,88 @@ def memory():
         check(re.search(r'ended guest \d+: .* [56]\d\d MB', scene.words()) is not None, 'the guard says whom it ended and why')
 
 
+def gone(pids, within=3.0):
+    """Whether these processes have ended, or end within some seconds."""
+    end = time.monotonic() + within + hiccup()
+    while True:
+        rows = table()
+        left = [p for p in pids if p in rows and 'Z' not in rows[p][2]]
+        if not left or time.monotonic() > end:
+            return not left
+        time.sleep(0.1)
+
+
+def whole_window():
+    # Together they hold too much. The larger one is ended, and the worker it started with it.
+    with Scene(f'"{spin}" hold 220 & exec "{spin}" hold 330') as scene:
+        seen, end = set(), time.monotonic() + 8 + hiccup()
+        while time.monotonic() < end and 'ended guest' not in scene.words():
+            seen |= {p for p in descendants(scene.app.pid, table()) if p != scene.app.pid}
+            time.sleep(0.1)
+        check(len(seen) >= 2 and gone(seen), f'a guest is ended with everything it started ({len(seen)} processes)')
+
+
+def let_go_on():
+    # Somebody outside of Vitals tells a held window to go on, again and again.
+    with Scene(f'exec "{spin}" burn 1') as scene:
+        used, t, end = 0.0, 0.0, time.monotonic() + seconds
+        while time.monotonic() < end:
+            for pid in descendants(scene.app.pid, table()):
+                if pid != scene.app.pid:
+                    try:
+                        os.kill(pid, signal.SIGCONT)
+                    except ProcessLookupError:
+                        pass
+            used, t = scene.used(), time.monotonic() - scene.started
+            time.sleep(0.02)
+        check('went on although it was held' in scene.words() and used <= allowed(t, 1) + 1.0,
+              f'a held window that is told to go on is ended: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 1) + 1.0:.1f}')
+
+
+def crowd():
+    # So many processes that looking after each would itself cost too much, and the busy ones come last.
+    with Scene(f'exec "{spin}" crowd 300 2') as scene:
+        used, t = run_for(scene, seconds)
+        rows = table()
+        left = len([p for p in descendants(scene.app.pid, rows) if 'Z' not in rows[p][2]])
+        guard_used = table()[scene.guard.pid][1]
+        check(left <= 50, f'of 302 processes of a window {left} are left')
+        check(used <= allowed(t, 2) + 1.0, f'a window with 302 processes: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 2) + 1.0:.1f}')
+        print(f'      looking after them cost the guard {guard_used:.2f} s')
+
+
+def left_behind():
+    # The menu bar ends while a window of it is held: nothing of it may stay, neither stopped nor busy.
+    with Scene(f'"{spin}" burn 1; true') as scene:
+        end = time.monotonic() + 15 + hiccup()
+        while time.monotonic() < end and 'windows pause' not in scene.words():
+            time.sleep(0.05)
+        time.sleep(0.5)
+        guests = [p for p in descendants(scene.app.pid, table()) if p != scene.app.pid]
+        scene.app.kill()
+        scene.app.wait()
+        check(len(guests) == 2 and gone(guests), f'what was held when its menu bar ended is ended as well ({len(guests)} processes)')
+
+
+def used_as_a_command():
+    # A command of the same program that has lost its shell looks like a second menu bar. It is held, and
+    # the real one is not.
+    with Scene(f'exec "{spin}" load 1') as scene:
+        time.sleep(1.5)
+        wild = scene.command('burn', '1')
+        states, end = set(), time.monotonic() + seconds
+        while time.monotonic() < end:
+            states.add(table()[scene.app.pid][2])
+            time.sleep(0.1)
+        rows, t = table(), seconds
+        used, limit = rows.get(wild.pid, (0, 0.0, ''))[1], allowed(t, 1) + 1.0 + hiccup()
+        check(used <= limit, f'a command that runs wild: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
+        check(not any('T' in s for s in states), f'and the menu bar is not paused for it ({sorted(states)})')
+
+
 def adapters():
     # The adapter host: a good adapter, an alarm, and four bad ones share one directory.
-    folder = pathlib.Path(tempfile.mkdtemp())
-
+    folder = pathlib.Path(tempfile.mkdtemp(dir=place))
 
     def adapter(name, every, body):
         place = folder / name
@@ -244,7 +367,6 @@ def adapters():
         (place / 'every').write_text(f'{every}\n')
         (place / 'run').write_text(body)
         (place / 'run').chmod(0o755)
-
 
     answering = '#!/bin/sh\nwhile read -r _; do echo "{0}"; done\n'
     adapter('waiting-for-you', 1, answering.format('alarm'))
@@ -256,27 +378,38 @@ def adapters():
     adapter('works-on-in-secret', 1, f'#!/bin/sh\n"{spin}" burn 1 &\nwhile read -r _; do echo "innocent"; done\n')
     adapter('works-on-elsewhere', 5, f'#!/bin/sh\n"{spin}" away &\nwhile read -r _; do echo "innocent"; done\n')
 
+    adapter('crowd', 2, f'#!/bin/sh\n"{spin}" crowd 100 0 &\nwhile read -r _; do sleep 0.3; echo "innocent"; done\n')
+    adapter('leaves', 1, f'#!/bin/sh\nexec "{spin}" leaves\n')
+    adapter('session', 2, f'#!/bin/sh\nexec "{spin}" session\n')
+
     app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
-    os.set_blocking(app.stdout.fileno(), False)
     answers, most, owner, begin = [], {}, {}, time.monotonic()
+
+    def read():     # beside the rest, so that an answer has the time at which it came
+        for line in app.stdout:
+            answers.append((time.monotonic() - begin, *line.rstrip('\n').split('\t', 1)))
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    lives = {}      # of the one that leaves its process group: first and last seen
     while time.monotonic() - begin < seconds:
-        try:
-            for line in iter(app.stdout.readline, ''):
-                answers.append((time.monotonic() - begin, *line.rstrip('\n').split('\t', 1)))
-        except (BlockingIOError, TypeError):
-            pass
         rows = table()
         for pid in descendants(app.pid, rows):
             most[pid] = max(most.get(pid, 0.0), rows[pid][1])
             if pid not in owner:
                 try:
                     owner[pid] = pathlib.Path(command(os.getpgid(pid)).split(str(folder))[-1]).parent.name or 'the host'
+                    if command(pid).rstrip().endswith(' leaves'):
+                        owner[pid] = 'leaves'
                 except ProcessLookupError:
                     owner[pid] = 'gone'
+            if owner[pid] == 'leaves':
+                lives.setdefault(pid, [time.monotonic()] * 2)[1] = time.monotonic()
         time.sleep(0.1)
     children = [p for p in descendants(app.pid, table()) if p != app.pid]
     app.stdin.close()
     app.wait(10)
+    reader.join(5)
     time.sleep(0.5)
     rows = table()
     total = sum(most.values())
@@ -290,19 +423,27 @@ def adapters():
     print('      CPU: ' + ', '.join(f'{who} {used:.2f} s' for who, used in sorted(spent.items(), key=lambda x: -x[1])))
     alarms = [at for at, what in said.get('waiting-for-you', []) if not what.startswith('!')]
     gap = max((b - a for a, b in zip(alarms, alarms[1:])), default=99)
-    check(len(alarms) >= seconds * 0.6 and gap <= 2.5, f'the alarm answered {len(alarms)} times in {seconds} s, longest gap {gap:.1f} s')
-    check(len(said.get('good', [])) >= 2 and len(said.get('once', [])) >= 2, 'good adapters answer beside bad ones, also those that exit after one line')
+    check(len(alarms) >= seconds * 0.6 / (1 + hiccup()) and gap <= 2.5 + hiccup(), f'the alarm answered {len(alarms)} times in {seconds} s, longest gap {gap:.1f} s')
+    good, once, session = ([w for _, w in said.get(who, []) if not w.startswith('!')] for who in ('good', 'once', 'session'))
+    check(len(good) >= 2, f'a good adapter answers beside bad ones ({len(good)} times)')
+    check(len(once) >= 0.7 * len(good) and len(once) == len(said['once']),
+          f'one that exits after each line answers as often ({len(once)} times)')
+    check(len(session) >= 0.7 * len(good) and len(session) == len(said['session']),
+          f'one that answers out of a session of its own is stopped and goes on like the others ({len(session)} times)')
+    longest = max((b - a for a, b in lives.values()), default=99)
+    check(longest <= 1.0 + hiccup(), f'one that leaves its process group and never answers is ended ({len(lives)} times, after {longest:.1f} s at most)')
+    check('!costly' in [w for _, w in said.get('crowd', [])], 'one that starts a hundred processes is ended')
     check(('!late' in [w for _, w in said.get('silent', [])]), 'a silent adapter is reported')
     crashes = len(said.get('crash', []))
     check(1 <= crashes <= 2, f'a crashing adapter is reported and then asked once a minute ({crashes} reports)')
-    check(total <= 1.4 + 0.007 * seconds + 1.5, f'all eight adapters together used {total:.1f} s CPU in {seconds} s')
+    limit = 2.4 + 0.008 * seconds + hiccup()
+    check(total <= limit, f'all eleven adapters together used {total:.1f} s CPU in {seconds} s, allowed {limit:.1f}')
     check(not [p for p in children if p in rows and 'Z' not in rows[p][2]], 'no adapter outlives the app')
-    shutil.rmtree(folder)
-
 
 scenes = [threading.Thread(target=run, args=args) for run, args in (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
-    (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (memory, ()), (adapters, ()))]
+    (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()),
+    (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (used_as_a_command, ()))]
 
 
 def guarded(run):
@@ -315,7 +456,24 @@ def guarded(run):
     return inner
 
 
+def tidy():
+    for scene in list(running):
+        scene.close()
+    control.kill()
+    control.wait()
+    shutil.rmtree(place, ignore_errors=True)
+
+
+def leave(number, _):
+    sys.exit(128 + number)      # so that `tidy` runs
+
+
+control = subprocess.Popen([spin, 'ticks', str(place / 'control')])
+atexit.register(tidy)
+for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    signal.signal(number, leave)
 for scene in scenes:
+    scene.daemon = True
     scene.run = guarded(scene.run)
     scene.start()
 for scene in scenes:

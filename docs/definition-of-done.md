@@ -24,40 +24,71 @@ Set by Alexander on 2026-12-24. It holds for every change to Vitals, whoever mak
 | [core/host](../core/host/main.c) | asks the adapters, one at a time, and stops them in between |
 | [core/rule/seal.cpp](../core/rule/seal.cpp) | makes the compiler refuse a changed core |
 
-CPU time is a purse that fills at a fixed rate. There are three, so none can empty another's:
+CPU time is a purse that fills at a fixed rate up to a fixed size, and running empties it. There are three, so
+none can empty another's:
 
 | Purse | Rate | Size |
 | --- | --- | --- |
-| menu bar process | 1.8 % | 2.0 s |
-| windows and tools | 1.3 % | 1.6 s |
-| adapter host | 0.8 % | 2.0 s |
+| adapter host with its adapters | 0.8 % | 2.4 s |
+| windows and tools | 0.8 % | 3.0 s |
+| menu bar process | 1.6 % | 4.0 s |
 
-Together that is at most 29 s in ten minutes, of the 30 s that 5 % are. Below half a purse Vitals is told to
-slow itself down (`/var/run/vitals-guard.state`). At zero the guard pauses the most expensive window first,
-the menu bar only when it is the menu bar itself that costs too much. A window that does not recover is
-ended after two minutes. Above 500 MB the largest window is ended, or the menu bar is started again if it
-holds that much itself.
+Together that is at most 9.4 s + 3.2 % of 600 s = 28.6 s in any ten minutes, of the 30 s that 5 % are. What one
+group does not need flows on to the next, from the adapters to the windows to the menu bar. The rest is for what
+one look overlooks, and the guard looks again before all cores together could use up what is left of the 30 s. In
+`core/test/check.c` the worst ten minutes of ten busy cores come to 4.89 %.
+
+1. Below half a purse Vitals is told to slow itself down and to show it (`/var/run/vitals-guard.state`).
+2. When a purse is empty the guard pauses the most expensive window first. The menu bar is paused only when it
+   is the menu bar itself that costs too much, or the helpers it starts one after the other. It then goes on in
+   short steps while it pays, so it still answers.
+3. A window that spends all it gets for two minutes is ended with everything it started. So is one that works on
+   although it is held, because somebody lets it go on, and what was held when its menu bar ended.
+4. Above 500 MB the largest process beside the menu bar is ended with everything below it. If the menu bar holds
+   that much itself, it is started again.
+5. Windows and tools have at most 48 processes together, one adapter 32. What comes on top is ended.
+
+The limit is CPU time. On a hot Mac the same work runs on the efficiency cores and takes up to six times as much
+of it, so Vitals throttles earlier there, and the limit stays.
 
 Every agent on this Mac puts itself on the mail list (`vc_sign_in_step`). After one minute it is told to sign
-in as `orchestratorN` or `workerN`, or to add a `Human:` line if it cannot tell which. After three minutes it
-is told to read its mail, after four it is ended with what it started. Both messages need an ack or a nack.
+in as `orchestrator-0` or `worker-0` with the next free number, or to add a `Human:` line if it cannot tell
+which. After three minutes it is told to read its mail, after four it is ended with what it started. Both
+messages need an ack or a nack.
 
+- **Protected before every other rule (`vc_touch_of`):** `@cordinator`, under any of its names and also after it was
+  renamed, gets nothing at all: no message, no waking, no compacting, no end, not even by a click. A Neon session
+  (agy), and any whose kind is not known, gets nothing by itself, only by one deliberate click of Alexander's. A name
+  that cannot be read counts as protected.
 - Whoever is on a mail list, local or cloud, is immune, and stays so while the session lives.
+- One that is on no list, idle and with a cold prompt cache is ended without the four minutes, once the lists were
+  read a second time. What is not known counts as busy and warm.
+- One that Vitals cannot reach is shown as such and never ended.
 - The clock stands still while a list cannot be read or is older than ten seconds, while a message has not
   arrived, and while a `Human:` line of the agent is open. Sleep does not count.
 - A subagent is never told and never ended on its own.
+- An orchestrator may end its own child also when that is on a list (`vc_may_end_child`), but only when the process
+  tree shows that it started it. An agent in tmux has no such proof.
 
 The core only says what is due. Sending, ending and cleaning up is outside of it.
 
 `vitals-guard --only-watch --state FILE` measures the same without touching anything and without root. It
 writes the mean of the last ten minutes and the memory into FILE, and what it would have done to stderr.
 
+## Measured
+
+On 2026-12-24 `ab8ec6e` without an open window cost 1.7 to 2.6 % of a core and 135 MB, everything it starts
+included. About half of that were agent-mail and other tools. That is within the limit and not yet at the goal.
+With an open **Agents** window on a hot Mac the scans of the agents alone took 11.3 %, which the guard would have
+throttled.
+
 ## Checks
 
 `./pack.sh check` runs all of them. `core/build.sh DIRECTORY` builds the core alone, on macOS and Linux.
 
 - `core/test/check.c`: the rule against idle, bursts, ten busy cores and random load.
-- `core/test/enforce.py`: the real guard and host against processes that run wild, hold 600 MB or hang.
+- `core/test/enforce.py`: the real guard and host against processes that run wild, hold 600 MB, hang, come by the
+  hundred, are let go on by somebody else or outlive their menu bar.
 - `core/test/seal_test.py`: changes one byte in each sealed file and expects the build to fail.
 - `adapters/check.py`: what each adapter answers and costs.
 
@@ -68,12 +99,16 @@ writes the mean of the last ten minutes and the memory into FILE, and what it wo
 - An agent that means to can write a new seal into the repository. `install.sh` then refuses the build,
   because the installed guard carries the seal Alexander installed. If the agent changes `install.sh` too, the
   changed app runs, and the guard still holds it to 5 % and 500 MB.
-- The guard looks up to 20 times a second while something is wild and once a second otherwise. What is used
-  before it looks is paid back afterwards. A single second can be expensive, ten minutes cannot.
+- The guard looks up to 50 times a second while something is wild and once or twice a second otherwise. What is
+  used before it looks is paid back afterwards. A single second can be expensive, ten minutes cannot. A second copy
+  of Vitals is found within a second.
 - A process that leaves the process tree of Vitals is not counted: one that detaches itself, or an app that
   Vitals only opens.
-- While the menu bar process itself is over its budget it moves in short steps, with pauses of one to three
-  seconds. Then a click and the three seconds of the mail list can come late.
+- Any program that runs as Alexander can let a paused menu bar go on. The guard pauses it again each time it looks,
+  but does not end it for that.
+- While the menu bar process itself is over its budget it moves in short steps, with pauses of one to four
+  seconds, and of up to 25 seconds after something used all cores at once. Then a click and the three seconds of the
+  mail list can come late.
 - Memory can only be given back by ending something.
 
 ## Changing the core

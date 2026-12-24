@@ -21,6 +21,13 @@ Verify the installed CLI and the LaunchAgent.
 launchctl print "gui/$(id -u)/dev.ancplua.vitals"
 ```
 
+Then let the guard hold Vitals to its budget of 5 % of one CPU core and 500 MB ([Definition of Done](definition-of-done.md)). This needs your password once, and again only after you changed the core yourself. To see first what it would do, run `core/build.sh /tmp/vitals-core` and `/tmp/vitals-core/vitals-guard --only-watch --state /tmp/vitals-core/state`, which touches nothing.
+
+```bash
+sudo core/install-guard.sh
+cat /var/run/vitals-guard.state
+```
+
 The snapshot should exit successfully and launchd should report `state = running`. The commands below assume `~/.local/bin` is on `PATH`.
 
 To let **Message agents…** prove that a message is yours, run `vitals human-key` once. It makes a signing key in this Mac's Secure Enclave and prints the public half. Put that text into `src/skills/agent-messaging/human_key.pem` of the dotfiles, commit it and run `chezmoi apply`. The key can't leave the Mac, so a new Mac needs its own, and so does this one if `~/Library/Application Support/Vitals/human-key` is lost: the next `vitals human-key` then makes a new key. Until the file matches, agents read signed mail as unconfirmed.

@@ -62,8 +62,15 @@ with tempfile.TemporaryDirectory() as folder:
             expect(answer is not True and 'CORE IS SEALED' in answer and 'adapters/README.md' in answer,
                    f'a changed {file.relative_to(copy.resolve())} passes {check.__name__}')
         file.write_bytes(before)
+    for name in ('.DS_Store', '._main.c', 'main.c~', '.main.c.swp'):
+        (copy / 'guard' / name).write_text('left behind\n')
+    expect(script(copy) is True, 'what the Finder or an editor left behind stops the build')
     (copy / 'guard/faster.c').write_text('int x;\n')
     expect(script(copy) is not True, 'a new file in core/ passes')
+    (copy / 'guard/faster.c').unlink()
+    (copy / 'guard/main.c').rename(copy.parent / 'main.c')
+    (copy / 'guard/main.c').symlink_to(copy.parent / 'main.c')
+    expect(script(copy) is not True, 'a link in core/ passes')
 
 if failures:
     sys.exit(1)

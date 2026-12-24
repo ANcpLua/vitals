@@ -17,11 +17,18 @@ typedef struct {
 
 uint64_t vp_now_us(void);
 bool vp_read(pid_t pid, vp_usage *out);
-/* Both return how many process numbers they wrote, at most `capacity`. */
-int vp_all(pid_t *out, int capacity);
-int vp_children(pid_t parent, pid_t *out, int capacity);
+enum { VP_MAX_PIDS = 16384 };
+/* Returns how many process numbers it wrote, at most VP_MAX_PIDS. */
+int vp_all(pid_t *out);
+/* The children of a process, also those that have ended and were not waited for. To be freed; NULL for none. */
+pid_t *vp_children(pid_t parent, int *count);
 /* The path of the program a process runs; false when it is gone or not ours to see. */
 bool vp_path(pid_t pid, char *out, uint32_t size);
+/* The first argument a process was started with, "" when it has none; false when that cannot be read. */
+bool vp_argument(pid_t pid, char *out, uint32_t size);
+/* Sends a signal to everything below `pid`, at any depth, and returns to how many. Who is to stop or to
+ * end is stopped before its children are looked for, so that it cannot start others meanwhile. */
+int vp_signal_below(pid_t pid, int number);
 
 /* Watches files and folders without looking at them again and again. One event at most arrives per
  * path until it is watched anew, however often it is written to. The number returned can be waited

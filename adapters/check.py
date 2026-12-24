@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,7 @@ def agents_problem(answer):
 def problem(line, name=''):
     """Why Vitals cannot show this answer, or None."""
     if line.startswith('!'):
-        return {'!late': 'took more than 5 seconds', '!costly': 'used more than 1 second of CPU time',
+        return {'!late': 'took more than 5 seconds', '!costly': 'used more than 1 second of CPU time or started more than 32 programs',
                 '!memory': 'used too much memory'}.get(line, 'ended or failed')
     try:
         answer = json.loads(line)
@@ -93,7 +94,7 @@ def ask(command, seconds, enough, question=''):
     except OSError:
         pass
     if question:
-        process.terminate()
+        os.kill(process.pid, signal.SIGTERM)    # `terminate` would first wait for one that has just exited
     _, _, used = os.wait4(process.pid, 0)
     process.returncode = 0
     reader.join(5)

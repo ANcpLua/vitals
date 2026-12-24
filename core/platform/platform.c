@@ -4,6 +4,7 @@
 #endif
 #include "vitals_platform.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,7 @@
 #include <sys/event.h>
 #include <sys/proc_info.h>
 #include <sys/resource.h>
+#include <sys/sysctl.h>
 
 /* CLOCK_UPTIME_RAW stands still while the Mac sleeps, so sleep fills no purse. */
 uint64_t vp_now_us(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000; }
@@ -43,16 +45,34 @@ bool vp_read(pid_t pid, vp_usage *out) {
     return true;
 }
 
-static int listed(uint32_t type, uint32_t which, pid_t *out, int capacity) {
-    const int bytes = proc_listpids(type, which, out, capacity * (int)sizeof(pid_t));
+static int listed(uint32_t type, uint32_t which, pid_t *out) {
+    const int bytes = proc_listpids(type, which, out, VP_MAX_PIDS * (int)sizeof(pid_t));
     return bytes <= 0 ? 0 : bytes / (int)sizeof(pid_t);
 }
 
-int vp_all(pid_t *out, int capacity) { return listed(PROC_ALL_PIDS, 0, out, capacity); }
-int vp_children(pid_t parent, pid_t *out, int capacity) {
-    return listed(PROC_PPID_ONLY, (uint32_t)parent, out, capacity);
-}
+int vp_all(pid_t *out) { return listed(PROC_ALL_PIDS, 0, out); }
+static int children_of(pid_t parent, pid_t *out) { return listed(PROC_PPID_ONLY, (uint32_t)parent, out); }
 bool vp_path(pid_t pid, char *out, uint32_t size) { return proc_pidpath(pid, out, size) > 0; }
+
+/* The system answers with the number of arguments, the path of the program, some zeros, and then the
+ * arguments, each with a zero at its end. */
+bool vp_argument(pid_t pid, char *out, uint32_t size) {
+    int name[] = {CTL_KERN, KERN_PROCARGS2, (int)pid}, count = 0;
+    size_t length = 1 << 20;
+    char *all = malloc(length);
+    const bool read = all && sysctl(name, 3, all, &length, NULL, 0) == 0 && length > sizeof count;
+    if (read) {
+        memcpy(&count, all, sizeof count);
+        const char *at = all + sizeof count, *const end = all + length;
+        while (at < end && *at) at++;       /* the path */
+        while (at < end && !*at) at++;
+        while (at < end && *at) at++;       /* the program's own name */
+        at++;
+        snprintf(out, size, "%.*s", count > 1 && at < end ? (int)(end - at) : 0, at < end ? at : "");
+    }
+    free(all);
+    return read;
+}
 
 int vp_watcher(void) {
     const int queue = kqueue();
@@ -138,11 +158,11 @@ bool vp_read(pid_t pid, vp_usage *out) {
     return state != 'Z';
 }
 
-int vp_all(pid_t *out, int capacity) {
+int vp_all(pid_t *out) {
     DIR *dir = opendir("/proc");
     if (!dir) return 0;
     int count = 0;
-    for (struct dirent *e; count < capacity && (e = readdir(dir));) {
+    for (struct dirent *e; count < VP_MAX_PIDS && (e = readdir(dir));) {
         const int pid = atoi(e->d_name);
         if (pid > 0) out[count++] = pid;
     }
@@ -150,7 +170,7 @@ int vp_all(pid_t *out, int capacity) {
     return count;
 }
 
-int vp_children(pid_t parent, pid_t *out, int capacity) {
+static int children_of(pid_t parent, pid_t *out) {
     char name[64];
     snprintf(name, sizeof name, "/proc/%d/task", (int)parent);
     DIR *dir = opendir(name);
@@ -161,7 +181,7 @@ int vp_children(pid_t parent, pid_t *out, int capacity) {
         snprintf(list, sizeof list, "%s/%s/children", name, e->d_name);
         FILE *file = e->d_name[0] == '.' ? NULL : fopen(list, "r");
         if (!file) continue;
-        for (int pid; count < capacity && fscanf(file, "%d", &pid) == 1;) out[count++] = pid;
+        for (int pid; count < VP_MAX_PIDS && fscanf(file, "%d", &pid) == 1;) out[count++] = pid;
         fclose(file);
     }
     closedir(dir);
@@ -176,7 +196,40 @@ bool vp_path(pid_t pid, char *out, uint32_t size) {
     out[got] = 0;
     return true;
 }
+
+bool vp_argument(pid_t pid, char *out, uint32_t size) {
+    char name[64], all[4096] = "";
+    snprintf(name, sizeof name, "/proc/%d/cmdline", (int)pid);
+    FILE *file = fopen(name, "r");
+    if (!file) return false;
+    const size_t got = fread(all, 1, sizeof all - 1, file), first = strlen(all) + 1;
+    fclose(file);
+    snprintf(out, size, "%s", first < got ? all + first : "");
+    return got > 0;
+}
 #endif
+
+pid_t *vp_children(pid_t parent, int *count) {
+    static pid_t found[VP_MAX_PIDS];
+    *count = children_of(parent, found);
+    pid_t *own = *count > 0 ? malloc((size_t)*count * sizeof *own) : NULL;
+    if (own) memcpy(own, found, (size_t)*count * sizeof *own);
+    else *count = 0;
+    return own;
+}
+
+int vp_signal_below(pid_t pid, int number) {
+    int n, all = 0;
+    pid_t *children = vp_children(pid, &n);
+    for (int i = 0; i < n; i++) {
+        if (children[i] <= 1 || children[i] == pid) continue;
+        if (number != SIGCONT) kill(children[i], SIGSTOP);
+        all += 1 + vp_signal_below(children[i], number);
+        if (number != SIGSTOP) kill(children[i], number);
+    }
+    free(children);
+    return all;
+}
 
 void vp_watch(int watcher, const char *path, int who) {
     char at[1024];

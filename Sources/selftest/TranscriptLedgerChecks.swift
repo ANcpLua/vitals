@@ -337,10 +337,10 @@ func runTranscriptLedgerChecks() {
 
         let loaded = GeminiSessionStore.loadAntigravity(
             home: gHome,
-            agyPIDs: [],
+            agyPIDs: [getpid()],
             now: t0,
             isLockHeld: { $0.lastPathComponent == lockURL.lastPathComponent },
-            pidsByLockPath: { _, _ in [:] },
+            pidsByLockPath: { pids, _ in [lockURL.path: pids[0]] },
             lostTerminal: { _ in false }
         )
         guard loaded.count == 1,

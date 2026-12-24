@@ -28,17 +28,23 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { MAX_MEMBERS = 512, MAX_PIDS = 16384 };
+enum { MAX_MEMBERS = 320, MAX_ROOTS = 16 };
+/* More processes than this are ended as they come. Looking after thousands would cost more than Vitals may,
+ * and one that nobody looks after could use a whole core. */
+static const int most_of[VC_GROUPS] = {[VC_ADAPTERS] = 256, [VC_WINDOWS] = 48, [VC_MENU_BAR] = MAX_ROOTS};
 
 typedef struct {
     pid_t pid, parent;
     uint64_t started;
     vc_group group;
     pid_t top;          /* the child of the menu bar it belongs to; itself for the menu bar */
+    pid_t root;         /* the menu bar */
     bool stopped;       /* by us */
+    int went_on;        /* looks in a row in which it had worked although it was stopped */
     bool seen;
     int64_t own_us;     /* CPU time at the last look: its own, and that of its ended children */
     int64_t reaped_us;
+    int64_t now_reaped_us;
     int64_t credit_us;  /* of ended children that were charged while they lived */
     int64_t episode_us; /* used since its group was last fine: who is the expensive one */
     int64_t ram;
@@ -48,7 +54,7 @@ typedef struct {
 } member;
 
 static member members[MAX_MEMBERS];
-static int member_count;
+static int member_count, count_of[VC_GROUPS];
 static const char *program = "/Vitals.app/Contents/MacOS/vitals";
 static const char *adapter_host = "vitals-host";   /* next to the program */
 static const char *state_file = "/var/run/vitals-guard.state";
@@ -58,20 +64,29 @@ static volatile sig_atomic_t leaving;
 
 static void leave(int number) { (void)number; leaving = 1; }
 
-static bool alive(const member *m) {
+/* A process number can be given out again, so look before every signal. */
+static bool alive(pid_t pid, uint64_t started) {
     vp_usage use;
-    return vp_read(m->pid, &use) && use.started == m->started;
+    return vp_read(pid, &use) && use.started == started;
 }
 
-/* A process number can be given out again, so look before every signal. */
-static void tell(member *m, int number) {
-    if (!only_watch && alive(m)) kill(m->pid, number);
+static void tell(const member *m, int number) {
+    if (!only_watch && alive(m->pid, m->started)) kill(m->pid, number);
+}
+
+/* Ends a process with everything below it. A child that is left behind would work on where nobody sees it. */
+static void end_tree(pid_t pid, uint64_t started) {
+    if (only_watch || !alive(pid, started)) return;
+    kill(pid, SIGSTOP);
+    vp_signal_below(pid, SIGKILL);
+    kill(pid, SIGKILL);
 }
 
 /* Parents stop first and continue last: the adapter host stops its adapters again when it goes on,
- * so it has to be the last to hear of it. A parent always comes before its children here. */
+ * so it has to be the last to hear of it. A parent always comes before its children here. Who is held is
+ * told so in every look, because any program of Alexander's can let it go on. */
 static void set_stopped(int i, bool stop) {
-    if (members[i].stopped != stop) tell(&members[i], stop ? SIGSTOP : SIGCONT);
+    if (stop || members[i].stopped) tell(&members[i], stop ? SIGSTOP : SIGCONT);
     members[i].stopped = stop;
 }
 
@@ -105,6 +120,13 @@ static bool is_menu_bar(pid_t pid, const vp_usage *use) {
     return (any_parent || use->parent == 1) && runs(pid, program);
 }
 
+/* The app runs without an argument or with "bar". Every other use of the program is a command, as in
+ * `vitals burn`. One whose shell has ended is a child of launchd too, and counts as a tool. */
+static bool is_command(pid_t pid) {
+    char argument[64];
+    return vp_argument(pid, argument, sizeof argument) && argument[0] && strcmp(argument, "bar") != 0;
+}
+
 /* The adapter host is the program of that name in the same folder as the menu bar's. */
 static bool is_adapter_host(pid_t pid) {
     char path[4096];
@@ -115,26 +137,38 @@ static bool is_adapter_host(pid_t pid) {
 }
 
 /* Notes one process. A fresh one is charged from its start, except in the first look, which must
- * not charge hours that are long over. */
-static bool note(pid_t pid, const vp_usage *use, pid_t top, bool first_look, vc_sample *sum) {
+ * not charge hours that are long over. `top` is 0 for a menu bar. */
+static bool note(pid_t pid, const vp_usage *use, pid_t top, pid_t root, bool first_look, vc_sample *sum) {
     member *m = find(pid, use->started);
     if (m && m->seen) return false;
+    /* Asked every time: a process that was only just started may still run its shell. */
+    const member *head = top == 0 || top == pid ? NULL : current(top);
+    const vc_group group = top == 0 ? VC_MENU_BAR : head ? head->group : is_adapter_host(pid) ? VC_ADAPTERS : VC_WINDOWS;
     if (!m) {
-        if (member_count == MAX_MEMBERS) return false;
+        if (member_count == MAX_MEMBERS || count_of[group] >= most_of[group]) {
+            static uint64_t said;
+            if (said == 0 || sum->now_us - said >= 60000000) {
+                fprintf(stderr, "%s %d: more than %d processes\n", only_watch ? "would end" : "ended", (int)pid, most_of[group]);
+                said = sum->now_us;
+            }
+            end_tree(pid, use->started);
+            return false;
+        }
         m = &members[member_count++];
-        *m = (member){.pid = pid, .started = use->started, .top = top == 0 ? pid : top};
+        *m = (member){.pid = pid, .started = use->started, .top = top == 0 ? pid : top, .root = root};
+        count_of[group]++;
         if (first_look) {
             m->own_us = use->cpu_us;
             m->reaped_us = use->reaped_us;
             tell(m, SIGCONT);   /* a guard that ended abruptly may have left it paused */
         }
     }
-    /* Asked every time: a process that was only just started may still run its shell. */
-    const member *head = pid == m->top ? NULL : current(m->top);
-    m->group = top == 0 ? VC_MENU_BAR : head ? head->group : is_adapter_host(pid) ? VC_ADAPTERS : VC_WINDOWS;
+    m->group = group;
     m->step_us = use->cpu_us > m->own_us ? use->cpu_us - m->own_us : 0;
+    m->went_on = m->stopped && !only_watch && m->step_us > VC_STILL_US / 20 ? m->went_on + 1 : 0;
     m->own_us += m->step_us;
     m->episode_us += m->step_us;
+    m->now_reaped_us = use->reaped_us;
     m->parent = use->parent;
     m->ram = use->ram;
     m->seen = true;
@@ -143,14 +177,26 @@ static bool note(pid_t pid, const vp_usage *use, pid_t top, bool first_look, vc_
     return true;
 }
 
-static void walk(pid_t pid, pid_t top, bool first_look, vc_sample *sum, int depth) {
+/* A parent is read before its children. So the time of a child that has ended is in its parent's only when
+ * the child is not found any more. */
+static void walk(pid_t pid, pid_t top, pid_t root, bool first_look, vc_sample *sum) {
     vp_usage use;
-    if (depth > 16 || !vp_read(pid, &use) || !note(pid, &use, top, first_look, sum)) return;
-    pid_t children[256];
-    const int count = vp_children(pid, children, 256);
+    if (!vp_read(pid, &use) || !note(pid, &use, top, root, first_look, sum)) return;
+    int count;
+    pid_t *children = vp_children(pid, &count);
     for (int i = 0; i < count; i++) {
-        if (children[i] != pid && children[i] > 1) walk(children[i], top == 0 ? children[i] : top, first_look, sum, depth + 1);
+        if (children[i] != pid && children[i] > 1) walk(children[i], top == 0 ? children[i] : top, root, first_look, sum);
     }
+    free(children);
+}
+
+/* One that was held and is no longer below Vitals but still there. When its menu bar has ended nobody can
+ * read any more what it does, and it was held for what it costs: it ends too. Else it left by itself, as a
+ * program does that goes to work in the background, and is let go on. */
+static void part_with(const member *gone) {
+    if (!gone->stopped) return;
+    if (current(gone->root)) tell(gone, SIGCONT);
+    else end_tree(gone->pid, gone->started);
 }
 
 /* The time of ended children shows up in their parent. What was charged while they lived is not
@@ -162,19 +208,22 @@ static void settle(vc_sample *sum) {
         for (int k = 0; k < member_count; k++) {
             if (members[k].seen && members[k].pid == gone->parent) members[k].credit_us += gone->own_us + gone->reaped_us;
         }
+        part_with(gone);
     }
     int kept = 0;
+    for (int g = 0; g < VC_GROUPS; g++) count_of[g] = 0;
     for (int i = 0; i < member_count; i++) {
-        if (members[i].seen) members[kept++] = members[i];
+        if (!members[i].seen) continue;
+        members[kept++] = members[i];
+        count_of[members[i].group]++;
     }
     member_count = kept;
     for (int i = 0; i < member_count; i++) {
         member *m = &members[i];
-        vp_usage use;
-        if (!vp_read(m->pid, &use) || use.started != m->started || use.reaped_us <= m->reaped_us) continue;
-        const int64_t reaped = use.reaped_us - m->reaped_us;
+        if (m->now_reaped_us <= m->reaped_us) continue;
+        const int64_t reaped = m->now_reaped_us - m->reaped_us;
         const int64_t known = reaped < m->credit_us ? reaped : m->credit_us;
-        m->reaped_us = use.reaped_us;
+        m->reaped_us = m->now_reaped_us;
         m->credit_us -= known;
         m->step_us += reaped - known;
         m->episode_us += reaped - known;
@@ -182,23 +231,47 @@ static void settle(vc_sample *sum) {
     }
 }
 
-static vc_sample look(uint64_t now_us, bool first_look, bool search) {
-    static pid_t roots[16], pids[MAX_PIDS];
-    static int root_count;
-    vc_sample sum = {.now_us = now_us};
+static pid_t roots[MAX_ROOTS];
+static bool command[MAX_ROOTS];
+static int root_count;
+
+/* Finds the menu bar. The installed one is a child of launchd, so only those are looked at, and of them only
+ * the new ones, or all with `again`: a process can have become the menu bar later. */
+static void search(bool again) {
+    static pid_t pids[VP_MAX_PIDS], before[VP_MAX_PIDS];
+    static bool known[1 << 22], is_new[VP_MAX_PIDS];   /* `known` by process number, only touched where one is */
+    static int count;
+    const int count_before = count;
+    memcpy(before, pids, sizeof pids);
+    pid_t *children = any_parent ? NULL : vp_children(1, &count);
+    if (any_parent) count = vp_all(pids);
+    else if (children) memcpy(pids, children, (size_t)count * sizeof *pids);
+    free(children);
+    for (int i = 0; i < count; i++) is_new[i] = again || !known[pids[i] & 0x3fffff];
+    for (int i = 0; i < count_before; i++) known[before[i] & 0x3fffff] = false;
+    for (int i = 0; i < count; i++) known[pids[i] & 0x3fffff] = true;
+
     vp_usage use;
-    if (search) {
-        root_count = 0;
-        /* The installed menu bar is a child of launchd, so only those are looked at. */
-        const int count = any_parent ? vp_all(pids, MAX_PIDS) : vp_children(1, pids, MAX_PIDS);
-        for (int i = 0; i < count && root_count < 16; i++) {
-            if (pids[i] <= 1 || pids[i] == getpid() || !vp_read(pids[i], &use)) continue;
-            if (is_menu_bar(pids[i], &use)) roots[root_count++] = pids[i];
-        }
+    int kept = 0;
+    for (int i = 0; i < root_count && !again; i++) {
+        if (!vp_read(roots[i], &use) || !is_menu_bar(roots[i], &use)) continue;
+        command[kept] = command[i];
+        roots[kept++] = roots[i];
     }
+    root_count = kept;
+    for (int i = 0; i < count && root_count < MAX_ROOTS; i++) {
+        if (!is_new[i] || pids[i] <= 1 || pids[i] == getpid() || !vp_read(pids[i], &use) || !is_menu_bar(pids[i], &use)) continue;
+        command[root_count] = is_command(pids[i]);
+        roots[root_count++] = pids[i];
+    }
+}
+
+static vc_sample look(uint64_t now_us, bool first_look) {
+    vc_sample sum = {.now_us = now_us, .cores = (int)sysconf(_SC_NPROCESSORS_ONLN)};
+    vp_usage use;
     for (int i = 0; i < member_count; i++) members[i].seen = false;
     for (int i = 0; i < root_count; i++) {
-        if (vp_read(roots[i], &use) && is_menu_bar(roots[i], &use)) walk(roots[i], 0, first_look, &sum, 0);
+        if (vp_read(roots[i], &use) && is_menu_bar(roots[i], &use)) walk(roots[i], command[i] ? roots[i] : 0, roots[i], first_look, &sum);
     }
     settle(&sum);
     /* The guard is part of what Vitals costs. */
@@ -247,22 +320,39 @@ static void hold(const vc_verdict *v) {
     for (int i = 0; i < member_count; i++) if (v->action[members[i].group] == VC_RUN) members[i].episode_us = 0;
 }
 
-/* The most expensive process of a group, or for memory the largest that is not the menu bar. */
-static void end_guest(vc_group group, bool for_memory) {
+static void end_guest(member *m, const char *why) {
+    fprintf(stderr, "%s guest %d%s: %.1f s CPU, %.0f MB\n", only_watch ? "would end" : "ended", (int)m->pid, why,
+            (double)m->episode_us / 1e6, (double)m->ram / 1e6);
+    end_tree(m->pid, m->started);
+    m->stopped = false;
+}
+
+/* The most expensive process of a group, or for memory the largest that is not the menu bar. A window
+ * that was let go on beside an expensive one is not ended for it. */
+static void end_worst(vc_group group, bool for_memory) {
     member *worst = NULL;
     for (int i = 0; i < member_count; i++) {
         member *m = &members[i];
         if (m->group == VC_MENU_BAR || (!for_memory && m->group != group)) continue;
+        const member *top = current(m->top);
+        if (!for_memory && group == VC_WINDOWS && top && !top->held) continue;
         if (!worst || (for_memory ? m->ram > worst->ram : m->episode_us > worst->episode_us)) worst = m;
     }
-    if (!worst) return;
-    fprintf(stderr, "%s guest %d: %.1f s CPU, %.0f MB\n", only_watch ? "would end" : "ended", (int)worst->pid,
-            (double)worst->episode_us / 1e6, (double)worst->ram / 1e6);
-    tell(worst, SIGKILL);
-    worst->stopped = false;
+    if (worst) end_guest(worst, "");
 }
 
-/* launchd starts the menu bar again. Vitals keeps the Mac awake with its lid closed, so hold that
+/* A guest that works although it is held, again and again, has somebody who lets it go on. Standing still is
+ * all the guard asks of it, so there is nothing else left than to end it. */
+static void end_restless(void) {
+    for (int i = 0; i < member_count; i++) {
+        if (members[i].group != VC_MENU_BAR && members[i].went_on >= 3) {
+            end_guest(&members[i], ", which went on although it was held");
+            members[i].went_on = 0;
+        }
+    }
+}
+
+/* Ends the menu bar with everything it started, and launchd starts it again. Vitals keeps the Mac awake with its lid closed, so hold that
  * for the seconds in between. */
 static void restart_host(void) {
     if (only_watch) return;
@@ -274,7 +364,7 @@ static void restart_host(void) {
     for (int i = 0; i < member_count; i++) {
         if (members[i].group != VC_MENU_BAR) continue;
         fprintf(stderr, "restarted the menu bar %d: %.0f MB\n", (int)members[i].pid, (double)members[i].ram / 1e6);
-        tell(&members[i], SIGKILL);
+        end_tree(members[i].pid, members[i].started);
     }
 }
 
@@ -344,20 +434,25 @@ int main(int argc, char **argv) {
     started_us = vp_now_us();
     vc_budget budget = vc_budget_full(started_us);
     vc_verdict last = {0};
-    uint64_t searched = 0;
+    uint64_t searched = 0, searched_all = 0;
     bool first = true;
     while (!leaving) {
         const uint64_t now = vp_now_us(), elapsed = now - budget.at_us;
-        /* Every second while there is no menu bar, so that a new one is held from its start. */
-        const bool search = first || member_count == 0 || now - searched >= 10000000;
-        if (search) searched = now;
-        const vc_sample used = look(now, first, search);
+        /* Every second, so that a new menu bar is held from its start. */
+        if (first || now - searched >= 990000) {
+            const bool again = first || now - searched_all >= 10000000;
+            search(again);
+            searched = now;
+            if (again) searched_all = now;
+        }
+        const vc_sample used = look(now, first);
         const vc_verdict v = vc_judge(budget, used);
         budget = v.budget;
         choose(budget.paused[VC_WINDOWS], elapsed);
         hold(&v);
+        end_restless();
         const bool heavy = megabytes(&used) > VC_RAM_HARD_BYTES / 1000000;
-        for (int g = 0; g < VC_MENU_BAR; g++) if (v.action[g] == VC_END) end_guest((vc_group)g, heavy);
+        for (int g = 0; g < VC_MENU_BAR; g++) if (v.action[g] == VC_END) end_worst((vc_group)g, heavy);
         if (v.action[VC_MENU_BAR] == VC_END) restart_host();
         const bool minute = measure(now, &used);
         const bool changed = first || memcmp(v.action, last.action, sizeof v.action) != 0;

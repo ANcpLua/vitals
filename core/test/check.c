@@ -16,7 +16,7 @@ static uint64_t dice(uint64_t sides) {
     return sides ? seed % sides : 0;
 }
 
-enum { STEPS = 400000 };
+enum { STEPS = 2000000, CORES = 10 };
 #define PURSES (VC_ADAPTERS_PURSE_US + VC_WINDOWS_PURSE_US + VC_MENU_BAR_PURSE_US)
 #define RATES (VC_ADAPTERS_RATE_PPM + VC_WINDOWS_RATE_PPM + VC_MENU_BAR_RATE_PPM)
 static uint64_t times[STEPS + 1];
@@ -32,30 +32,46 @@ static int64_t bursts(uint64_t now) { return now / 1000000 % 37 < 5 ? 2000000 : 
 static int64_t idle(uint64_t now) { (void)now; return 3400; }                    /* 0.34 %, 2026-12-10 */
 static int64_t menu(uint64_t now) { (void)now; return 15310; }                   /* 1.53 %, menu open */
 static int64_t honest_adapters(uint64_t now) { (void)now; return 7500; }
+/* Just within what comes in, and once an hour all cores for a second. */
+static int64_t steady(uint64_t now, int64_t usual) { return now / 1000000 % 3600 == 3000 ? CORES * INT64_C(1000000) : usual; }
+static int64_t steady_menu(uint64_t now) { return steady(now, 15500); }
+static int64_t steady_windows(uint64_t now) { return steady(now, 7500); }
+static int64_t one_expensive_second(uint64_t now) { return now / 1000000 == 1000 ? CORES * INT64_C(1000000) : 5000; }
+static int64_t tool_beside_a_window(uint64_t now) { return now / 1000000 == 1000 ? 3500000 : 7000; }
+static int64_t expensive_to_open(uint64_t now) { return now < 5000000 ? 800000 : 7000; }
 static int64_t random_load(uint64_t now) { (void)now; return dice(4) ? (int64_t)dice(60000) : (int64_t)dice(10000000); }
 
-typedef struct { double worst_window, paused_s[VC_GROUPS], longest_pause_s; int ended; } result;
+typedef struct { double worst_window, paused_s[VC_GROUPS], longest_pause_s, looks_per_s; int ended; } result;
+static bool gets_away;     /* the windows are helpers that a hold never catches; only the menu bar starts new ones */
 
 /* A paused group uses nothing; a running one uses what it tries to. */
 static result play(load menu_bar, load windows, load adapters, uint64_t hours) {
     const load tries[VC_GROUPS] = {adapters, windows, menu_bar};
     vc_budget budget = vc_budget_full(0);
-    uint64_t now = 0, nap = 1000000, paused_since = 0;
+    uint64_t now = 0, nap = VC_NAP_US, paused_since = 0;
     result r = {0};
     int n = 0, tail = 0;
     times[0] = 0; used[0] = 0;
     while (now < hours * UINT64_C(3600000000) && n < STEPS) {
         now += nap;
-        vc_sample s = {.now_us = now};
+        vc_sample s = {.now_us = now, .cores = CORES, .ram = {adapters != nothing}};
         int64_t sum = 0;
         for (int g = 0; g < VC_GROUPS; g++) {
+            const bool runs = !budget.paused[g] || (g == VC_WINDOWS && gets_away && !budget.paused[VC_MENU_BAR]);
             if (budget.paused[g]) r.paused_s[g] += (double)nap / 1e6;
-            else s.cpu_us[g] = tries[g](now) * (int64_t)nap / 1000000;
+            if (runs) s.cpu_us[g] = tries[g](now) * (int64_t)nap / 1000000;
             sum += s.cpu_us[g];
+        }
+        /* No more than the Mac has. */
+        const int64_t most = CORES * (int64_t)nap;
+        if (sum > most) {
+            const int64_t tried = sum;
+            sum = 0;
+            for (int g = 0; g < VC_GROUPS; g++) sum += s.cpu_us[g] = s.cpu_us[g] * most / tried;
         }
         const vc_verdict v = vc_judge(budget, s);
         if (v.budget.paused[VC_MENU_BAR] && !budget.paused[VC_MENU_BAR]) paused_since = now;
-        if (!v.budget.paused[VC_MENU_BAR] && budget.paused[VC_MENU_BAR]) {
+        if (budget.paused[VC_MENU_BAR]) {       /* also one that never ends */
             const double pause = (double)(now - paused_since) / 1e6;
             if (pause > r.longest_pause_s) r.longest_pause_s = pause;
         }
@@ -63,7 +79,7 @@ static result play(load menu_bar, load windows, load adapters, uint64_t hours) {
         for (int g = 0; g < VC_MENU_BAR; g++) r.ended += v.action[g] == VC_END;
         CHECK(v.action[VC_MENU_BAR] != VC_END, "the menu bar was ended for CPU time");
         nap = v.check_in_us;
-        CHECK(nap >= 50000 && nap <= 1000000, "check interval %" PRIu64, nap);
+        CHECK(nap >= VC_NAP_US && nap <= 1000000, "check interval %" PRIu64, nap);
         n++;
         times[n] = now;
         used[n] = used[n - 1] + sum;
@@ -72,6 +88,8 @@ static result play(load menu_bar, load windows, load adapters, uint64_t hours) {
         const double share = 100.0 * (double)(used[n] - used[tail]) / (double)window;
         if (share > r.worst_window) r.worst_window = share;
     }
+    CHECK(n < STEPS, "the play was cut short after %.1f h", (double)now / 3.6e9);
+    r.looks_per_s = 1e6 * n / (double)now;
     return r;
 }
 
@@ -82,12 +100,15 @@ static void budget_checks(void) {
         {"everything runs wild", one_core, one_core, one_core, 5}, {"10 % as on 2026-12-23", todays_bug, nothing, nothing, 5},
         {"the same in a window", idle, todays_bug, nothing, 5}, {"bursts", bursts, bursts, bursts, 5},
         {"ten cores at once", idle, ten_cores, nothing, 5}, {"random", random_load, random_load, random_load, 5},
+        {"steady, then one second of all", steady_menu, steady_windows, honest_adapters, 5},
+        {"the same in the menu bar", steady_menu, nothing, nothing, 5}, {"all wild on ten cores", ten_cores, ten_cores, ten_cores, 5},
+        {"one expensive second", one_expensive_second, idle, honest_adapters, 5},
     };
     for (size_t i = 0; i < sizeof plays / sizeof plays[0]; i++) {
         seed = UINT64_C(88172645463325252);
         const result r = play(plays[i].menu_bar, plays[i].windows, plays[i].adapters, 4);
-        printf("      %-30s worst ten minutes %5.2f %%, paused: menu bar %5.0f s (%.1f s at a time), windows %5.0f s, ended %d\n",
-               plays[i].name, r.worst_window, r.paused_s[VC_MENU_BAR], r.longest_pause_s, r.paused_s[VC_WINDOWS], r.ended);
+        printf("      %-30s worst ten minutes %5.2f %%, paused: menu bar %5.0f s (%.1f s at a time), windows %5.0f s, ended %d, %.1f looks a second\n",
+               plays[i].name, r.worst_window, r.paused_s[VC_MENU_BAR], r.longest_pause_s, r.paused_s[VC_WINDOWS], r.ended, r.looks_per_s);
         CHECK(r.worst_window <= plays[i].limit, "%s: %.2f %% over ten minutes", plays[i].name, r.worst_window);
     }
     /* The point of three purses: whatever one group does, the others go on. */
@@ -99,7 +120,24 @@ static void budget_checks(void) {
     }
     CHECK(play(idle, one_core, nothing, 1).ended > 0, "a window that never recovers was not ended");
     CHECK(play(idle, idle, honest_adapters, 6).ended == 0, "a cheap window was ended");
-    CHECK(play(todays_bug, nothing, nothing, 2).longest_pause_s <= 3.0, "a throttled menu bar stands still for more than three seconds");
+    /* Who ends is who goes on spending, not who happens to be open after somebody else's burst. */
+    CHECK(play(idle, tool_beside_a_window, honest_adapters, 1).ended == 0, "a window was ended for a tool that was long gone");
+    CHECK(play(idle, expensive_to_open, honest_adapters, 1).ended == 0, "a window that was expensive to open was ended");
+    /* The menu bar answers every few seconds, whatever it did before. */
+    const load busy[] = {todays_bug, one_core, bursts, one_expensive_second};
+    for (int i = 0; i < 4; i++) for (int g = 0; g < 3; g++) {
+        const double pause = play(busy[i], any[g], honest_adapters, 2).longest_pause_s;
+        CHECK(pause > 0 && pause <= 5.0, "a throttled menu bar stands still for %.1f s (%d, %d)", pause, i, g);
+    }
+    CHECK(play(idle, idle, nothing, 1).looks_per_s <= 2.5, "the guard looks too often at a quiet Vitals");
+    gets_away = true;
+    for (int w = 1; w < 3; w++) {
+        const result r = play(idle, any[w], honest_adapters, 4);
+        printf("      helpers that no hold catches, %d: worst ten minutes %.2f %%, menu bar paused %.0f s\n", w, r.worst_window, r.paused_s[VC_MENU_BAR]);
+        CHECK(r.worst_window <= 5, "helpers that get away cost %.2f %%", r.worst_window);
+        CHECK(r.paused_s[VC_ADAPTERS] == 0, "helpers that get away paused the alarms");
+    }
+    gets_away = false;
 
     /* The bound itself, for any sequence: use <= purses + rates * time + debt at the end. */
     for (int round = 0; round < 2000; round++) {
@@ -109,13 +147,14 @@ static void budget_checks(void) {
         int64_t sum = 0;
         for (int step = 0; step < 200; step++) {
             now += dice(5000000);
-            vc_sample s = {.now_us = now};
+            vc_sample s = {.now_us = now, .cores = CORES};
             for (int g = 0; g < VC_GROUPS; g++) sum += s.cpu_us[g] = (int64_t)dice(3000000);
             b = vc_judge(b, s).budget;
             int64_t debt = 0;
             for (int g = 0; g < VC_GROUPS; g++) {
                 if (b.left_us[g] < 0) debt -= b.left_us[g];
-                CHECK(b.left_us[g] > 0 || b.paused[g], "an empty purse did not pause group %d", g);
+                CHECK(b.left_us[g] > 0 || b.paused[g] || (g == VC_MENU_BAR && b.left_us[g] > b.turn_us[g]),
+                      "an empty purse did not pause group %d", g);
             }
             CHECK(sum <= PURSES + (int64_t)(now * (uint64_t)RATES / 1000000u) + debt, "the bound broke");
         }
@@ -137,7 +176,7 @@ static void window_checks(void) {
     vc_hold((const int64_t[]){5000, 900000, 30000}, held, 3);
     CHECK(!held[0] && held[1] && !held[2], "only the wild window is held");
     bool all[4] = {false};
-    vc_hold((const int64_t[]){60000, 60000, 60000, 60000}, all, 4);
+    vc_hold((const int64_t[]){30000, 30000, 30000, 30000}, all, 4);
     CHECK(all[0] + all[1] + all[2] + all[3] == 3, "many windows that are too much together are not held");
     bool none[2] = {false};
     vc_hold((const int64_t[]){10000, 20000}, none, 2);
@@ -205,6 +244,13 @@ static shift work(vc_adapter *a, const int64_t *cost, int count, uint64_t hours,
             a[i].woken = false;
         }
     }
+    /* What never came again is late too. */
+    for (int i = 0; i < count; i++) {
+        const double gap = (double)(end - last[i]) / 1e6, late = gap - (double)a[i].every_us / 1e6;
+        if (gap > r.slowest_gap_s) r.slowest_gap_s = gap;
+        if (a[i].lane == VC_LANE_ALARM && late > r.alarm_late_s) r.alarm_late_s = late;
+    }
+    if (changed && (double)(end - changed) / 1e6 > r.slowest_change_s) r.slowest_change_s = (double)(end - changed) / 1e6;
     r.share = 100.0 * (double)sum / (double)end;
     return r;
 }
@@ -246,6 +292,13 @@ static void adapter_checks(void) {
            m.asked[7], m.asked[0], m.asked[1], m.asked[2], m.share);
     for (int i = 3; i < 8; i++) CHECK(m.asked[i] >= 700, "an honest adapter was asked %d times of 720 beside expensive ones", m.asked[i]);
     CHECK(m.asked[0] >= 3 && m.share <= 0.42, "the expensive ones got %d answers, %.3f %% in all", m.asked[0], m.share);
+    /* Nor do honest ones that use all there is keep an expensive one from its part, a seventh here. */
+    vc_adapter full[7] = {{.every_us = 60 * s}};
+    int64_t prices[7] = {700000};
+    for (int i = 1; i < 7; i++) { full[i].every_us = 10 * s; prices[i] = 40000; }
+    const shift f = work(full, prices, 7, 24, 0);
+    printf("      an expensive adapter beside six that use all there is: asked %d times in a day, the others %d times\n", f.asked[0], f.asked[1]);
+    CHECK(f.asked[0] >= 50 && f.share <= 0.41, "an expensive adapter was asked %d times in a day", f.asked[0]);
     CHECK(vc_allowance((vc_adapter){0}) == 100000 && vc_allowance((vc_adapter){.cost_us = 150000}) == 600000
           && vc_allowance((vc_adapter){.cost_us = 900000}) == 1000000, "what an answer may cost");
     /* An alarm that became expensive is no way around the budget. */
@@ -268,19 +321,26 @@ static void adapter_checks(void) {
 }
 
 /* Runs the minutes of one agent. `world` says what is true at a given second. */
-typedef struct { bool unreadable, listed, asks_human; int age_s; vc_receipt receipt; } seen;
+typedef struct { bool unreadable, listed, asks_human, idle, cold, silent_line; int age_s; vc_receipt receipt; } seen;
 typedef struct { int sign_in, read_mail, end, messages; } told;
 static told live(vc_agent agent, seen (*world)(int second), int seconds, int step) {
     vc_deadline d = {0};
     told r = {-1, -1, -1, 0};
+    const bool reachable = agent.reachable;
     for (int t = 1; t <= seconds; t += step) {
         const seen w = world(t);
         agent.listed = w.listed;
         agent.asks_human = w.asks_human;
+        agent.idle = w.idle;
+        agent.cold = w.cold;
+        agent.reachable = reachable && !w.silent_line;
         const uint64_t now = (uint64_t)t * 1000000u;
         const vc_sign_in s = vc_sign_in_step(d, agent, (vc_mail_list){!w.unreadable, now - (uint64_t)w.age_s * 1000000u}, w.receipt, now);
         CHECK(r.end < 0 || s.due == VC_DO_NOTHING, "something was due after the end");
-        CHECK(s.due != VC_DO_END_AGENT || (!w.unreadable && !w.listed && !w.asks_human && w.receipt != VC_NOT_DELIVERED), "ended without the right to");
+        CHECK(s.due != VC_DO_END_AGENT || (!w.unreadable && !w.listed && !w.asks_human && agent.reachable && w.receipt != VC_NOT_DELIVERED), "ended without the right to");
+        CHECK(agent.touch == VC_TOUCH_FREELY || (s.due == VC_DO_NOTHING && s.clock == VC_CLOCK_PROTECTED), "something was due for a protected session");
+        CHECK((s.due == VC_DO_END_AGENT) <= (s.clock == VC_CLOCK_ENDED), "ended, and it does not say so");
+        CHECK(agent.reachable || d.immune || agent.subagent || !agent.on_this_mac || s.clock == VC_CLOCK_UNREACHABLE || s.clock == VC_CLOCK_IMMUNE || s.clock == VC_CLOCK_ENDED || s.clock == VC_CLOCK_PROTECTED, "it cannot be reached, and nothing says so");
         if (s.due == VC_DO_TELL_SIGN_IN && r.sign_in < 0) r.sign_in = t;
         if (s.due == VC_DO_TELL_READ_MAIL && r.read_mail < 0) r.read_mail = t;
         if (s.due == VC_DO_END_AGENT) r.end = t;
@@ -306,15 +366,65 @@ static seen second_one_lost(int t) { return (seen){.receipt = t < 181 ? VC_ACK :
 static seen asks_forever(int t) { return (seen){.asks_human = t >= 100, .receipt = VC_NACK}; }
 static seen asks_then_answered(int t) { return (seen){.asks_human = t >= 100 && t < 4000, .receipt = VC_NACK}; }
 
+static seen asks_at_the_end(int t) { return (seen){.asks_human = t >= 241 && t < 4000, .receipt = VC_NACK}; }
+static seen from_the_future(int t) { return (seen){.age_s = t < 200 ? 0 : -1000, .receipt = VC_ACK}; }
+static seen not_read_again(int t) { return (seen){.age_s = t < 235 ? 0 : t < 245 ? t - 235 : 11, .receipt = VC_ACK}; }
+
+static seen idle_and_cold(int t) { return (seen){.idle = t >= 30, .cold = t >= 30, .receipt = VC_DELIVERED}; }
+static seen only_idle(int t) { (void)t; return (seen){.idle = true, .receipt = VC_DELIVERED}; }
+static seen only_cold(int t) { (void)t; return (seen){.cold = true, .receipt = VC_DELIVERED}; }
+static seen cold_without_a_list(int t) { return (seen){.unreadable = t >= 30, .idle = t >= 30, .cold = t >= 30, .receipt = VC_ACK}; }
+static seen cold_and_asking(int t) { (void)t; return (seen){.asks_human = true, .idle = true, .cold = true, .receipt = VC_ACK}; }
+static seen cold_and_listed_before(int t) { return (seen){.listed = t < 5, .idle = t >= 30, .cold = t >= 30, .receipt = VC_ACK}; }
+static seen cold_for_a_moment(int t) { return (seen){.idle = true, .cold = t == 30, .receipt = VC_ACK}; }
+static seen out_of_reach(int t) { return (seen){.silent_line = true, .idle = t >= 30, .cold = t >= 30, .receipt = VC_DELIVERED}; }
+static seen reached_late(int t) { return (seen){.silent_line = t < 4000, .receipt = VC_DELIVERED}; }
+
+/* Alexander's list of protected sessions beats every other rule: no message, no waking, no end. */
+static void protected_checks(vc_agent leader, vc_agent child) {
+    const vc_mail_list good = {true, 1000000};
+    const char *const names[][2] = {{"@cordinator", "a chat"}, {"a chat", "cordinator"}, {"Cordinator", ""}, {"@cordinator-2", "x"},
+                                    {"x", "@Co-Ordinator [1a2b]"}, {"coordinator", "x"}, {"worker-1", NULL}, {NULL, NULL}};
+    for (int i = 0; i < 8; i++) {
+        for (int p = 0; p < 4; p++) CHECK(vc_touch_of((vc_platform)p, names[i], 2, false) == VC_TOUCH_NEVER, "@cordinator is touched (%d, %d)", i, p);
+    }
+    const char *const others[] = {"@worker-1", "orchestrator-0", "coordination notes", "my cordinator", ""};
+    CHECK(vc_touch_of(VC_PLATFORM_CLAUDE, others, 5, false) == VC_TOUCH_FREELY && vc_touch_of(VC_PLATFORM_CLAUDE, NULL, 0, false) == VC_TOUCH_FREELY, "every Claude session is protected");
+    CHECK(vc_touch_of(VC_PLATFORM_CLAUDE, others, 5, true) == VC_TOUCH_NEVER, "@cordinator loses its protection with a new name");
+    CHECK(vc_touch_of(VC_PLATFORM_NEON, others, 5, false) == VC_TOUCH_BY_HAND && vc_touch_of(VC_PLATFORM_NEON, NULL, 0, false) == VC_TOUCH_BY_HAND, "a Neon session is touched");
+    CHECK(vc_touch_of(VC_PLATFORM_UNKNOWN, others, 5, false) == VC_TOUCH_BY_HAND && vc_touch_of((vc_platform)9, others, 5, false) == VC_TOUCH_BY_HAND, "a session of unknown kind is touched");
+    /* Its row has no button that could be hit by mistake. The row of a Neon session keeps it. */
+    vc_agent row = {.on_this_mac = true};
+    CHECK(vc_row_of(row, good, 1000000) == VC_ROW_PROTECTED, "@cordinator has a button");
+    row.listed = true;
+    CHECK(vc_row_of(row, good, 1000000) == VC_ROW_PROTECTED, "@cordinator has the two buttons of an address without a role");
+    row.role = VC_ROLE_ORCHESTRATOR;
+    CHECK(vc_row_of(row, good, 1000000) == VC_ROW_ORCHESTRATOR, "@cordinator as an orchestrator");
+    CHECK(vc_row_of((vc_agent){.on_this_mac = true, .touch = VC_TOUCH_BY_HAND}, good, 1000000) == VC_ROW_WAKE, "a Neon session has no button");
+
+    seen (*const worlds[])(int) = {silent, says_yes, says_no, first_one_late, idle_and_cold, only_idle, only_cold, cold_for_a_moment, reached_late, broken_for_a_while};
+    for (int i = 0; i < 20; i++) {
+        const told r = live((vc_agent){.on_this_mac = true, .reachable = true, .touch = (vc_touch)(i % 2)}, worlds[i / 2], 7200, 1);
+        CHECK(r.messages == 0 && r.end < 0, "a protected session got %d messages and ended at %d s (%d)", r.messages, r.end, i);
+    }
+    /* Also when it was told something before, and with its time long over. */
+    const vc_deadline over = {.waited_us = VC_END_AGENT_US * 2, .at_us = 1000000, .told_us = 1, .told = VC_DO_TELL_READ_MAIL, .over_us = 1};
+    const vc_agent idle = {.on_this_mac = true, .reachable = true, .idle = true, .cold = true};
+    CHECK(vc_sign_in_step(over, idle, good, VC_ACK, 1000001).due == VC_DO_NOTHING, "a protected session is ended when its time was over");
+    CHECK(vc_sign_in_step(over, idle, good, VC_NOT_DELIVERED, 90000000).due == VC_DO_NOTHING, "a message is sent again to a protected session");
+    child.touch = VC_TOUCH_BY_HAND;
+    CHECK(!vc_may_end_child(leader, child, true, good, 1000000), "an orchestrator may end a protected session that it started");
+}
+
 static void agent_checks(void) {
-    const vc_agent here = {.on_this_mac = true};
+    const vc_agent here = {.on_this_mac = true, .reachable = true, .touch = VC_TOUCH_FREELY};
     const told r = live(here, silent, 3600, 1);
     CHECK(r.sign_in == 61 && r.read_mail == 181 && r.end == 242 && r.messages == 2, "minutes 1, 3 and 4 were %d, %d and %d s, %d messages", r.sign_in, r.read_mail, r.end, r.messages);
     CHECK(live(here, says_yes, 3600, 1).end == 242 && live(here, says_no, 3600, 1).end == 242, "an answer alone stopped the clock");
     seen (*const immune[])(int) = {in_time, last_moment, listed_then_gone, listed_in_an_old_list};
     for (int i = 0; i < 4; i++) CHECK(live(here, immune[i], 7200, 1).end < 0, "an agent that was on a list was ended (%d)", i);
-    seen (*const unsure[])(int) = {unreadable, stale, breaks_at_the_end, never_delivered, second_one_lost, asks_forever};
-    for (int i = 0; i < 6; i++) CHECK(live(here, unsure[i], 7200, 1).end < 0, "ended although it could not be sure (%d)", i);
+    seen (*const unsure[])(int) = {unreadable, stale, breaks_at_the_end, never_delivered, second_one_lost, asks_forever, from_the_future, not_read_again};
+    for (int i = 0; i < 8; i++) CHECK(live(here, unsure[i], 7200, 1).end < 0, "ended although it could not be sure (%d)", i);
     CHECK(live(here, unreadable, 3600, 1).messages == 0, "a message without a readable list");
 
     const int broken = live(here, broken_for_a_while, 3600, 1).end;
@@ -324,13 +434,39 @@ static void agent_checks(void) {
     CHECK(late.messages == 11, "a lost message was sent %d times", late.messages);
     const int answered = live(here, asks_then_answered, 7200, 1).end;
     CHECK(answered >= 4000 + 140 && answered <= 4000 + 145, "the open line did not stop the clock: %d s", answered);
-    CHECK(live((vc_agent){.on_this_mac = true, .subagent = true}, silent, 3600, 1).messages == 0, "a subagent was told to sign in");
-    CHECK(live((vc_agent){0}, silent, 3600, 1).messages == 0, "an agent elsewhere was told to sign in");
+    const int at_the_end = live(here, asks_at_the_end, 7200, 1).end;
+    CHECK(at_the_end >= 4000 + 60 && at_the_end <= 4000 + 65, "after the answer the agent had %d s", at_the_end - 4000);
+    CHECK(live((vc_agent){.on_this_mac = true, .reachable = true, .touch = VC_TOUCH_FREELY, .subagent = true}, idle_and_cold, 3600, 1).end < 0, "a subagent was ended by the clock");
+    CHECK(live((vc_agent){.on_this_mac = true, .reachable = true, .touch = VC_TOUCH_FREELY, .subagent = true}, silent, 3600, 1).messages == 0, "a subagent was told to sign in");
+    CHECK(live((vc_agent){.reachable = true, .touch = VC_TOUCH_FREELY}, silent, 3600, 1).messages == 0, "an agent elsewhere was told to sign in");
+    CHECK(live((vc_agent){.reachable = true, .touch = VC_TOUCH_FREELY}, idle_and_cold, 3600, 1).end < 0, "an agent elsewhere was ended");
+
+    /* On no list, idle and cold: at once, after the lists were read once more. */
+    const told cold = live(here, idle_and_cold, 3600, 1);
+    CHECK(cold.end == 31 && cold.messages == 0, "an idle and cold agent was ended after %d s and %d messages", cold.end - 30, cold.messages);
+    CHECK(live(here, only_idle, 3600, 1).end == 242 && live(here, only_cold, 3600, 1).end == 242, "idle or cold alone has the four minutes");
+    CHECK(live(here, cold_for_a_moment, 3600, 1).end == 242, "cold for one look ended it");
+    seen (*const kept[])(int) = {cold_without_a_list, cold_and_asking, cold_and_listed_before, out_of_reach};
+    for (int i = 0; i < 4; i++) CHECK(live(here, kept[i], 7200, 1).end < 0, "an idle and cold agent was ended all the same (%d)", i);
+    const told found = live(here, reached_late, 7200, 1);
+    CHECK(found.sign_in == 4059 && found.end == 4240 && found.messages == 2, "its time ran while it could not be reached: %d and %d s", found.sign_in, found.end);
+    CHECK(live(here, out_of_reach, 3600, 1).messages == 0, "a message to an agent that cannot be reached");
     /* The Mac slept or Vitals was held: an hour between two looks is no hour of waiting. */
-    CHECK(live(here, silent, 5 * 3600, 3600).messages == 0, "sleep counted as waiting");
+    CHECK(live(here, silent, 200 * 3600, 3600).messages == 0, "sleep counted as waiting");
 
     const vc_mail_list good = {true, 1000000}, bad = {false, 1000000};
-    const vc_agent any = {.on_this_mac = true, .listed = true, .role = VC_ROLE_WORKER};
+    const vc_agent leader = {.on_this_mac = true, .listed = true, .touch = VC_TOUCH_FREELY, .role = VC_ROLE_ORCHESTRATOR};
+    const vc_agent child = {.on_this_mac = true, .listed = true, .touch = VC_TOUCH_FREELY, .role = VC_ROLE_WORKER};
+    CHECK(vc_may_end_child(leader, child, true, good, 1000000), "an orchestrator may end what it started");
+    CHECK(!vc_may_end_child(leader, child, false, good, 1000000), "without a proof that it started it");
+    CHECK(!vc_may_end_child(leader, child, true, bad, 1000000) && !vc_may_end_child(leader, child, true, good, 60000000), "without a list that says who is who");
+    CHECK(!vc_may_end_child(child, child, true, good, 1000000), "a worker ends nobody");
+    CHECK(!vc_may_end_child(leader, leader, true, good, 1000000), "another orchestrator is no child");
+    CHECK(!vc_may_end_child((vc_agent){.on_this_mac = true, .touch = VC_TOUCH_FREELY, .role = VC_ROLE_ORCHESTRATOR}, child, true, good, 1000000), "an orchestrator that is on no list");
+    CHECK(!vc_may_end_child((vc_agent){.on_this_mac = true, .listed = true, .subagent = true, .role = VC_ROLE_ORCHESTRATOR}, child, true, good, 1000000), "a subagent");
+    CHECK(!vc_may_end_child(leader, (vc_agent){.listed = true, .touch = VC_TOUCH_FREELY}, true, good, 1000000), "an agent elsewhere");
+    protected_checks(leader, child);
+    const vc_agent any = {.on_this_mac = true, .listed = true, .touch = VC_TOUCH_FREELY, .role = VC_ROLE_WORKER};
     vc_agent a = any;
     CHECK(vc_row_of(a, good, 1000000) == VC_ROW_WORKER, "a worker");
     a.role = VC_ROLE_ORCHESTRATOR;

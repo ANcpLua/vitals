@@ -69,7 +69,7 @@ constexpr unsigned long long sum =
 
 static_assert(sum == VITALS_SEAL,
     "THE VITALS CORE IS SEALED. You changed a file in core/, so Vitals does not build. "
-    "Undo it with: git checkout -- core/   "
+    "Undo it with: git restore --source=origin/main --staged --worktree -- core/   "
     "To add or change a feature, write an adapter instead: adapters/README.md, two small files. "
     "The version installed on the Mac keeps running. Do not edit core/rule/SEAL.h: "
     "only Alexander breaks the seal.");

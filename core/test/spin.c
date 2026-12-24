@@ -5,7 +5,12 @@
  *   spin ticks FILE                writes the time into FILE four times a second
  *   spin hold MEGABYTES            holds that much memory
  *   spin away                      leaves its process group and uses one core
- *   spin children                  starts short processes that each use 50 ms, one after another */
+ *   spin leaves                    moves to the process group of its parent and uses one core
+ *   spin session                   answers each line it reads out of a process with a session of its own
+ *   spin children                  starts short processes that each use 50 ms, one after another
+ *   spin crowd IDLE BUSY           starts IDLE processes that do nothing, then BUSY that use one core each
+ * A first argument `bar`, which is how the menu bar is started, is skipped.
+ * Whatever happens to the test, each ends by itself after three minutes. */
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif
@@ -28,7 +33,9 @@ static void nap(uint64_t us) {
 static void *burn(void *unused) { (void)unused; for (;;) busy(1000000); }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "bar") == 0) { argv++; argc--; }
     if (argc < 2) return 2;
+    alarm(180);
     if (strcmp(argv[1], "host") == 0) {
         for (int i = 2; i < argc; i++) {
             if (fork() == 0) { execl("/bin/sh", "sh", "-c", argv[i], (char *)NULL); _exit(127); }
@@ -41,6 +48,18 @@ int main(int argc, char **argv) {
         burn(NULL);
     }
     if (strcmp(argv[1], "away") == 0) { setsid(); burn(NULL); }
+    if (strcmp(argv[1], "leaves") == 0) { setpgid(0, getpgid(getppid())); burn(NULL); }
+    if (strcmp(argv[1], "session") == 0) {
+        const pid_t child = fork();
+        if (child == 0) {
+            char line[64];
+            setsid();
+            while (fgets(line, sizeof line, stdin)) { puts("from afar"); fflush(stdout); }
+            _exit(0);
+        }
+        waitpid(child, NULL, 0);
+        return 0;
+    }
     if (strcmp(argv[1], "load") == 0) {
         for (;;) { busy((uint64_t)atoi(argv[2]) * 1000); nap((uint64_t)(100 - atoi(argv[2])) * 1000); }
     }
@@ -53,6 +72,16 @@ int main(int argc, char **argv) {
         volatile char *memory = malloc(size);   /* volatile: or the compiler drops the writes */
         if (!memory) return 1;
         for (size_t i = 0; i < size; i += 512) memory[i] = (char)(i * 2654435761u >> 24);
+        for (;;) nap(1000000);
+    }
+    if (strcmp(argv[1], "crowd") == 0) {
+        const int idle = atoi(argv[2]), all = idle + atoi(argv[3]);
+        for (int i = 0; i < all; i++) {
+            if (fork() != 0) continue;
+            alarm(180);
+            if (i < idle) for (;;) nap(1000000);
+            burn(NULL);
+        }
         for (;;) nap(1000000);
     }
     if (strcmp(argv[1], "children") == 0) {
