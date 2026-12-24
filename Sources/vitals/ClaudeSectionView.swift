@@ -1913,7 +1913,7 @@ final class PillButton: NSView {
             x += iconSize + gap
         }
         if hasTitle {
-            titleLabel.frame = NSRect(x: x - 3, y: floor((bounds.height - 14) / 2), width: min(fieldW, bounds.width - x), height: 14)
+            titleLabel.frame = NSRect(x: x - 3, y: floor((bounds.height - 14) / 2), width: max(0, min(fieldW, bounds.width - x)), height: 14)
         }
     }
 }
