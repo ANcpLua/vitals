@@ -1334,8 +1334,11 @@ final class AgentCardView: NSView {
         nameLabel.font = NSFont.systemFont(ofSize: helper ? 11 : 12.5, weight: helper ? .medium : .semibold)
         nameLabel.textColor = place == .unlisted ? Palette.secondary : helper ? Palette.primary.withAlphaComponent(0.85) : Palette.primary
         if helper, let title = model.chatTitle(row) {
+            let oneLine = NSMutableParagraphStyle()
+            oneLine.lineBreakMode = .byTruncatingTail
             let line = NSMutableAttributedString(string: nameLabel.stringValue, attributes: [.font: nameLabel.font as Any, .foregroundColor: nameLabel.textColor as Any])
             line.append(NSAttributedString(string: "  " + title, attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: Palette.secondary]))
+            line.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: line.length))
             nameLabel.attributedStringValue = line
         }
         nameLabel.lineBreakMode = helper ? .byTruncatingTail : .byTruncatingMiddle
@@ -1565,6 +1568,14 @@ final class AgentCardView: NSView {
 
         let nameEnd = copyButton.isHidden ? statusPill.frame.minX : copyButton.frame.minX
         nameLabel.frame = NSRect(x: helper ? 4 : leftX, y: y + 1, width: max(36, nameEnd - (helper ? 4 : leftX) - 5), height: 18)
+        // An address is cut only when it does not fit a little smaller either.
+        if !helper {
+            for size in [12.5, 12, 11.5, 11, 10.5] as [CGFloat] {
+                let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+                nameLabel.font = font
+                if ceil((nameLabel.stringValue as NSString).size(withAttributes: [.font: font]).width) + 4 <= nameLabel.frame.width { break }
+            }
+        }
         if hasSubtitle {
             y -= (Self.subtitleHeight + 1)
             subtitleLabel.frame = NSRect(x: leftX, y: y, width: innerW, height: Self.subtitleHeight)
