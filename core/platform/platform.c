@@ -198,7 +198,7 @@ static int children_of(pid_t parent, pid_t *out) {
 }
 
 static int group_of(pid_t group, pid_t *out) {
-    const int all = children_of(1, out);
+    const int all = vp_all(out);
     int count = 0;
     for (int i = 0; i < all; i++) if (getpgid(out[i]) == group) out[count++] = out[i];
     return count;

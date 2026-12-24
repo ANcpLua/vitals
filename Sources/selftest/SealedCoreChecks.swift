@@ -30,9 +30,7 @@ func runSealedCoreChecks() {
     guard toldAfterAMinute(false) == VC_DO_TELL_SIGN_IN, toldAfterAMinute(true) == VC_DO_NOTHING, vc_seal() != 0 else {
         fail("sealed core: only a main agent is told to sign in")
     }
-    let touch = { (name: String) in name.withCString { vc_touch_of(VC_PLATFORM_CLAUDE, [$0], 1, false) } }
-    guard touch("@worker-1") == VC_TOUCH_FREELY, touch("@cordinator") == VC_TOUCH_NEVER,
-          vc_touch_of(VC_PLATFORM_NEON, nil, 0, false) == VC_TOUCH_BY_HAND,
+    guard vc_touch_of(VC_PLATFORM_CLAUDE) == VC_TOUCH_FREELY, vc_touch_of(VC_PLATFORM_NEON) == VC_TOUCH_BY_HAND,
           vc_may_touch(VC_TOUCH_BY_HAND, VC_DEED_MESSAGE, VC_WORD_FOR_MANY), !vc_may_touch(VC_TOUCH_BY_HAND, VC_DEED_END, VC_WORD_FOR_MANY) else { fail("sealed core: a protected session") }
     print("ok    Swift reaches the sealed core")
 }

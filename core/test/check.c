@@ -382,47 +382,37 @@ static seen cold_and_listed_before(int t) { return (seen){.listed = t < 5, .idle
 static seen cold_for_a_moment(int t) { return (seen){.idle = true, .cold = t == 30, .receipt = VC_ACK}; }
 static seen cold_and_answered(int t) { return (seen){.asks_human = t >= 70 && t < 4000, .idle = t >= 80, .cold = t >= 400, .receipt = VC_NACK}; }
 static seen cold_and_told_late(int t) { return (seen){.idle = true, .cold = t >= 300, .receipt = t < 400 ? VC_NOT_DELIVERED : VC_DELIVERED}; }
-static seen started_the_cordinator(int t) { return (seen){.keeps = 2, .idle = t >= 30, .cold = t >= 30, .receipt = VC_ACK}; }
+static seen started_an_unknown_one(int t) { return (seen){.keeps = 2, .idle = t >= 30, .cold = t >= 30, .receipt = VC_ACK}; }
 static seen started_a_neon(int t) { return (seen){.keeps = 1, .idle = t >= 30, .cold = t >= 30, .receipt = VC_ACK}; }
 static seen started_a_listed_one(int t) { return (seen){.listed_below = true, .idle = t >= 30, .cold = t >= 30, .receipt = VC_ACK}; }
 static seen neon_for_an_hour(int t) { return (seen){.keeps = t < 3600, .receipt = VC_ACK}; }
 static seen out_of_reach(int t) { return (seen){.silent_line = true, .idle = t >= 30, .cold = t >= 30, .receipt = VC_DELIVERED}; }
 static seen reached_late(int t) { return (seen){.silent_line = t < 4000, .receipt = VC_DELIVERED}; }
 
-/* Alexander's list of protected sessions beats every other rule: no message, no waking, no end. */
+/* Alexander's word on the Neon sessions beats every other rule: no message, no waking, no end. */
 static void protected_checks(vc_agent leader, vc_agent child) {
     const vc_mail_list good = {true, 1000000};
-    const char *const names[][2] = {{"@cordinator", "a chat"}, {"a chat", "cordinator"}, {"Cordinator", ""}, {"@cordinator-2", "x"},
-                                    {"x", "@Co-Ordinator [1a2b]"}, {"coordinator", "x"}, {"worker-1", NULL}, {NULL, NULL}, {"@local-45", "cordinator"}};
-    for (int i = 0; i < 9; i++) {
-        for (int p = 0; p < 4; p++) CHECK(vc_touch_of((vc_platform)p, names[i], 2, false) == VC_TOUCH_NEVER, "@cordinator is touched (%d, %d)", i, p);
-    }
-    /* Its address can be a mere number, and its name is one of many aliases then. */
-    const char *const aliases[] = {"@local-45", "localWorker-45", "release notes", "claude-example-0123456789", "cordinator"};
-    CHECK(vc_touch_of(VC_PLATFORM_CLAUDE, aliases, 5, false) == VC_TOUCH_NEVER && vc_touch_of(VC_PLATFORM_CLAUDE, aliases, 4, false) == VC_TOUCH_FREELY, "an alias of @cordinator is overlooked");
-    const char *const others[] = {"@worker-1", "orchestrator-0", "coordination notes", "my cordinator", ""};
-    CHECK(vc_touch_of(VC_PLATFORM_CLAUDE, others, 5, false) == VC_TOUCH_FREELY && vc_touch_of(VC_PLATFORM_CLAUDE, NULL, 0, false) == VC_TOUCH_FREELY, "every Claude session is protected");
-    CHECK(vc_touch_of(VC_PLATFORM_CLAUDE, others, 5, true) == VC_TOUCH_NEVER, "@cordinator loses its protection with a new name");
-    CHECK(vc_touch_of(VC_PLATFORM_NEON, others, 5, false) == VC_TOUCH_BY_HAND && vc_touch_of(VC_PLATFORM_NEON, NULL, 0, false) == VC_TOUCH_BY_HAND, "a Neon session is touched");
-    CHECK(vc_touch_of(VC_PLATFORM_UNKNOWN, others, 5, false) == VC_TOUCH_BY_HAND && vc_touch_of((vc_platform)9, others, 5, false) == VC_TOUCH_BY_HAND, "a session of unknown kind is touched");
+    CHECK(vc_touch_of(VC_PLATFORM_CLAUDE) == VC_TOUCH_FREELY, "every Claude session is protected");
+    CHECK(vc_touch_of(VC_PLATFORM_NEON) == VC_TOUCH_BY_HAND, "a Neon session is touched");
+    CHECK(vc_touch_of(VC_PLATFORM_UNKNOWN) == VC_TOUCH_BY_HAND && vc_touch_of((vc_platform)9) == VC_TOUCH_BY_HAND, "a session of unknown kind is touched");
     for (int d = VC_DEED_END; d <= VC_DEED_MESSAGE; d++) {
         for (int w = VC_WORD_NONE; w <= VC_WORD_FOR_ONE + 1; w++) {
             const bool by_hand = w == VC_WORD_FOR_ONE || (w == VC_WORD_FOR_MANY && d == VC_DEED_MESSAGE);
-            CHECK(!vc_may_touch(VC_TOUCH_NEVER, (vc_deed)d, (vc_word)w) && !vc_may_touch((vc_touch)7, (vc_deed)d, (vc_word)w), "@cordinator is touched (deed %d, word %d)", d, w);
+            CHECK(!vc_may_touch(VC_TOUCH_NEVER, (vc_deed)d, (vc_word)w) && !vc_may_touch((vc_touch)7, (vc_deed)d, (vc_word)w), "a session that nobody has asked about is touched (deed %d, word %d)", d, w);
             CHECK(vc_may_touch(VC_TOUCH_BY_HAND, (vc_deed)d, (vc_word)w) == by_hand, "what may be done to a Neon session (deed %d, word %d)", d, w);
             CHECK(vc_may_touch(VC_TOUCH_FREELY, (vc_deed)d, (vc_word)w), "what may be done to any other session (deed %d, word %d)", d, w);
         }
     }
     /* Its row has no button that could be hit by mistake. The row of a Neon session keeps it. */
     vc_agent row = {.on_this_mac = true};
-    CHECK(vc_row_of(row, good, 1000000) == VC_ROW_PROTECTED, "@cordinator has a button");
+    CHECK(vc_row_of(row, good, 1000000) == VC_ROW_PROTECTED, "a session that nobody has asked about has a button");
     row.listed = true;
-    CHECK(vc_row_of(row, good, 1000000) == VC_ROW_PROTECTED, "@cordinator has the two buttons of an address without a role");
+    CHECK(vc_row_of(row, good, 1000000) == VC_ROW_PROTECTED, "such a session has the two buttons of an address without a role");
     row.role = VC_ROLE_ORCHESTRATOR;
-    CHECK(vc_row_of(row, good, 1000000) == VC_ROW_ORCHESTRATOR, "@cordinator as an orchestrator");
+    CHECK(vc_row_of(row, good, 1000000) == VC_ROW_ORCHESTRATOR, "such a session as an orchestrator");
     CHECK(vc_row_of((vc_agent){.on_this_mac = true, .touch = VC_TOUCH_BY_HAND}, good, 1000000) == VC_ROW_WAKE, "a Neon session has no button");
     /* Also while no list can be read: the row that is kept then could be one with a button. */
-    CHECK(vc_row_of(row, (vc_mail_list){0}, 1000000) == VC_ROW_PROTECTED && vc_row_of((vc_agent){.on_this_mac = true}, good, 60000000) == VC_ROW_PROTECTED, "@cordinator keeps a button while the lists cannot be read");
+    CHECK(vc_row_of(row, (vc_mail_list){0}, 1000000) == VC_ROW_PROTECTED && vc_row_of((vc_agent){.on_this_mac = true}, good, 60000000) == VC_ROW_PROTECTED, "such a session keeps a button while the lists cannot be read");
 
     seen (*const worlds[])(int) = {silent, says_yes, says_no, first_one_late, idle_and_cold, only_idle, only_cold, cold_for_a_moment, reached_late, broken_for_a_while};
     for (int i = 0; i < 20; i++) {
@@ -489,8 +479,8 @@ static void agent_checks(void) {
     waits.below = VC_TOUCH_FREELY;
     CHECK(vc_sign_in_step(answered_now, waits, (vc_mail_list){true, 1000000}, VC_ACK, 1000000).left_us == VC_SPARE_US, "idle and cold, it shows more time than it has");
     CHECK(told_late >= 400 + 60 && told_late <= 400 + 65, "idle and cold, it had %d s after a late message", told_late - 400);
-    /* It started somebody who has to stay, @cordinator for one: it gets its messages and no end, also not idle and cold. */
-    seen (*const sheltering[])(int) = {started_the_cordinator, started_a_neon, started_a_listed_one};
+    /* It started somebody who has to stay: it gets its messages and no end, also not idle and cold. */
+    seen (*const sheltering[])(int) = {started_an_unknown_one, started_a_neon, started_a_listed_one};
     for (int i = 0; i < 3; i++) {
         const told parent = live(here, sheltering[i], 7200, 1);
         CHECK(parent.end < 0 && parent.sign_in == 61 && parent.read_mail == 181, "one that started somebody who has to stay (%d): %d, %d and %d s", i, parent.sign_in, parent.read_mail, parent.end);

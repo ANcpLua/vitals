@@ -219,15 +219,12 @@ static bool sessions_changed(long long moment) {
     static int turn;
     if (!known) {
         must(sqlite3_exec(db, "CREATE TABLE files(name TEXT PRIMARY KEY, stamp TEXT, session TEXT, pid INTEGER, turn INTEGER, "
-                              "  updated INTEGER, started TEXT, called TEXT, names TEXT, runs INTEGER);"
-                              "CREATE TABLE live(session TEXT PRIMARY KEY, pid INTEGER, called TEXT, names TEXT);"
+                              "  updated INTEGER, started TEXT, called TEXT, runs INTEGER);"
+                              "CREATE TABLE live(session TEXT PRIMARY KEY, pid INTEGER, called TEXT);"
                               "CREATE TABLE parents(child TEXT PRIMARY KEY, parent TEXT);", NULL, NULL, NULL));
         known = prepared("UPDATE files SET turn = ?3 WHERE name = ?1 AND stamp = ?2");
         keep = prepared("REPLACE INTO files SELECT ?1, ?2, iif(counts, session, NULL), pid, ?3, updated, started, "
-                        "iif(called IS 'text', json_extract(?4, '$.name'), NULL), "
-                        /* A title that is no text cannot be read, which is not the same as none. */
-                        "CASE coalesce(called, 'null') WHEN 'null' THEN '[]' WHEN 'text' THEN json_array(json_extract(?4, '$.name')) "
-                        "  ELSE '[null]' END, 0 FROM (SELECT "
+                        "iif(called IS 'text', json_extract(?4, '$.name'), NULL), 0 FROM (SELECT "
                         "lower(json_extract(?4, '$.sessionId')) AS session, json_extract(?4, '$.pid') AS pid, "
                         "coalesce(json_extract(?4, '$.updatedAt'), json_extract(?4, '$.startedAt')) AS updated, "
                         "json_extract(?4, '$.procStart') AS started, json_type(?4, '$.name') AS called, "
@@ -236,11 +233,11 @@ static bool sessions_changed(long long moment) {
                         "AND json_extract(?4, '$.parkedJobId') IS NULL AND json_type(?4, '$.spare') IS NOT 'true' "
                         "AND json_extract(?4, '$.entrypoint') IS NOT 'cloud' AS counts)");
         forget = prepared("DELETE FROM files WHERE turn <> ?1");
-        each = prepared("SELECT session, pid, updated, started, names, name FROM files WHERE session IS NOT NULL ORDER BY name");
+        each = prepared("SELECT session, pid, updated, started, called, name FROM files WHERE session IS NOT NULL ORDER BY name");
         runs = prepared("UPDATE files SET runs = ?2 WHERE name = ?1 AND runs <> ?2");
         clear = prepared("DELETE FROM live");
         /* A resumed session can leave an older file behind: the one written last counts. */
-        fill = prepared("REPLACE INTO live SELECT session, pid, nullif(called, ''), names FROM files WHERE runs AND session IS NOT NULL "
+        fill = prepared("REPLACE INTO live SELECT session, pid, nullif(called, '') FROM files WHERE runs AND session IS NOT NULL "
                         "ORDER BY updated, name");
     }
     turn++;
@@ -311,11 +308,7 @@ static const char *const LISTING =
     "    CASE WHEN peers.id LIKE 'cloud:%%' THEN %s + %d > ?1 ELSE active AND until > ?1 END AS working, "
     "    coalesce(address_for(live.called, name), nullif(%s, ''), name) AS own, "
     "    '@' || ltrim(replace(replace(replace(replace(coalesce(given, address_for(live.called, name), nullif(%s, ''), name), "
-    "      ' ', ''), char(9), ''), char(10), ''), char(13), ''), '@') AS address, "
-    /* Everything it is or was called, so that whoever asks vc_touch_of leaves no name out: an address can be a
-     * mere number, and then the name of the chat is among the aliases. */
-    "    (SELECT json_group_array(DISTINCT said) FROM (SELECT value AS said FROM json_each(coalesce(live.names, '[]')) "
-    "      UNION ALL SELECT name UNION ALL SELECT %s UNION ALL SELECT %s%s) WHERE said IS NOT '') AS names "
+    "      ' ', ''), char(9), ''), char(10), ''), char(13), ''), '@') AS address "
     "  FROM mail.peers JOIN called ON called.id = peers.id "
     "  LEFT JOIN live ON peers.id LIKE 'claude:%%' AND live.session = lower(substr(peers.id, 8))), "
     "shown AS (SELECT every.*, parents.parent AS parent FROM every "
@@ -327,7 +320,7 @@ static const char *const LISTING =
     "leader AS (SELECT CASE WHEN said LIKE '%% [%%]' THEN rtrim(substr(said, 1, instr(said, ' ['))) ELSE said END AS name, "
     "    CASE WHEN said LIKE '%% [%%]' THEN rtrim(substr(said, instr(said, ' [') + 2), ']') ELSE '' END AS ref FROM chosen), "
     "agents AS ("
-    "  SELECT 'main' AS kind, address, names, NULL AS parent, harness, session, working, pid, "
+    "  SELECT 'main' AS kind, address, NULL AS parent, harness, session, working, pid, "
     /* `@localWorker-46` still names the agent that has become `@localOrchestrator-46`. */
     "    CASE WHEN EXISTS(SELECT 1 FROM leader WHERE (leader.name IN (lower(substr(address, 2)), lower(own), lower(original)) "
     "          OR replace(replace(leader.name, 'localorchestrator-', 'local-'), 'localworker-', 'local-') "
@@ -339,12 +332,12 @@ static const char *const LISTING =
     "      WHEN duty IN ('Orchestrator', 'Worker') THEN lower(duty) "
     "      WHEN rtrim(rtrim(lower(substr(address, 2)), '0123456789'), '-') IN ('orchestrator', 'worker') "
     "      THEN rtrim(rtrim(lower(substr(address, 2)), '0123456789'), '-') END AS role FROM shown WHERE parent IS NULL "
-    "  UNION ALL SELECT 'subagent', NULL, NULL, coalesce((SELECT address FROM every WHERE lower(id) = 'agy:' || shown.parent), "
+    "  UNION ALL SELECT 'subagent', NULL, coalesce((SELECT address FROM every WHERE lower(id) = 'agy:' || shown.parent), "
     "    '@agy-' || substr(shown.parent, 1, 8)), harness, session, working, pid, NULL FROM shown WHERE parent IS NOT NULL "
-    "  UNION ALL SELECT 'main', NULL, names, NULL, 'claude', session, NULL, pid, NULL FROM live "
+    "  UNION ALL SELECT 'main', NULL, NULL, 'claude', session, NULL, pid, NULL FROM live "
     "    WHERE 'claude:' || session NOT IN (SELECT lower(id) FROM every)), "
     /* json_patch leaves out what is null. */
-    "lines AS (SELECT kind, address, json_patch('{}', json_object('kind', kind, 'address', address, 'names', json(names), 'parent', parent, "
+    "lines AS (SELECT kind, address, json_patch('{}', json_object('kind', kind, 'address', address, 'parent', parent, "
     "    'role', role, 'harness', harness, 'session', session, 'pid', pid, "
     "    'working', json(CASE working WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END))) AS line "
     "  FROM agents ORDER BY kind, coalesce(address, parent, ''), session), "
@@ -375,15 +368,13 @@ static bool read_parents(other *agy) {
 /* The whole answer, and when the next row lapses without anybody writing to the database. */
 static char *listing(double now, double *lapse) {
     const char *const called = column("last_call", "until"), *const address = column("address", "''");
-    sqlite3_int64 aliases = 0, names = 0;
-    number("SELECT count(*) FROM pragma_table_info('aliases', 'mail') WHERE name IN ('id', 'kind', 'address')", &aliases);
+    sqlite3_int64 names = 0;
     number("SELECT count(*) FROM pragma_table_info('names', 'mail') WHERE name IN ('n', 'id', 'role', 'since', 'held')", &names);
     const bool numbered = names == 5 && *address == 'a';
     char *sql = sqlite3_mprintf(LISTING,
                                 numbered ? NUMBERED("'local' || iif(role IN ('Orchestrator', 'Worker'), role, '') || printf('-%02d', n)") : "NULL",
                                 numbered ? NUMBERED("role") : "NULL", column("oneshot", "0"), column("signed_out", "0"), column("ref", "''"),
-                                called, HOSTED_LISTED_S, called, HOSTED_WORKING_S, address, address, address, column("label", "''"),
-                                aliases == 3 ? " UNION ALL SELECT address FROM mail.aliases WHERE aliases.id = peers.id AND kind = 'name'" : "");
+                                called, HOSTED_LISTED_S, called, HOSTED_WORKING_S, address, address);
     sqlite3_stmt *statement = NULL;
     char *answer = NULL;
     if (sql && sqlite3_prepare_v2(db, sql, -1, &statement, NULL) == SQLITE_OK) {

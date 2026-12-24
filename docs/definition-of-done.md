@@ -44,10 +44,13 @@ one look overlooks, and the guard looks again before all cores together could us
    short steps while it pays, so it still answers.
 3. A window that spends all it gets for two minutes is ended with everything it started. So is one that works on
    although it is held, because somebody lets it go on. What a menu bar leaves behind when it ends is measured and
-   held as before, until it ends too.
+   held as before, until it ends too. No window is ended for what helpers of the menu bar have used.
 4. Above 500 MB the largest process beside the menu bar is ended with everything below it. If the menu bar holds
    that much itself, it is started again.
-5. A program that has ended is counted with what it used, also when nobody waits for it.
+5. A program that has ended is counted with what it used, also when nobody waits for it. One that has lost its
+   parent, as with `work &` in a script or `cat <(work)` in bash, is counted for as long as it lives. When such a
+   one ends, the guard looks 50 times a second for two seconds, because nobody knows what it used at last. Whatever
+   leaves more than 100 ended programs behind without waiting for them is ended, an adapter at 64.
 6. Windows and tools have at most 48 processes together, one adapter 32. What comes on top is ended. Commands of
    Vitals that go on after their shell has ended, as `vitals checklist watch` does, count among the 48, and at most
    24 of them stay.
@@ -60,12 +63,11 @@ in as `orchestrator-0` or `worker-0` with the next free number, or to add a `Hum
 which. After three minutes it is told to read its mail, after four it is ended with what it started. Both
 messages need an ack or a nack.
 
-- **Protected before every other rule (`vc_touch_of`):** `@cordinator`, under any of its names and also after it was
-  renamed, gets nothing at all: no message, no waking, no compacting, no end, not even by a click. A Neon session
-  (agy), and any whose kind is not known, gets nothing by itself, only by a click of Alexander's for that one
-  session, or a message they send to all agents (`vc_may_touch`). A name that cannot be read counts as protected.
-  This is about what Vitals does by itself or on a click. Mail that somebody writes to an address, such as a
-  worker's report to `@orchestrator`, is delivered as before, whoever has that name.
+- **Protected before every other rule (`vc_touch_of`):** a Neon session (agy), and any whose kind is not known, gets
+  nothing by itself: no message, no waking, no compacting, no end. Only a click of Alexander's for that one session
+  reaches it, or a message they send to all agents (`vc_may_touch`). This is about what Vitals does by itself or on
+  a click. Mail that somebody writes to an address, such as a worker's report to `@orchestrator`, is delivered as
+  before, whoever has that name.
 - Whoever is on a mail list, local or cloud, is immune, and stays so while the session lives.
 - One that is on no list, idle and with a cold prompt cache is ended without the four minutes, once the lists were
   read a second time, but never within a minute after a message or Alexander's answer reached it. What is not known
@@ -79,7 +81,7 @@ messages need an ack or a nack.
   tree shows that it started it. An agent in tmux has no such proof.
 
 The core only says what is due. Sending, ending and cleaning up is outside of it, and nothing in the app of
-2026-12-24 asks these rules yet: `@cordinator` is as safe from a button as that button itself makes it.
+2026-12-24 asks these rules yet: a Neon session is as safe from a button as that button itself makes it.
 
 `vitals-guard --only-watch --state FILE` measures the same without touching anything and without root. It
 writes the mean of the last ten minutes and the memory into FILE, and what it would have done to stderr.
@@ -97,7 +99,7 @@ throttled.
 
 - `core/test/check.c`: the rule against idle, bursts, ten busy cores and random load.
 - `core/test/enforce.py`: the real guard and host against processes that run wild, hold 600 MB, hang, come by the
-  hundred, are let go on by somebody else, are never waited for or outlive their menu bar.
+  hundred, are let go on by somebody else, are never waited for, or outlive their parent or the menu bar.
 - `core/test/seal_test.py`: changes one byte in each sealed file and expects the build to fail.
 - `adapters/check.py`: what each adapter answers and costs.
 
@@ -111,8 +113,11 @@ throttled.
 - The guard looks up to 50 times a second while something is wild and once or twice a second otherwise. What is
   used before it looks is paid back afterwards. A single second can be expensive, ten minutes cannot. A second copy
   of Vitals is found within a second.
-- A process that leaves the process tree of Vitals is not counted: one that detaches itself, or an app that
-  Vitals only opens. What an adapter leaves behind in its process group, as with `work &`, is counted and ended.
+- What has left Vitals is not counted: an app that Vitals only opens, and a program that has given itself a session
+  of its own and lost its parent, as the server of tmux does. An agent that Vitals starts in tmux is one of those.
+- What a program uses between the last look at it and its end is not counted when it ends after its parent. That is
+  up to 20 ms each while it matters. In a loop of nothing but such programs of 10, 20 and 30 ms the guard still
+  held them to 2.9, 3.8 and 4.0 s of CPU time in 80 s (Linux, 2026-12-24).
 - If the guard is killed while it holds a window, and the menu bar ends before launchd has started the guard
   again, that window stays stopped until it is ended by hand or the Mac restarts. Only root can kill the guard.
 - Any program that runs as Alexander can let a paused menu bar go on. The guard pauses it again each time it looks,

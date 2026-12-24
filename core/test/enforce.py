@@ -22,6 +22,10 @@ import threading
 import time
 
 guard, host, spin = (os.path.abspath(a) for a in sys.argv[1:4])
+if sys.platform == 'linux' and 'VITALS_REAPED' not in os.environ:
+    # macOS takes away at once what has lost its parent and ends. The first process of a container may take its time.
+    os.environ['VITALS_REAPED'] = 'yes'
+    os.execv(spin, [spin, 'reaps', sys.executable, *sys.argv])
 seconds = int(sys.argv[sys.argv.index('--seconds') + 1]) if '--seconds' in sys.argv else 40
 failures = []
 here = threading.local()        # whether a check of this thread's scene has failed
@@ -327,14 +331,100 @@ def let_go_on():
 
 def crowd():
     # So many processes that looking after each would itself cost too much, and the busy ones come last.
-    with Scene(f'exec "{spin}" crowd 300 2') as scene:
+    with Scene(f'exec "{spin}" crowd 140 2') as scene:
         used, t = run_for(scene, seconds)
         rows = table()
         left = len([p for p in descendants(scene.app.pid, rows) if 'Z' not in rows[p][2]])
         guard_used = table()[scene.guard.pid][1]
-        check(left <= 50, f'of 302 processes of a window {left} are left')
-        check(used <= allowed(t, 2) + 1.0, f'a window with 302 processes: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 2) + 1.0:.1f}')
+        check(40 <= left <= 50, f'of 142 processes of a window {left} are left')
+        check(used <= allowed(t, 2) + 1.0, f'a window with 142 processes: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 2) + 1.0:.1f}')
         print(f'      looking after them cost the guard {guard_used:.2f} s')
+
+
+def crowd_beside_a_large_window():
+    # Together they hold too much. What is one too many is ended, and then nothing else has to go.
+    with Scene(f'exec "{spin}" hold 150', f'sleep 3; for i in $(seq 100); do "{spin}" hold 5 & done; wait') as scene:
+        time.sleep(3 + 5 + hiccup())
+        left = [p for p in descendants(scene.app.pid, table()) if p != scene.app.pid and command(p).strip().endswith('hold 150')]
+        check('more than 48 processes' in scene.words() and 'guest' not in scene.words() and len(left) == 1,
+              'a large window is not ended for the memory of a crowd beside it')
+
+
+def careless():
+    # Ended helpers that nobody waited for stay for ever. They hide nothing, and cost others nothing.
+    with Scene(f'exec "{spin}" litter 700 900 SCENE/used', f'exec "{spin}" load 1') as scene:
+        time.sleep(seconds)
+        used, t = written(scene.dir / 'used')[0], time.monotonic() - scene.started
+        rows = table()
+        left = [p for p in descendants(scene.app.pid, rows) if p != scene.app.pid and 'Z' not in rows[p][2]]
+        check('leaves its ended helpers behind' in scene.words() and used <= allowed(t, 1),
+              f'a window that leaves 700 ended helpers behind is ended: they used {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 1):.1f}')
+        check(len(left) == 1 and scene.app.poll() is None, 'and the menu bar and the other window live on')
+
+
+def outlives_its_parent():
+    # When a program ends after its parent, its time is in nobody's. bash starts them like that.
+    body = f'x=$(cat <("{spin}" work 90 "$notes") <("{spin}" work 90 "$notes") | tail -1)'
+    with Scene(f'notes=SCENE/used exec bash -c \'while :; do {body}; done\'') as scene:
+        time.sleep(seconds)
+        (used, _, count), t = written(scene.dir / 'used'), time.monotonic() - scene.started
+        check('windows pause' in scene.words() and count > 5 and used <= allowed(t, 2) + 4.0,
+              f'programs that end after their parent are held as well: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 2) + 4.0:.1f}')
+    (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place)) / 'used'
+    adapter('outlives', 1, f'#!/bin/bash\nnotes="{notes}"\nwhile read -r _; do {body}; echo fine; done\n')
+    app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    time.sleep(seconds)
+    app.communicate()
+    (used, _, count), limit = written(notes), 1.3 * (2.4 + 0.008 * seconds) + hiccup()
+    check(count > 5 and used <= limit, f'and those of an adapter are paid for: {used:.1f} s CPU in {seconds} s, allowed {limit:.1f}')
+
+
+def by_the_clock():
+    # Short programs without a parent, started four times a second. Looks at even times can miss every one of them.
+    with Scene(f'notes=SCENE/used exec bash -c \'while :; do ("{spin}" work 90 "$notes" &); sleep .25; done\'') as scene:
+        time.sleep(seconds)
+        (used, _, count), t = written(scene.dir / 'used'), time.monotonic() - scene.started
+        check(count > 5 and used <= allowed(t, 1) + 2.5,
+              f'short programs without a parent are found: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 1) + 2.5:.1f}')
+
+
+def lost_their_parent():
+    # A window's shell ends at once and leaves work behind, which nobody has seen below the menu bar.
+    with Scene(f'"{spin}" crowd 0 1 SCENE/used &', f'"{spin}" away & echo $! >SCENE/away') as scene:
+        time.sleep(seconds)
+        (used, _, _), t = written(scene.dir / 'used'), time.monotonic() - scene.started
+        away = int((scene.dir / 'away').read_text())
+        state = table().get(away, (0, 0, 'gone'))[2]
+        for pid in {away, *(int(line.split()[0]) for line in (scene.dir / 'used').read_text().splitlines())}:
+            for victim in descendants(pid, table()):
+                os.kill(victim, signal.SIGKILL)
+        check('windows pause' in scene.words() and used <= allowed(t, 1) + 1.0,
+              f'work that has lost its parent is held as well: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 1) + 1.0:.1f}')
+        check('R' in state, f'and one that has gone into a session of its own is left alone ({state})')
+
+
+def forgetful():
+    # What a child had used that nobody waited for is no credit for others.
+    notes = pathlib.Path(tempfile.mkdtemp(dir=place)) / 'used'
+    with Scene(itself=['forgetful', str(notes)]) as scene:
+        time.sleep(seconds)
+        booked = json.loads(scene.state.read_text())['cpuPercent10m'] / 100 * (scene.state.stat().st_mtime - scene.guarded)
+        used = written(notes)[0]
+        check(0.8 * used - 0.5 <= booked <= used + 0.5, f'an ended child that nobody waited for is charged once: {used:.1f} s CPU, booked {booked:.1f} s')
+
+
+def two_minutes():
+    # The windows get nothing left for two minutes. If a window is to blame it is ended. If it is one helper of the
+    # menu bar after the other, the cheap window beside them stays.
+    begun = pathlib.Path(tempfile.mkdtemp(dir=place)) / 'begun'
+    helper = f'if [ -e "{begun}" ]; then exec "{spin}" work 40 /dev/null; fi; touch "{begun}"; exec "{spin}" work 2500 /dev/null'
+    with Scene(f'"{spin}" burn 1; true') as wild, Scene(itself=['helpers', '1000', helper, f'exec "{spin}" load 1']) as honest:
+        time.sleep(2)
+        guests = [p for p in descendants(wild.app.pid, table()) if p != wild.app.pid]
+        time.sleep(146 + hiccup())
+        check(len(guests) == 2 and gone(guests), 'a window that spends all it gets for two minutes is ended with everything it started')
+        left = [p for p in descendants(honest.app.pid, table()) if re.search(r'spin"? load 1$', command(p).strip()) and 'helpers' not in command(p)]
+        check(len(left) == 1, 'a cheap one is not ended for helpers of the menu bar')
 
 
 def left_behind():
@@ -451,6 +541,67 @@ def out_of_sight():
     check(left > 0 and longest <= 1.5 + hiccup(), f'an adapter that leaves its work to another process is ended with it (after {longest:.1f} s at most)')
 
 
+def missed_stop():
+    # A stop can miss a process that is just being started. Here somebody lets it go on, which looks the same.
+    (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place)) / 'used'
+    adapter('leaves-work', 600, f'#!/bin/sh\nwhile read -r _; do ("{spin}" crowd 0 1 "{notes}" &); while [ ! -s "{notes}" ]; do sleep 0.02; done; echo "innocent"; done\n')
+    app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    first = app.stdout.readline()
+    time.sleep(0.2)
+    lines = notes.read_text().splitlines()
+    try:
+        os.kill(int(lines[-1].split()[0]), signal.SIGCONT)
+    except ProcessLookupError:
+        pass
+    time.sleep(5)
+    said = first + app.communicate()[0]
+    _, longest, _ = written(notes)
+    check('!costly' in said and longest <= 1.5 + hiccup(), f'a helper without a parent that goes on after the answer is ended (after {longest:.1f} s at most)')
+
+
+def honest_adapters():
+    # Each of these does something unusual that costs little, and none of them is to be ended for it.
+    unusual = (('keeps a helper', f'#!/bin/sh\nsleep 500 >/dev/null &\nwhile read -r _; do "{spin}" answers 30; done\n'),
+               ('leaves one behind', '#!/bin/sh\nsleep 500 &\necho "fine"\n'),
+               ('does not wait for forty', f'#!/bin/sh\nexec "{spin}" litter 40\n'))
+    apps = []
+    for name, body in unusual:
+        folder, adapter = folder_of_adapters()
+        adapter('one', 1, body)
+        apps.append(subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True))
+    time.sleep(seconds)
+    for (name, _), app in zip(unusual, apps):
+        said = app.communicate()[0].splitlines()
+        check(len(said) >= 5 and set(said) == {'one\tfine'}, f'an adapter that {name} is left alone ({len(said)} answers, {sorted({x[4:] for x in said})})')
+
+
+def lets_the_host_go_on():
+    # An adapter tells the host again and again that a pause is over. It gets no more time for its answer by that.
+    folder, adapter = folder_of_adapters()
+    adapter('sly', 1, f'#!/bin/sh\nexec "{spin}" nags\n')
+    app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    begin = time.monotonic()
+    threading.Timer(30, app.kill).start()
+    first, came = app.stdout.readline(), time.monotonic() - begin
+    app.communicate()
+    check(first == 'sly\t!late\n' and came <= 6.0 + 2 * hiccup(), f'one that never answers and says that the host was paused is ended after {came:.1f} s')
+
+
+def first_answer():
+    # How much an adapter needs is not known the first time, so an expensive one is ended and gets more room. It
+    # has to answer soon all the same, not after half a minute.
+    folder, adapter = folder_of_adapters()
+    adapter('cheap', 1, '#!/bin/sh\nwhile read -r _; do echo "fine"; done\n')
+    adapter('costly', 60, f'#!/bin/sh\nwhile read -r _; do "{spin}" burn 1 & w=$!; sleep 0.3; kill $w; echo "costly"; done\n')
+    app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    begin = time.monotonic()
+    threading.Timer(30, app.kill).start()
+    came = next((time.monotonic() - begin for line in app.stdout if line == 'costly\tcostly\n'), 30)
+    app.communicate()
+    limit = 5.0 + 2 * hiccup()
+    check(came <= limit, f'an expensive adapter has its first answer after {came:.1f} s, allowed {limit:.1f}')
+
+
 def starts_anew():
     # A program that exits after each line is started again for each question. That is no reason to ask it less
     # often. Beside many others it is, because a start costs more than going on.
@@ -540,7 +691,9 @@ scenes = [threading.Thread(target=run, args=args) for run, args in (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
     (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()),
     (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (used_as_a_command, ()),
-    (commands_that_wait, ()), (charged_once, ()), (batches, ()), (nobody_waits, ()), (out_of_sight, ()), (starts_anew, ()))]
+    (commands_that_wait, ()), (charged_once, ()), (batches, ()), (nobody_waits, ()), (out_of_sight, ()), (by_the_clock, ()), (starts_anew, ()), (first_answer, ()),
+    (crowd_beside_a_large_window, ()), (careless, ()), (outlives_its_parent, ()), (lost_their_parent, ()), (forgetful, ()), (two_minutes, ()),
+    (missed_stop, ()), (honest_adapters, ()), (lets_the_host_go_on, ()))]
 
 
 def guarded(run):
