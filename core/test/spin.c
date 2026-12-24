@@ -8,6 +8,9 @@
  *   spin leaves                    moves to the process group of its parent and uses one core
  *   spin session                   answers each line it reads out of a process with a session of its own
  *   spin children                  starts short processes that each use 50 ms, one after another
+ *   spin tools MILLISECONDS        starts tools, one after another, that each end with a child that used so much
+ *   spin batches COUNT             starts COUNT processes at a time that do nothing for 0.6 s
+ *   spin becomes PROGRAM           uses 3 s, does nothing for 9 s and turns into `PROGRAM hold 1`
  *   spin crowd IDLE BUSY           starts IDLE processes that do nothing, then BUSY that use one core each
  * A first argument `bar`, which is how the menu bar is started, is skipped.
  * Whatever happens to the test, each ends by itself after three minutes. */
@@ -83,6 +86,29 @@ int main(int argc, char **argv) {
             burn(NULL);
         }
         for (;;) nap(1000000);
+    }
+    if (strcmp(argv[1], "tools") == 0) {
+        for (;;) {
+            const pid_t tool = fork();
+            if (tool == 0) {
+                const pid_t child = fork();
+                if (child == 0) busy((uint64_t)atoi(argv[2]) * 1000);
+                else waitpid(child, NULL, 0);
+                _exit(0);
+            }
+            waitpid(tool, NULL, 0);
+        }
+    }
+    if (strcmp(argv[1], "batches") == 0) {
+        for (;;) {
+            for (int i = 0; i < atoi(argv[2]); i++) if (fork() == 0) { nap(600000); _exit(0); }
+            while (waitpid(-1, NULL, 0) > 0) {}
+        }
+    }
+    if (strcmp(argv[1], "becomes") == 0) {
+        busy(3000000);
+        nap(9000000);
+        execl(argv[2], argv[2], "hold", "1", (char *)NULL);
     }
     if (strcmp(argv[1], "children") == 0) {
         for (;;) {

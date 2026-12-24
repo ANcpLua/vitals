@@ -43,10 +43,13 @@ one look overlooks, and the guard looks again before all cores together could us
    is the menu bar itself that costs too much, or the helpers it starts one after the other. It then goes on in
    short steps while it pays, so it still answers.
 3. A window that spends all it gets for two minutes is ended with everything it started. So is one that works on
-   although it is held, because somebody lets it go on, and what was held when its menu bar ended.
+   although it is held, because somebody lets it go on. What a menu bar leaves behind when it ends is measured and
+   held as before, until it ends too.
 4. Above 500 MB the largest process beside the menu bar is ended with everything below it. If the menu bar holds
    that much itself, it is started again.
-5. Windows and tools have at most 48 processes together, one adapter 32. What comes on top is ended.
+5. Windows and tools have at most 48 processes together, one adapter 32. What comes on top is ended. Commands of
+   Vitals that go on after their shell has ended, as `vitals checklist watch` does, count among the 48, and at most
+   24 of them stay.
 
 The limit is CPU time. On a hot Mac the same work runs on the efficiency cores and takes up to six times as much
 of it, so Vitals throttles earlier there, and the limit stays.
@@ -58,11 +61,13 @@ messages need an ack or a nack.
 
 - **Protected before every other rule (`vc_touch_of`):** `@cordinator`, under any of its names and also after it was
   renamed, gets nothing at all: no message, no waking, no compacting, no end, not even by a click. A Neon session
-  (agy), and any whose kind is not known, gets nothing by itself, only by one deliberate click of Alexander's. A name
-  that cannot be read counts as protected.
+  (agy), and any whose kind is not known, gets nothing by itself, only by a click of Alexander's for that one
+  session, or a message they send to all agents (`vc_may_touch`). A name that cannot be read counts as protected.
 - Whoever is on a mail list, local or cloud, is immune, and stays so while the session lives.
 - One that is on no list, idle and with a cold prompt cache is ended without the four minutes, once the lists were
-  read a second time. What is not known counts as busy and warm.
+  read a second time, but never within a minute after a message or Alexander's answer reached it. What is not known
+  counts as busy and warm.
+- One that started somebody who is protected or on a list is not ended, because they would end with it.
 - One that Vitals cannot reach is shown as such and never ended.
 - The clock stands still while a list cannot be read or is older than ten seconds, while a message has not
   arrived, and while a `Human:` line of the agent is open. Sleep does not count.
@@ -70,7 +75,8 @@ messages need an ack or a nack.
 - An orchestrator may end its own child also when that is on a list (`vc_may_end_child`), but only when the process
   tree shows that it started it. An agent in tmux has no such proof.
 
-The core only says what is due. Sending, ending and cleaning up is outside of it.
+The core only says what is due. Sending, ending and cleaning up is outside of it, and nothing in the app of
+2026-12-24 asks these rules yet: `@cordinator` is as safe from a button as that button itself makes it.
 
 `vitals-guard --only-watch --state FILE` measures the same without touching anything and without root. It
 writes the mean of the last ten minutes and the memory into FILE, and what it would have done to stderr.
@@ -104,6 +110,8 @@ throttled.
   of Vitals is found within a second.
 - A process that leaves the process tree of Vitals is not counted: one that detaches itself, or an app that
   Vitals only opens.
+- If the guard is killed while it holds a window, and the menu bar ends before launchd has started the guard
+  again, that window stays stopped until it is ended by hand or the Mac restarts. Only root can kill the guard.
 - Any program that runs as Alexander can let a paused menu bar go on. The guard pauses it again each time it looks,
   but does not end it for that.
 - While the menu bar process itself is over its budget it moves in short steps, with pauses of one to four

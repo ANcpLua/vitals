@@ -177,6 +177,8 @@ vc_adapter vc_answered(vc_adapter adapter, uint64_t asked_us, int64_t cost_us, b
 #define VC_END_AGENT_US INT64_C(240000000)
 /* A message that did not arrive is sent again after this time. */
 #define VC_SEND_AGAIN_US INT64_C(30000000)
+/* So long after a message or an answer an agent has to do something, also one that is idle and cold. */
+#define VC_SPARE_US INT64_C(60000000)
 /* Lists read longer ago than this say nothing about now. */
 #define VC_LIST_FRESH_US INT64_C(10000000)
 
@@ -192,7 +194,7 @@ typedef enum {
 
 typedef enum {
     VC_TOUCH_NEVER = 0,       /* @cordinator: nothing ever, not even when Alexander clicks by mistake */
-    VC_TOUCH_BY_HAND = 1,     /* Neon, and what is not known: only one deliberate click for one session */
+    VC_TOUCH_BY_HAND = 1,     /* Neon, and what is not known: only what Alexander does, see vc_may_touch */
     VC_TOUCH_FREELY = 2,
 } vc_touch;
 
@@ -206,17 +208,32 @@ typedef struct {
     bool idle;                /* it waits for its next prompt. Unknown is no */
     bool cold;                /* its prompt cache has run out. Unknown is no */
     vc_touch touch;           /* from vc_touch_of. Unknown is never */
+    vc_touch below;           /* the least of what may be done to anybody it started, freely when it started
+                                 nobody. An orchestrator among them counts as by hand. Unknown is never */
+    bool listed_below;        /* one of those is on a mail list */
 } vc_agent;
 
 typedef enum { VC_PLATFORM_UNKNOWN = 0, VC_PLATFORM_CLAUDE = 1, VC_PLATFORM_NEON = 2 } vc_platform;
 
 /* What may be done to a session. Touching is a message, waking it, compacting it, ending it. Alexander
  * looks after @cordinator and the Neon sessions (agy) without Vitals (2026-12-24). This comes before every
- * other rule here. `names` is everything the session is called: address, chat title, tmux session; a name
- * that could not be read is NULL. `was_protected` says that the session with this id was called @cordinator
- * once: a new name takes nothing away. Whoever asks keeps those ids, on the Mac and never in the
- * repository. */
+ * other rule here. `names` is everything the session is called: address, every alias agent-mail keeps,
+ * chat title, tmux session; a name that could not be read is NULL. `was_protected` says that the session
+ * with this id was called @cordinator once: a new name takes nothing away. Whoever asks keeps those ids, on
+ * the Mac and never in the repository. */
 vc_touch vc_touch_of(vc_platform platform, const char *const *names, int count, bool was_protected);
+
+/* Everything that can be done to a session, and on whose word. */
+typedef enum { VC_DEED_END = 0, VC_DEED_WAKE = 1, VC_DEED_COMPACT = 2, VC_DEED_MESSAGE = 3 } vc_deed;
+typedef enum {
+    VC_WORD_NONE = 0,         /* Vitals or an agent does it by itself */
+    VC_WORD_FOR_MANY = 1,     /* Alexander's click on something for several sessions, as "Close N" or "All agents" */
+    VC_WORD_FOR_ONE = 2,      /* Alexander's click for this session alone */
+} vc_word;
+
+/* Whether that may be done. A session that is touched by hand is never one of many, except for a message
+ * that Alexander writes to all agents. */
+bool vc_may_touch(vc_touch touch, vc_deed deed, vc_word word);
 
 typedef struct {
     bool readable;            /* the last attempt to read all mail lists succeeded */
@@ -230,7 +247,8 @@ typedef enum {
     VC_ROW_ORCHESTRATOR = 3,
     VC_ROW_WORKER = 4,
     VC_ROW_SUBAGENT = 5,      /* under its main agent, never a row of its own */
-    VC_ROW_PROTECTED = 6,     /* no address or role yet, and never to be touched: its name without any button */
+    VC_ROW_PROTECTED = 6,     /* never to be touched, and no address or role yet or no list to tell: its name
+                                 without any button */
 } vc_row;
 
 vc_row vc_row_of(vc_agent agent, vc_mail_list lists, uint64_t now_us);
@@ -240,7 +258,8 @@ typedef enum {
     VC_DO_TELL_SIGN_IN = 1,   /* "sign in as orchestrator-N or worker-N; if you cannot tell which, add a
                                  Human: line that explains the problem". Needs an ack or nack. */
     VC_DO_TELL_READ_MAIL = 2, /* "read your mail". Wakes it. Needs an ack or nack. */
-    VC_DO_END_AGENT = 3,      /* end it and what it started. Said once in the life of a process. */
+    VC_DO_END_AGENT = 3,      /* end it and what it started. Said once in the life of a process, and never
+                                 while it started somebody who is protected or on a mail list. */
 } vc_due;
 
 /* Kept per agent process: a new process starts with an empty one, also under the same number. */
@@ -250,6 +269,7 @@ typedef struct {
     uint64_t told_us;         /* when the last message was due */
     vc_due told;              /* the last message */
     uint64_t over_us;         /* when it was to be ended first; 0 while it is not */
+    int64_t spared_us;        /* so long idle and cold does not count yet: it was just told or answered something */
     bool immune;              /* it was on a list once. Stays so while the process lives */
     bool ended;
 } vc_deadline;
@@ -264,6 +284,7 @@ typedef enum {
     VC_CLOCK_COLD = 5,        /* idle and cold: ended as soon as the lists were read once more */
     VC_CLOCK_ENDED = 6,
     VC_CLOCK_PROTECTED = 7,   /* nothing happens to it by itself, see vc_touch */
+    VC_CLOCK_SHELTERS = 8,    /* its time is over, but it started somebody who has to stay */
 } vc_clock;
 
 typedef struct {
@@ -278,14 +299,15 @@ typedef struct {
  * can end nobody, and after each message it has the full time. Before the end the lists have to be
  * read once more. `receipt` belongs to the message in `before.told`. An ack alone stops nothing. An agent
  * whose "Human:" line is closed has a full minute to act on the answer. One that is on no list, idle and
- * cold is ended without the four minutes, and one that Vitals cannot reach is never ended. For one that is
- * protected nothing is ever due, and its clock stands. All times come from one clock. */
+ * cold is ended without the four minutes, but not within a minute after a message or an answer reached it.
+ * One that Vitals cannot reach is never ended, nor one that started somebody who is protected or on a list.
+ * For one that is protected nothing is ever due, and its clock stands. All times come from one clock. */
 vc_sign_in vc_sign_in_step(vc_deadline before, vc_agent agent, vc_mail_list lists, vc_receipt receipt, uint64_t now_us);
 
 /* Whether an orchestrator may have `child` ended: only what it started itself. `started` means that the
  * process tree shows it; what is not known, as for an agent in tmux, was started by somebody else. Being
  * on a mail list protects from the clock above, not from this. Another orchestrator is never a child, and
- * a protected session is never ended. */
+ * a protected session is never ended, nor a child that started one. */
 bool vc_may_end_child(vc_agent orchestrator, vc_agent child, bool started, vc_mail_list lists, uint64_t now_us);
 
 /* ---- The seal ------------------------------------------------------------------------------ */

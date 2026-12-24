@@ -314,10 +314,17 @@ vc_touch vc_touch_of(vc_platform platform, const char *const *names, int count, 
     return platform == VC_PLATFORM_CLAUDE ? VC_TOUCH_FREELY : VC_TOUCH_BY_HAND;
 }
 
+bool vc_may_touch(vc_touch touch, vc_deed deed, vc_word word) {
+    if (touch == VC_TOUCH_FREELY) return true;
+    return touch == VC_TOUCH_BY_HAND && (word == VC_WORD_FOR_ONE || (word == VC_WORD_FOR_MANY && deed == VC_DEED_MESSAGE));
+}
+
 vc_row vc_row_of(vc_agent a, vc_mail_list lists, uint64_t now_us) {
     if (a.subagent) return VC_ROW_SUBAGENT;
-    if (!fresh(lists, now_us)) return VC_ROW_UNKNOWN;
-    if (a.touch == VC_TOUCH_NEVER && (!a.listed || a.role == VC_ROLE_NONE)) return VC_ROW_PROTECTED;
+    const bool known = fresh(lists, now_us);
+    /* Before the list: the last row that would be kept could be one with a button. */
+    if (a.touch == VC_TOUCH_NEVER && (!known || !a.listed || a.role == VC_ROLE_NONE)) return VC_ROW_PROTECTED;
+    if (!known) return VC_ROW_UNKNOWN;
     if (!a.listed) return VC_ROW_WAKE;
     return a.role == VC_ROLE_ORCHESTRATOR ? VC_ROW_ORCHESTRATOR : a.role == VC_ROLE_WORKER ? VC_ROW_WORKER : VC_ROW_CHOOSE;
 }
@@ -336,6 +343,7 @@ vc_sign_in vc_sign_in_step(vc_deadline d, vc_agent a, vc_mail_list lists, vc_rec
         /* It did as it was told. When the answer comes, it has the last minute to act on it. */
         s.deadline.waited_us = least(d.waited_us, VC_TELL_READ_MAIL_US);
         s.deadline.over_us = 0;
+        s.deadline.spared_us = VC_SPARE_US;
         s.left_us = VC_END_AGENT_US - s.deadline.waited_us;
         return s;
     }
@@ -350,18 +358,24 @@ vc_sign_in vc_sign_in_step(vc_deadline d, vc_agent a, vc_mail_list lists, vc_rec
     }
 
     /* A gap longer than a list stays fresh was sleep or a pause and does not count. */
-    if (gap <= (uint64_t)VC_LIST_FRESH_US) d.waited_us += (int64_t)gap;
-    const bool cold = a.idle && a.cold;
+    if (gap <= (uint64_t)VC_LIST_FRESH_US) {
+        d.waited_us += (int64_t)gap;
+        d.spared_us = most(0, d.spared_us - (int64_t)gap);
+    }
+    const bool shelters = a.below != VC_TOUCH_FREELY || a.listed_below;
+    const bool shortcut = a.idle && a.cold && !shelters, cold = shortcut && d.spared_us == 0;
     s.clock = cold ? VC_CLOCK_COLD : VC_CLOCK_RUNS;
-    s.left_us = cold ? 0 : most(0, VC_END_AGENT_US - d.waited_us);
+    s.left_us = most(0, VC_END_AGENT_US - d.waited_us);
+    if (shortcut) s.left_us = least(s.left_us, d.spared_us);
     if (cold || (d.told == VC_DO_TELL_READ_MAIL && d.waited_us >= VC_END_AGENT_US)) {
-        if (d.over_us == 0) d.over_us = d.at_us;
+        if (shelters) { d.over_us = 0; s.clock = VC_CLOCK_SHELTERS; }
+        else if (d.over_us == 0) d.over_us = d.at_us;
         else if (lists.read_us > d.over_us) { s.due = VC_DO_END_AGENT; s.clock = VC_CLOCK_ENDED; d.ended = true; }
     } else {
         d.over_us = 0;
         if (d.told == VC_DO_NOTHING && d.waited_us >= VC_TELL_SIGN_IN_US) s.due = VC_DO_TELL_SIGN_IN;
         else if (d.told == VC_DO_TELL_SIGN_IN && d.waited_us >= VC_TELL_READ_MAIL_US) s.due = VC_DO_TELL_READ_MAIL;
-        if (s.due != VC_DO_NOTHING) { d.told = s.due; d.told_us = d.at_us; }
+        if (s.due != VC_DO_NOTHING) { d.told = s.due; d.told_us = d.at_us; d.spared_us = VC_SPARE_US; }
     }
     s.deadline = d;
     return s;
@@ -370,5 +384,5 @@ vc_sign_in vc_sign_in_step(vc_deadline d, vc_agent a, vc_mail_list lists, vc_rec
 bool vc_may_end_child(vc_agent orchestrator, vc_agent child, bool started, vc_mail_list lists, uint64_t now_us) {
     return started && fresh(lists, now_us)
         && orchestrator.listed && orchestrator.role == VC_ROLE_ORCHESTRATOR && !orchestrator.subagent && orchestrator.on_this_mac
-        && child.touch == VC_TOUCH_FREELY && child.role != VC_ROLE_ORCHESTRATOR && child.on_this_mac;
+        && child.touch == VC_TOUCH_FREELY && child.below == VC_TOUCH_FREELY && child.role != VC_ROLE_ORCHESTRATOR && child.on_this_mac;
 }

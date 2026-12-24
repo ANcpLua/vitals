@@ -28,10 +28,11 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { MAX_MEMBERS = 320, MAX_ROOTS = 16 };
+enum { MAX_MENU_BARS = 16, MAX_COMMANDS = 24, MAX_ROOTS = MAX_MENU_BARS + MAX_COMMANDS };
 /* More processes than this are ended as they come. Looking after thousands would cost more than Vitals may,
  * and one that nobody looks after could use a whole core. */
-static const int most_of[VC_GROUPS] = {[VC_ADAPTERS] = 256, [VC_WINDOWS] = 48, [VC_MENU_BAR] = MAX_ROOTS};
+static const int most_of[VC_GROUPS] = {[VC_ADAPTERS] = 256, [VC_WINDOWS] = 48, [VC_MENU_BAR] = MAX_MENU_BARS};
+enum { MAX_MEMBERS = 2 * (256 + 48 + MAX_MENU_BARS) };    /* those of this look, and those that have just ended */
 
 typedef struct {
     pid_t pid, parent;
@@ -45,7 +46,8 @@ typedef struct {
     int64_t own_us;     /* CPU time at the last look: its own, and that of its ended children */
     int64_t reaped_us;
     int64_t now_reaped_us;
-    int64_t credit_us;  /* of ended children that were charged while they lived */
+    int64_t credit_us;  /* of ended children that were charged while they lived, */
+    uint64_t credit_at; /* and since when: a child that nobody waits for is never charged again */
     int64_t episode_us; /* used since its group was last fine: who is the expensive one */
     int64_t ram;
     int64_t step_us;    /* only for a top: what it used with all below it since the last look, */
@@ -54,7 +56,7 @@ typedef struct {
 } member;
 
 static member members[MAX_MEMBERS];
-static int member_count, count_of[VC_GROUPS];
+static int member_count, count_of[VC_GROUPS];   /* seen in this look */
 static const char *program = "/Vitals.app/Contents/MacOS/vitals";
 static const char *adapter_host = "vitals-host";   /* next to the program */
 static const char *state_file = "/var/run/vitals-guard.state";
@@ -136,9 +138,19 @@ static bool is_adapter_host(pid_t pid) {
     return runs(pid, path);
 }
 
-/* Notes one process. A fresh one is charged from its start, except in the first look, which must
- * not charge hours that are long over. `top` is 0 for a menu bar. */
-static bool note(pid_t pid, const vp_usage *use, pid_t top, pid_t root, bool first_look, vc_sample *sum) {
+static void one_too_many(pid_t pid, uint64_t started, int most, uint64_t now_us) {
+    static uint64_t said;
+    if (said == 0 || now_us - said >= 60000000) {
+        fprintf(stderr, "%s %d: more than %d processes\n", only_watch ? "would end" : "ended", (int)pid, most);
+        said = now_us;
+    }
+    end_tree(pid, started);
+}
+
+/* Notes one process. It is charged from its start, but not for hours that are long over: a menu bar that
+ * runs when the guard starts, or a command that has lost its shell. Those are older than `since_us`. `top`
+ * is 0 for a menu bar. */
+static bool note(pid_t pid, const vp_usage *use, pid_t top, pid_t root, uint64_t since_us, vc_sample *sum) {
     member *m = find(pid, use->started);
     if (m && m->seen) return false;
     /* Asked every time: a process that was only just started may still run its shell. */
@@ -146,23 +158,18 @@ static bool note(pid_t pid, const vp_usage *use, pid_t top, pid_t root, bool fir
     const vc_group group = top == 0 ? VC_MENU_BAR : head ? head->group : is_adapter_host(pid) ? VC_ADAPTERS : VC_WINDOWS;
     if (!m) {
         if (member_count == MAX_MEMBERS || count_of[group] >= most_of[group]) {
-            static uint64_t said;
-            if (said == 0 || sum->now_us - said >= 60000000) {
-                fprintf(stderr, "%s %d: more than %d processes\n", only_watch ? "would end" : "ended", (int)pid, most_of[group]);
-                said = sum->now_us;
-            }
-            end_tree(pid, use->started);
+            one_too_many(pid, use->started, most_of[group], sum->now_us);
             return false;
         }
         m = &members[member_count++];
         *m = (member){.pid = pid, .started = use->started, .top = top == 0 ? pid : top, .root = root};
-        count_of[group]++;
-        if (first_look) {
+        if (use->started_us < since_us) {
             m->own_us = use->cpu_us;
             m->reaped_us = use->reaped_us;
             tell(m, SIGCONT);   /* a guard that ended abruptly may have left it paused */
         }
     }
+    count_of[group]++;
     m->group = group;
     m->step_us = use->cpu_us > m->own_us ? use->cpu_us - m->own_us : 0;
     m->went_on = m->stopped && !only_watch && m->step_us > VC_STILL_US / 20 ? m->went_on + 1 : 0;
@@ -179,47 +186,54 @@ static bool note(pid_t pid, const vp_usage *use, pid_t top, pid_t root, bool fir
 
 /* A parent is read before its children. So the time of a child that has ended is in its parent's only when
  * the child is not found any more. */
-static void walk(pid_t pid, pid_t top, pid_t root, bool first_look, vc_sample *sum) {
+static void walk(pid_t pid, pid_t top, pid_t root, uint64_t since_us, vc_sample *sum) {
     vp_usage use;
-    if (!vp_read(pid, &use) || !note(pid, &use, top, root, first_look, sum)) return;
+    if (!vp_read(pid, &use) || !note(pid, &use, top, root, since_us, sum)) return;
     int count;
     pid_t *children = vp_children(pid, &count);
     for (int i = 0; i < count; i++) {
-        if (children[i] != pid && children[i] > 1) walk(children[i], top == 0 ? children[i] : top, root, first_look, sum);
+        if (children[i] != pid && children[i] > 1) walk(children[i], top == 0 ? children[i] : top, root, since_us, sum);
     }
     free(children);
 }
 
-/* One that was held and is no longer below Vitals but still there. When its menu bar has ended nobody can
- * read any more what it does, and it was held for what it costs: it ends too. Else it left by itself, as a
- * program does that goes to work in the background, and is let go on. */
-static void part_with(const member *gone) {
-    if (!gone->stopped) return;
-    if (current(gone->root)) tell(gone, SIGCONT);
-    else end_tree(gone->pid, gone->started);
+/* Whatever a menu bar leaves behind when it ends is still Vitals, and so is a menu bar that turned into
+ * another program: measured and held as before, until it ends as well. */
+static void walk_the_rest(uint64_t since_us, vc_sample *sum) {
+    for (int i = 0; i < member_count; i++) {
+        member *m = &members[i];
+        if (m->seen || current(m->root) || !alive(m->pid, m->started)) continue;
+        m->root = m->top = m->pid;
+        walk(m->pid, m->group == VC_MENU_BAR ? 0 : m->pid, m->pid, since_us, sum);
+    }
 }
 
 /* The time of ended children shows up in their parent. What was charged while they lived is not
- * charged again; the rest, and children too short to be seen, is charged to that parent. */
+ * charged again; the rest, and children too short to be seen, is charged to that parent. One that has
+ * ended together with its own children passes theirs on, so from the last to the first. */
 static void settle(vc_sample *sum) {
-    for (int i = 0; i < member_count; i++) {
+    for (int i = member_count - 1; i >= 0; i--) {
         const member *gone = &members[i];
         if (gone->seen) continue;
-        for (int k = 0; k < member_count; k++) {
-            if (members[k].seen && members[k].pid == gone->parent) members[k].credit_us += gone->own_us + gone->reaped_us;
+        if (alive(gone->pid, gone->started)) {
+            /* Its menu bar is still there, too: it left by itself, as a program does that goes to work in the
+             * background, and is let go on. */
+            if (gone->stopped) tell(gone, SIGCONT);
+            continue;
         }
-        part_with(gone);
+        for (int k = 0; k < member_count; k++) {
+            if (k == i || members[k].pid != gone->parent) continue;
+            if (members[k].credit_us == 0) members[k].credit_at = sum->now_us;
+            members[k].credit_us += gone->own_us + gone->reaped_us + gone->credit_us;
+            break;
+        }
     }
     int kept = 0;
-    for (int g = 0; g < VC_GROUPS; g++) count_of[g] = 0;
-    for (int i = 0; i < member_count; i++) {
-        if (!members[i].seen) continue;
-        members[kept++] = members[i];
-        count_of[members[i].group]++;
-    }
+    for (int i = 0; i < member_count; i++) if (members[i].seen) members[kept++] = members[i];
     member_count = kept;
     for (int i = 0; i < member_count; i++) {
         member *m = &members[i];
+        if (sum->now_us - m->credit_at > 60000000) m->credit_us = 0;
         if (m->now_reaped_us <= m->reaped_us) continue;
         const int64_t reaped = m->now_reaped_us - m->reaped_us;
         const int64_t known = reaped < m->credit_us ? reaped : m->credit_us;
@@ -231,13 +245,18 @@ static void settle(vc_sample *sum) {
     }
 }
 
-static pid_t roots[MAX_ROOTS];
-static bool command[MAX_ROOTS];
+static struct { pid_t pid; bool command; } roots[MAX_ROOTS];
 static int root_count;
 
+static bool is_root(pid_t pid) {
+    for (int i = 0; i < root_count; i++) if (roots[i].pid == pid) return true;
+    return false;
+}
+
 /* Finds the menu bar. The installed one is a child of launchd, so only those are looked at, and of them only
- * the new ones, or all with `again`: a process can have become the menu bar later. */
-static void search(bool again) {
+ * the new ones, or all with `again`: a process can have become the menu bar later. Commands that wait for
+ * something can pile up, so they never take the place of a menu bar. */
+static void search(bool again, uint64_t now_us) {
     static pid_t pids[VP_MAX_PIDS], before[VP_MAX_PIDS];
     static bool known[1 << 22], is_new[VP_MAX_PIDS];   /* `known` by process number, only touched where one is */
     static int count;
@@ -251,28 +270,44 @@ static void search(bool again) {
     for (int i = 0; i < count_before; i++) known[before[i] & 0x3fffff] = false;
     for (int i = 0; i < count; i++) known[pids[i] & 0x3fffff] = true;
 
+    static const int most[2] = {MAX_MENU_BARS, MAX_COMMANDS};
+    int kept = 0, have[2] = {0};
     vp_usage use;
-    int kept = 0;
-    for (int i = 0; i < root_count && !again; i++) {
-        if (!vp_read(roots[i], &use) || !is_menu_bar(roots[i], &use)) continue;
-        command[kept] = command[i];
-        roots[kept++] = roots[i];
+    for (int i = 0; i < root_count; i++) {
+        if (!vp_read(roots[i].pid, &use) || !is_menu_bar(roots[i].pid, &use)) continue;
+        roots[kept] = roots[i];
+        if (again) roots[kept].command = is_command(roots[kept].pid);
+        have[roots[kept++].command]++;
     }
     root_count = kept;
-    for (int i = 0; i < count && root_count < MAX_ROOTS; i++) {
-        if (!is_new[i] || pids[i] <= 1 || pids[i] == getpid() || !vp_read(pids[i], &use) || !is_menu_bar(pids[i], &use)) continue;
-        command[root_count] = is_command(pids[i]);
-        roots[root_count++] = pids[i];
+    for (int i = 0; i < count; i++) {
+        const pid_t pid = pids[i];
+        if (!is_new[i] || pid <= 1 || pid == getpid() || is_root(pid) || !vp_read(pid, &use) || !is_menu_bar(pid, &use)) continue;
+        const bool command = is_command(pid);
+        if (root_count == MAX_ROOTS || have[command] >= most[command]) {
+            one_too_many(pid, use.started, most[command], now_us);
+            continue;
+        }
+        have[command]++;
+        roots[root_count].pid = pid;
+        roots[root_count++].command = command;
     }
 }
 
 static vc_sample look(uint64_t now_us, bool first_look) {
+    static uint64_t before_us;
+    /* A new process below Vitals is found in the next look, and a new menu bar within ten seconds (search). */
+    const uint64_t since_us = first_look ? now_us : before_us > 11000000 ? before_us - 11000000 : 0;
+    before_us = now_us;
     vc_sample sum = {.now_us = now_us, .cores = (int)sysconf(_SC_NPROCESSORS_ONLN)};
     vp_usage use;
     for (int i = 0; i < member_count; i++) members[i].seen = false;
+    for (int g = 0; g < VC_GROUPS; g++) count_of[g] = 0;
     for (int i = 0; i < root_count; i++) {
-        if (vp_read(roots[i], &use) && is_menu_bar(roots[i], &use)) walk(roots[i], command[i] ? roots[i] : 0, roots[i], first_look, &sum);
+        const pid_t pid = roots[i].pid;
+        if (vp_read(pid, &use) && is_menu_bar(pid, &use)) walk(pid, roots[i].command ? pid : 0, pid, since_us, &sum);
     }
+    walk_the_rest(since_us, &sum);
     settle(&sum);
     /* The guard is part of what Vitals costs. */
     static int64_t own;
@@ -441,7 +476,7 @@ int main(int argc, char **argv) {
         /* Every second, so that a new menu bar is held from its start. */
         if (first || now - searched >= 990000) {
             const bool again = first || now - searched_all >= 10000000;
-            search(again);
+            search(again, now);
             searched = now;
             if (again) searched_all = now;
         }
@@ -457,7 +492,11 @@ int main(int argc, char **argv) {
         const bool minute = measure(now, &used);
         const bool changed = first || memcmp(v.action, last.action, sizeof v.action) != 0;
         if (minute || changed) publish(&v, &used);
-        if (changed) {
+        /* A held group goes on and stops again many times a second. */
+        static uint64_t said[4][4][4];
+        uint64_t *at = &said[v.action[VC_MENU_BAR]][v.action[VC_WINDOWS]][v.action[VC_ADAPTERS]];
+        if (changed && (*at == 0 || now - *at >= 60000000)) {
+            *at = now;
             fprintf(stderr, "menu bar %s, windows %s, adapters %s, left %.2f s, %.2f s, %.2f s, %" PRId64 " MB\n",
                     word(v.action[VC_MENU_BAR]), word(v.action[VC_WINDOWS]), word(v.action[VC_ADAPTERS]),
                     (double)budget.left_us[VC_MENU_BAR] / 1e6, (double)budget.left_us[VC_WINDOWS] / 1e6,

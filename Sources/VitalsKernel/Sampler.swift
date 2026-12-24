@@ -251,15 +251,18 @@ public enum Sampler {
                 continue
             }
             let started = info.pbsd.pbi_start_tvsec
+            let command = withUnsafeBytes(of: info.pbsd.pbi_comm) { raw in
+                SIMD2(raw.loadUnaligned(as: UInt64.self), raw.loadUnaligned(fromByteOffset: 8, as: UInt64.self))
+            }
             let name: String
-            if started != 0, let hit = cached[pid], hit.startSeconds == started {
+            if started != 0, let hit = cached[pid], hit.startSeconds == started, hit.command == command {
                 name = hit.name
                 cacheHits += 1
             } else {
                 fetchedCount += 1
                 name = readName(pid, buffer: &nameBuffer)
                 if started != 0 {
-                    misses.append((pid, Identity(startSeconds: started, name: name)))
+                    misses.append((pid, Identity(startSeconds: started, command: command, name: name)))
                 }
             }
             frames.append(ProcessFrame(
@@ -300,12 +303,15 @@ public enum Sampler {
 
     private struct Identity {
         let startSeconds: UInt64
+        /// The 16 bytes of `pbi_comm`. A process that turns into another program (`exec agy` in a shell)
+        /// keeps its pid and start time, and this changes.
+        let command: SIMD2<UInt64>
         let name: String
     }
 
-    // proc_name is a syscall plus a fresh String per call, and a process's name is
-    // immutable for its lifetime — memoize by (pid, start time); the start time makes
-    // pid reuse safe. Evicted in processes() once a pid disappears, so the cache is
+    // proc_name is a syscall plus a fresh String per call, and a process's name only
+    // changes with its program: memoize by (pid, start time, program); the start time
+    // makes pid reuse safe. Evicted in processes() once a pid disappears, so the cache is
     // bounded by the live process count.
     private static let names = OSAllocatedUnfairLock(initialState: [pid_t: Identity]())
 

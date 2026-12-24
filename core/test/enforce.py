@@ -329,16 +329,53 @@ def crowd():
 
 
 def left_behind():
-    # The menu bar ends while a window of it is held: nothing of it may stay, neither stopped nor busy.
+    # The menu bar ends, and a wild window of it stays. Nobody shows it any more, and it is held all the same.
     with Scene(f'"{spin}" burn 1; true') as scene:
-        end = time.monotonic() + 15 + hiccup()
-        while time.monotonic() < end and 'windows pause' not in scene.words():
-            time.sleep(0.05)
-        time.sleep(0.5)
+        time.sleep(1)
         guests = [p for p in descendants(scene.app.pid, table()) if p != scene.app.pid]
         scene.app.kill()
         scene.app.wait()
-        check(len(guests) == 2 and gone(guests), f'what was held when its menu bar ended is ended as well ({len(guests)} processes)')
+        time.sleep(seconds)
+        rows, t = table(), time.monotonic() - scene.started
+        used = sum(rows[p][1] for p in guests if p in rows)
+        for pid in guests:
+            if pid in rows:
+                os.kill(pid, signal.SIGKILL)
+        check(len(guests) == 2 and used <= allowed(t, 1), f'what a menu bar leaves behind is held as before: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 1):.1f}')
+
+
+def commands_that_wait():
+    # Commands that have lost their shell and wait for something pile up. The menu bar is held all the same.
+    with Scene(itself=['burn', '1']) as scene:
+        for _ in range(40):
+            scene.command('hold', '1')
+        used, t = run_for(scene, seconds)
+        limit = 4.0 + 0.032 * t + 0.1 + hiccup() + 0.3
+        left = sum(c.poll() is None for c in scene.commands)
+        check(used <= limit, f'a wild menu bar beside 40 commands that wait: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
+        check(left == 24, f'of 40 commands that wait {left} are left')
+
+
+def charged_once():
+    # What a tool used while it was seen was charged to the windows. It is not charged to the menu bar once more
+    # when the tool ends together with the child it waited for. Nor is what a command had used before it came
+    # to Vitals charged to anybody.
+    with Scene(itself=['tools', '700']) as scene:
+        time.sleep(seconds)
+        check('windows slow' in scene.words() and 'menu bar pause' not in scene.words(),
+              'a tool that ends together with its child is charged once')
+    with Scene(f'exec "{spin}" load 1') as scene:
+        scene.commands.append(subprocess.Popen([spin, 'becomes', str(scene.program)], start_new_session=True))
+        time.sleep(12 + 10 + 2 + hiccup())
+        run = subprocess.run(['ps', '-o', 'command=', '-p', str(scene.commands[0].pid)], capture_output=True, text=True).stdout
+        check(str(scene.program) in run and not re.search('(slow|pause)', scene.words()), 'what a command used before it came to Vitals is not charged')
+
+
+def batches():
+    # Never more than 31 at a time, but all of them new in each look: those that have ended do not count.
+    with Scene(f'exec "{spin}" batches 30') as scene:
+        time.sleep(seconds)
+        check('ended' not in scene.words(), 'many short helpers, 30 at a time, are left alone')
 
 
 def used_as_a_command():
@@ -443,7 +480,8 @@ def adapters():
 scenes = [threading.Thread(target=run, args=args) for run, args in (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
     (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()),
-    (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (used_as_a_command, ()))]
+    (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (used_as_a_command, ()),
+    (commands_that_wait, ()), (charged_once, ()), (batches, ()))]
 
 
 def guarded(run):

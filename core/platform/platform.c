@@ -37,6 +37,7 @@ bool vp_read(pid_t pid, vp_usage *out) {
     if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info) != (int)sizeof info) return false;
     *out = (vp_usage){
         .started = use.ri_proc_start_abstime,
+        .started_us = (uint64_t)ticks_us(use.ri_proc_start_abstime),
         .parent = (pid_t)info.pbi_ppid,
         .cpu_us = ticks_us(use.ri_user_time + use.ri_system_time),
         .reaped_us = ticks_us(use.ri_child_user_time + use.ri_child_system_time),
@@ -153,7 +154,12 @@ bool vp_read(pid_t pid, vp_usage *out) {
     if (!rest || sscanf(rest + 1, " %c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu %ld %ld %*d %*d %*d %*d %lu %*u %ld",
                         &state, &parent, &user, &sys, &child_user, &child_sys, &started, &pages) != 8) return false;
     const int64_t tick = 1000000 / sysconf(_SC_CLK_TCK);
-    *out = (vp_usage){.started = started, .parent = parent, .cpu_us = (int64_t)(user + sys) * tick,
+    /* That clock also runs while the machine sleeps, the other does not. */
+    struct timespec awake, all;
+    clock_gettime(CLOCK_MONOTONIC, &awake);
+    clock_gettime(CLOCK_BOOTTIME, &all);
+    const int64_t slept = (int64_t)(all.tv_sec - awake.tv_sec) * 1000000 + (all.tv_nsec - awake.tv_nsec) / 1000;
+    *out = (vp_usage){.started = started, .started_us = (uint64_t)((int64_t)started * tick - slept), .parent = parent, .cpu_us = (int64_t)(user + sys) * tick,
                       .reaped_us = (child_user + child_sys) * tick, .ram = pages * sysconf(_SC_PAGESIZE)};
     return state != 'Z';
 }

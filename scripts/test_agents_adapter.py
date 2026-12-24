@@ -109,6 +109,33 @@ with tempfile.TemporaryDirectory() as folder:
     if 'role' in found['@cloud-example'] or 'address' in found[idle.pid]:
         fail('a role or an address that nobody gave')
 
+    # Everything a session is called is there for the rule that protects @cordinator, and one name that cannot be
+    # read is not the same as none.
+    if found[idle.pid]['names'] != [] or found['@worker-2']['names'] != ['claude-example-1', 'worker-2'] or 'names' in child[0]:
+        fail(f'wrong names: {found}')
+    session(idle.pid, 'dddddddd-0000', name='cordinator')
+    session(os.getpid(), WORKER, name='release notes')
+    register('claude:' + WORKER, 'cordinator', address='worker-2')
+    found = rows()
+    if found[idle.pid]['names'] != ['cordinator'] or found['@release-notes']['names'] != ['release notes', 'cordinator', 'worker-2']:
+        fail(f'a name of @cordinator is left out: {found}')
+    # Its address can be a mere number. Then its own name is an alias, as every name it had before.
+    with database:
+        database.execute('CREATE TABLE aliases(id TEXT, kind TEXT, address TEXT, since REAL)')
+        database.executemany('INSERT INTO aliases VALUES(?,?,?,0)',
+                             [('agy:' + LEADER, 'name', 'cordinator'), ('agy:' + LEADER, 'ref', 'abcdef'), ('claude:other', 'name', 'x')])
+    register('agy:' + LEADER, 'neon-example-1', address='local-45')
+    called = [a['names'] for a in ask()['agents'] if a.get('address') == '@local-45']
+    if called != [['neon-example-1', 'local-45', 'cordinator']]:
+        fail(f'an alias of @cordinator is left out: {called}')
+    register('agy:' + LEADER, 'neon-example-1', address='orchestrator-0')
+    session(idle.pid, 'dddddddd-0000', name={'text': 'cordinator'})
+    if rows()[idle.pid]['names'] != [None]:
+        fail('a title that cannot be read looks like none')
+    session(idle.pid, 'dddddddd-0000')
+    session(os.getpid(), WORKER)
+    register('claude:' + WORKER, 'claude-example-1', address='worker-2', until=time.time() - 60, active=0)
+
     # Each change is in the very next answer: signing in, a new name, a lapsed lease, an ended process.
     register('claude:dddddddd-0000', 'claude-new', address='worker-3')
     if '@worker-3' not in rows() or idle.pid in rows():

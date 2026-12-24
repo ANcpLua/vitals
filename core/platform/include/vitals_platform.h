@@ -9,6 +9,7 @@
 
 typedef struct {
     uint64_t started;      /* tells a process from a later one with the same number */
+    uint64_t started_us;   /* the same on the clock of vp_now_us */
     pid_t parent;
     int64_t cpu_us;        /* own CPU time since it started */
     int64_t reaped_us;     /* CPU time of its children that have ended and were waited for */
