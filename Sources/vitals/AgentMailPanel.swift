@@ -48,6 +48,8 @@ final class AgentMailModel: ObservableObject {
         self?.readStates()
     }
     private let rosterPause: Duration
+    /// The roster on show is from before the mail store was watched again.
+    var onRosterStale: (() -> Void)?
     private var observing = false
     @Published var mode = ComposeMode.signed { didSet { if mode != oldValue { delivery = nil } } }
     var onRoster: (([AgentMailPeer]) -> Void)?
@@ -152,7 +154,12 @@ final class AgentMailModel: ObservableObject {
         if shown != observing {
             observing = shown
             resetPaces()
-            if shown { observation.start() } else { observation.stop() }
+            if shown {
+                onRosterStale?()
+                observation.start()
+            } else {
+                observation.stop()
+            }
         } else if opening {
             resetPaces()
             refreshRoster()
@@ -632,29 +639,9 @@ private struct RecipientLabel: View {
                     Text(status?.turnText ?? "no question seen")
                     Text("·")
                     if let cache = status?.cache {
-                        if cache.ttlSource == .estimated {
-                            TimelineView(.periodic(from: .now, by: 30)) { clock in
-                                let idle = PromptCacheText.idle(clock.date.timeIntervalSince(cache.lastRequestAt))
-                                switch cache.implicitWarmth(now: clock.date) {
-                                case .fresh:
-                                    Text("Cache · \(idle) idle")
-                                case .variable:
-                                    Text("Cache · \(idle) idle (no TTL)")
-                                case .likelyCold:
-                                    Text("Cache likely cold (\(idle) idle)")
-                                }
-                            }
-                        } else {
-                            TimelineView(.explicit([Date.now, cache.expiresAt])) { clock in
-                                if cache.isWarm(now: clock.date) {
-                                    HStack(spacing: 3) {
-                                        Text("Cache")
-                                        Text(timerInterval: cache.lastRequestAt...cache.expiresAt, countsDown: true)
-                                            .monospacedDigit()
-                                    }
-                                } else { Text("Cache expired") }
-                            }
-                        }
+                        // Once a minute, for all rows together: a countdown in seconds laid the whole list out again
+                        // with every tick.
+                        TimelineView(.everyMinute) { clock in Text(PromptCacheText.brief(cache, now: clock.date)) }
                     } else { Text("Cache expiry not reported") }
                 }
             }.font(.caption).foregroundStyle(.secondary)

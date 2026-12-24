@@ -593,6 +593,11 @@ do {
     expect(cache?.requests == 3 && cache?.ttl == 3_600 && cache?.ttlSource == .observed, "cache requests and ttl: \(String(describing: cache))")
     expect(cache?.misses == 1 && cache?.lastMissCause == .expired && cache?.missRecacheTokens == 102_500, "expired miss: \(String(describing: cache))")
     expect(cache?.recacheTokens == 102_502 && cache?.lastRequestAt == t0.addingTimeInterval(4_600), "recache tokens and last request")
+    if let cache {
+        let last = cache.lastRequestAt
+        let texts = [0, 61, 3_541, 3_600].map { PromptCacheText.brief(cache, now: last.addingTimeInterval($0)) }
+        expect(texts == ["Cache · 60 min left", "Cache · 59 min left", "Cache · 1 min left", "Cache expired"], "cache time in a row: \(texts)")
+    }
     let switched = PromptCacheParser.parse([
         request("a", at: t0, read: 0, write: 80_000, oneHour: false),
         request("b", at: t0.addingTimeInterval(60), read: 3_000, write: 80_000, oneHour: false, model: "claude-sonnet-5-5")

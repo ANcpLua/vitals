@@ -21,7 +21,8 @@ enum AgentQuestionChecks {
     }
 
     private static func wait(_ detail: String, _ done: () -> Bool) throws {
-        let deadline = Date().addingTimeInterval(8)
+        // Only for a hang, with room for a Mac on which many other tasks wait.
+        let deadline = Date().addingTimeInterval(40)
         while !done(), Date() < deadline {
             _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
         }

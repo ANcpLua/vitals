@@ -364,6 +364,20 @@ public enum PromptCacheText {
             + (seconds >= 60 ? "\(seconds / 60)m left" : "\(seconds)s left")
     }
 
+    /// One phrase for a row in a list, exact to the minute.
+    public static func brief(_ cache: PromptCache, now: Date) -> String {
+        guard cache.ttlSource != .estimated else {
+            let elapsed = idle(now.timeIntervalSince(cache.lastRequestAt))
+            return switch cache.implicitWarmth(now: now) {
+            case .fresh: "Cache · \(elapsed) idle"
+            case .variable: "Cache · \(elapsed) idle (no TTL)"
+            case .likelyCold: "Cache likely cold (\(elapsed) idle)"
+            }
+        }
+        guard cache.isWarm(now: now) else { return "Cache expired" }
+        return "Cache · \(max(1, Int((cache.expiresAt.timeIntervalSince(now) / 60).rounded(.up)))) min left"
+    }
+
     /// Compact elapsed idle duration since the last request, e.g. `"<1m"`, `"34m"`, `"1h 35m"`.
     public static func idle(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds))

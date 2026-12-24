@@ -56,6 +56,10 @@ enum PreviewCommands {
         Printer.out("wrote \(liveURL.path)")
         Printer.out("wrote \(samplesURL.path)")
         Printer.out("wrote \(samplesAllURL.path)")
+        // Only the invented agents: this picture may leave the Mac.
+        let windowURL = directory.appendingPathComponent("agents-window.png")
+        try SessionsPreview.writeWindow(sampleModel, to: windowURL)
+        Printer.out("wrote \(windowURL.path)")
     }
 
     static func placement(_ arguments: [String]) throws {

@@ -92,6 +92,10 @@ func runScanPaceChecks() {
           ScanPace.delay(pause: ScanPace.window, sinceLast: nil, slowed: true) == .milliseconds(200) else {
         fail("scan pace: a slowed Vitals does not keep three times the distance, or lets the first change wait")
     }
+    guard ScanPace.hurried(sinceLast: nil) == .zero, ScanPace.hurried(sinceLast: .seconds(9)) == .zero,
+          ScanPace.hurried(sinceLast: .milliseconds(500)) == .milliseconds(1_500) else {
+        fail("scan pace: an agent that signed in waits for more than 2 s, or not at all right after a reading")
+    }
     // A change every 100 ms for a minute.
     var last: Duration?
     var next: Duration?
