@@ -389,11 +389,22 @@ struct MailQueueView: View {
         VStack(alignment: .leading, spacing: 0) {
             header(shown)
             Divider()
-            HSplitView {
+            if shown.isEmpty, model.opened == nil {
+                // Nothing to list and nothing open: the one line stands in the middle of the window.
                 list(shown)
-                    .frame(minWidth: 300, idealWidth: 360, maxHeight: .infinity)
-                detail
-                    .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // The list keeps its share of the window whatever is selected. A split view moved
+                // its divider with the content: 300 points wide with no mail open, 430 with one.
+                GeometryReader { space in
+                    HStack(spacing: 0) {
+                        list(shown)
+                            .frame(width: Self.listWidth(in: space.size.width))
+                            .frame(maxHeight: .infinity)
+                        Divider()
+                        detail
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
             }
             Divider()
             Text("Mail between two web chats, and mail the relay still holds for this Mac, is not in agent-mail's store on this Mac and is not listed.")
@@ -404,6 +415,12 @@ struct MailQueueView: View {
                 .padding(.vertical, 7)
         }
         .frame(minWidth: 640, minHeight: 360)
+    }
+
+    /// The list's width: about two fifths of the window, between a width where a row still
+    /// reads and one that leaves the text of the mail the larger half.
+    static func listWidth(in total: CGFloat) -> CGFloat {
+        min(max((total * 0.42).rounded(), 300), 420)
     }
 
     private func header(_ shown: MailQueue) -> some View {
@@ -549,16 +566,24 @@ private struct MailQueueRowView: View {
                 .frame(width: 18)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("\(mail.sender) → \(mail.recipient)")
-                        .font(.callout.weight(.semibold))
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    // Each name is cut on its own, so a long one never takes the arrow or the other name.
+                    Text(mail.sender)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("→")
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    Text(mail.recipient)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 4)
                     Text(age)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .fixedSize()
                 }
+                .font(.callout.weight(.semibold))
                 Text(mail.firstLine)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -597,17 +622,32 @@ private struct MailQueueDetailView: View {
             + (age == "just now" ? " · just now" : " · \(age) ago")
     }
 
+    private var names: some View {
+        Text("\(mail.sender) → \(mail.recipient)")
+            .font(.headline)
+            .textSelection(.enabled)
+            .accessibilityLabel("From \(mail.sender) to \(mail.recipient)")
+    }
+
+    private var sentLine: some View {
+        Text(sent)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(mail.sender) → \(mail.recipient)")
-                    .font(.headline)
-                    .textSelection(.enabled)
-                    .accessibilityLabel("From \(mail.sender) to \(mail.recipient)")
-                Spacer()
-                Text(sent)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+            // Agents' names are long: the time stands beside them only where both fit one line.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    names
+                    Spacer(minLength: 8)
+                    sentLine
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    names.fixedSize(horizontal: false, vertical: true)
+                    sentLine
+                }
             }
             HStack(spacing: 6) {
                 Label(left ? "left the queue" : mail.place.word, systemImage: left ? "checkmark.circle" : mail.place.symbol)
@@ -680,7 +720,9 @@ private struct MailQueueTextView: NSViewRepresentable {
         view.drawsBackground = false
         view.font = .preferredFont(forTextStyle: .body)
         view.textColor = .labelColor
-        view.textContainerInset = NSSize(width: 2, height: 6)
+        // The text starts where the lines above it start.
+        view.textContainerInset = NSSize(width: 0, height: 6)
+        view.textContainer?.lineFragmentPadding = 0
         view.setAccessibilityLabel("Mail text")
         view.string = text
         return scroll
