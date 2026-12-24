@@ -462,8 +462,9 @@ int main(int argc, char **argv) {
             else if (all.gone && processes[i]->answers > 0 && processes[i]->length == 0) ask_a_new_one(i);
             /* Looks get rarer the longer it takes. They come sooner while little is left, because one core cannot use
              * that up before: a later look would let it cost more, and it would wait half a minute longer for its
-             * next turn. A program that ends after its parent is only known from a look at it. */
-            else if (left > FIRST_LOOK_US && taken > FIRST_LOOK_US) next = least(least((uint64_t)left, taken), 100000);
+             * next turn. A program that ends after its parent is only known from a look at it, so an adapter that
+             * has had one is looked at as often as at first. */
+            else if (left > FIRST_LOOK_US && taken > FIRST_LOOK_US && processes[i]->lost_us == 0) next = least(least((uint64_t)left, taken), 100000);
             if (next < wait) wait = next;
         }
         for (;;) {
@@ -471,6 +472,7 @@ int main(int argc, char **argv) {
             purse = turn.purse;
             if (turn.index < 0) { if (turn.wait_us < wait) wait = turn.wait_us; break; }
             ask(turn.index, now);
+            if (adapters[turn.index].busy && FIRST_LOOK_US < wait) wait = FIRST_LOOK_US;
         }
         struct pollfd files[VC_MAX_ADAPTERS + 2];
         int who[VC_MAX_ADAPTERS + 2], n = 2;

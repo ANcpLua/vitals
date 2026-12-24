@@ -5,5 +5,16 @@ src = pathlib.Path('core/test/enforce.py').read_text()
 built, names, seconds = sys.argv[1:4]
 sys.argv = ['enforce.py', *(f'{built}/{n}' for n in ('vitals-guard', 'vitals-host', 'spin')), '--seconds', seconds]
 a, b = src.index('scenes = [threading.Thread('), src.index('def guarded(')
-src = src[:a] + 'scenes=[threading.Thread(target=g) for g in (' + names + ',)]\n\n' + src[b:]
+MORE = '''
+def seldom(ms, pause):
+    def scene():
+        with Scene(f'notes=SCENE/used exec bash -c \\'while :; do ("{spin}" work {ms} "$notes" &); sleep {pause}; done\\'') as s:
+            for k in range(3):
+                time.sleep(25)
+                (used, _, count), t = written(s.dir / 'used'), time.monotonic() - s.started
+                print(f'      {ms} ms each {pause} s: {used:.1f} s in {t:.0f} s, {count} programs, guard {table()[s.guard.pid][1]:.2f} s', flush=True)
+    return scene
+
+'''
+src = src[:a] + MORE + 'scenes=[threading.Thread(target=g) for g in (' + names + ',)]\n\n' + src[b:]
 exec(compile(src, 'enforce.py', 'exec'))

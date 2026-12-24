@@ -24,7 +24,7 @@ enum { VP_MAX_PIDS = 16384 };
 int vp_all(pid_t *out);
 /* The children of a process, also those that have ended and were not waited for. To be freed; NULL for none. */
 pid_t *vp_children(pid_t parent, int *count);
-/* The processes of a process group whose parent has ended, and on macOS the others too. To be freed as well. */
+/* The processes of a process group. To be freed as well. */
 pid_t *vp_group(pid_t group, int *count);
 /* The path of the program a process runs; false when it is gone or not ours to see. */
 bool vp_path(pid_t pid, char *out, uint32_t size);

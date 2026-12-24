@@ -63,12 +63,11 @@ in as `orchestrator-0` or `worker-0` with the next free number, or to add a `Hum
 which. After three minutes it is told to read its mail, after four it is ended with what it started. Both
 messages need an ack or a nack.
 
-- **Protected before every other rule (`vc_touch_of`):** `@cordinator`, under any of its names and also after it was
-  renamed, gets nothing at all: no message, no waking, no compacting, no end, not even by a click. A Neon session
-  (agy), and any whose kind is not known, gets nothing by itself, only by a click of Alexander's for that one
-  session, or a message they send to all agents (`vc_may_touch`). A name that cannot be read counts as protected.
-  This is about what Vitals does by itself or on a click. Mail that somebody writes to an address, such as a
-  worker's report to `@orchestrator`, is delivered as before, whoever has that name.
+- **Protected before every other rule (`vc_touch_of`):** a Neon session (agy), and any whose kind is not known, gets
+  nothing by itself: no message, no waking, no compacting, no end. Only a click of Alexander's for that one session
+  reaches it, or a message they send to all agents (`vc_may_touch`). This is about what Vitals does by itself or on
+  a click. Mail that somebody writes to an address, such as a worker's report to `@orchestrator`, is delivered as
+  before, whoever has that name.
 - Whoever is on a mail list, local or cloud, is immune, and stays so while the session lives.
 - One that is on no list, idle and with a cold prompt cache is ended without the four minutes, once the lists were
   read a second time, but never within a minute after a message or Alexander's answer reached it. What is not known
@@ -82,7 +81,7 @@ messages need an ack or a nack.
   tree shows that it started it. An agent in tmux has no such proof.
 
 The core only says what is due. Sending, ending and cleaning up is outside of it, and nothing in the app of
-2026-12-24 asks these rules yet: `@cordinator` is as safe from a button as that button itself makes it.
+2026-12-24 asks these rules yet: a Neon session is as safe from a button as that button itself makes it.
 
 `vitals-guard --only-watch --state FILE` measures the same without touching anything and without root. It
 writes the mean of the last ten minutes and the memory into FILE, and what it would have done to stderr.

@@ -281,9 +281,12 @@ static void walk_the_orphans(uint64_t since_us, vc_sample *sum) {
  * charged again; the rest, and children too short to be seen, is charged to that parent. One that has
  * ended together with its own children passes theirs on, so from the last to the first.
  * What has not shown up in the next look either is in nobody's time: a program has ended after its parent, as in
- * `cat <(work)`. How much it used after it was last seen nobody knows, so more looks follow for a while. */
+ * `cat <(work)`. How much it used after it was last seen nobody knows, so more looks follow for a while. Between two
+ * looks far apart others may have ended too and hide that. So a few looks follow as well when a program and its
+ * parent are gone at once. */
 static void settle(vc_sample *sum) {
     int64_t lost = 0;
+    bool unsure = false;
     for (int i = member_count - 1; i >= 0; i--) {
         const member *gone = &members[i];
         if (gone->seen) continue;
@@ -295,8 +298,9 @@ static void settle(vc_sample *sum) {
         const int64_t known = gone->own_us + gone->reaped_us + gone->credit_us + gone->old_credit_us;
         int parent = member_count - 1;
         while (parent >= 0 && (parent == i || members[parent].pid != gone->parent)) parent--;
-        if (parent >= 0) members[parent].credit_us += known;
-        else lost += known;
+        if (parent < 0) { lost += known; continue; }
+        members[parent].credit_us += known;
+        unsure = unsure || (known > VC_STILL_US / 2 && !members[parent].seen);
     }
     int kept = 0;
     for (int i = 0; i < member_count; i++) if (members[i].seen) members[kept++] = members[i];
@@ -313,7 +317,8 @@ static void settle(vc_sample *sum) {
         m->old_credit_us = m->old_credit_us > known ? m->credit_us : credit - known;
         m->credit_us = 0;
     }
-    if (lost > VC_STILL_US / 2) hurry_until_us = sum->now_us + 2000000;
+    const uint64_t until = sum->now_us + (lost > VC_STILL_US / 10 ? 2000000 : unsure ? 200000 : 0);
+    if (until > hurry_until_us) hurry_until_us = until;
 }
 
 static struct { pid_t pid; bool command; } roots[MAX_ROOTS];
@@ -596,8 +601,10 @@ int main(int argc, char **argv) {
     bool first = true;
     while (!leaving) {
         const uint64_t now = vp_now_us(), elapsed = now - budget.at_us;
-        /* Every second, so that a new menu bar is held from its start. */
-        if (first || now - searched >= 990000 || now < hurry_until_us) {
+        /* At least every second, so that a new menu bar is held from its start. In every look while a group has little
+         * left: what it starts in its short turns may have lost its parent already, and no pause reaches that. */
+        const bool scarce = last.action[VC_MENU_BAR] != VC_RUN || last.action[VC_WINDOWS] != VC_RUN || last.action[VC_ADAPTERS] != VC_RUN;
+        if (first || now - searched >= 600000 || now < hurry_until_us || scarce) {
             const bool again = first || now - searched_all >= 10000000;
             search(again, now);
             searched = now;
@@ -630,7 +637,13 @@ int main(int argc, char **argv) {
         }
         last = v;
         first = false;
-        const uint64_t nap = member_count == 0 ? 1000000 : now < hurry_until_us ? VC_NAP_US : v.check_in_us;
+        /* Up to a quarter earlier, each time by another amount. With even steps a program that starts others by the
+         * clock, twice a second for one, can have them end between two looks for ever, and if they have lost their
+         * parent nobody ever sees them (Linux, 2026-12-24: 18 % of a core). */
+        static uint32_t step;
+        step += 2654435769u;        /* the golden ratio: no two steps are near each other for long */
+        const uint64_t due = member_count == 0 ? 1000000 : v.check_in_us, early = (due / 4 * (step >> 16)) >> 16;
+        const uint64_t nap = now < hurry_until_us ? VC_NAP_US : due - early;
         const struct timespec pause = {.tv_sec = (time_t)(nap / 1000000), .tv_nsec = (long)(nap % 1000000) * 1000};
         nanosleep(&pause, NULL);
     }

@@ -60,8 +60,7 @@ session files. `adapters/check.py` refuses a row that breaks this:
 | Row | Fields |
 | --- | --- |
 | a main agent on the mail list | `"kind": "main"`, `"address": "@name"`, and `"role"`: `orchestrator` or `worker`, once agent-mail calls it `localOrchestrator-N` or `localWorker-N`, or it is `@orchestrator`. A chief (`local-N`), the chat Alexander talks to, has none |
-| a main agent without an address | `"kind": "main"`, `"pid"`: the window shows only the button that wakes it, or no button if it is protected |
-| every main agent | `"names"`: whatever else it is called, such as its chat title, its first name and its aliases, `null` for one that could not be read. For `vc_touch_of` only: the window shows the address and no other name |
+| a main agent without an address | `"kind": "main"`, `"pid"`: the window shows only the button that wakes it, or no button while it is not known what it is |
 | a subagent | `"kind": "subagent"`, `"parent": "@name"`, never an address or a role of its own |
 
 An answer whose list could not be read says `"readable": false` and has no rows. What a row looks like
@@ -69,10 +68,9 @@ and what happens to an agent that does not sign in is decided in the core (`vc_r
 `vc_sign_in_step`), and tested there. A change to the mail list is out within three seconds as long as one
 answer costs no more than 5 ms, so keep the program running and the database open.
 
-The rule for whatever has a button or sends something (`vc_touch_of`, `vc_may_touch`): nothing is ever done to
-`@cordinator`, under any of its names, not even by a click. To a Neon session (agy) only what Alexander does:
-a click for that one session, or a message to all agents. "Close N" leaves it out. No row of an adapter changes
-that. The core only decides. It has no button itself, so whoever builds one asks it first.
+The rule for whatever has a button or sends something (`vc_touch_of`, `vc_may_touch`): to a Neon session (agy) only
+what Alexander does is ever done, a click for that one session or a message to all agents. "Close N" leaves it out.
+No row of an adapter changes that. The core only decides. It has no button itself, so whoever builds one asks it first.
 
 ## "THE VITALS CORE IS SEALED"
 

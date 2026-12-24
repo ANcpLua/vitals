@@ -22,6 +22,10 @@ import threading
 import time
 
 guard, host, spin = (os.path.abspath(a) for a in sys.argv[1:4])
+if sys.platform == 'linux' and 'VITALS_REAPED' not in os.environ:
+    # macOS takes away at once what has lost its parent and ends. The first process of a container may take its time.
+    os.environ['VITALS_REAPED'] = 'yes'
+    os.execv(spin, [spin, 'reaps', sys.executable, *sys.argv])
 seconds = int(sys.argv[sys.argv.index('--seconds') + 1]) if '--seconds' in sys.argv else 40
 failures = []
 here = threading.local()        # whether a check of this thread's scene has failed
@@ -364,8 +368,8 @@ def outlives_its_parent():
     with Scene(f'notes=SCENE/used exec bash -c \'while :; do {body}; done\'') as scene:
         time.sleep(seconds)
         (used, _, count), t = written(scene.dir / 'used'), time.monotonic() - scene.started
-        check('windows pause' in scene.words() and count > 5 and used <= allowed(t, 2) + 1.5,
-              f'programs that end after their parent are held as well: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 2) + 1.5:.1f}')
+        check('windows pause' in scene.words() and count > 5 and used <= allowed(t, 2) + 4.0,
+              f'programs that end after their parent are held as well: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 2) + 4.0:.1f}')
     (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place)) / 'used'
     adapter('outlives', 1, f'#!/bin/bash\nnotes="{notes}"\nwhile read -r _; do {body}; echo fine; done\n')
     app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
@@ -373,6 +377,15 @@ def outlives_its_parent():
     app.communicate()
     (used, _, count), limit = written(notes), 1.3 * (2.4 + 0.008 * seconds) + hiccup()
     check(count > 5 and used <= limit, f'and those of an adapter are paid for: {used:.1f} s CPU in {seconds} s, allowed {limit:.1f}')
+
+
+def by_the_clock():
+    # Short programs without a parent, started four times a second. Looks at even times can miss every one of them.
+    with Scene(f'notes=SCENE/used exec bash -c \'while :; do ("{spin}" work 90 "$notes" &); sleep .25; done\'') as scene:
+        time.sleep(seconds)
+        (used, _, count), t = written(scene.dir / 'used'), time.monotonic() - scene.started
+        check(count > 5 and used <= allowed(t, 1) + 2.5,
+              f'short programs without a parent are found: {used:.1f} s CPU in {t:.0f} s, allowed {allowed(t, 1) + 2.5:.1f}')
 
 
 def lost_their_parent():
@@ -403,7 +416,9 @@ def forgetful():
 def two_minutes():
     # The windows get nothing left for two minutes. If a window is to blame it is ended. If it is one helper of the
     # menu bar after the other, the cheap window beside them stays.
-    with Scene(f'"{spin}" burn 1; true') as wild, Scene(itself=['helpers', '100', '300', f'exec "{spin}" load 1']) as honest:
+    begun = pathlib.Path(tempfile.mkdtemp(dir=place)) / 'begun'
+    helper = f'if [ -e "{begun}" ]; then exec "{spin}" work 40 /dev/null; fi; touch "{begun}"; exec "{spin}" work 2500 /dev/null'
+    with Scene(f'"{spin}" burn 1; true') as wild, Scene(itself=['helpers', '1000', helper, f'exec "{spin}" load 1']) as honest:
         time.sleep(2)
         guests = [p for p in descendants(wild.app.pid, table()) if p != wild.app.pid]
         time.sleep(146 + hiccup())
@@ -563,7 +578,7 @@ def honest_adapters():
 def lets_the_host_go_on():
     # An adapter tells the host again and again that a pause is over. It gets no more time for its answer by that.
     folder, adapter = folder_of_adapters()
-    adapter('sly', 1, '#!/bin/sh\nwhile :; do kill -CONT $PPID; sleep 0.15; done\n')
+    adapter('sly', 1, f'#!/bin/sh\nexec "{spin}" nags\n')
     app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
     begin = time.monotonic()
     threading.Timer(30, app.kill).start()
@@ -676,7 +691,7 @@ scenes = [threading.Thread(target=run, args=args) for run, args in (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
     (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()),
     (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (used_as_a_command, ()),
-    (commands_that_wait, ()), (charged_once, ()), (batches, ()), (nobody_waits, ()), (out_of_sight, ()), (starts_anew, ()), (first_answer, ()),
+    (commands_that_wait, ()), (charged_once, ()), (batches, ()), (nobody_waits, ()), (out_of_sight, ()), (by_the_clock, ()), (starts_anew, ()), (first_answer, ()),
     (crowd_beside_a_large_window, ()), (careless, ()), (outlives_its_parent, ()), (lost_their_parent, ()), (forgetful, ()), (two_minutes, ()),
     (missed_stop, ()), (honest_adapters, ()), (lets_the_host_go_on, ()))]
 

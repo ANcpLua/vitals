@@ -42,8 +42,6 @@ def agents_problem(answer):
             return 'has a main agent with neither address nor pid'
         elif role not in (None, 'orchestrator', 'worker'):
             return 'has a role that is neither "orchestrator" nor "worker"'
-        elif not isinstance(row.get('names'), list) or not all(n is None or isinstance(n, str) for n in row['names']):
-            return 'has a main agent without "names"'
     return None
 
 

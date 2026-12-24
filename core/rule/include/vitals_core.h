@@ -193,7 +193,7 @@ typedef enum {
 } vc_receipt;
 
 typedef enum {
-    VC_TOUCH_NEVER = 0,       /* @cordinator: nothing ever, not even when Alexander clicks by mistake */
+    VC_TOUCH_NEVER = 0,       /* nobody has asked vc_touch_of yet: nothing at all, not even on a click */
     VC_TOUCH_BY_HAND = 1,     /* Neon, and what is not known: only what Alexander does, see vc_may_touch */
     VC_TOUCH_FREELY = 2,
 } vc_touch;
@@ -207,7 +207,7 @@ typedef struct {
     bool reachable;           /* Vitals has a way to wake it and to see its ack. Unknown is no */
     bool idle;                /* it waits for its next prompt. Unknown is no */
     bool cold;                /* its prompt cache has run out. Unknown is no */
-    vc_touch touch;           /* from vc_touch_of. Unknown is never */
+    vc_touch touch;           /* from vc_touch_of */
     vc_touch below;           /* the least of what may be done to anybody it started, freely when it started
                                  nobody. An orchestrator among them counts as by hand. Unknown is never */
     bool listed_below;        /* one of those is on a mail list */
@@ -216,12 +216,8 @@ typedef struct {
 typedef enum { VC_PLATFORM_UNKNOWN = 0, VC_PLATFORM_CLAUDE = 1, VC_PLATFORM_NEON = 2 } vc_platform;
 
 /* What may be done to a session. Touching is a message, waking it, compacting it, ending it. Alexander
- * looks after @cordinator and the Neon sessions (agy) without Vitals (2026-12-24). This comes before every
- * other rule here. `names` is everything the session is called: address, every alias agent-mail keeps,
- * chat title, tmux session; a name that could not be read is NULL. `was_protected` says that the session
- * with this id was called @cordinator once: a new name takes nothing away. Whoever asks keeps those ids, on
- * the Mac and never in the repository. */
-vc_touch vc_touch_of(vc_platform platform, const char *const *names, int count, bool was_protected);
+ * looks after the Neon sessions (agy) without Vitals (2026-12-24). This comes before every other rule here. */
+vc_touch vc_touch_of(vc_platform platform);
 
 /* Everything that Vitals can do to a session, and on whose word. Mail that somebody writes to an address, a
  * worker's report to @orchestrator for one, is agent-mail's to deliver and is not asked here. */

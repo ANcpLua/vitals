@@ -294,25 +294,7 @@ static bool fresh(vc_mail_list lists, uint64_t now_us) {
     return lists.readable && lists.read_us <= now_us && now_us - lists.read_us <= (uint64_t)VC_LIST_FRESH_US;
 }
 
-/* Whether `name` begins with `wanted` when only letters and digits count, in any case. */
-static bool begins(const char *name, const char *wanted) {
-    for (; *wanted; name++) {
-        const char c = *name >= 'A' && *name <= 'Z' ? (char)(*name + ('a' - 'A')) : *name;
-        if (c == 0) return false;
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) continue;
-        if (c != *wanted++) return false;
-    }
-    return true;
-}
-
-vc_touch vc_touch_of(vc_platform platform, const char *const *names, int count, bool was_protected) {
-    if (was_protected) return VC_TOUCH_NEVER;
-    for (int i = 0; i < count; i++) {
-        /* Also in the usual spelling: too many protected sessions do no harm, one too few does. */
-        if (!names[i] || begins(names[i], "cordinator") || begins(names[i], "coordinator")) return VC_TOUCH_NEVER;
-    }
-    return platform == VC_PLATFORM_CLAUDE ? VC_TOUCH_FREELY : VC_TOUCH_BY_HAND;
-}
+vc_touch vc_touch_of(vc_platform platform) { return platform == VC_PLATFORM_CLAUDE ? VC_TOUCH_FREELY : VC_TOUCH_BY_HAND; }
 
 bool vc_may_touch(vc_touch touch, vc_deed deed, vc_word word) {
     if (touch == VC_TOUCH_FREELY) return true;
