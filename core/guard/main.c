@@ -272,9 +272,12 @@ static bool is_root(pid_t pid) {
     return false;
 }
 
+static bool is_young(const vp_usage *use, uint64_t now_us) { return now_us < use->started_us + 3000000; }
+
 /* Finds the menu bar. The installed one is a child of launchd, so only those are looked at, and of them only
- * the new ones, or all with `again`: a process can have become the menu bar later. Commands that wait for
- * something can pile up, so they never take the place of a menu bar. */
+ * the new ones, or all with `again`: a process can have become the menu bar later. One that is just being started
+ * may still run the program that starts it, or have no arguments yet, so the first three seconds it counts as new.
+ * Commands that wait for something can pile up, so they never take the place of a menu bar. */
 static void search(bool again, uint64_t now_us) {
     static pid_t pids[VP_MAX_PIDS], before[VP_MAX_PIDS];
     static bool known[1 << 22], is_new[VP_MAX_PIDS];   /* `known` by process number, only touched where one is */
@@ -295,14 +298,15 @@ static void search(bool again, uint64_t now_us) {
     for (int i = 0; i < root_count; i++) {
         if (!vp_read(roots[i].pid, &use) || !is_menu_bar(roots[i].pid, &use)) continue;
         roots[kept] = roots[i];
-        /* One that is just being started runs its program already and has no arguments yet. */
-        if (again || now_us < use.started_us + 3000000) roots[kept].command = is_command(roots[kept].pid);
+        if (again || is_young(&use, now_us)) roots[kept].command = is_command(roots[kept].pid);
         have[roots[kept++].command]++;
     }
     root_count = kept;
     for (int i = 0; i < count; i++) {
         const pid_t pid = pids[i];
-        if (!is_new[i] || pid <= 1 || pid == getpid() || is_root(pid) || !vp_read(pid, &use) || !is_menu_bar(pid, &use)) continue;
+        if (!is_new[i] || pid <= 1 || pid == getpid() || is_root(pid) || !vp_read(pid, &use)) continue;
+        if (is_young(&use, now_us)) known[pid & 0x3fffff] = false;
+        if (!is_menu_bar(pid, &use)) continue;
         const bool command = is_command(pid);
         if (root_count == MAX_ROOTS || have[command] >= most[command]) {
             one_too_many(pid, use.started, most[command], now_us);
