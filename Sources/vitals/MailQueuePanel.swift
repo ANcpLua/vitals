@@ -38,6 +38,8 @@ final class MailQueueModel: ObservableObject {
 
     @Published private(set) var queue = MailQueue.empty
     @Published private(set) var problem: String?
+    /// The problem is that agent-mail has made no store yet: nothing is wrong, there is no mail.
+    @Published private(set) var storeMissing = false
     @Published private(set) var loaded = false
     @Published private(set) var focus: Focus?
     @Published var selection: QueuedMail.ID? {
@@ -122,6 +124,7 @@ final class MailQueueModel: ObservableObject {
         missingFullTexts = []
         notice = nil
         problem = nil
+        storeMissing = false
         loaded = false
         let store = store
         Task.detached(priority: .utility) { store.close() }
@@ -162,9 +165,11 @@ final class MailQueueModel: ObservableObject {
                                   removing: remover?.center.underwayKeys ?? []) { names($0) }
             if fresh != queue { queue = fresh }
             if problem != nil { problem = nil }
+            if storeMissing { storeMissing = false }
         case .failure(let error):
             if !queue.isEmpty { queue = .empty }
             if problem != error.message { problem = error.message }
+            if storeMissing != (error == .missing) { storeMissing = error == .missing }
         }
         if !loaded { loaded = true }
         guard let selection else { return }
@@ -540,10 +545,17 @@ struct MailQueueView: View {
                 }
             }
             if let problem = model.problem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(Color(nsColor: .systemRed))
-                    .textSelection(.enabled)
+                if model.storeMissing {
+                    // No store is no fault: the button says "off" for it, and the window says why.
+                    Label("\(problem).", systemImage: "tray")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .textSelection(.enabled)
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -585,7 +597,8 @@ struct MailQueueView: View {
                     }
                 }
                 if !shown.elsewhere.isEmpty {
-                    Section("At the relay only") {
+                    // With its count, the sections add up to the number in the header.
+                    Section("At the relay only · \(shown.elsewhere.reduce(0) { $0 + $1.count })") {
                         ForEach(shown.elsewhere) { rest in
                             Label(rest.sentence, systemImage: "cloud")
                                 .font(.callout)

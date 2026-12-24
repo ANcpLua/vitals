@@ -13,6 +13,18 @@
   - **Read only.** `MailQueueStore` (`Sources/VitalsKernel/MailQueueStore.swift`) opens agent-mail's `mail.sqlite` read-only and writes nothing. Alexander's own mailbox is left out, because **Messages** shows it. Held and stopped mail is listed and still decided in **Waiting for you**; there is no second way to drop it.
   - **What a mail is** is decided in `MailQueue` (`Sources/VitalsCore/MailQueue.swift`). agent-mail marks mail it handed to the relay as read only when the relay reports nothing unread for that chat, and a web chat reads all its mail at once. So when the relay counts fewer unread mails than this Mac has handed over, the oldest count as read; when it counts more, **At the relay only** says how many did not pass through this Mac.
   - **Cost.** The button is counted when the menu opens, without the mail's text, and nothing is kept between two menus. The open window asks SQLite every two seconds whether anything was committed (`PRAGMA data_version`) and reads again only then; covered or closed it asks nothing, and a closed window keeps no mail, no connection and no timer.
+  - **Menu height.** The thirteenth button starts a fourth launcher row, so the launcher grows from 186 to 244 pt. Measured on Alexander's Mac on 2026-12-24 with 8 invented agents, by composing the menu the way `MenuBarController` does and reading `NSMenu.size`, with 12 buttons (main, `1bc3504`) and with 13:
+
+    | Layout | Quota bars | 12 buttons | 13 buttons |
+    | --- | --- | --- | --- |
+    | Columns | 4 | 656 pt | 698 pt |
+    | Columns | 5 | 698 pt | 698 pt |
+    | Columns | 6 | 740 pt | 740 pt |
+    | List | 4 | 1109 pt | 1167 pt |
+    | List | 5 | 1151 pt | 1209 pt |
+    | List | 6 | 1193 pt | 1251 pt |
+
+    In columns the launcher stands beside the quota block and the top row is as high as the higher of the two, so the menu grows by 58 pt with up to three quota bars, by 42 pt with four and not at all from five. In the list it always grows by 58 pt, and there it was higher than the built-in display before this change. That display is 1470 × 956 pt with about 919 pt under its menu bar; the 919 is computed, because the lid was closed and its menu bar could not be measured. The grid keeps four columns: the next three buttons fill the new row without more height.
   - **For the Agents board.** `MailQueueFeature.open(for:)` opens the window on one chat's mail, what waits for it and what it sent, with **Show all mail** to leave that view. Nothing calls it yet.
   - **Not covered.** Mail between two web chats and mail the relay still holds for this Mac are not in agent-mail's store on this Mac; the window says so. Nothing can be taken back yet.
   - **Checks.** `selftest` (`runMailQueueChecks`) holds where a mail is, the names, the relay's count, the button's state and the reader against an invented store in today's and in an older layout, a missing one and a file that is no database. `menu-overflow-selftest` (`MailQueuePanelChecks`) holds the window on that store. `swift run selftest mail-queue-fixture FOLDER` and the preference `MailQueueStoreDirectory` put the installed app on a **test queue**, and `vitals launcher-preview` draws the window in dark and light. New controls: the **Mail queue** button, the mail rows, **Show the whole long message**, **Copy text** and **Show all mail**. No click on the installed app has been done yet.
