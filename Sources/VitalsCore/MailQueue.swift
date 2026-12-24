@@ -97,6 +97,9 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         case stopped
         /// Read by its chat, and the sender still waits for the answer.
         case unanswered
+        /// Taken back by Alexander: agent-mail holds it, and the relay has not said yet whether the
+        /// web chat fetched it.
+        case removing
 
         public var word: String {
             switch self {
@@ -108,6 +111,7 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .held: "held for you"
             case .stopped: "stopped"
             case .unanswered: "no answer yet"
+            case .removing: "being removed"
             }
         }
 
@@ -122,12 +126,13 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .held: "Held back for you. Release or drop it in Waiting for you."
             case .stopped: "Stopped at the hop limit. Continue or dismiss it in Waiting for you."
             case .unanswered: "\(recipient) has read it and has not answered yet."
+            case .removing: "Being removed: the relay has not said yet whether \(recipient) fetched it."
             }
         }
 
         public var group: Group {
             switch self {
-            case .waiting, .parked, .shown, .leaving, .atRelay: .unread
+            case .waiting, .parked, .shown, .leaving, .atRelay, .removing: .unread
             case .unanswered: .unanswered
             case .held, .stopped: .yours
             }
@@ -218,6 +223,7 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         case "held": return .held
         case "stopped": return .stopped
         case "outbound", "outbound_blob": return .leaving
+        case "retracting": return .removing
         case "forwarded":
             if !row.seen { return .atRelay }
             return row.wantsReply ? .unanswered : nil
@@ -309,8 +315,12 @@ public struct MailQueue: Equatable, Sendable {
         self.elsewhere = elsewhere
     }
 
-    /// - Parameter currentName: The name the roster shows now for a stored one, or nil to keep it.
-    public init(rows: [MailQueueRow], peers: [MailQueuePeer], currentName: (String) -> String? = { _ in nil }) {
+    /// - Parameters:
+    ///   - removing: The keys of mail to web chats that Alexander took back and the relay has not
+    ///     answered for yet.
+    ///   - currentName: The name the roster shows now for a stored one, or nil to keep it.
+    public init(rows: [MailQueueRow], peers: [MailQueuePeer], removing: Set<String> = [],
+                currentName: (String) -> String? = { _ in nil }) {
         let peerByID = Dictionary(peers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func shown(_ stored: String, id: String) -> String {
             let name = stored.isEmpty ? (peerByID[id]?.name ?? id) : stored
@@ -356,6 +366,10 @@ public struct MailQueue: Equatable, Sendable {
         }
         // A read mail stays listed only while its sender waits for the answer.
         listed.removeAll { $0.place == .unanswered && $0.kind != .request }
+        // What the relay still counts as unread and Alexander took back says so until it answers.
+        for index in listed.indices where listed[index].place == .atRelay && removing.contains(listed[index].messageID) {
+            listed[index] = listed[index].moved(to: .removing)
+        }
         mails = listed
         self.elsewhere = elsewhere
     }

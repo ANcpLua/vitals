@@ -637,6 +637,7 @@ runMailQueueChecks()
 
 do {
     try await runAgentMailChecks()
+    await runMailRemovalChecks()
     await runHumanSignatureChecks()
     try await runXClipChecks()
 }

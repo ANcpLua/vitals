@@ -177,7 +177,7 @@ public final class MailQueueStore: @unchecked Sendable {
             FROM mail
             WHERE recipient <> 'human:local'
               AND (seen = 0 OR reply_to IS NOT NULL OR \(shownAt) > 0
-                   OR state IN ('held', 'stopped', 'outbound', 'outbound_blob'))
+                   OR state IN ('held', 'stopped', 'outbound', 'outbound_blob', 'retracting'))
             ORDER BY n LIMIT 2000
             """
         guard let rows = Self.rows(db, sql, { statement -> MailQueueRow in

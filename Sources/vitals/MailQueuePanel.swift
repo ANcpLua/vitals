@@ -1,10 +1,12 @@
 import AppKit
+import Combine
 import SwiftUI
 import VitalsCore
 import VitalsKernel
 
 /// The mail between agents that is on its way, while its window is open. It reads agent-mail's
-/// store and changes nothing there. A closed window keeps no mail, no connection and no timer.
+/// store and writes nothing there itself; a mail is taken back by agent-mail, through `MailRemover`.
+/// A closed window keeps no mail, no connection and no timer.
 @MainActor
 final class MailQueueModel: ObservableObject {
     /// One chat whose mail the window shows alone, as the card of a web chat asks for it.
@@ -28,6 +30,9 @@ final class MailQueueModel: ObservableObject {
     private let currentName: @MainActor (String) -> String?
     private let writePasteboard: @MainActor (String) -> Void
     private let pause: Duration
+    /// Takes a mail back, or nil for a window that only reads.
+    private let remover: MailRemover?
+    private var removerWatch: AnyCancellable?
     /// Whether the window can be seen. A covered window reads nothing.
     var isInView: @MainActor () -> Bool = { true }
 
@@ -47,13 +52,18 @@ final class MailQueueModel: ObservableObject {
     @Published private(set) var missingFullTexts: Set<String> = []
     @Published private(set) var notice: String?
     @Published private(set) var now = Date()
+    /// The mail whose **Remove…** was pressed once. The second press removes it.
+    @Published private(set) var removalArmed: QueuedMail.ID?
+    /// The mail agent-mail is asked about right now.
+    @Published private(set) var removalBusy: QueuedMail.ID?
 
     private var isOpen = false
     private var watch: Task<Void, Never>?
     private var reading = false
+    private var readAgain = false
 
     /// - Parameter currentName: The roster's present name for a stored one, or nil to keep it.
-    init(store: MailQueueStore, isTestQueue: Bool = false,
+    init(store: MailQueueStore, isTestQueue: Bool = false, remover: MailRemover? = nil,
          currentName: @escaping @MainActor (String) -> String? = { _ in nil },
          pause: Duration = .seconds(2),
          writePasteboard: @escaping @MainActor (String) -> Void = { text in
@@ -62,6 +72,7 @@ final class MailQueueModel: ObservableObject {
          }) {
         self.store = store
         self.isTestQueue = isTestQueue
+        self.remover = remover
         self.currentName = currentName
         self.pause = pause
         self.writePasteboard = writePasteboard
@@ -73,6 +84,13 @@ final class MailQueueModel: ObservableObject {
     func onOpen() {
         guard !isOpen else { return }
         isOpen = true
+        // The relay's answer and the link's state change what a mail's row and its button say.
+        removerWatch = remover?.center.objectWillChange.sink { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.objectWillChange.send()
+                await self?.reload()
+            }
+        }
         watch = Task { [weak self] in
             var first = true
             while !Task.isCancelled {
@@ -93,6 +111,9 @@ final class MailQueueModel: ObservableObject {
         isOpen = false
         watch?.cancel()
         watch = nil
+        removerWatch = nil
+        removalArmed = nil
+        readAgain = false
         selection = nil
         queue = .empty
         opened = nil
@@ -113,9 +134,22 @@ final class MailQueueModel: ObservableObject {
     }
 
     func reload(onlyIfChanged: Bool = false) async {
-        guard isOpen, !reading else { return }
+        guard isOpen else { return }
+        guard !reading else {
+            // What was asked for meanwhile is read when the running reading is done.
+            if !onlyIfChanged { readAgain = true }
+            return
+        }
         reading = true
         defer { reading = false }
+        await readOnce(onlyIfChanged: onlyIfChanged)
+        while readAgain, isOpen {
+            readAgain = false
+            await readOnce(onlyIfChanged: false)
+        }
+    }
+
+    private func readOnce(onlyIfChanged: Bool) async {
         let store = store
         let result = await Task.detached(priority: .utility) { store.read(onlyIfChanged: onlyIfChanged) }.value
         guard isOpen else { return }
@@ -124,7 +158,8 @@ final class MailQueueModel: ObservableObject {
         switch result {
         case .success(let snapshot):
             let names = currentName
-            let fresh = MailQueue(rows: snapshot.rows, peers: snapshot.peers) { names($0) }
+            let fresh = MailQueue(rows: snapshot.rows, peers: snapshot.peers,
+                                  removing: remover?.center.underwayKeys ?? []) { names($0) }
             if fresh != queue { queue = fresh }
             if problem != nil { problem = nil }
         case .failure(let error):
@@ -143,6 +178,7 @@ final class MailQueueModel: ObservableObject {
 
     private func openSelection() {
         notice = nil
+        removalArmed = nil
         openedLeft = false
         opened = selection.flatMap { id in queue.mails.first { $0.id == id } }
     }
@@ -166,6 +202,39 @@ final class MailQueueModel: ObservableObject {
         writePasteboard(text(of: mail))
         notice = "Copied"
     }
+
+    /// Whether the mail can be taken back now, or nil for a window that only reads.
+    func removalOffer(for mail: QueuedMail) -> MailRemoval.Offer? {
+        remover?.offer(for: mail)
+    }
+
+    /// What became of the last attempt to take this mail back.
+    func removalOutcome(for mail: QueuedMail) -> MailRemoval.Outcome? {
+        remover?.center.record(for: mail.id)?.outcome
+    }
+
+    /// The first press asks. Nothing is removed yet.
+    func armRemoval(of mail: QueuedMail) {
+        guard removalBusy == nil, removalOffer(for: mail) == .offered else { return }
+        removalArmed = mail.id
+    }
+
+    func keepMail() {
+        removalArmed = nil
+    }
+
+    /// The second press. agent-mail says whether the mail was still unread.
+    func remove(_ mail: QueuedMail) {
+        guard let remover, removalBusy == nil, removalArmed == mail.id else { return }
+        removalArmed = nil
+        removalBusy = mail.id
+        Task { [weak self] in
+            _ = await remover.remove(mail)
+            guard let self else { return }
+            self.removalBusy = nil
+            await self.reload()
+        }
+    }
 }
 
 extension QueuedMail.Place {
@@ -180,6 +249,7 @@ extension QueuedMail.Place {
         case .held: "hand.raised"
         case .stopped: "stop.circle"
         case .unanswered: "questionmark.bubble"
+        case .removing: "arrow.uturn.backward.circle"
         }
     }
 
@@ -205,6 +275,7 @@ final class MailQueueFeature {
     private var broken: String?
     private var counting = false
     private let unseen: Bool
+    private let remover: MailRemover
 
     var onStatusChange: (@MainActor () -> Void)?
     /// The roster's present name for a name a mail was sent under.
@@ -212,10 +283,23 @@ final class MailQueueFeature {
 
     /// - Parameter unseen: True makes the window transparent and leaves the application in front
     ///   where it is, without a saved frame; the checks use it.
-    init(configuration: (url: URL, isTest: Bool) = MailQueueStore.configured(), unseen: Bool = false) {
+    /// - Parameter remover: What takes a mail back, or nil for the Mac's agent-mail. A test queue
+    ///   gets agent-mail on its own folder and a center the relay link does not know, so nothing
+    ///   invented reaches the Mac's mailbox or the relay.
+    init(configuration: (url: URL, isTest: Bool) = MailQueueStore.configured(), unseen: Bool = false,
+         remover: MailRemover? = nil) {
         url = configuration.url
         isTestQueue = configuration.isTest
         self.unseen = unseen
+        if let remover {
+            self.remover = remover
+        } else if configuration.isTest {
+            let folder = configuration.url.deletingLastPathComponent()
+            let waiting = MailRetractionStore(url: folder.appendingPathComponent("mail-retractions.json"))
+            self.remover = MailRemover(mail: AgentMailClient(state: folder), center: MailRetractCenter(store: waiting))
+        } else {
+            self.remover = MailRemover()
+        }
     }
 
     var slice: LauncherSlice {
@@ -285,7 +369,8 @@ final class MailQueueFeature {
 
     private func makePanel() -> MailQueuePanel {
         let names = currentName
-        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: isTestQueue, currentName: names)
+        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: isTestQueue, remover: remover,
+                                   currentName: names)
         let panel = MailQueuePanel(model: model, autosave: !unseen)
         if unseen { panel.alphaValue = 0 }
         panel.onClosed = { [weak self, weak panel] in
@@ -412,7 +497,7 @@ struct MailQueueView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Mail between agents that is on its way")
                         .font(.headline)
-                    Text("Read only. Your own mailbox is in Messages, and held mail is decided in Waiting for you.")
+                    Text("Your own mailbox is in Messages, and held mail is decided in Waiting for you.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -642,6 +727,7 @@ private struct MailQueueDetailView: View {
                         .controlSize(.small)
                 }
             }
+            removal
             HStack(spacing: 8) {
                 Button("Copy text") { model.copyText(of: mail) }
                     .controlSize(.small)
@@ -662,6 +748,51 @@ private struct MailQueueDetailView: View {
             }
         }
         .padding(12)
+    }
+
+    /// Taking the mail back: the outcome of the last attempt in words, then the button, the
+    /// question after its first press, or the sentence that says why there is no button.
+    @ViewBuilder
+    private var removal: some View {
+        if let outcome = model.removalOutcome(for: mail) {
+            Label(outcome.sentence(recipient: mail.recipient),
+                  systemImage: outcome.took ? "trash" : outcome.isFinal ? "exclamationmark.circle" : "hourglass")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if !left, let offer = model.removalOffer(for: mail) {
+            switch offer {
+            case .offered where model.removalBusy == mail.id:
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Asking agent-mail to remove this mail")
+            case .offered where model.removalArmed == mail.id:
+                HStack(spacing: 8) {
+                    Text("Remove it before \(mail.recipient) reads it? This cannot be undone.")
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Remove", role: .destructive) { model.remove(mail) }
+                        .controlSize(.small)
+                    Button("Keep") { model.keepMail() }
+                        .controlSize(.small)
+                }
+            case .offered:
+                Button("Remove…") { model.armRemoval(of: mail) }
+                    .controlSize(.small)
+                    .accessibilityHint("Asks first. The mail is removed only if \(mail.recipient) has not read it.")
+            case .underway:
+                if model.removalOutcome(for: mail) == nil {
+                    Label(MailRemoval.Outcome.underway.sentence(recipient: mail.recipient), systemImage: "hourglass")
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            case .refused(let reason):
+                Text("Cannot be taken back: \(reason)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

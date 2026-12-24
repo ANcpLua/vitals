@@ -173,6 +173,168 @@ enum MailQueuePanelChecks {
         guard !feature.isOpen, opened.queue.isEmpty else {
             throw CommandError.failure("The mail queue feature kept its closed window's mail.")
         }
+        try runRemoval()
+    }
+
+    /// Taking a mail back in the window. A stand-in answers as agent-mail does and changes the
+    /// invented store as agent-mail would; no relay and no real mailbox is involved.
+    private static func runRemoval() throws {
+        func wait(_ what: String, until done: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(8)
+            while !done(), Date() < deadline {
+                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
+            }
+            if !done() { throw CommandError.failure("The mail removal check timed out: \(what).") }
+        }
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitals-mail-removal-panel-\(getpid())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try MailQueueFixture.write(to: root)
+        let helper = root.appendingPathComponent("agent-mail")
+        let calls = root.appendingPathComponent("calls")
+        let delivered = root.appendingPathComponent("delivered")
+        let script = """
+        #!/bin/sh
+        here="$(dirname "$0")"
+        echo "$*" >> "$here/calls"
+        store="$AGENT_MAIL_STATE/mail.sqlite"
+        [ "$1" = "_queue-drop" ] || exit 2
+        if [ "$3" = "--relay-removed" ]; then
+            printf '{"key":"%s","status":"%s","found":true}' "$2" "$4"
+        elif [ -e "$here/delivered" ]; then
+            printf '{"id":"%s","state":"delivered"}' "$2"
+        elif [ "${3#cloud:}" != "$3" ]; then
+            /usr/bin/sqlite3 "$store" "UPDATE mail SET state='retracting' WHERE msg_id='$2' AND recipient='$3' AND state<>'forwarded'"
+            printf '{"id":"%s","state":"atRelay","chat":"%s","key":"%s"}' "$2" "${3#cloud:}" "$2"
+        else
+            /usr/bin/sqlite3 "$store" "DELETE FROM mail WHERE msg_id='$2' AND recipient='$3'"
+            printf '{"id":"%s","state":"removed"}' "$2"
+        fi
+        """
+        try Data(script.utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        func called() -> [String] {
+            ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+
+        @MainActor final class Record {
+            var woke = 0
+            var failed: MailRemoval.Outcome?
+        }
+        let record = Record()
+        let waiting = MailRetractionStore(url: root.appendingPathComponent("mail-retractions.json"))
+        let center = MailRetractCenter(store: waiting)
+        center.wakeLink = { record.woke += 1 }
+        let remover = MailRemover(mail: AgentMailClient(executable: helper, state: root), center: center)
+        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, remover: remover,
+                                   pause: .milliseconds(40))
+        let panel = MailQueuePanel(model: model, autosave: false)
+        panel.alphaValue = 0
+        model.isInView = { true }
+        panel.open(activating: false)
+        defer { panel.close() }
+        try wait("the first read") { model.loaded }
+        func mail(_ place: QueuedMail.Place, hosted: Bool = false) throws -> QueuedMail {
+            guard let found = model.queue.mails.first(where: { $0.place == place && $0.isHosted == hosted && $0.kind.isPeerMail }) else {
+                throw CommandError.failure("The invented queue has no mail that is \(place.word).")
+            }
+            return found
+        }
+
+        // Unread local mail: the first press asks, Keep leaves it, the second press removes it.
+        let local = try mail(.waiting)
+        model.selection = local.id
+        guard model.removalOffer(for: local) == .offered, model.removalOutcome(for: local) == nil else {
+            throw CommandError.failure("Unread local mail does not offer Remove.")
+        }
+        model.remove(local)
+        guard model.removalBusy == nil, called().isEmpty else {
+            throw CommandError.failure("A mail was removed without the question before it.")
+        }
+        model.armRemoval(of: local)
+        guard model.removalArmed == local.id else { throw CommandError.failure("Remove did not ask first.") }
+        model.keepMail()
+        model.remove(local)
+        guard model.removalArmed == nil, model.removalBusy == nil, called().isEmpty else {
+            throw CommandError.failure("Keep did not leave the mail where it was.")
+        }
+        model.armRemoval(of: local)
+        model.remove(local)
+        try wait("agent-mail's answer for local mail") { model.removalOutcome(for: local) == .removed && model.removalBusy == nil }
+        try wait("the removed mail leaving the list") { model.openedLeft }
+        guard called() == ["_queue-drop \(local.messageID) \(local.recipientID)"], model.opened?.id == local.id,
+              !model.queue.mails.contains(where: { $0.id == local.id }) else {
+            throw CommandError.failure("Removing unread local mail did not call agent-mail once, or the mail is still listed: \(called()).")
+        }
+
+        // Mail its chat was shown offers nothing, and a press does nothing.
+        let shown = try mail(.shown)
+        model.selection = shown.id
+        model.armRemoval(of: shown)
+        guard case .refused = model.removalOffer(for: shown), model.removalArmed == nil else {
+            throw CommandError.failure("Mail its chat was shown can be armed for removal.")
+        }
+
+        // agent-mail says the chat was faster: nothing is removed, and the window says so.
+        let late = try mail(.parked)
+        try Data().write(to: delivered)
+        model.selection = late.id
+        model.armRemoval(of: late)
+        model.remove(late)
+        try wait("agent-mail's answer for delivered mail") { model.removalOutcome(for: late) == .delivered && model.removalBusy == nil }
+        try FileManager.default.removeItem(at: delivered)
+        guard model.queue.mails.contains(where: { $0.id == late.id }), !model.openedLeft,
+              MailRemoval.Outcome.delivered.sentence(recipient: late.recipient).contains("Nothing was removed") else {
+            throw CommandError.failure("A mail that was already delivered vanished from the list.")
+        }
+
+        // Mail to a web chat needs a relay that takes it back. Then agent-mail holds it, the
+        // question is kept in a file and the link is woken; the relay's answer ends it.
+        let hosted = try mail(.atRelay, hosted: true)
+        model.selection = hosted.id
+        model.armRemoval(of: hosted)
+        guard case .refused = model.removalOffer(for: hosted), model.removalArmed == nil else {
+            throw CommandError.failure("Mail to a web chat offers Remove without a relay that takes it back.")
+        }
+        center.linkSaid(retract: true)
+        guard model.removalOffer(for: hosted) == .offered else {
+            throw CommandError.failure("Mail to a web chat does not offer Remove while the relay takes it back.")
+        }
+        model.armRemoval(of: hosted)
+        model.remove(hosted)
+        try wait("agent-mail's answer for mail to a web chat") { model.removalOutcome(for: hosted) == .underway && model.removalBusy == nil }
+        try wait("the mail showing as being removed") { model.queue.mails.first(where: { $0.id == hosted.id })?.place == .removing }
+        let chat = String(hosted.recipientID.dropFirst("cloud:".count))
+        guard center.underway.map(\.key) == [hosted.messageID], center.underway.first?.chat == chat, record.woke == 1,
+              model.removalOffer(for: hosted) == .underway, MailRetractCenter(store: waiting).underwayKeys == [hosted.messageID] else {
+            throw CommandError.failure("A mail to a web chat that was taken back is not kept for the relay: \(center.underway).")
+        }
+        center.linkSaid(retract: false)
+        guard model.removalOffer(for: hosted) == .underway else {
+            throw CommandError.failure("A lost link forgot that a mail is being removed.")
+        }
+        center.answered(key: hosted.messageID, status: .read)
+        try wait("the relay's answer in the window") { model.queue.mails.first(where: { $0.id == hosted.id })?.place == .atRelay }
+        guard model.removalOutcome(for: hosted) == .readAtRelay, center.underway.isEmpty, waiting.load().isEmpty,
+              center.records.first?.outcome == .readAtRelay else {
+            throw CommandError.failure("The relay's answer did not end the removal: \(String(describing: model.removalOutcome(for: hosted))).")
+        }
+
+        // An agent-mail that cannot be run removes nothing and says so.
+        let broken = MailRemover(mail: AgentMailClient(executable: root.appendingPathComponent("absent"), state: root),
+                                 center: MailRetractCenter(store: waiting))
+        let other = try mail(.atRelay, hosted: true)
+        Task { record.failed = await broken.remove(other) }
+        try wait("the answer of an agent-mail that is not there") { record.failed != nil }
+        guard case .failed? = record.failed, record.failed?.took == false else {
+            throw CommandError.failure("An agent-mail that cannot be run counts as a removal: \(String(describing: record.failed)).")
+        }
+
+        model.armRemoval(of: local)
+        panel.close()
+        guard model.removalArmed == nil, model.queue.isEmpty else {
+            throw CommandError.failure("The closed mail queue window kept a question about removing a mail.")
+        }
     }
 
     /// The window on the invented queue, dark and light, with a request open.
