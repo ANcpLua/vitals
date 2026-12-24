@@ -46,25 +46,29 @@ enum AgentQuestionChecks {
         try (long + question).write(to: file)
 
         func read() -> Int { QuestionFileReader.bytesRead.withLock { $0 } }
-        let published = OSAllocatedUnfairLock(initialState: [AgentQuestion]())
-        let observation = QuestionObservation(projects: projects) { _, questions in published.withLock { $0 = questions } }
-        defer { observation.pause() }
+        // Through the model, which leaves out agents between two turns.
+        let questions = AgentQuestionsModel(client: AgentMailClient(executable: directory.appendingPathComponent("no-mail")),
+                                            storage: directory.appendingPathComponent("reading-polls.json"), projects: projects)
+        defer { questions.setPaused(true) }
         let before = read()
-        observation.update(peers: [peer(live: true)], generation: 1)
-        try wait("a question at the end of a long transcript was missed.") { published.withLock { $0.map(\.prompt) } == ["Which one?"] }
+        questions.update(peers: [peer(live: true)])
+        try wait("a question at the end of a long transcript was missed.") { questions.pending.map(\.prompt) == ["Which one?"] }
         let first = read() - before
         guard first <= Int(QuestionFileReader.firstReading) + 1_024 else {
             throw CommandError.failure("Questions: a first reading took \(first) bytes of a transcript of \(long.count).")
         }
-        // The agent's turn ends and starts again: the same chat with another state.
-        for (generation, live) in [(2, false), (3, true)] { observation.update(peers: [peer(live: live)], generation: generation) }
+        // The agent's turn ends, so nobody reads it for a while, and starts again.
+        questions.update(peers: [peer(live: false)])
+        try wait("an agent between two turns still counts as asking.") { questions.pending.isEmpty }
+        questions.update(peers: [peer(live: true)])
+        try wait("the open question was not there again after a new turn.") { questions.pending.count == 1 }
         let answer = try row(["type": "user", "sessionId": "reading",
                               "message": ["content": [["type": "tool_result", "tool_use_id": "ask", "content": "A"]]]])
         let handle = try FileHandle(forWritingTo: file)
         try handle.seekToEnd()
         try handle.write(contentsOf: answer)
         try handle.close()
-        try wait("an answer did not close its question.") { published.withLock { $0.isEmpty } }
+        try wait("an answer did not close its question.") { questions.pending.isEmpty }
         let later = read() - before - first
         guard later <= answer.count + 4_096 else {
             throw CommandError.failure("Questions: after a new turn \(later) bytes were read for an answer of \(answer.count).")

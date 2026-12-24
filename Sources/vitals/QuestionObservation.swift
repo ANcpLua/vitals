@@ -14,8 +14,10 @@ final class QuestionObservation: @unchecked Sendable {
     // All mutable state below is confined to queue.
     private var generation = 0
     private var peers: [AgentMailPeer] = []
+    /// Everyone in the roster, also between two turns: they keep their place in the transcript.
+    private var known: [AgentMailPeer] = []
     private var files: [String: URL] = [:]
-    private var readers: [String: QuestionFileReader] = [:]
+    private var readers: [String: (reader: QuestionFileReader, url: URL)] = [:]
     private struct FileWatch {
         let source: DispatchSourceFileSystemObject
         let descriptor: Int32
@@ -45,10 +47,14 @@ final class QuestionObservation: @unchecked Sendable {
         return physicalURL(parent).appendingPathComponent(url.lastPathComponent)
     }
 
-    func update(peers: [AgentMailPeer], generation: Int) {
+    /// - Parameters:
+    ///   - peers: Whose questions are read.
+    ///   - known: Whose place is kept for later, `peers` among them.
+    func update(peers: [AgentMailPeer], known: [AgentMailPeer], generation: Int) {
         queue.async { [self] in
             self.generation = generation
             self.peers = Self.valid(peers)
+            self.known = Self.valid(known)
             if stream == nil { start() }
             snapshot(discover: true)
         }
@@ -239,9 +245,11 @@ final class QuestionObservation: @unchecked Sendable {
     private func snapshot(discover: Bool, changed: Set<URL>? = nil) {
         if discover {
             let found = Self.discoverFiles(for: peers, projects: projects)
-            readers = readers.filter { name, reader in
-                // A peer changes with every turn; its transcript is still read on from where it was.
-                files[name] == found[name] && peers.contains { $0.isSameChat(as: reader.peer) }
+            // A peer changes with every turn and is not read between two; its transcript is still
+            // read on from where it was.
+            readers = readers.filter { name, place in
+                (found[name] == nil || found[name] == place.url)
+                    && (known.contains { $0.isSameChat(as: place.reader.peer) } || peers.contains { $0.isSameChat(as: place.reader.peer) })
             }
             let wanted = Set(found.values)
             for url in watches.keys where !wanted.contains(url) {
@@ -254,15 +262,15 @@ final class QuestionObservation: @unchecked Sendable {
         for peer in peers {
             guard let url = files[peer.name] else { continue }
             if let changed, !changed.contains(url) {
-                questions += readers[peer.name]?.pending ?? []
+                questions += readers[peer.name]?.reader.pending ?? []
                 continue
             }
             watchFile(url)
-            var reader = readers.removeValue(forKey: peer.name) ?? QuestionFileReader(peer: peer)
+            var reader = readers.removeValue(forKey: peer.name)?.reader ?? QuestionFileReader(peer: peer)
             do {
                 try reader.update(url)
                 questions += reader.pending
-                readers[peer.name] = reader
+                readers[peer.name] = (reader, url)
             } catch {
                 // On removal or replacement the next event starts a fresh reader.
             }

@@ -101,7 +101,7 @@ final class AgentQuestionsModel: ObservableObject {
                 observation = QuestionObservation(publish: receive)
             }
         }
-        observation?.update(peers: monitored, generation: generation)
+        observation?.update(peers: monitored, known: known, generation: generation)
     }
 
     func availability(of question: AgentQuestion) -> AgentAvailability {

@@ -126,6 +126,11 @@ enum MenuInteractionChecks {
               !detachedBtn.isHidden, detachedBtn.currentTitle == "+1 det" || detachedBtn.currentTitle == "+1 detached" else {
             throw CommandError.failure("Clean mode did not expose the +1 detached toggle pill.")
         }
+        // A new reading of the same agents changes the cards that are there.
+        guard view.update(SessionsPreview.samples(now: now.addingTimeInterval(1), telemetry: telemetry)),
+              menu.items[1].view === board, board.allCards.count == cleanRows.count else {
+            throw CommandError.failure("The columns were built anew for a reading of the same agents.")
+        }
         detachedBtn.press()
         guard let updatedBoard = menu.items[1].view as? AgentsBoardView,
               updatedBoard.allCards.count == cleanRows.count + 1,

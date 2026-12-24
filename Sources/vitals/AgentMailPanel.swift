@@ -23,6 +23,7 @@ final class AgentMailModel: ObservableObject {
     private var menuOpen = false
     private var panelOpen = false
     private var checklistOpen = false
+    private var agentsOpen = false
     private var listAgain = false
     private var readAgain = false
     private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
@@ -127,16 +128,23 @@ final class AgentMailModel: ObservableObject {
         updateObservation(opening: open)
     }
 
+    func setAgentsOpen(_ open: Bool) {
+        guard open != agentsOpen else { return }
+        agentsOpen = open
+        updateObservation(opening: open)
+    }
+
     private func updateObservation(opening: Bool) {
         // The checklist window shows agents' names. Their questions, and with them their
-        // transcripts, are read for the menu and this panel only.
-        questions.setPaused(!(menuOpen || panelOpen))
-        let shown = menuOpen || panelOpen || checklistOpen
+        // transcripts, are read only where questions show: the menu, this panel and Agents.
+        questions.setPaused(!(menuOpen || panelOpen || agentsOpen))
+        let shown = menuOpen || panelOpen || agentsOpen || checklistOpen
         if shown != observing {
             observing = shown
             rosterPace.reset()
             if shown { observation.start() } else { observation.stop() }
         } else if opening {
+            rosterPace.reset()
             refreshRoster()
             readInbox()
         }
