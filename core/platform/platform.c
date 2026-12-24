@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #ifdef __APPLE__
+#include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <mach/mach_time.h>
