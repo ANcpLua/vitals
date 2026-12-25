@@ -20,11 +20,13 @@ enum ChecklistCommand {
       changes ID REVISION [--human]
       watch ID REVISION [--human]
 
-    Commands print JSON. List returns open summaries by default (--all includes finished lists;
-    --workspace filters to one path). Show prints the checklist and its items without activity
-    history. --audit includes recent activity and says on each item when it was added, by whom, and
-    when its text, its tick or whose it is last changed (addedAt, addedBy, changedAt, each left out
-    where unknown). Write commands print a compact receipt (id, revision, and
+    Commands print JSON. List returns a top-level array of open summaries by default (id, title,
+    workspace, revision, finishedAt, counts; --all includes finished lists; --workspace filters to
+    one path). Show prints the checklist object and its items[] (id, text, done, forHuman) without
+    activity history. --audit includes recent activity and says on each item when it was added, by
+    whom, and when its text, its tick or whose it is last changed (addedAt, addedBy, changedAt,
+    each left out where unknown). Changes and watch return an object with revision, historyPruned,
+    and events[]. Write commands print a compact receipt (id, revision, and
     itemID/done/forHuman/finishedAt where applicable; --full prints the complete checklist
     including audit).
     Quote titles and item text containing spaces.

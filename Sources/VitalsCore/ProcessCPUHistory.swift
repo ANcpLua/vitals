@@ -113,6 +113,9 @@ public struct ProcessCPUHistory: Sendable {
         }
     }
 
+    /// Whether the window still holds samples of this identity.
+    public func contains(_ identity: Identity) -> Bool { rings[identity] != nil }
+
     public func track(_ identity: Identity) -> Track? {
         rings[identity].map(Self.track)
     }

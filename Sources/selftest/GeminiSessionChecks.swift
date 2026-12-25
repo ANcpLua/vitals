@@ -591,6 +591,60 @@ private func checkGeminiSessionStoreEndToEnd() {
             fail("incremental agy transcript read mismatch: count \(beforeIncremental)->\(afterIncremental), inc=\(incremental.sessions), cold=\(cold.sessions)")
         }
 
+        // Transcripts larger than the 4 MiB initial tail window must still parse appended lines incrementally.
+        let largeURL = gHome.transcriptURL(for: liveID)
+        let fillerLine = #"{"step_index":0,"type":"GENERIC","status":"DONE","created_at":"2026-12-04T09:50:00Z","padding":""#
+            + String(repeating: "x", count: 8_192) + "\"}\n"
+        var largeBody = Data()
+        largeBody.reserveCapacity(4_400_000)
+        for _ in 0..<520 { largeBody.append(contentsOf: fillerLine.utf8) }
+        largeBody.append(contentsOf: (#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:58:00Z","model":"gemini-4-neon-xhigh","input_tokens":5000,"cache_read_tokens":45000,"tool_calls":[{"name":"read_file"}]}"# + "\n").utf8)
+        try largeBody.write(to: largeURL, options: .atomic)
+        let largeBefore = GeminiSessionStore.incrementalTranscriptReads.withLock { $0 }
+        _ = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now,
+            lostTerminal: { _ in false }
+        )
+        let largeHandle = try FileHandle(forUpdating: largeURL)
+        defer { try? largeHandle.close() }
+        try largeHandle.seekToEnd()
+        try largeHandle.write(contentsOf: Data(appendedLine.utf8))
+        try largeHandle.synchronize()
+        let largeInc = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now,
+            lostTerminal: { _ in false }
+        )
+        let largeAfter = GeminiSessionStore.incrementalTranscriptReads.withLock { $0 }
+        GeminiSessionStore.clearCaches()
+        let largeCold = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now,
+            lostTerminal: { _ in false }
+        )
+        guard largeAfter == largeBefore + 1,
+              largeInc.sessions == largeCold.sessions,
+              largeInc.sessions.first?.recentCalls == 2,
+              largeInc.sessions.first?.asksUser == true else {
+            fail("large (>4 MiB) incremental agy transcript read mismatch: count \(largeBefore)->\(largeAfter)")
+        }
+
+        // Fast top-level JSON scanner edge cases: escaped quotes/newlines, nested fake keys inside content,
+        // huge GENERIC payload, duplicate keys, truncated trailing line, and non-integer fallback numbers.
+        let scannerLines = [
+            #"{"step_index":1,"type":"GENERIC","status":"DONE","created_at":"2026-12-04T09:51:00Z","content":"fake \"type\":\"PLANNER_RESPONSE\" \"input_tokens\":999999 "# + String(repeating: "z", count: 10_000) + #""}"#,
+            #"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:52:00Z","model":"gemini-4-neon-xhigh","input_tokens":1000,"cache_read_tokens":9000,"tool_calls":[{"name":"run_command","args":{"cmd":"echo \"hi\""}}],"content":"Not a question?"}"#,
+            #"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:53:00Z","model":"gemini-4-neon-xhigh","input_tokens":1200,"cache_read_tokens":10800,"content":"Line 1\nShould we \"ship\" now?"}"#,
+            #"{"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:54:00Z","input_tokens":500,"truncated"#
+        ].joined(separator: "\n") + "\n"
+        let scannedFacts = GeminiSessionParser.parseAgyTranscript(scannerLines, now: now)
+        guard scannedFacts.status == .idle,
+              scannedFacts.asksUser == true,
+              scannedFacts.recentCalls == 2,
+              scannedFacts.lastContext == 12_000,
+              scannedFacts.cache?.requests == 2,
+              scannedFacts.model == "gemini-4-neon-xhigh" else {
+            fail("fast agy line scanner edge-case mismatch: \(scannedFacts)")
+        }
+
         // Shared local CLI server: locked sessions owned by the server PID are tagged isSharedServer,
         // and detached running or agent-mail-tracked conversations stay visible without a presence flock.
         let detachedRunID = "44444444-4444-4444-8444-444444444444"

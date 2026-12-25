@@ -134,7 +134,7 @@ enum PreviewCommands {
             guard let png = rep?.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try png.write(to: directory.appendingPathComponent("\(name).png"))
         }
-        try write(SystemWindow().previewImage(MenuInteractionChecks.processSnapshot()), "system-window")
+        try write(SystemWindow().previewImage(MenuInteractionChecks.processSnapshot(), folder: MenuInteractionChecks.sampleFolder, home: "/example"), "system-window")
         try write(MenuInteractionChecks.sampleListPanel().previewImage(), "list-window")
         let checklists = try ChecklistPanel.previewImages()
         for (name, image) in checklists { try write(image, name) }
