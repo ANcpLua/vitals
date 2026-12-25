@@ -869,7 +869,9 @@ private struct MailQueueKeyboardFrame: ViewModifier {
         content.overlay {
             if shown {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3)
+                    // The accent colour itself: the focus ring's colour is half transparent and was
+                    // 2.6 to 1 on the dark window, measured on the runner on 2026-12-25.
+                    .strokeBorder(Color(nsColor: .controlAccentColor), lineWidth: 3)
                     .padding(inset)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

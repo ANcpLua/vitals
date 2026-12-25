@@ -93,6 +93,54 @@ enum MailQueuePanelChecks {
         }
     }
 
+    /// Tab's stops in the window: from the list through the mail's text and every button, and
+    /// back the other way. It walks the window's key views, which is what Tab does in a key
+    /// window; it presses no key, because a key reaches only a key window and a check's is none.
+    /// With SwiftUI buttons this walk went from the list to the text and back (runner, 2026-12-25).
+    static func checkKeyboard(_ panel: MailQueuePanel, buttons titles: [String], inOrder: Bool) throws {
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+        let all = panel.contentView.map(views(in:)) ?? []
+        guard let table = all.first(where: { $0 is NSTableView }),
+              let text = all.first(where: { $0.identifier == MailQueuePanel.textIdentifier }) else {
+            throw CommandError.failure("The mail queue window has no list or no mail text for the keyboard.")
+        }
+        let buttons = all.compactMap { $0 as? MailQueueKeyButton }
+        guard buttons.map(\.title).sorted() == titles.sorted(), buttons.allSatisfy(\.canBecomeKeyView) else {
+            throw CommandError.failure("The mail queue window's buttons are not the stops for Tab that it should have: \(buttons.map(\.title)).")
+        }
+        func walk(_ step: () -> Void) throws -> [String] {
+            guard panel.makeFirstResponder(table) else {
+                throw CommandError.failure("The mail list does not take the keyboard.")
+            }
+            var stops: [String] = []
+            for _ in 0..<(titles.count + 8) {
+                step()
+                let responder = panel.firstResponder
+                if responder === table { return stops }
+                if responder === text {
+                    stops.append("text")
+                } else if let button = responder as? MailQueueKeyButton {
+                    stops.append(button.title)
+                }
+            }
+            throw CommandError.failure("Tab does not come back to the mail list: \(stops).")
+        }
+        let forward = try walk { panel.selectNextKeyView(nil) }
+        let backward = try walk { panel.selectPreviousKeyView(nil) }
+        let expected = ["text"] + titles
+        guard inOrder ? forward == expected : forward.sorted() == expected.sorted(),
+              backward == Array(forward.reversed()) else {
+            let setting = NSApp.isFullKeyboardAccessEnabled ? "on" : "off"
+            throw CommandError.failure("Tab does not go from the mail list through the mail's text and every button: forward \(forward), backward \(backward), with the macOS setting Keyboard navigation \(setting).")
+        }
+        guard MailQueuePanel.keyboardPlace(isKey: true, responder: table) == .list,
+              MailQueuePanel.keyboardPlace(isKey: true, responder: text) == .text,
+              MailQueuePanel.keyboardPlace(isKey: true, responder: buttons.first) == .elsewhere,
+              MailQueuePanel.keyboardPlace(isKey: false, responder: table) == .elsewhere else {
+            throw CommandError.failure("The mail queue window does not know where the keyboard is.")
+        }
+    }
+
     static func run() throws {
         try checkTags()
         func wait(_ what: String, until done: () -> Bool) throws {
@@ -201,6 +249,13 @@ enum MailQueuePanelChecks {
               long.text.contains("agent-mail blob \(sha)") else {
             throw CommandError.failure("A long message did not open with its short body.")
         }
+        // Tab reaches the list, the mail's text and both buttons, whatever macOS's setting says.
+        settle(0.3)
+        try checkKeyboard(panel, buttons: ["Show the whole long message", "Copy text"], inOrder: true)
+        settle(0.1)
+        guard model.keyboard == .elsewhere else {
+            throw CommandError.failure("A mail queue window that is not the key window drew a frame for the keyboard.")
+        }
         model.loadFullText(of: long)
         try wait("the long message's text") { model.fullTexts[sha] != nil }
         model.copyText(of: long)
@@ -221,6 +276,8 @@ enum MailQueuePanelChecks {
               model.shown.mails.contains(where: { $0.place == .unanswered && $0.sender == "@cloud-07" }) else {
             throw CommandError.failure("The window does not show one web chat's mail: \(model.shown.mails.map(\.spoken)).")
         }
+        settle(0.3)
+        try checkKeyboard(panel, buttons: ["Show all mail", "Copy text"], inOrder: false)
         model.show(only: MailQueueModel.Focus(inboxID: MailQueueFixture.docs, name: "@neon-docs"))
         guard model.shown.mails.count == 2, model.selection == nil, model.opened == nil else {
             throw CommandError.failure("A selection outside the chosen chat's mail was kept: \(model.shown.mails.map(\.spoken)).")

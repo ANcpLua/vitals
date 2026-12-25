@@ -129,6 +129,11 @@ counts unread mail that never passed through this Mac, such as mail from another
 **At the relay only** says how many, and Vitals cannot show their text. Mail between two web
 chats and mail the relay still holds for this Mac are not listed, and the window says so.
 
+With the keyboard, the arrow keys move through the list, and Tab goes from the list to the
+mail's text, to each button and back to the list; Shift-Tab goes the other way and Space
+presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
+or off. A frame shows where the keyboard is; in the list the selected row's colour does.
+
 The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
 keeps nothing between two menus. The open window asks the store every two seconds whether
 anything was written and reads again only then; a covered or closed window does not ask.

@@ -81,6 +81,14 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
 - A feature window opens with no row in keyboard focus. Click its title bar, then Tab reaches the
   first row and Shift-Tab the last. The clipboard panel closes when Vitals stops being active, so
   what a proof does in it belongs in the batch that opened it.
+- Alexander's Mac runs with **Keyboard navigation** off, the macOS default and the runner's too,
+  and with **Increase contrast** and **Reduce transparency** on (read 2026-12-25). With Keyboard
+  navigation off, Tab skips every SwiftUI `Button`: in **Mail queue** it went from the list to
+  the mail's text and back. A control that Tab must reach is an AppKit view that says
+  `canBecomeKeyView` (`MailQueueKeyButton`, the rows of `MenuListPanel`), and its check walks the
+  window's key views. With Increase contrast on, `.quaternary` on a selected row was opaque white
+  on the Mac and 20 % white on the runner, so a ground under white text is a colour of its own.
+  A look that the runner's pictures show is not yet the look on the Mac.
 - A macOS prompt on screen is Alexander's to answer, and the tool refuses clicks on it.
 
 For the clipboard panel, prove and show interactions on a test history, because the real one can
