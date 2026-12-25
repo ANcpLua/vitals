@@ -342,7 +342,15 @@ enum MailQueuePanelChecks {
         guard model.removalOffer(for: hosted) == .underway else {
             throw CommandError.failure("A lost link forgot that a mail is being removed.")
         }
+        // The relay's answer does not make a covered window read. It reads once, in full, when it
+        // is in view again: the store did not change, so a read that asks for changes would find none.
+        model.isInView = { false }
         center.answered(key: hosted.messageID, status: .read)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        guard model.queue.mails.first(where: { $0.id == hosted.id })?.place == .removing else {
+            throw CommandError.failure("A covered mail queue window read its store on the relay's answer.")
+        }
+        model.isInView = { true }
         try wait("the relay's answer in the window") { model.queue.mails.first(where: { $0.id == hosted.id })?.place == .atRelay }
         guard model.removalOutcome(for: hosted) == .readAtRelay, center.underway.isEmpty, waiting.load().isEmpty,
               center.records.first?.outcome == .readAtRelay else {
