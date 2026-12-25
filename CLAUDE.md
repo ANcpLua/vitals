@@ -57,14 +57,17 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
 - The menu-bar items and the menu take the full-screen tools, whose clicks arrive as mouse events.
   The tool refuses a click in the menu bar while Claude's own window, the desktop or an app that
   is not approved is in front, and `open_application` did not bring Vitals forward while it had no
-  window. Bring another approved app with a window to the front first. The proofs used a test
-  app's panel; the tool's rule covers any app approved at the full tier, such as Finder, which was
-  not tried. It refuses drags in the menu bar, so only Alexander can move a menu-bar item.
+  window. Bring another approved app with a window to the front first: a test app's panel, or a
+  Finder window (2026-12-26). With Vitals itself in front after `open_application`, one click on
+  the readings opened nothing that day, and the click meant for a button landed on the desktop,
+  so look at the menu before you click in it. The tool refuses drags in the menu bar, so only
+  Alexander can move a menu-bar item.
 - When a batch starts, that front app becomes active again and the open Vitals menu closes. Open
   the menu and press its button within one batch; the window that opens then takes clicks, and
   keys after a click in it. Keys were refused while the menu was open. After a click in the menu
   that does not close it, the menu was still open in the next batch, whose first click on the
-  readings then closed it.
+  readings then closed it. With a Finder window in front the menu also stayed open from one batch
+  to the next, where a click on its button opened the window (2026-12-26).
 - With the menu open, the buttons' roles, names and states can be read through the accessibility
   API from a shell (`AXExtrasMenuBar` of the app, identifiers `launcher.<id>`).
 - The background `app_*` tools need an open window and press through accessibility (`AXPress`):
@@ -81,7 +84,24 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
 - A feature window opens with no row in keyboard focus. Click its title bar, then Tab reaches the
   first row and Shift-Tab the last. The clipboard panel closes when Vitals stops being active, so
   what a proof does in it belongs in the batch that opened it.
-- A macOS prompt on screen is Alexander's to answer, and the tool refuses clicks on it.
+- Alexander's Mac runs with **Keyboard navigation** off, the macOS default and the runner's too,
+  and with **Increase contrast** and **Reduce transparency** on (read 2026-12-25). With Keyboard
+  navigation off, Tab skips every SwiftUI `Button`: in **Mail queue** it went from the list to
+  the mail's text and back. A control that Tab must reach is an AppKit view that says
+  `canBecomeKeyView` (`MailQueueKeyButton`, the rows of `MenuListPanel`), and its check walks the
+  window's key views. With Increase contrast on, `.quaternary` on a selected row was opaque white
+  on the Mac and 20 % white on the runner, so a ground under white text is a colour of its own.
+  A look that the runner's pictures show is not yet the look on the Mac.
+- **Mail queue** and **Messages** take the keyboard while another app stays in front. The tool
+  then refuses keys ("Vitals" holds keyboard focus while "Finder" is frontmost). Call
+  `open_application` for Vitals and send the keys in the next batch; two batches later they were
+  refused again (2026-12-26). Alexander's own keys need no such step.
+- A background `app_type` in `replace` mode writes over the whole field. On 2026-12-26 it wrote
+  over a draft Alexander was typing in **Messages**, so write nothing into a window they are using.
+- A macOS prompt on screen is Alexander's to answer, and the tool refuses clicks on it. **Send** as
+  **Me** in **Messages** ends at such a prompt for Touch ID or the login password ("Vitals is
+  trying to send ... as you"). Left unanswered, the window says **Not sent: you didn't confirm
+  it.** and no mail leaves (2026-12-26).
 
 For the clipboard panel, prove and show interactions on a test history, because the real one can
 hold secrets: `defaults write dev.ancplua.vitals ClipboardStoreDirectory -string /absolute/folder`
