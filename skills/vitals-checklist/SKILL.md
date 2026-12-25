@@ -14,8 +14,12 @@ description: >-
 # Vitals checklists
 
 Use one Vitals list as the task plan for a piece of multi-step work. Commands print JSON:
-a write returns a short receipt with `revision` and, for an item, its `itemID`. Run
-`vitals checklist --help` for the full command and option list.
+a write returns a short receipt with `revision` and, for an item, its `itemID`. Read shapes:
+`list` returns a top-level JSON array of summaries (`id`, `title`, `workspace`, `revision`,
+`finishedAt`, counts); `show` returns a checklist object whose `items[]` carry `id`, `text`,
+`done` (not `completed`) and `forHuman`; `waiting` returns an array of open human items (with
+`waitingBy`); `changes` and `watch` return `{revision, historyPruned, events[]}` (not
+`changes`). Run `vitals checklist --help` for the full command and option list.
 
 ## Start or resume a list
 

@@ -127,10 +127,11 @@ public final class SessionTranscriptScanner: Sendable {
             var caches: [Int32: SessionCache] = [:]
             var observations: [Int32: AgentTranscriptObservation] = [:]
             var fixes = autoFix
+            let subagentCutoff = now.addingTimeInterval(-max(ClaudeBurn.window, PromptCacheScanner.subagentWindow))
             for session in sessions {
                 let extra = earlierSessionIds[session.pid] ?? []
                 let files = current.load(
-                    session, home: home, previous: state, extraSessionIds: extra
+                    session, home: home, previous: state, subagentCutoff: subagentCutoff, extraSessionIds: extra
                 )
                 windows[session.pid] = BurnWindow(files: files, now: now)
                 let burn = files.burn(for: session, now: now, window: ClaudeBurn.window)
@@ -157,7 +158,8 @@ public final class SessionTranscriptScanner: Sendable {
     /// The burn CLI only needs the current window and the main transcript's facts.
     static func burn(for session: ClaudeSession, home: ClaudeHome, now: Date, window: TimeInterval) -> SessionBurn {
         var state = State()
-        return state.load(session, home: home, previous: State())
+        let subagentCutoff = now.addingTimeInterval(-max(window, PromptCacheScanner.subagentWindow))
+        return state.load(session, home: home, previous: State(), subagentCutoff: subagentCutoff)
             .burn(for: session, now: now, window: window)
     }
 
@@ -176,6 +178,7 @@ public final class SessionTranscriptScanner: Sendable {
             _ session: ClaudeSession,
             home: ClaudeHome,
             previous: State,
+            subagentCutoff: Date,
             extraSessionIds: [String] = []
         ) -> SessionFiles {
             let mainURL = ClaudeTranscriptLineage.resolveTranscriptURL(
@@ -185,14 +188,22 @@ public final class SessionTranscriptScanner: Sendable {
             let nested = project.appendingPathComponent(session.sessionId, isDirectory: true)
             let mainFile = file(at: mainURL, includesFacts: true, previous: previous)
             var children: [(file: TranscriptFile, directSubagent: Bool, depth: Int)] = []
+            var staleChildren: [ChildMetadata] = []
             if let files = FileManager.default.enumerator(
                 at: nested, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
             ) {
                 for case let url as URL in files where url.pathExtension == "jsonl" {
-                    if let child = file(at: url, includesFacts: false, previous: previous) {
-                        let direct = files.level == 2 && url.deletingLastPathComponent().lastPathComponent == "subagents"
-                        let inferredDepth = max(1, (files.level - 1) / 2 + (direct ? 0 : 1))
-                        children.append((child, direct, direct ? 1 : inferredDepth))
+                    guard let rev = TranscriptRevision(url) else { continue }
+                    let direct = files.level == 2 && url.deletingLastPathComponent().lastPathComponent == "subagents"
+                    let inferredDepth = max(1, (files.level - 1) / 2 + (direct ? 0 : 1))
+                    let depth = direct ? 1 : inferredDepth
+                    // Subagent files older than both the burn and cache windows cannot contribute
+                    // recent calls or warm subagent caches; keep stat metadata for the transcript
+                    // list without reading up to 1 MiB of historical JSONL per file.
+                    if rev.modified < subagentCutoff {
+                        staleChildren.append(ChildMetadata(url: url, modified: rev.modified, depth: depth))
+                    } else if let child = file(at: url, revision: rev, includesFacts: false, previous: previous) {
+                        children.append((child, direct, depth))
                     }
                 }
             }
@@ -265,6 +276,7 @@ public final class SessionTranscriptScanner: Sendable {
                 mainURL: mainURL,
                 main: mainFile,
                 children: children,
+                staleChildren: staleChildren,
                 ancestors: ancestorLinks,
                 extraSubagents: extraSubagents
             )
@@ -287,9 +299,9 @@ public final class SessionTranscriptScanner: Sendable {
         }
 
         private mutating func file(
-            at url: URL, includesFacts: Bool, previous: State
+            at url: URL, revision knownRevision: TranscriptRevision? = nil, includesFacts: Bool, previous: State
         ) -> TranscriptFile? {
-            guard let revision = TranscriptRevision(url) else { return nil }
+            guard let revision = knownRevision ?? TranscriptRevision(url) else { return nil }
             let existing = tails[url] ?? previous.tails[url]
             if let existing, existing.revision == revision {
                 tails[url] = existing
@@ -414,11 +426,18 @@ private struct CachedPromptCache: Sendable {
     let value: PromptCache?
 }
 
+private struct ChildMetadata: Sendable {
+    let url: URL
+    let modified: Date
+    let depth: Int
+}
+
 private struct SessionFiles {
     let project: URL
     let mainURL: URL
     let main: TranscriptFile?
     let children: [(file: TranscriptFile, directSubagent: Bool, depth: Int)]
+    let staleChildren: [ChildMetadata]
     let ancestors: [TranscriptLink]
     let extraSubagents: [SubagentTranscript]
 
@@ -477,6 +496,20 @@ private struct SessionFiles {
                 path: url.path,
                 depth: info.depth ?? entry.depth,
                 modifiedAt: entry.file.revision.modified,
+                exists: true
+            )
+        } + staleChildren.map { entry -> SubagentTranscript in
+            let url = entry.url
+            let id = url.deletingPathExtension().lastPathComponent
+            let meta = url.deletingPathExtension().appendingPathExtension("meta.json")
+            let info = PromptCacheScanner.metaInfo(meta: meta, id: id)
+            return SubagentTranscript(
+                id: id,
+                label: info.label,
+                parentSessionId: session.sessionId,
+                path: url.path,
+                depth: info.depth ?? entry.depth,
+                modifiedAt: entry.modified,
                 exists: true
             )
         }
