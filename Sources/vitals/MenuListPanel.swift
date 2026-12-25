@@ -101,6 +101,7 @@ final class MenuListPanel: NSPanel {
             reload()
             if !setFrameUsingName(autosaveName) { center() }
             fitHeight()
+            keepRightSideOnScreen()
             // The place is kept from here on. A window that was only made, as for a preview or a
             // check, sits in the screen's corner and must not leave that as its place.
             setFrameAutosaveName(autosaveName)
@@ -205,6 +206,16 @@ final class MenuListPanel: NSPanel {
         target.origin.y += target.height - height
         target.size.height = height
         setFrame(target, display: true)
+    }
+
+    /// A window saved while it was narrower grows to the right, which can push that side off its
+    /// screen or behind a right-hand Dock.
+    private func keepRightSideOnScreen() {
+        let leftEdge = NSPoint(x: frame.minX, y: frame.midY)
+        guard let visible = (NSScreen.screens.first(where: { $0.frame.contains(leftEdge) }) ?? screen ?? NSScreen.main)?.visibleFrame,
+              frame.maxX > visible.maxX
+        else { return }
+        setFrameOrigin(NSPoint(x: max(visible.minX, visible.maxX - frame.width), y: frame.minY))
     }
 
     /// The window's content drawn without showing it, for previews with synthetic rows.

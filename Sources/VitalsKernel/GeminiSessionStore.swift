@@ -513,7 +513,7 @@ public enum GeminiSessionStore {
             // A shared-server process intentionally runs headless in the background without a tty.
             let closed = isShared ? false : (pid.map(lostTerminal) ?? false)
             let cwd = summary.flatMap { GeminiSessionParser.parseWorkspacePath($0.workspaceURIs) }
-                ?? (isShared ? nil : pid.flatMap(processWorkingDirectory))
+                ?? (isShared ? nil : pid.flatMap(Sampler.workingDirectory))
             let transcriptExists = fm.fileExists(atPath: transcriptURL.path)
             let fullExists = fm.fileExists(atPath: fullTranscriptURL.path)
             let subagents: [SubagentTranscript] = (childrenByRoot[id] ?? []).map { child in
@@ -680,19 +680,6 @@ public enum GeminiSessionStore {
         let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
         guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec))
-    }
-
-    /// Current working directory of a running process via `libproc`, used when SQLite has no row yet.
-    public static func processWorkingDirectory(_ pid: Int32) -> String? {
-        var info = proc_vnodepathinfo()
-        let infoSize = Int32(MemoryLayout<proc_vnodepathinfo>.stride)
-        guard pid > 0, proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, infoSize) == infoSize else {
-            return nil
-        }
-        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) {
-            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-        }
-        return path.isEmpty ? nil : path
     }
 
     private static func runningProcesses() -> (agy: [Int32], names: Set<String>) {

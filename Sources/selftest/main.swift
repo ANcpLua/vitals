@@ -617,6 +617,7 @@ do {
 runNumberChecks()
 runChecklistChecks()
 runLauncherChecks()
+runProcessTitleChecks()
 runScanPaceChecks()
 runAgentPlaceChecks()
 runHandoffChecks()

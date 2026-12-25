@@ -251,15 +251,16 @@ public enum Sampler {
                 continue
             }
             let started = info.pbsd.pbi_start_tvsec
+            let command = CommandSignature(info.pbsd)
             let name: String
-            if started != 0, let hit = cached[pid], hit.startSeconds == started {
+            if started != 0, let hit = cached[pid], hit.startSeconds == started, hit.command == command {
                 name = hit.name
                 cacheHits += 1
             } else {
                 fetchedCount += 1
                 name = readName(pid, buffer: &nameBuffer)
                 if started != 0 {
-                    misses.append((pid, Identity(startSeconds: started, name: name)))
+                    misses.append((pid, Identity(startSeconds: started, command: command, name: name)))
                 }
             }
             frames.append(ProcessFrame(
@@ -298,15 +299,31 @@ public enum Sampler {
         return .success(frames)
     }
 
+    private struct CommandSignature: Equatable {
+        /// The 16 bytes of `pbi_comm` and 32 bytes of `pbi_name`, which come with every sample.
+        let comm: UInt128
+        let nameLow: UInt128
+        let nameHigh: UInt128
+
+        init(_ bsd: proc_bsdinfo) {
+            comm = withUnsafeBytes(of: bsd.pbi_comm) { $0.loadUnaligned(as: UInt128.self) }
+            (nameLow, nameHigh) = withUnsafeBytes(of: bsd.pbi_name) { raw in
+                (raw.loadUnaligned(fromByteOffset: 0, as: UInt128.self),
+                 raw.loadUnaligned(fromByteOffset: 16, as: UInt128.self))
+            }
+        }
+    }
+
     private struct Identity {
         let startSeconds: UInt64
+        let command: CommandSignature
         let name: String
     }
 
-    // proc_name is a syscall plus a fresh String per call, and a process's name is
-    // immutable for its lifetime — memoize by (pid, start time); the start time makes
-    // pid reuse safe. Evicted in processes() once a pid disappears, so the cache is
-    // bounded by the live process count.
+    // proc_name is a syscall plus a fresh String per call, so memoize by pid, start time
+    // and command. The start time makes pid reuse safe; pbi_comm and pbi_name change when a
+    // process runs another program with exec, which keeps its pid and start time (seen 2026-12-24).
+    // Evicted in processes() once a pid disappears, so the cache is bounded by the live process count.
     private static let names = OSAllocatedUnfairLock(initialState: [pid_t: Identity]())
 
     // Test hook for the selftest target: proc_name fetches (cache misses) so far.
@@ -342,6 +359,19 @@ public enum Sampler {
         }
         guard length > 0 else { return nil }
         return String(decoding: buffer.prefix(Int(length)), as: UTF8.self)
+    }
+
+    /// The folder a process runs in; nil when it exited or belongs to another user.
+    public static func workingDirectory(_ pid: Int32) -> String? {
+        var info = proc_vnodepathinfo()
+        let infoSize = Int32(MemoryLayout<proc_vnodepathinfo>.stride)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, infoSize) == infoSize else {
+            return nil
+        }
+        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return path.isEmpty ? nil : path
     }
 
     static func footprint(_ pid: pid_t) -> UInt64? {

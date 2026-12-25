@@ -73,7 +73,9 @@ final class SystemWindow {
     }
 
     /// The window with synthetic numbers, drawn without showing it.
-    func previewImage(_ snapshot: Snapshot) -> NSBitmapImageRep? {
+    func previewImage(_ snapshot: Snapshot, folder: @escaping (Int32) -> String?, home: String? = nil) -> NSBitmapImageRep? {
+        processes.folder = folder
+        if let home { processes.home = home }
         _ = record(snapshot)
         fill()
         return window.preview(makePanel)
@@ -119,7 +121,7 @@ private final class SystemHeaderView: NSView {
     private let rows = [MetricBarView(), MetricBarView(), MetricBarView()]
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 352, height: 140))
+        super.init(frame: NSRect(x: 0, y: 0, width: 440, height: 140))
         rows.forEach(addSubview)
     }
 
