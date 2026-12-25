@@ -1,4 +1,5 @@
 import VitalsCore
+import VitalsKernel
 
 // The board must never show a helper like a main agent, nor any name but the one in the mail roster.
 
@@ -44,6 +45,17 @@ func runAgentPlaceChecks() {
     expect(place(nil, [], .agent(7)) == .unlisted && place("") == .unlisted, "an agent without an address got a name")
     expect(AgentPlace.orderers(["@unbekannt", "@localOrchestrator-46", "@localWorker-47"]) == ["@localOrchestrator-46"]
            && AgentPlace.orderers(["@local-45", "@localOrchestrator-46", "@localWorker-47"]) == ["@localOrchestrator-46", "@local-45"], "the agents above are read wrong")
+
+    // Before typing into a terminal: only the agent's own empty input line will do.
+    let esc = "\u{1B}[", border = "\u{1B}[38;5;244m──────"
+    func input(_ line: String, below: String? = nil) -> String? { TmuxPane.input("text\n\(border)\n\(line)\n\(below ?? border)\n  auto mode on") }
+    expect(input("\(esc)39m❯\u{A0}\(esc)2mTry \"fix lint errors\"\(esc)0m") == "" && input("❯ ") == "", "an empty input line is not recognized")
+    expect(input("\(esc)39m❯\u{A0}half a sentence") == "half a sentence", "a draft is not read")
+    expect(input("❯ ", below: "  half a sentence\n\(border)") == "half a sentence" && input("❯ half a", below: "  sentence\n\(border)") == "half a sentence",
+           "a draft that goes on below is not read whole")
+    expect(input("❯ ", below: "\n\(border)") == nil, "a draft of empty lines counts as an empty line")
+    expect(TmuxPane.input("Do you want to proceed?\n❯ 1. Yes\n  2. No") == nil && TmuxPane.input("$ ") == nil && TmuxPane.input("") == nil,
+           "a dialog or a shell counts as the agent's input")
 
     let rows = ["a", "w1", "?", "b", "w2", "lost"]
     let places: [String: AgentPlace] = ["a": .main(name: "@a"), "b": .main(name: "@b"), "?": .unlisted,

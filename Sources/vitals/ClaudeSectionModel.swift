@@ -109,6 +109,8 @@ struct ClaudeSectionModel: Equatable {
     private var places: [String: AgentPlace] = [:]
     /// By row; the rows of the agents above it, nearest first.
     private var above: [String: [String]] = [:]
+    /// By row; how an agent without a mail address can be woken (``RoleDesk``).
+    var offers: [String: RoleOffer] = [:]
     /// False until agent-mail has answered once; until then nobody is known not to be in the mail list.
     var rosterRead = true
     let pendingQuestions: Set<String>
@@ -406,6 +408,19 @@ struct ClaudeSectionModel: Equatable {
         guard let name = session.registryName else { return true }
         let folder = URL(fileURLWithPath: session.cwd).lastPathComponent
         return name.hasPrefix(folder + "-") && name.count == folder.count + 3
+    }
+
+    /// What stands above the two wake buttons, or in their place: which chat it is about, and what happened last.
+    func wakeText(_ row: AgentSessionRow) -> String? {
+        guard let offer = offers[row.stableID] else { return nil }
+let title = chatTitle(row).map { "“\($0)”" } ?? "this chat"
+        let question = offer.choice ? "Types one line into its terminal: wake \(title) as" : ""
+        return [offer.note, question].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// What a wake button says to VoiceOver.
+    func wakeLabel(_ row: AgentSessionRow, _ role: AgentRole) -> String {
+        "Wake \(chatTitle(row) ?? "this chat") as \(role.rawValue): types one line into its terminal"
     }
 
     /// The command that opens this conversation again. The ID is the one the running session has now, so it is

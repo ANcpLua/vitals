@@ -63,6 +63,8 @@ enum MenuInteractionChecks {
         }
         try checkBoardOrder(now: now, telemetry: telemetry)
         try checkTitles(now: now, telemetry: telemetry)
+        try checkRoleDesk(now: now, telemetry: telemetry)
+        try checkTyping()
         // Copy all always prints every agent, including hidden detached workers and cold sessions.
         let copyAll = model.copyAllText()
         guard copyAll.contains("Background skill check"),
@@ -274,6 +276,241 @@ enum MenuInteractionChecks {
               Set(shown.filter { model.attachedHelpers(in: shown).contains($0.stableID) }.map(model.boardName)) == ["@localOrchestrator-02", "@localWorker-03"],
               model.rows.count == shown.count else {
             throw CommandError.failure("The board reads \(names), counted as \(model.rows.count).")
+        }
+    }
+
+    /// One click gives one role: the pane gets one prompt, a second click changes nothing, and the
+    /// row says what happens until the name is in the roster.
+    private static func checkRoleDesk(now: Date, telemetry: ClaudeTelemetrySnapshot) throws {
+        func session(_ pid: Int32, _ status: ClaudeSession.Status) -> ClaudeSession {
+            ClaudeSession(pid: pid, sessionId: "role-\(pid)", name: "role-\(pid)", status: status, cwd: "/example",
+                          startedAt: now, updatedAt: now, version: nil)
+        }
+        func model(_ sessions: [ClaudeSession], peers: [AgentMailPeer] = []) -> ClaudeSectionModel {
+            ClaudeSectionModel(telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: sessions, capturedAt: now), now: now, peers: peers)
+        }
+        guard let pane = TmuxPane(environment: ["TMUX": "/tmp/example,71,0", "TMUX_PANE": "%3"]), pane.server == 71,
+              TmuxPane(environment: ["TMUX": "/tmp/example,71,0", "TMUX_PANE": "%3; rm"]) == nil, TmuxPane(environment: ["TMUX": "/tmp/example", "TMUX_PANE": "%3"]) == nil,
+              TmuxPane(environment: [:]) == nil else {
+            throw CommandError.failure("A tmux pane is not read from its two variables.")
+        }
+        let sent = OSAllocatedUnfairLock(initialState: [String]())
+        let refusal = OSAllocatedUnfairLock<TmuxPane.Refusal?>(initialState: nil)
+        let desk = RoleDesk(pane: { $0 == 3 ? nil : pane }, submit: { _, _, line in
+            sent.withLock { $0.append(line) }
+            return refusal.withLock { $0 }
+        }, alias: { "localOrchestrator-46" })
+        func local(_ address: String, session: String, signedOut: Date? = nil) -> AgentMailPeer {
+            AgentMailPeer(name: "claude-example-\(session)", label: "x", harness: "claude", session: session, live: true, cwd: "/example", address: address, signedOut: signedOut)
+        }
+        // The one that `@orchestrator` means and everybody whom somebody named one, also a web chat that is no longer on
+        // the board and that agent-mail calls by a number. Not who only has the number of an orchestrator, signed out,
+        // or whose inbox has closed.
+        let web = AgentMailPeer(name: "cloud-orchestrator", label: "orchestrator", harness: "cloud", session: "orchestrator", live: false, cwd: "",
+                                address: "cloud-07", lastCallAt: now.addingTimeInterval(-3 * 3_600))
+        let closed = AgentMailPeer(name: "claude-example-closed", label: "orchestrator-old", harness: "claude", session: "closed", live: false, cwd: "/example",
+                                   address: "local-43", reachable: false)
+        let named = AgentMailPeer(name: "claude-example-named", label: "orchestrator-main", harness: "claude", session: "named", live: true, cwd: "/example",
+                                  address: "local-42", aliases: ["orchestrator-main"])
+        let roster = [web, closed, named, local("localOrchestrator-46", session: "o"), local("localWorker-47", session: "w"),
+                      local("localOrchestrator-44", session: "gone", signedOut: now), local("localOrchestrator-45", session: "n"), local("cordinator", session: "c")]
+        let sessions = [session(1, .idle), session(2, .busy), session(3, .idle), session(4, .waiting), session(5, .idle)]
+        let asking = SessionBurn(pid: 5, name: "asks", cwd: "/example", counts: TokenCounts(), minutes: 15, asksUser: true)
+        var board = ClaudeSectionModel(telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: sessions, capturedAt: now), now: now, burns: [5: asking], peers: roster)
+        func offers(_ at: Date = .now) -> [RoleOffer?] {
+            let all = desk.offers(for: board, roster: roster, now: at)
+            return sessions.map { session in board.rows.first { $0.session?.pid == session.pid }.flatMap { all[$0.stableID] } }
+        }
+        func row(_ pid: Int32) -> AgentSessionRow { board.rows.first { $0.session?.pid == pid }! }
+        // One that ended its turn with a question would take the prompt for the answer.
+        let targets = RoleDesk.orchestrators(in: roster, alias: "localOrchestrator-46")
+        let lines = [AgentRole.worker: RoleDesk.prompt(.worker, orchestrators: targets), .orchestrator: RoleDesk.prompt(.orchestrator, orchestrators: targets)]
+        guard offers() == [RoleOffer(lines: lines), .busy, .unreachable, .asksFirst, .asksFirst] else {
+            throw CommandError.failure("The offers of an idle, a working, an unreachable, a waiting and an asking agent read \(offers()).")
+        }
+        // Until agent-mail has answered, nobody is known not to be signed in.
+        board.rosterRead = false
+        guard desk.offers(for: board, roster: nil).isEmpty, board.boardName(row(1)) == "The mail list is not read yet" else {
+            throw CommandError.failure("Agents are offered a role before the mail list was read.")
+        }
+        desk.assign(.worker, to: row(1))
+        board.rosterRead = true
+        _ = offers()
+        func settle(_ done: () -> Bool) { let end = Date().addingTimeInterval(3); while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } }
+        for pid in 1...5 { desk.assign(.worker, to: row(Int32(pid))) }
+        desk.assign(.orchestrator, to: row(1))
+        settle { !sent.withLock { $0.isEmpty } }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        guard targets == ["cloud-07", "local-42", "localOrchestrator-46"], sent.withLock({ $0 }) == [lines[.worker]],
+              offers() == [.waking(.worker), .busy, .unreachable, .asksFirst, .asksFirst],
+              offers(.now.addingTimeInterval(RoleDesk.patience + 5)).first == RoleOffer(lines: lines, note: RoleOffer.noAnswer(.worker).note) else {
+            throw CommandError.failure("Two clicks on one agent, or one on a busy one, sent \(sent.withLock { $0 }); offers \(offers()).")
+        }
+        // After a minute without an answer, or after a wake that was not typed, the choice is there again.
+        refusal.withLock { $0 = .notInFront }
+        _ = offers(.now.addingTimeInterval(RoleDesk.patience + 5))
+        desk.assign(.orchestrator, to: row(1))
+        let refused = RoleOffer(lines: lines, note: RoleOffer.refused(.notInFront).note)
+        settle { offers().first == refused }
+        guard offers().first == refused, sent.withLock({ $0 }) == [lines[.worker], lines[.orchestrator]] else {
+            throw CommandError.failure("A prompt that was not typed reads as under way: \(offers()).")
+        }
+        // The card says which chat is woken, and a button what it does.
+        var shown = board
+        shown.offers = desk.offers(for: board, roster: roster, now: .now)
+        guard shown.wakeText(row(1)) == "\(refused.note) Types one line into its terminal: wake “role-1” as",
+              shown.wakeText(row(2)) == RoleOffer.busy.note, shown.wakeLabel(row(1), .worker) == "Wake role-1 as worker: types one line into its terminal" else {
+            throw CommandError.failure("The wake row reads \(shown.wakeText(row(1)) ?? "nothing").")
+        }
+        let card = AgentCardView(width: 320)
+        var clicked: [AgentRole] = []
+        card.onRole = { clicked.append($1) }
+        func update(_ pid: Int32) { card.update(row(pid), model: shown, expanded: false) }
+        update(1)
+        AgentRole.allCases.forEach { card.roleButtons[$0]?.press() }
+        let help = card.roleButtons[.worker]?.toolTip
+        let reachable = (card.accessibilityChildren() ?? []).compactMap { ($0 as? PillButton)?.accessibilityLabel() }
+        update(2)
+        guard clicked == AgentRole.allCases, help == "Types into its terminal: \(lines[.worker]!)",
+              AgentRole.allCases.allSatisfy({ reachable.contains(shown.wakeLabel(row(1), $0)) }), card.roleButtons.values.allSatisfy(\.isHidden) else {
+            throw CommandError.failure("The wake buttons of a card: \(clicked), \(reachable), \(help ?? "no help").")
+        }
+        let worker = RoleDesk.prompt(.worker, orchestrators: ["cloud-07", "localOrchestrator-46"]), alone = RoleDesk.prompt(.worker, orchestrators: [])
+        let orchestrator = RoleDesk.prompt(.orchestrator, orchestrators: targets)
+        guard worker.hasPrefix("Report to: @cloud-07, @localOrchestrator-46. Vitals: "),
+              worker.contains("`agent-mail report-to @cloud-07 @localOrchestrator-46` and then `agent-mail join`"),
+              alone.contains("`Human:` line"), !alone.contains("report-to"),
+              orchestrator.contains("Run `agent-mail report-to --clear` and then `agent-mail join`"), !orchestrator.contains("Report to:"),
+              [worker, alone, orchestrator].allSatisfy({ !$0.contains("\n") }),
+              RoleDesk.orchestrators(in: [local("orchestrator;x", session: "e")], alias: "orchestrator;x").isEmpty else {
+            throw CommandError.failure("The prompt for a role names the wrong command or report target: \(worker) | \(orchestrator)")
+        }
+        // Once the name is in the roster, the row is an agent like any other; once it signed out, it has none again.
+        let joined = model([sessions[0]], peers: [local("localWorker-02", session: "role-1")])
+        let left = model([sessions[0]], peers: [local("localWorker-02", session: "role-1", signedOut: now)])
+        guard desk.offers(for: joined, roster: roster).isEmpty, joined.rows.first.map(joined.boardName) == "@localWorker-02",
+              left.rows.first.map(left.place) == .unlisted else {
+            throw CommandError.failure("An agent that signed in still offers a role, or one that signed out keeps its name.")
+        }
+    }
+
+    /// Typing into a terminal, with a tmux of its own: only what the agent itself reads gets the line.
+    private static func checkTyping() throws {
+        guard let tmux = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"].first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            Printer.out("skip  typing into tmux: no tmux here")
+            return
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vt-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let socket = folder.appendingPathComponent("s").path
+        @discardableResult func run(_ arguments: [String]) -> String {
+            let task = Process()
+            let output = Pipe()
+            task.executableURL = URL(fileURLWithPath: tmux)
+            task.arguments = ["-S", socket] + arguments
+            task.standardOutput = output
+            task.standardError = FileHandle.nullDevice
+            guard (try? task.run()) != nil else { return "" }
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        defer {
+            run(["kill-server"])
+            try? FileManager.default.removeItem(at: folder)
+        }
+        // A stand-in for an agent, with an input like the one of Claude Code 2.1.358: a long line breaks into rows of 40,
+        // Ctrl-U takes the last row only, and the first Return is missed. It writes down what it hears. Its child has
+        // no terminal of its own but the same variables, as a session has that another agent started.
+        let script = folder.appendingPathComponent("agent.pl")
+        try Data(#"""
+        my $folder = shift; my $draft = ""; my $deaf = 1;
+        unless (my $child = fork) { open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; exec "sleep", "60" }
+        else { open my $file, ">", "$folder/child"; print $file $child }
+        system "stty raw -echo"; $| = 1;
+        sub show { my @rows = $draft =~ /.{1,40}/g; print "\e[H\e[2J------\r\n\xe2\x9d\xaf ", join("\r\n  ", @rows), "\r\n", "\xe2\x94\x80" x 6, "\r\n" }
+        show();
+        while (sysread STDIN, my $key, 1) {
+            if ($key eq "\r") {
+                next if $draft ne "" && $deaf-- > 0;
+                open my $file, ">>", "$folder/heard"; print $file "$draft\n"; $draft = "";
+            } elsif ($key eq "\x15") { my $left = length($draft) % 40 || 40; $draft = length($draft) > $left ? substr($draft, 0, -$left) : "" }
+            else { $draft .= $key }
+            show();
+        }
+        """#.utf8).write(to: script)
+        run(["-f", "/dev/null", "new-session", "-d", "-x", "120", "-y", "20", "-s", "check", "exec /usr/bin/perl \(script.path) \(folder.path)"])
+        func text(_ name: String) -> String { ((try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        func until(_ done: () -> Bool) -> Bool { let end = Date().addingTimeInterval(10); while !done(), Date() < end { usleep(50_000) }; return done() }
+        guard until({ !text("child").isEmpty && run(["capture-pane", "-p", "-t", "check"]).contains("❯") }), let child = Int32(text("child")),
+              let agent = Int32(run(["display-message", "-p", "-t", "check", "#{pane_pid}"])),
+              // What both have in their environment. macOS hides that of its own programs, so it is put together here.
+              let pane = TmuxPane(environment: ["TMUX": "\(socket),\(run(["display-message", "-p", "-t", "check", "#{pid}"])),0",
+                                                "TMUX_PANE": run(["display-message", "-p", "-t", "check", "#{pane_id}"])]) else {
+            throw CommandError.failure("The stand-in agent did not start in tmux.")
+        }
+        let program = URL(fileURLWithPath: tmux)
+        var asked = 0
+        // Longer than a row, as the real one is.
+        let line = "Report to: @example-01. Vitals: run `agent-mail join`; it prints your address, and that is your name."
+        let other = "Report to: another one, and then again a text that takes more than one row of the input."
+        guard pane.submit(line, to: child, tmux: program, isReady: { true }) == .notInFront else {
+            throw CommandError.failure("A line for a child went to its parent's terminal.")
+        }
+        guard pane.submit(line, to: agent, tmux: program, isReady: { asked += 1; return false }) == .changed, asked == 1 else {
+            throw CommandError.failure("A line went to an agent that no longer waits, asked \(asked) times.")
+        }
+        run(["send-keys", "-t", "check", "-l", "half a sentence"])
+        guard until({ run(["capture-pane", "-p", "-t", "check"]).contains("half") }), pane.submit(line, to: agent, tmux: program, isReady: { true }) == .noPrompt else {
+            throw CommandError.failure("A line was added to a draft.")
+        }
+        run(["send-keys", "-t", "check", "C-u"])
+        run(["copy-mode", "-t", "check"])
+        guard until({ !run(["capture-pane", "-p", "-t", "check"]).contains("half") }), pane.submit(line, to: agent, tmux: program, isReady: { true }) == .scrolledBack else {
+            throw CommandError.failure("A line went to a terminal that is scrolled back.")
+        }
+        run(["send-keys", "-t", "check", "-X", "cancel"])
+        guard text("heard").isEmpty, pane.submit(line, to: agent, tmux: program, isReady: { true }) == nil, until({ text("heard") == line }) else {
+            throw CommandError.failure("The agent heard: \(text("heard"))")
+        }
+        // Somebody types in the same moment: their letters do not go along, and nothing stays behind.
+        var typed = false
+        guard pane.submit(other, to: agent, tmux: program, isReady: {
+            if !typed { run(["send-keys", "-t", pane.pane, "-l", "ja"]) }
+            typed = true
+            return true
+        }) == .noPrompt else {
+            throw CommandError.failure("A line was added to what somebody had just begun to type.")
+        }
+        run(["send-keys", "-t", pane.pane, "C-u"])
+        var looks = 0
+        guard until({ TmuxPane.input(run(["capture-pane", "-p", "-t", pane.pane])) == "" }), pane.submit(other, to: agent, tmux: program, isReady: {
+            looks += 1
+            if looks == 2 { run(["send-keys", "-t", pane.pane, "-l", "ja"]) }
+            return true
+        }) == .mixed, TmuxPane.input(run(["capture-pane", "-p", "-t", pane.pane])) == "", text("heard") == line else {
+            throw CommandError.failure("A line went along with what somebody typed, or stayed in the input: \(text("heard"))")
+        }
+        // Synchronized panes all get what one of them gets.
+        run(["split-window", "-d", "-t", "check", "sleep 60"])
+        run(["set-option", "-w", "-t", "check", "synchronize-panes", "on"])
+        guard pane.submit(other, to: agent, tmux: program, isReady: { true }) == .notInFront else {
+            throw CommandError.failure("A line went to every pane of the window.")
+        }
+        run(["set-option", "-w", "-t", "check", "synchronize-panes", "off"])
+        // It stops waiting between the text and the Return: the text is taken back.
+        looks = 0
+        guard pane.submit(other, to: agent, tmux: program, isReady: { looks += 1; return looks == 1 }) == .changed,
+              TmuxPane.input(run(["capture-pane", "-p", "-t", pane.pane])) == "", text("heard") == line else {
+            throw CommandError.failure("A line was sent to an agent that no longer waits, or stayed in its input: \(text("heard"))")
+        }
+        let store = folder.appendingPathComponent("no-store.sqlite")
+        guard RosterNames.isSignedIn("role-1", in: store) == nil else {
+            throw CommandError.failure("Without a readable mail store an agent counts as not signed in.")
+        }
+        guard let stranger = TmuxPane(environment: ["TMUX": "\(socket),1,0", "TMUX_PANE": pane.pane]),
+              stranger.submit(line, to: agent, tmux: program, isReady: { true }) == .unreachable else {
+            throw CommandError.failure("A line went to a tmux server that is not the agent's.")
         }
     }
 

@@ -22,6 +22,7 @@ final class AgentsPanelModel: ObservableObject {
     @Published var exitingKeys: Set<String> = []
     @Published var exitedMessages: [String: String] = [:]
 
+    var onRole: (@MainActor (AgentSessionRow, AgentRole) -> Void)?
     var onShadowChange: (@MainActor () -> Void)?
     var updateShadow: @MainActor (@escaping (inout WebChatShadow) -> Void) -> Void = { change in
         _ = try? WebChatShadowStore().update(change)
@@ -596,6 +597,7 @@ private struct AgentSwiftUICard: View {
                         .truncationMode(.tail)
                 }
                 telemetryRow
+                if let text = model.wakeText(row) { wakeRow(text) }
                 if let alert = model.cardAlert(row) {
                     Text(alert.text)
                         .font(.system(size: 10.5, weight: .semibold))
@@ -628,6 +630,24 @@ private struct AgentSwiftUICard: View {
             }
         }
         .onHover { hovered = $0 }
+    }
+
+    /// How an agent without a mail address is woken: which chat, what happens, and one button for each role.
+    private func wakeRow(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let lines = model.offers[row.stableID]?.lines, !lines.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(AgentRole.allCases, id: \.self) { role in
+                        Button { store.onRole?(row, role) } label: { Text(role.rawValue.capitalized).frame(maxWidth: .infinity) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("Types into its terminal: \(lines[role] ?? "")")
+                            .accessibilityLabel(model.wakeLabel(row, role))
+                    }
+                }
+            }
+        }
     }
 
     private var headerRow: some View {
