@@ -1,0 +1,760 @@
+import AppKit
+import SwiftUI
+import VitalsCore
+import VitalsKernel
+
+/// The mail between agents that is on its way, while its window is open. It reads agent-mail's
+/// store and changes nothing there. A closed window keeps no mail, no connection and no timer.
+@MainActor
+final class MailQueueModel: ObservableObject {
+    /// One chat whose mail the window shows alone, as the card of a web chat asks for it.
+    struct Focus: Equatable {
+        /// The inbox as agent-mail's store names it: `cloud:<chat>`, `claude:<session>`.
+        let inboxID: String
+        let name: String
+
+        init(inboxID: String, name: String) {
+            self.inboxID = inboxID
+            self.name = name
+        }
+
+        init(_ peer: AgentMailPeer) {
+            self.init(inboxID: "\(peer.harness):\(peer.session)", name: "@\(peer.messagingName)")
+        }
+    }
+
+    let isTestQueue: Bool
+    private let store: MailQueueStore
+    private let currentName: @MainActor (String) -> String?
+    private let writePasteboard: @MainActor (String) -> Void
+    private let pause: Duration
+    /// Whether the window can be seen. A covered window reads nothing.
+    var isInView: @MainActor () -> Bool = { true }
+
+    @Published private(set) var queue = MailQueue.empty
+    @Published private(set) var problem: String?
+    /// The problem is that agent-mail has made no store yet: nothing is wrong, there is no mail.
+    @Published private(set) var storeMissing = false
+    @Published private(set) var loaded = false
+    @Published private(set) var focus: Focus?
+    @Published var selection: QueuedMail.ID? {
+        didSet { if selection != oldValue { openSelection() } }
+    }
+    /// The selected mail as Vitals last saw it. It stays while Alexander reads it, also after its
+    /// chat took it from the queue; `openedLeft` says so then.
+    @Published private(set) var opened: QueuedMail?
+    @Published private(set) var openedLeft = false
+    /// Long messages' full texts by their SHA-256, read when asked for.
+    @Published private(set) var fullTexts: [String: String] = [:]
+    @Published private(set) var missingFullTexts: Set<String> = []
+    @Published private(set) var notice: String?
+    @Published private(set) var now = Date()
+
+    private var isOpen = false
+    private var watch: Task<Void, Never>?
+    private var reading = false
+
+    /// - Parameter currentName: The roster's present name for a stored one, or nil to keep it.
+    init(store: MailQueueStore, isTestQueue: Bool = false,
+         currentName: @escaping @MainActor (String) -> String? = { _ in nil },
+         pause: Duration = .seconds(2),
+         writePasteboard: @escaping @MainActor (String) -> Void = { text in
+             NSPasteboard.general.clearContents()
+             NSPasteboard.general.setString(text, forType: .string)
+         }) {
+        self.store = store
+        self.isTestQueue = isTestQueue
+        self.currentName = currentName
+        self.pause = pause
+        self.writePasteboard = writePasteboard
+    }
+
+    /// What the window lists: everything, or one chat's mail.
+    var shown: MailQueue { focus.map { queue.only($0.inboxID) } ?? queue }
+
+    func onOpen() {
+        guard !isOpen else { return }
+        isOpen = true
+        watch = Task { [weak self] in
+            var first = true
+            while !Task.isCancelled {
+                // The store is asked every two seconds whether anything was committed, and read
+                // again only then.
+                if first || self?.isInView() == true {
+                    await self?.reload(onlyIfChanged: !first)
+                    first = false
+                }
+                guard let pause = self?.pause else { return }
+                try? await Task.sleep(for: pause, tolerance: .milliseconds(500))
+            }
+        }
+    }
+
+    func onClose() {
+        guard isOpen else { return }
+        isOpen = false
+        watch?.cancel()
+        watch = nil
+        selection = nil
+        queue = .empty
+        opened = nil
+        openedLeft = false
+        fullTexts = [:]
+        missingFullTexts = []
+        notice = nil
+        problem = nil
+        storeMissing = false
+        loaded = false
+        let store = store
+        Task.detached(priority: .utility) { store.close() }
+    }
+
+    func show(only focus: Focus?) {
+        guard focus != self.focus else { return }
+        self.focus = focus
+        if let selection, !shown.mails.contains(where: { $0.id == selection }) { self.selection = nil }
+    }
+
+    func reload(onlyIfChanged: Bool = false) async {
+        guard isOpen, !reading else { return }
+        reading = true
+        defer { reading = false }
+        let store = store
+        let result = await Task.detached(priority: .utility) { store.read(onlyIfChanged: onlyIfChanged) }.value
+        guard isOpen else { return }
+        now = Date()
+        guard let result else { return }
+        switch result {
+        case .success(let snapshot):
+            let names = currentName
+            let fresh = MailQueue(rows: snapshot.rows, peers: snapshot.peers, truncated: snapshot.truncated) { names($0) }
+            if fresh != queue { queue = fresh }
+            if problem != nil { problem = nil }
+            if storeMissing { storeMissing = false }
+        case .failure(let error):
+            if !queue.isEmpty { queue = .empty }
+            if problem != error.message { problem = error.message }
+            if storeMissing != (error == .missing) { storeMissing = error == .missing }
+            if !loaded { loaded = true }
+            // Nothing is known about the mail now: an open one stays as it was read and is not
+            // said to have left the queue.
+            return
+        }
+        if !loaded { loaded = true }
+        guard let selection else { return }
+        if let current = queue.mails.first(where: { $0.id == selection }) {
+            if opened != current { opened = current }
+            if openedLeft { openedLeft = false }
+        } else if opened != nil, !openedLeft {
+            openedLeft = true
+        }
+    }
+
+    private func openSelection() {
+        notice = nil
+        openedLeft = false
+        opened = selection.flatMap { id in queue.mails.first { $0.id == id } }
+    }
+
+    /// A long message's mail carries its first line; this is all of it once it was read.
+    func text(of mail: QueuedMail) -> String {
+        mail.longText.flatMap { fullTexts[$0] } ?? mail.text
+    }
+
+    func loadFullText(of mail: QueuedMail) {
+        guard let sha = mail.longText, fullTexts[sha] == nil, !missingFullTexts.contains(sha) else { return }
+        let store = store
+        Task { [weak self] in
+            let text = await Task.detached(priority: .utility) { store.longText(sha256: sha) }.value
+            guard let self, self.isOpen else { return }
+            if let text { self.fullTexts[sha] = text } else { self.missingFullTexts.insert(sha) }
+        }
+    }
+
+    func copyText(of mail: QueuedMail) {
+        writePasteboard(text(of: mail))
+        notice = "Copied"
+    }
+}
+
+extension QueuedMail.Place {
+    /// Drawn beside the place's word, never alone.
+    var symbol: String {
+        switch self {
+        case .waiting: "tray.and.arrow.down"
+        case .parked: "moon.zzz"
+        case .shown: "eye"
+        case .leaving: "paperplane"
+        case .atRelay: "cloud"
+        case .held: "hand.raised"
+        case .stopped: "stop.circle"
+        case .unanswered: "questionmark.bubble"
+        }
+    }
+
+    /// System colours, so that light, dark and Increase Contrast each get their own shade.
+    var tint: Color {
+        switch group {
+        case .unread: Color(nsColor: .systemBlue)
+        case .unanswered: Color(nsColor: .secondaryLabelColor)
+        case .yours: Color(nsColor: .systemOrange)
+        }
+    }
+}
+
+/// The feature as the menu sees it: the launcher button with its count, and the window, which
+/// exists only while it is open.
+@MainActor
+final class MailQueueFeature {
+    private let url: URL
+    private let isTestQueue: Bool
+    private var panel: MailQueuePanel?
+    private var summary = MailQueueSummary.empty
+    private var unavailable: String?
+    private var broken: String?
+    private var counting = false
+    private let unseen: Bool
+
+    var onStatusChange: (@MainActor () -> Void)?
+    /// The roster's present name for a name a mail was sent under.
+    var currentName: @MainActor (String) -> String? = { _ in nil }
+
+    /// - Parameter unseen: True makes the window transparent and leaves the application in front
+    ///   where it is, without a saved frame; the checks use it.
+    init(configuration: (url: URL, isTest: Bool) = MailQueueStore.configured(), unseen: Bool = false) {
+        url = configuration.url
+        isTestQueue = configuration.isTest
+        self.unseen = unseen
+    }
+
+    var slice: LauncherSlice {
+        LauncherSlice(id: "mail-queue") { [weak self] in
+            guard let self else { return nil }
+            return LauncherEntry(
+                id: "mail-queue", name: "Mail queue", caption: "Mail queue", face: .symbol("tray.full.fill"),
+                status: .mailQueue(summary, unavailable: unavailable, broken: broken, testQueue: isTestQueue)
+            ) { [weak self] in self?.open() }
+        }
+    }
+
+    var isOpen: Bool { panel?.isVisible == true }
+    /// The open window's model, for the checks.
+    var openModel: MailQueueModel? { isOpen ? panel?.model : nil }
+    /// Whether the feature still holds a window.
+    var holdsWindow: Bool { panel != nil }
+
+    /// Counts the queue for the button when the menu opens. It reads no mail text, keeps no
+    /// connection, and nothing runs between two menus.
+    func refresh() {
+        guard !counting else { return }
+        counting = true
+        let url = url
+        Task { [weak self] in
+            let result = await Task.detached(priority: .utility) {
+                MailQueueStore(url: url).read(includeText: false)
+            }.value
+            guard let self else { return }
+            counting = false
+            let before = (summary, unavailable, broken)
+            switch result {
+            case .success(let snapshot)?:
+                summary = MailQueue(rows: snapshot.rows, peers: snapshot.peers, truncated: snapshot.truncated).summary
+                (unavailable, broken) = (nil, nil)
+            case .failure(.missing)?:
+                (summary, unavailable, broken) = (.empty, MailQueueReadError.missing.message, nil)
+            case .failure(let error)?:
+                (summary, unavailable, broken) = (.empty, nil, error.message)
+            case nil:
+                return
+            }
+            if before != (summary, unavailable, broken) { onStatusChange?() }
+        }
+    }
+
+    /// Opens the window on all mail, or brings it to the front.
+    func open() {
+        show(nil)
+    }
+
+    /// Opens the window on one chat's mail: what waits for it and what it asked.
+    func open(for peer: AgentMailPeer) {
+        show(MailQueueModel.Focus(peer))
+    }
+
+    func close() {
+        panel?.close()
+    }
+
+    private func show(_ focus: MailQueueModel.Focus?) {
+        let panel = panel ?? makePanel()
+        self.panel = panel
+        panel.model.show(only: focus)
+        panel.open(activating: !unseen)
+    }
+
+    private func makePanel() -> MailQueuePanel {
+        let names = currentName
+        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: isTestQueue, currentName: names)
+        let panel = MailQueuePanel(model: model, autosave: !unseen)
+        if unseen { panel.alphaValue = 0 }
+        panel.onClosed = { [weak self, weak panel] in
+            // AppKit still uses the window in the call that closes it.
+            Task { @MainActor [weak self, weak panel] in
+                guard let self, let panel, self.panel === panel, !panel.isVisible else { return }
+                self.panel = nil
+            }
+        }
+        return panel
+    }
+}
+
+@MainActor
+final class MailQueuePanel: NSPanel {
+    let model: MailQueueModel
+    var onClosed: (@MainActor () -> Void)?
+
+    init(model: MailQueueModel, autosave: Bool = true) {
+        self.model = model
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 860, height: 540),
+            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        title = model.isTestQueue ? "Mail queue · test queue" : "Mail queue"
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        contentMinSize = NSSize(width: 640, height: 360)
+        center()
+        if autosave { setFrameAutosaveName("MailQueuePanel") }
+        model.isInView = { [weak self] in self?.isInView == true }
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    func attachContentIfNeeded() {
+        if !(contentView is NSHostingView<MailQueueView>) {
+            contentView = NSHostingView(rootView: MailQueueView(model: model))
+        }
+    }
+
+    /// - Parameter activating: False leaves the application in front where it is; the checks use it.
+    func open(activating: Bool = true) {
+        attachContentIfNeeded()
+        model.onOpen()
+        guard activating else {
+            orderFront(nil)
+            return
+        }
+        makeKeyAndOrderFront(nil)
+        // A choice in the status menu can leave the other application active, and this panel sits
+        // at the normal level. Raise it once above that application's windows.
+        orderFrontRegardless()
+    }
+
+    override func close() {
+        let wasVisible = isVisible
+        model.onClose()
+        super.close()
+        if wasVisible { onClosed?() }
+        // Release the SwiftUI hosting graph after AppKit unwinds the closing event.
+        Task { @MainActor [weak self] in
+            guard let self, !self.isVisible else { return }
+            self.contentView = nil
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        close()
+    }
+
+    // An accessory app has no Edit menu to forward these shortcuts to the text.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            let key = event.charactersIgnoringModifiers
+            if key == "w" {
+                close()
+                return true
+            }
+            if let text = firstResponder as? NSTextView {
+                switch key {
+                case "a": text.selectAll(nil)
+                case "c": text.copy(nil)
+                default: return super.performKeyEquivalent(with: event)
+                }
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+struct MailQueueView: View {
+    @ObservedObject var model: MailQueueModel
+
+    var body: some View {
+        let shown = model.shown
+        VStack(alignment: .leading, spacing: 0) {
+            header(shown)
+            Divider()
+            if shown.isEmpty, model.opened == nil {
+                // Nothing to list and nothing open: the one line stands in the middle of the window.
+                list(shown)
+            } else {
+                // The list keeps its share of the window whatever is selected. A split view moved
+                // its divider with the content: 300 points wide with no mail open, 430 with one.
+                GeometryReader { space in
+                    HStack(spacing: 0) {
+                        list(shown)
+                            .frame(width: Self.listWidth(in: space.size.width))
+                            .frame(maxHeight: .infinity)
+                        Divider()
+                        detail
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+            Divider()
+            Text("Mail between two web chats, and mail the relay still holds for this Mac, is not in agent-mail's store on this Mac and is not listed.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+        }
+        .frame(minWidth: 640, minHeight: 360)
+    }
+
+    /// The list's width: about two fifths of the window, between a width where a row still
+    /// reads and one that leaves the text of the mail the larger half.
+    static func listWidth(in total: CGFloat) -> CGFloat {
+        min(max((total * 0.42).rounded(), 300), 420)
+    }
+
+    private func header(_ shown: MailQueue) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mail between agents that is on its way")
+                        .font(.headline)
+                    Text("Read only. Your own mailbox is in Messages, and held mail is decided in Waiting for you.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(shown.summary.text)
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("In this list: \(shown.summary.text)")
+            }
+            if model.isTestQueue {
+                Label("Test queue: invented mail from the folder that \(MailQueueStore.directoryKey) names.",
+                      systemImage: "testtube.2")
+                    .font(.caption)
+            }
+            if let focus = model.focus {
+                HStack(spacing: 8) {
+                    Label("Only the mail of \(focus.name): what waits for it and what it sent.",
+                          systemImage: "line.3.horizontal.decrease.circle")
+                        .font(.callout)
+                    Spacer()
+                    Button("Show all mail") { model.show(only: nil) }
+                        .controlSize(.small)
+                }
+            }
+            if shown.truncated {
+                Label("Only the newest \(MailQueueStore.rowLimit.formatted()) mails are listed. Older ones are in agent-mail's store and not shown, so mail at the relay that did not pass through this Mac is not counted.",
+                      systemImage: "ellipsis.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let problem = model.problem {
+                if model.storeMissing {
+                    // No store is no fault: the button says "off" for it, and the window says why.
+                    Label("\(problem).", systemImage: "tray")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private func list(_ shown: MailQueue) -> some View {
+        if shown.isEmpty {
+            VStack(spacing: 6) {
+                if model.loaded {
+                    Image(systemName: "tray")
+                        .font(.title)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(model.problem == nil ? emptyText : "Nothing to show.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Reading the mail queue")
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List(selection: $model.selection) {
+                ForEach(QueuedMail.Group.allCases, id: \.self) { group in
+                    let mails = shown.mails(in: group)
+                    if !mails.isEmpty {
+                        Section("\(group.title) · \(mails.count)") {
+                            ForEach(mails) { mail in
+                                MailQueueRowView(mail: mail, now: model.now)
+                                    .tag(mail.id)
+                            }
+                        }
+                    }
+                }
+                if !shown.elsewhere.isEmpty {
+                    // With its count, the sections add up to the number in the header.
+                    Section("At the relay only · \(shown.elsewhere.reduce(0) { $0 + $1.count })") {
+                        ForEach(shown.elsewhere) { rest in
+                            Label(rest.sentence, systemImage: "cloud")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .selectionDisabled()
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .accessibilityLabel("Mail on its way")
+        }
+    }
+
+    private var emptyText: String {
+        if let focus = model.focus {
+            return "No mail waits for \(focus.name), and none it sent is unread or unanswered."
+        }
+        return "No mail is on its way."
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        if let mail = model.opened {
+            MailQueueDetailView(model: model, mail: mail, left: model.openedLeft)
+        } else {
+            Text(model.shown.mails.isEmpty ? "" : "Select a mail to read it.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+private struct MailQueueChip: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.medium))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(.quaternary))
+    }
+}
+
+private struct MailQueueRowView: View {
+    let mail: QueuedMail
+    let now: Date
+
+    private var age: String {
+        let age = Format.age(since: mail.sentAt, now: now)
+        return age == "just now" ? age : "\(age) ago"
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: mail.place.symbol)
+                .foregroundStyle(mail.place.tint)
+                .frame(width: 18)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    // Each name is cut on its own, so a long one never takes the arrow or the other name.
+                    Text(mail.sender)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("→")
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    Text(mail.recipient)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(age)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                .font(.callout.weight(.semibold))
+                Text(mail.firstLine)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                HStack(spacing: 5) {
+                    MailQueueChip(mail.place.word)
+                    if mail.kind != .message { MailQueueChip(mail.kind.word) }
+                    if mail.urgent { MailQueueChip("urgent") }
+                    if mail.longText != nil { MailQueueChip("long") }
+                }
+            }
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(mail.spoken)
+        .accessibilityValue(spokenDetails)
+    }
+
+    private var spokenDetails: String {
+        var parts: [String] = []
+        if mail.urgent { parts.append("urgent") }
+        if mail.longText != nil { parts.append("long message") }
+        parts.append("sent \(age)")
+        return parts.joined(separator: ", ")
+    }
+}
+
+private struct MailQueueDetailView: View {
+    @ObservedObject var model: MailQueueModel
+    let mail: QueuedMail
+    let left: Bool
+
+    private var sent: String {
+        let age = Format.age(since: mail.sentAt, now: model.now)
+        return "sent \(mail.sentAt.formatted(date: .abbreviated, time: .shortened))"
+            + (age == "just now" ? " · just now" : " · \(age) ago")
+    }
+
+    private var names: some View {
+        Text("\(mail.sender) → \(mail.recipient)")
+            .font(.headline)
+            .textSelection(.enabled)
+            .accessibilityLabel("From \(mail.sender) to \(mail.recipient)")
+    }
+
+    private var sentLine: some View {
+        Text(sent)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Agents' names are long: the time stands beside them only where both fit one line.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    names
+                    Spacer(minLength: 8)
+                    sentLine
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    names.fixedSize(horizontal: false, vertical: true)
+                    sentLine
+                }
+            }
+            HStack(spacing: 6) {
+                Label(left ? "left the queue" : mail.place.word, systemImage: left ? "checkmark.circle" : mail.place.symbol)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(left ? Color(nsColor: .secondaryLabelColor) : mail.place.tint)
+                MailQueueChip(mail.kind.word)
+                if mail.urgent { MailQueueChip("urgent") }
+                if mail.longText != nil { MailQueueChip("long") }
+            }
+            .accessibilityElement(children: .combine)
+            Text(left
+                 ? "No longer in the queue: its chat has read it, or it was answered or taken back. This is the text as Vitals last saw it."
+                 : mail.place.sentence(recipient: mail.recipient))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let note = mail.note {
+                Text(note)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            MailQueueTextView(text: model.text(of: mail))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let sha = mail.longText, model.fullTexts[sha] == nil {
+                if model.missingFullTexts.contains(sha) {
+                    Label("agent-mail no longer keeps the full text of this long message.", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                } else {
+                    Button("Show the whole long message") { model.loadFullText(of: mail) }
+                        .controlSize(.small)
+                }
+            }
+            HStack(spacing: 8) {
+                Button("Copy text") { model.copyText(of: mail) }
+                    .controlSize(.small)
+                if let notice = model.notice {
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !mail.messageID.isEmpty {
+                    Text("ID \(mail.messageID)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .padding(12)
+    }
+}
+
+/// The mail's text: selectable, scrolling, and quick with a long message, which a SwiftUI text is not.
+private struct MailQueueTextView: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        guard let view = scroll.documentView as? NSTextView else { return scroll }
+        view.isEditable = false
+        view.isSelectable = true
+        view.isRichText = false
+        view.drawsBackground = false
+        view.font = .preferredFont(forTextStyle: .body)
+        view.textColor = .labelColor
+        // The text starts where the lines above it start.
+        view.textContainerInset = NSSize(width: 0, height: 6)
+        view.textContainer?.lineFragmentPadding = 0
+        view.setAccessibilityLabel("Mail text")
+        view.string = text
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView, view.string != text else { return }
+        view.string = text
+        view.scroll(.zero)
+    }
+}

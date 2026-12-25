@@ -29,8 +29,8 @@ button that opens a window, and nothing that runs while the window is closed. Wh
 reports is decided in `VitalsCore` (`LauncherStatus`) and tested with sample data; a feature
 whose content is a list of rows shows it in a `MenuListPanel` behind a `WindowSlot`, which
 holds the window only while it is open. `vitals launcher-preview DIRECTORY` draws the
-launcher and both window kinds, and **Waiting for you** and one checklist in dark and light,
-from invented states.
+launcher and both window kinds, and **Waiting for you**, one checklist and **Mail queue** in dark
+and light, from invented states.
 
 Keep changes to registry fields or provider checks aligned with the
 [schema](schema/keys.schema.json), [example](examples/keys.example.json) and setup guide.
@@ -71,13 +71,13 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   that shows a control is reachable, not that a click works.
 - Full-screen screenshots hide every app that is not approved and leave it hidden, so show those
   apps again when you are done, and do not take the screen while Alexander is working at the Mac.
-- The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages** and **Checklists**
-  show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
+- The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages**, **Mail queue** and
+  **Checklists** show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
   2026-12-10 and, minutes after letting it through once, the one that opens **Transcripts**. Where
   it lets a click through, the window's title read through accessibility is the proof, with no
   screenshot while the window is open; a refused click goes to Alexander on the `Human:` line.
-  **Clipboard** is proven on a test history (below). A tick in the checklist window is recorded as
-  Alexander's. Screenshots of the menu show the agents' names and stay out of the repository.
+  **Clipboard** is proven on a test history and **Mail queue** on a test queue (both below). A tick
+  in the checklist window is recorded as Alexander's. Screenshots of the menu show the agents' names and stay out of the repository.
 - A feature window opens with no row in keyboard focus. Click its title bar, then Tab reaches the
   first row and Shift-Tab the last. The clipboard panel closes when Vitals stops being active, so
   what a proof does in it belongs in the batch that opened it.
@@ -88,6 +88,12 @@ hold secrets: `defaults write dev.ancplua.vitals ClipboardStoreDirectory -string
 and a restart point the installed app at a history in that folder, and the menu row and the panel
 say **test history** until `defaults delete dev.ancplua.vitals ClipboardStoreDirectory` and
 another restart. `swift run selftest clipboard-fixture /absolute/folder 300` fills such a folder.
+
+For the mail queue window, do the same on a test queue, because the real one is the agents' mail:
+`swift run selftest mail-queue-fixture /absolute/folder` writes an invented store in agent-mail's
+layout, and `defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder`
+with a restart points the installed app at it. The button's state and the window's title say
+**test queue** until `defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart.
 
 Selftests are executables so Command Line Tools suffice. Use `./pack.sh DIRECTORY`
 when you need to keep a signed app for inspection. DIRECTORY is a temporary one or one whose

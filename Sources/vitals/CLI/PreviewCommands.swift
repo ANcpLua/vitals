@@ -107,13 +107,18 @@ enum PreviewCommands {
                 entry("mcp", "MCP servers", "MCP", .symbol("server.rack"), .servers(calm ? 5 : 0, tools: 62, probing: false)),
                 entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
                       LauncherStatus(.neutral, "your mailbox, @human")),
+                entry("mail-queue", "Mail queue", "Mail queue", .symbol("tray.full.fill"),
+                      .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2))),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
                       LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips"))
             ]
         }
-        for (name, calm) in [("launcher-calm", true), ("launcher-attention", false)] {
-            let launcher = LauncherView(entries: entries(calm: calm), width: MenuBarController.menuWidth) {}
+        // The launcher is 388 points wide above a list of agents and 352 beside the quota block.
+        for (name, calm, width) in [("launcher-calm", true, MenuBarController.menuWidth),
+                                    ("launcher-attention", false, MenuBarController.menuWidth),
+                                    ("launcher-beside-quota", false, 352)] {
+            let launcher = LauncherView(entries: entries(calm: calm), width: width) {}
             let container = NSView(frame: launcher.frame)
             container.appearance = NSAppearance(named: .darkAqua)
             container.wantsLayer = true
@@ -133,7 +138,11 @@ enum PreviewCommands {
         try write(MenuInteractionChecks.sampleListPanel().previewImage(), "list-window")
         let checklists = try ChecklistPanel.previewImages()
         for (name, image) in checklists { try write(image, name) }
-        let names = ["launcher-calm", "launcher-attention", "system-window", "list-window"] + checklists.map(\.name)
+        let mailQueue = try MailQueuePanelChecks.previewImages()
+        for (name, image) in mailQueue { try write(image, name) }
+        let names = ["launcher-calm", "launcher-attention", "launcher-beside-quota", "system-window", "list-window"]
+            + checklists.map(\.name)
+            + mailQueue.map(\.name)
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }
 

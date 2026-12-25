@@ -38,6 +38,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Stay awake | the modes | holding, off, or why it cannot hold |
 | MCP | Claude Code's MCP servers | servers and tools |
 | Messages | your mailbox, `@human` | nothing yet |
+| Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save Manually |
 
@@ -107,6 +108,42 @@ run ([setup](docs/agent-setup.md)).
 
 **Request a reply** tracks the request until the recipient answers or it expires.
 Incoming messages appear in **Inbox**. **Keep on top** pins the window above other apps.
+
+**Mail queue** shows what the agents wrote to each other and what nobody has read or answered
+yet. Your own mailbox is not in it. The window reads agent-mail's store on this Mac and changes
+nothing there. It has three lists, oldest mail first:
+
+- **Not read yet**: mail in a local agent's inbox (`waits`, or `waits quietly` when it does not
+  wake the chat), mail a hook has shown while the chat's log has not confirmed that it arrived
+  (`shown`), mail on this Mac on its way to the relay (`leaving`), and mail the relay keeps
+  until a web chat reads it (`at the relay`).
+- **Read, no answer yet**: a request its recipient has read and not answered.
+- **Waiting for you**: held and stopped mail. It is listed to be read; you release, drop,
+  continue or dismiss it in **Waiting for you** of the checklist window, as before.
+
+Select a mail to read it. The right half names sender, recipient and time, says in a sentence
+where the mail is, and shows the text, which you can select or take with **Copy text**. A long
+message shows its first line until you press **Show the whole long message**. A mail that its
+chat reads while you look at it stays there with **left the queue**. For a web chat the relay
+counts unread mail that never passed through this Mac, such as mail from another web chat;
+**At the relay only** says how many, and Vitals cannot show their text. Mail between two web
+chats and mail the relay still holds for this Mac are not listed, and the window says so.
+
+The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
+keeps nothing between two menus. The open window asks the store every two seconds whether
+anything was written and reads again only then; a covered or closed window does not ask.
+
+To try the window without the agents' mail, point Vitals at a test queue and restart it. The
+button's state and the window's title say **test queue** while it is set.
+
+```sh
+swift run selftest mail-queue-fixture /absolute/folder
+defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder
+launchctl kickstart -k "gui/$(id -u)/dev.ancplua.vitals"
+```
+
+`defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart return to
+agent-mail's store.
 
 **Questions** shows the options a working Claude Code session has
 presented. **Poll other agents** requests their votes through agent-mail. Each

@@ -20,6 +20,9 @@ case "clipboard-bench":
 case "clipboard-fixture":
     writeClipboardFixture(Array(CommandLine.arguments.dropFirst(2)))
     exit(0)
+case "mail-queue-fixture":
+    writeMailQueueFixture(Array(CommandLine.arguments.dropFirst(2)))
+    exit(0)
 default:
     break
 }
@@ -632,6 +635,7 @@ runGeminiSessionChecks()
 runWebChatShadowChecks()
 runAgentSessionCopyChecks()
 runTranscriptLedgerChecks()
+runMailQueueChecks()
 
 do {
     try await runAgentMailChecks()

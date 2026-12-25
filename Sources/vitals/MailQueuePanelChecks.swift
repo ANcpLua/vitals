@@ -1,0 +1,245 @@
+import AppKit
+import SQLite3
+import SwiftUI
+import VitalsCore
+import VitalsKernel
+
+// Runs inside menu-overflow-selftest, on an invented store; no real mail is read.
+@MainActor
+enum MailQueuePanelChecks {
+    static func run() throws {
+        func wait(_ what: String, until done: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(6)
+            while !done(), Date() < deadline {
+                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
+            }
+            if !done() { throw CommandError.failure("The mail queue check timed out: \(what).") }
+        }
+        func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitals-mail-queue-panel-\(getpid())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try MailQueueFixture.write(to: root)
+        func change(_ sql: String) throws {
+            var writer: OpaquePointer?
+            defer { sqlite3_close_v2(writer) }
+            guard sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+                  sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else {
+                throw CommandError.failure("The invented mail store could not be changed: \(sql)")
+            }
+        }
+
+        // Closures that run on the main actor may not change a local variable, so a box holds what they record.
+        @MainActor final class Record {
+            var redraws = 0
+            var copied: [String] = []
+        }
+        let record = Record()
+
+        // The button says nothing before the menu asks, then counts what no chat has read.
+        let feature = MailQueueFeature(configuration: (url, true), unseen: true)
+        feature.onStatusChange = { record.redraws += 1 }
+        guard let idle = feature.slice.entry(), idle.id == "mail-queue", idle.name == "Mail queue",
+              idle.caption == "Mail queue", idle.face == .symbol("tray.full.fill"),
+              idle.status.badge == nil, idle.status.text == "no mail on its way · test queue" else {
+            throw CommandError.failure("The mail queue button counted before the menu asked, or lost its name or icon.")
+        }
+        feature.refresh()
+        try wait("the button's count") { record.redraws == 1 }
+        guard let counted = feature.slice.entry(), counted.status.tone == .neutral, counted.status.badge == "8",
+              counted.status.text == "8 not read · 1 not answered · 2 held for you · test queue" else {
+            throw CommandError.failure("The mail queue button does not count the invented queue: \(String(describing: feature.slice.entry()?.status)).")
+        }
+        feature.refresh()
+        settle(0.4)
+        guard record.redraws == 1 else {
+            throw CommandError.failure("An unchanged mail count redrew the launcher.")
+        }
+        let absent = MailQueueFeature(configuration: (root.appendingPathComponent("absent/mail.sqlite"), false), unseen: true)
+        absent.refresh()
+        try wait("the count of a missing store") { absent.slice.entry()?.status.tone == .off }
+        guard absent.slice.entry()?.status.text == "agent-mail has no mail store yet" else {
+            throw CommandError.failure("A Mac without agent-mail's store does not show the mail queue button as off.")
+        }
+
+        // The window names a chat as the store names its inbox, also where the roster is older, and
+        // asks the roster only about a name whose inbox the store does not have.
+        let rosterNames = ["builder": "builder-stale", "cloud-unverified-sample": "cloud-unverified-renamed"]
+        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true,
+                                   currentName: { rosterNames[$0] },
+                                   pause: .milliseconds(40), writePasteboard: { record.copied.append($0) })
+        let panel = MailQueuePanel(model: model, autosave: false)
+        panel.alphaValue = 0
+        model.isInView = { true }
+        guard panel.title == "Mail queue · test queue", model.queue.isEmpty, !model.loaded else {
+            throw CommandError.failure("The mail queue window read its store before it was opened, or does not say that it shows a test queue.")
+        }
+        panel.open(activating: false)
+        try wait("the first read") { model.loaded }
+        guard panel.isVisible, panel.contentView is NSHostingView<MailQueueView>, model.problem == nil,
+              model.shown.summary == MailQueueSummary(unread: 8, unanswered: 1, yours: 2),
+              model.shown.mails.first?.sender == "@builder", model.opened == nil else {
+            throw CommandError.failure("The open mail queue window does not list the invented queue: \(model.shown.summary.text), \(model.problem ?? "no problem").")
+        }
+        guard model.shown.mails.contains(where: { $0.place == .held && $0.sender == "@cloud-unverified-renamed" }) else {
+            throw CommandError.failure("The mail queue window does not ask the roster about a sender whose inbox the store does not have.")
+        }
+
+        // The list keeps its share of the window, so that opening a mail does not move the rows.
+        guard MailQueueView.listWidth(in: 640) == 300, MailQueueView.listWidth(in: 860) == 361,
+              MailQueueView.listWidth(in: 1_600) == 420 else {
+            throw CommandError.failure("The mail list is not about two fifths of its window, between 300 and 420 points.")
+        }
+
+        // A mail that its chat reads while Alexander has it open stays readable and says that it left.
+        let first = model.shown.mails[0]
+        model.selection = first.id
+        guard model.opened == first, !model.openedLeft else {
+            throw CommandError.failure("Selecting a mail did not open it.")
+        }
+        try change("UPDATE mail SET seen=1, reply_to=NULL WHERE n=1")
+        try wait("the selected mail leaving the queue") { model.openedLeft }
+        guard model.opened?.id == first.id, model.opened?.text == first.text, model.selection == first.id,
+              !model.queue.mails.contains(where: { $0.id == first.id }), model.shown.summary.unread == 7 else {
+            throw CommandError.failure("A mail that left the queue while it was open vanished, or is still listed.")
+        }
+
+        // A long message shows its first line until all of it is asked for; Copy takes what is shown.
+        guard let long = model.shown.mails.first(where: { $0.longText != nil }), let sha = long.longText else {
+            throw CommandError.failure("The invented queue has no long message.")
+        }
+        model.selection = long.id
+        guard model.opened == long, !model.openedLeft, model.text(of: long) == long.text,
+              long.text.contains("agent-mail blob \(sha)") else {
+            throw CommandError.failure("A long message did not open with its short body.")
+        }
+        model.loadFullText(of: long)
+        try wait("the long message's text") { model.fullTexts[sha] != nil }
+        model.copyText(of: long)
+        guard model.text(of: long) == MailQueueFixture.longText, record.copied == [MailQueueFixture.longText],
+              model.notice == "Copied" else {
+            throw CommandError.failure("The whole long message was not shown or copied.")
+        }
+
+        // One chat's mail: what waits for it and what it sent. A selection outside it is given up.
+        let webChat = AgentMailPeer(name: "cloud-sample-web-7k2p", label: "sample-web-7k2p", harness: "cloud",
+                                    session: "sample-web-7k2p", live: false, cwd: "", address: "cloud-07")
+        let focus = MailQueueModel.Focus(webChat)
+        guard focus.inboxID == MailQueueFixture.webChat, focus.name == "@cloud-07" else {
+            throw CommandError.failure("A roster entry does not name its inbox as agent-mail's store does: \(focus).")
+        }
+        model.show(only: focus)
+        guard model.shown.mails.count == 5, model.shown.elsewhere.map(\.count) == [1], model.selection == long.id,
+              model.shown.mails.contains(where: { $0.place == .unanswered && $0.sender == "@cloud-07" }) else {
+            throw CommandError.failure("The window does not show one web chat's mail: \(model.shown.mails.map(\.spoken)).")
+        }
+        model.show(only: MailQueueModel.Focus(inboxID: MailQueueFixture.docs, name: "@neon-docs"))
+        guard model.shown.mails.count == 2, model.selection == nil, model.opened == nil else {
+            throw CommandError.failure("A selection outside the chosen chat's mail was kept: \(model.shown.mails.map(\.spoken)).")
+        }
+        model.show(only: nil)
+        guard model.focus == nil, model.shown.summary.unread == 7 else {
+            throw CommandError.failure("Show all mail did not bring the whole queue back.")
+        }
+
+        // A read that fails says so and knows nothing about the mail: an open mail stays as it
+        // was read and is not said to have left the queue.
+        let kept = model.shown.mails[0]
+        model.selection = kept.id
+        guard model.opened == kept else {
+            throw CommandError.failure("Selecting a mail before the failing read did not open it.")
+        }
+        try change("ALTER TABLE mail RENAME COLUMN state TO was_state")
+        try wait("the read of a store that lost a column") { model.problem != nil }
+        guard model.opened == kept, !model.openedLeft, model.queue.isEmpty, !model.storeMissing else {
+            throw CommandError.failure("A failed read closed the open mail or said that it left the queue.")
+        }
+        try change("ALTER TABLE mail RENAME COLUMN was_state TO state")
+        try wait("the read after the store was whole again") { model.problem == nil }
+        guard model.opened == kept, !model.openedLeft, model.shown.summary.unread == 7 else {
+            throw CommandError.failure("The queue did not come back after a failed read.")
+        }
+
+        // A covered window reads nothing, and a closed one keeps nothing.
+        model.isInView = { false }
+        settle(0.2)
+        try change("UPDATE mail SET seen=1 WHERE n=2")
+        settle(0.3)
+        guard model.shown.summary.unread == 7 else {
+            throw CommandError.failure("A covered mail queue window read its store.")
+        }
+        model.isInView = { true }
+        try wait("the read after the window came back into view") { model.shown.summary.unread == 6 }
+        model.selection = model.shown.mails.first?.id
+        panel.close()
+        guard !panel.isVisible, model.queue.isEmpty, model.opened == nil, model.selection == nil,
+              model.fullTexts.isEmpty, !model.loaded else {
+            throw CommandError.failure("The closed mail queue window kept mail in memory.")
+        }
+        try change("UPDATE mail SET seen=1 WHERE n=4")
+        settle(0.3)
+        guard model.queue.isEmpty, !model.loaded else {
+            throw CommandError.failure("The closed mail queue window read its store.")
+        }
+
+        // The feature opens the window for one chat, brings the whole queue back on its button,
+        // and lets go of the window once it closed.
+        feature.open(for: webChat)
+        guard feature.isOpen, let opened = feature.openModel, opened.focus == focus, opened.isTestQueue else {
+            throw CommandError.failure("The mail queue did not open for one web chat.")
+        }
+        try wait("the read of the window the feature opened") { opened.loaded }
+        guard opened.shown.mails.allSatisfy({ $0.involves(MailQueueFixture.webChat) }), !opened.shown.mails.isEmpty else {
+            throw CommandError.failure("The window opened for one web chat lists other chats' mail.")
+        }
+        feature.slice.entry()?.open()
+        guard feature.isOpen, feature.openModel === opened, opened.focus == nil else {
+            throw CommandError.failure("The mail queue button did not show all mail in the open window.")
+        }
+        feature.close()
+        try wait("the feature letting go of its closed window") { !feature.holdsWindow }
+        guard !feature.isOpen, opened.queue.isEmpty else {
+            throw CommandError.failure("The mail queue feature kept its closed window's mail.")
+        }
+    }
+
+    /// The window on the invented queue, dark and light, with a request open.
+    static func previewImages() throws -> [(name: String, image: NSBitmapImageRep)] {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitals-mail-queue-preview-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try MailQueueFixture.write(to: root)
+        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, pause: .milliseconds(200),
+                                   writePasteboard: { _ in })
+        let panel = MailQueuePanel(model: model, autosave: false)
+        panel.alphaValue = 0
+        defer { panel.close() }
+        func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        panel.open(activating: false)
+        let deadline = Date(timeIntervalSinceNow: 10)
+        while !model.loaded, Date() < deadline { settle(0.05) }
+        model.selection = model.shown.mails.first?.id
+        var images: [(name: String, image: NSBitmapImageRep)] = []
+        for (name, appearance) in [("mail-queue", NSAppearance.Name.darkAqua), ("mail-queue-light", .aqua)] {
+            panel.appearance = NSAppearance(named: appearance)
+            panel.setContentSize(NSSize(width: 860, height: 540))
+            settle(0.8)
+            guard let content = panel.contentView,
+                  let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }
+            // The window's ground does not draw off screen; its colour is laid down first.
+            if let context = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    NSRect(origin: .zero, size: rep.size).fill()
+                }
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            content.cacheDisplay(in: content.bounds, to: rep)
+            images.append((name, rep))
+        }
+        return images
+    }
+}
