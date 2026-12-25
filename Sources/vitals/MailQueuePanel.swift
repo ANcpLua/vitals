@@ -63,7 +63,8 @@ final class MailQueueModel: ObservableObject {
 
     private var isOpen = false
     private var watch: Task<Void, Never>?
-    private var reading = false
+    /// True while a read of the store is under way.
+    private(set) var reading = false
     private var readAgain = false
 
     /// - Parameter currentName: The roster's present name for a stored one, or nil to keep it.

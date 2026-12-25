@@ -344,7 +344,13 @@ enum MailQueuePanelChecks {
         }
         // The relay's answer does not make a covered window read. It reads once, in full, when it
         // is in view again: the store did not change, so a read that asks for changes would find none.
+        // A read that began while the window was in view may still end; the answer comes after it.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         model.isInView = { false }
+        try wait("the reads that began before the window was covered") { !model.reading }
+        guard model.queue.mails.first(where: { $0.id == hosted.id })?.place == .removing else {
+            throw CommandError.failure("The mail to a web chat stopped being shown as being removed before the relay answered.")
+        }
         center.answered(key: hosted.messageID, status: .read)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         guard model.queue.mails.first(where: { $0.id == hosted.id })?.place == .removing else {
