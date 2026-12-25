@@ -138,6 +138,24 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("Show all mail did not bring the whole queue back.")
         }
 
+        // A read that fails says so and knows nothing about the mail: an open mail stays as it
+        // was read and is not said to have left the queue.
+        let kept = model.shown.mails[0]
+        model.selection = kept.id
+        guard model.opened == kept else {
+            throw CommandError.failure("Selecting a mail before the failing read did not open it.")
+        }
+        try change("ALTER TABLE mail RENAME COLUMN state TO was_state")
+        try wait("the read of a store that lost a column") { model.problem != nil }
+        guard model.opened == kept, !model.openedLeft, model.queue.isEmpty, !model.storeMissing else {
+            throw CommandError.failure("A failed read closed the open mail or said that it left the queue.")
+        }
+        try change("ALTER TABLE mail RENAME COLUMN was_state TO state")
+        try wait("the read after the store was whole again") { model.problem == nil }
+        guard model.opened == kept, !model.openedLeft, model.shown.summary.unread == 7 else {
+            throw CommandError.failure("The queue did not come back after a failed read.")
+        }
+
         // A covered window reads nothing, and a closed one keeps nothing.
         model.isInView = { false }
         settle(0.2)

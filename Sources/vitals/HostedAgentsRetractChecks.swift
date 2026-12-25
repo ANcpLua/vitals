@@ -83,7 +83,7 @@ extension HostedAgentsChecks {
         // A relay that does not name `retract` drops the link on the frame, so none is sent to it.
         let first = "550e8400-e29b-41d4-a716-446655440101"
         let second = "550e8400-e29b-41d4-a716-446655440102"
-        try center.ask(MailRetraction(key: first, chat: "sample-web-7k2p", recipient: "@cloud-07", askedAt: Date()))
+        center.ask(MailRetraction(key: first, chat: "sample-web-7k2p", recipient: "@cloud-07", askedAt: Date()))
         relay.send(#"{"type":"hosted_roster","inboxes":[],"blob_max":262144}"#)
         try await Task.sleep(for: .milliseconds(900))
         guard retracts().isEmpty, !center.relayTakesRetract, center.underwayKeys == [first] else {
@@ -96,7 +96,7 @@ extension HostedAgentsChecks {
               retracts()[0].contains(first), retracts()[0].contains("\"to_chat\":\"sample-web-7k2p\"") else {
             throw CommandError.failure("The link did not ask a relay that takes mail back: \(retracts())")
         }
-        try center.ask(MailRetraction(key: second, chat: "sample-web-9m4x", recipient: "@cloud-09", askedAt: Date()))
+        center.ask(MailRetraction(key: second, chat: "sample-web-9m4x", recipient: "@cloud-09", askedAt: Date()))
         guard await until(15, { retracts().count == 2 }), retracts()[1].contains(second) else {
             throw CommandError.failure("A second mail that was taken back did not reach the relay: \(retracts())")
         }
@@ -149,11 +149,41 @@ extension HostedAgentsChecks {
               waiting.load().isEmpty, recorded().contains("_queue-drop \(second) --relay-removed read") else {
             throw CommandError.failure("The relay's `read` did not end the removal as already read: \(center.records)")
         }
+        // agent-mail keeps refusing: after the third answer this connection stops asking, the
+        // question stays on record, and the outcome says that the answer is not recorded.
+        let third = "550e8400-e29b-41d4-a716-446655440103"
+        center.ask(MailRetraction(key: third, chat: "sample-web-7k2p", recipient: "@cloud-07", askedAt: Date()))
+        guard await until(15, { retracts().count == 6 }), retracts()[5].contains(third) else {
+            throw CommandError.failure("A third mail that was taken back did not reach the relay: \(retracts())")
+        }
+        try Data().write(to: refuse)
+        for attempt in 1...HostedAgentsLink.retractRecordAttempts {
+            relay.send(#"{"type":"retract_ack","key":"\#(third)","status":"removed"}"#)
+            let handed = "_queue-drop \(third) --relay-removed removed"
+            guard await until(15, { recorded().filter { $0 == handed }.count == attempt }) else {
+                throw CommandError.failure("Answer \(attempt) about the third mail was not handed to agent-mail: \(recorded())")
+            }
+            if attempt < HostedAgentsLink.retractRecordAttempts {
+                guard await until(20, { retracts().count == 6 + attempt }) else {
+                    throw CommandError.failure("After failure \(attempt) the relay was not asked again: \(retracts())")
+                }
+            }
+        }
+        guard await until(15, { center.records.first?.outcome == .unrecorded(.removed, "agent-mail exited with status 1.") }),
+              center.underwayKeys == [third], waiting.load().map(\.key) == [third] else {
+            throw CommandError.failure("An answer agent-mail keeps refusing did not end as not recorded: \(center.records)")
+        }
+        try await Task.sleep(for: .seconds(5))
+        guard retracts().count == 5 + HostedAgentsLink.retractRecordAttempts else {
+            throw CommandError.failure("The link kept asking the relay after agent-mail refused three times: \(retracts())")
+        }
+        try FileManager.default.removeItem(at: refuse)
+
         // A status this Vitals does not know changes nothing and keeps the link.
         relay.send(#"{"type":"retract_ack","key":"\#(second)","status":"a later status"}"#)
         relay.send(#"{"type":"heartbeat"}"#)
         try await Task.sleep(for: .milliseconds(400))
-        guard center.underway.isEmpty, center.records.count == 2, snapshots() == 2 else {
+        guard center.underwayKeys == [third], center.records.count == 3, snapshots() == 2 else {
             throw CommandError.failure("An unknown retract status changed the outcome or dropped the link.")
         }
     }

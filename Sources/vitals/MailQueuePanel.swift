@@ -33,6 +33,8 @@ final class MailQueueModel: ObservableObject {
     /// Takes a mail back, or nil for a window that only reads.
     private let remover: MailRemover?
     private var removerWatch: AnyCancellable?
+    /// The relay link or an answer changed while the window was covered.
+    private var staleWhileCovered = false
     /// Whether the window can be seen. A covered window reads nothing.
     var isInView: @MainActor () -> Bool = { true }
 
@@ -89,17 +91,25 @@ final class MailQueueModel: ObservableObject {
         // The relay's answer and the link's state change what a mail's row and its button say.
         removerWatch = remover?.center.objectWillChange.sink { [weak self] in
             Task { @MainActor [weak self] in
-                self?.objectWillChange.send()
-                await self?.reload()
+                guard let self else { return }
+                // A covered window reads nothing. It reads once when it is in view again.
+                guard self.isInView() else {
+                    self.staleWhileCovered = true
+                    return
+                }
+                self.objectWillChange.send()
+                await self.reload()
             }
         }
         watch = Task { [weak self] in
             var first = true
             while !Task.isCancelled {
                 // The store is asked every two seconds whether anything was committed, and read
-                // again only then.
+                // again only then, or when the relay's answer came while the window was covered.
                 if first || self?.isInView() == true {
-                    await self?.reload(onlyIfChanged: !first)
+                    let stale = self?.staleWhileCovered ?? false
+                    self?.staleWhileCovered = false
+                    await self?.reload(onlyIfChanged: !(first || stale))
                     first = false
                 }
                 guard let pause = self?.pause else { return }
@@ -162,7 +172,7 @@ final class MailQueueModel: ObservableObject {
         case .success(let snapshot):
             let names = currentName
             let fresh = MailQueue(rows: snapshot.rows, peers: snapshot.peers,
-                                  removing: remover?.center.underwayKeys ?? []) { names($0) }
+                                  removing: remover?.center.underwayKeys ?? [], truncated: snapshot.truncated) { names($0) }
             if fresh != queue { queue = fresh }
             if problem != nil { problem = nil }
             if storeMissing { storeMissing = false }
@@ -170,6 +180,10 @@ final class MailQueueModel: ObservableObject {
             if !queue.isEmpty { queue = .empty }
             if problem != error.message { problem = error.message }
             if storeMissing != (error == .missing) { storeMissing = error == .missing }
+            if !loaded { loaded = true }
+            // Nothing is known about the mail now: an open one stays as it was read and is not
+            // said to have left the queue.
+            return
         }
         if !loaded { loaded = true }
         guard let selection else { return }
@@ -338,7 +352,7 @@ final class MailQueueFeature {
             let before = (summary, unavailable, broken)
             switch result {
             case .success(let snapshot)?:
-                summary = MailQueue(rows: snapshot.rows, peers: snapshot.peers).summary
+                summary = MailQueue(rows: snapshot.rows, peers: snapshot.peers, truncated: snapshot.truncated).summary
                 (unavailable, broken) = (nil, nil)
             case .failure(.missing)?:
                 (summary, unavailable, broken) = (.empty, MailQueueReadError.missing.message, nil)
@@ -543,6 +557,13 @@ struct MailQueueView: View {
                     Button("Show all mail") { model.show(only: nil) }
                         .controlSize(.small)
                 }
+            }
+            if shown.truncated {
+                Label("Only the newest \(MailQueueStore.rowLimit.formatted()) mails are listed. Older ones are in agent-mail's store and not shown, so mail at the relay that did not pass through this Mac is not counted.",
+                      systemImage: "ellipsis.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let problem = model.problem {
                 if model.storeMissing {
@@ -830,6 +851,12 @@ private struct MailQueueDetailView: View {
                         .controlSize(.small)
                 }
             case .offered:
+                if mail.place == .removing, model.removalOutcome(for: mail) == nil {
+                    Text("agent-mail holds this mail back, and Vitals has no question to the relay on record for it. Remove asks the relay again.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Button("Remove…") { model.armRemoval(of: mail) }
                     .controlSize(.small)
                     .accessibilityHint("Asks first. The mail is removed only if \(mail.recipient) has not read it.")

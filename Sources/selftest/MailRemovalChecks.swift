@@ -40,15 +40,18 @@ func runMailRemovalChecks() async {
            "the relay's statuses are not removed, read and gone")
 
     // 2. The words: only `removed` says that the mail is out, and nothing claims a mail never arrived.
+    let unrecorded = MailRemoval.Outcome.unrecorded(.removed, "agent-mail exited with status 1.")
     let outcomes: [MailRemoval.Outcome] = [.removed, .delivered, .gone, .underway, .readAtRelay, .goneAtRelay,
-                                           .failed("no such inbox")]
+                                           unrecorded, .failed("no such inbox")]
     for outcome in outcomes {
         let sentence = outcome.sentence(recipient: "@reviewer")
+        // More comes while the relay is asked, and while its answer is not recorded.
+        let open = outcome == .underway || outcome == unrecorded
         expect(!outcome.word.isEmpty && sentence.hasSuffix(".") || sentence.hasSuffix("no such inbox"),
                "\(outcome) has no word or no full sentence")
         expect(outcome.took == (outcome == .removed), "\(outcome) says wrongly whether the mail is out")
-        expect(outcome.isFinal == (outcome != .underway), "\(outcome) says wrongly whether more will come")
-        if !outcome.took, outcome != .underway {
+        expect(outcome.isFinal == !open, "\(outcome) says wrongly whether more will come")
+        if !outcome.took, !open {
             expect(sentence.contains("Nothing was removed") || sentence.hasPrefix("Not removed"),
                    "\(outcome) does not say that nothing was removed: \(sentence)")
         }
@@ -59,6 +62,10 @@ func runMailRemovalChecks() async {
     expect(MailRemoval.failure("Traceback\nValueError: this message is held: use _held-drop or _stopped-dismiss")
            == .failed("ValueError: this message is held: use _held-drop or _stopped-dismiss"), "agent-mail's reason is lost")
     expect(MailRemoval.failure("  \n") == .failed("agent-mail gave no reason."), "an empty reason is shown empty")
+    expect(unrecorded.sentence(recipient: "@cloud-07")
+           == "The relay answered \"removed\" for @cloud-07, and agent-mail could not record it: "
+            + "agent-mail exited with status 1. Vitals asks again when the relay link connects anew.",
+           "an answer agent-mail did not record is not told as it is: \(unrecorded.sentence(recipient: "@cloud-07"))")
 
     // 3. When the button is there.
     let rows = [
@@ -102,8 +109,13 @@ func runMailRemovalChecks() async {
     expect(offer(7) == .offered && offer(8) == .offered, "unread mail to a web chat cannot be taken back")
     expect(refused(offer(7, relay: false), naming: "relay") && refused(offer(8, relay: false), naming: "relay"),
            "mail to a web chat offers removal without a relay that takes it back")
-    expect(offer(9) == .underway && offer(9, relay: false) == .underway && offer(10) == .underway,
-           "a mail that is being removed offers removal again")
+    expect(offer(10) == .underway && offer(10, relay: false) == .underway
+           && MailRemoval.offer(for: mail(9), relayTakesRetract: true, underway: ["asked", "m9"]) == .underway,
+           "a mail whose question to the relay is out offers removal again")
+    // agent-mail holds mail 9 back and no question to the relay is on record, as after a lost
+    // file: it is not stranded, removing it again asks anew.
+    expect(offer(9) == .offered && refused(offer(9, relay: false), naming: "relay"),
+           "a mail agent-mail holds back without a question on record cannot be asked for again")
     expect(refused(offer(11), naming: "record"), "agent-mail's own record offers removal")
     expect(refused(offer(12), naming: "ID"), "a mail without an ID offers removal")
     // The relay counts one unread mail: the older of the two this Mac handed over was read, so
@@ -113,6 +125,18 @@ func runMailRemovalChecks() async {
                          peers: [MailQueuePeer(id: "cloud:web", name: "cloud-07", unreadAtRelay: 1)], removing: ["old"])
     expect(read.mails.map(\.place) == [.unanswered, .atRelay],
            "a mail the web chat has read is shown as being removed: \(read.mails.map(\.place))")
+
+    // A mail agent-mail holds back can have reached the relay just before. The relay counts it
+    // then, and it is not counted a second time as mail that did not pass through this Mac.
+    func heldBack(unread: Int) -> MailQueue {
+        MailQueue(rows: [row(1, to: "cloud:web", state: "retracting")],
+                  peers: [MailQueuePeer(id: "cloud:web", name: "cloud-07", unreadAtRelay: unread)])
+    }
+    expect(heldBack(unread: 1).elsewhere.isEmpty && heldBack(unread: 1).summary.unread == 1
+           && heldBack(unread: 0).elsewhere.isEmpty && heldBack(unread: 0).mails.map(\.place) == [.removing],
+           "a mail that is held back was counted twice, or left the list: \(heldBack(unread: 1).elsewhere)")
+    expect(heldBack(unread: 3).elsewhere.map(\.count) == [2] && heldBack(unread: 3).summary.unread == 3,
+           "mail at the relay beyond the held-back one is not named: \(heldBack(unread: 3).elsewhere)")
 
     // 4. What waits for the relay survives in an owner-only file, without any mail text.
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mail-removal-\(getpid())")

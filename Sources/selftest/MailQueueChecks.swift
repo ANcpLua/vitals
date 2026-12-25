@@ -76,21 +76,23 @@ func runMailQueueChecks() {
         row(4, to: "claude:a", state: "active", kind: "released", sender: "agent-mail", senderID: "", addressed: "reviewer"),
         row(5, to: "claude:b", state: "parked", kind: "vitals_event", sender: "vitals", senderID: "vitals"),
         row(6, to: "claude:b", state: "active", kind: "a kind of a later agent-mail")
-    ], peers: peers) { $0 == "builder" ? "builder-renamed" : nil }
+    ], peers: peers) { ["builder": "builder-stale", "cloud-07": "cloud-07-renamed"][$0] }
     expect(named.mails.map(\.kind) == [.request, .answer, .deadLetter, .released, .vitalsEvent,
                                        .other("a kind of a later agent-mail")],
            "kinds were \(named.mails.map(\.kind))")
-    expect(named.mails[0].recipient == "@reviewer" && named.mails[0].sender == "@builder-renamed"
+    // The store's name for an inbox is read with the mail and wins over the roster, which can be
+    // older. The roster is asked only about a name the store has no inbox for.
+    expect(named.mails[0].recipient == "@reviewer" && named.mails[0].sender == "@builder"
            && named.mails[1].recipient == "@reviewer",
-           "an empty or @-prefixed address did not become the inbox's name, or the roster's current name was not used: "
+           "an empty or @-prefixed address did not become the inbox's name, or the roster's name replaced the store's: "
             + "\(named.mails[0].sender) to \(named.mails[0].recipient), \(named.mails[1].recipient)")
-    expect(named.mails[2].recipient == "@builder-renamed" && named.mails[2].sender == "agent-mail"
-           && named.mails[2].note == "Tells @builder-renamed that its mail to @cloud-07 was not delivered: inbox expired."
-           && named.mails[3].note == "Tells @builder-renamed that you released its mail to @reviewer."
+    expect(named.mails[2].recipient == "@builder" && named.mails[2].sender == "agent-mail"
+           && named.mails[2].note == "Tells @builder that its mail to @cloud-07-renamed was not delivered: inbox expired."
+           && named.mails[3].note == "Tells @builder that you released its mail to @reviewer."
            && named.mails[4].sender == "Vitals" && named.mails[4].note != nil && named.mails[0].note == nil,
            "agent-mail's own records do not say what they tell whom: \(String(describing: named.mails[2].note))")
     expect(named.mails[0].firstLine == "first line 1"
-           && named.mails[0].spoken == "Request from @builder-renamed to @reviewer, waits: first line 1"
+           && named.mails[0].spoken == "Request from @builder to @reviewer, waits: first line 1"
            && named.mails[0].id == "m1|claude:b",
            "the row's line skips no empty lines or its spoken form changed: \(named.mails[0].spoken)")
     // A chat that agent-mail renamed is shown by its present name, also on mail from before; a
@@ -137,6 +139,15 @@ func runMailQueueChecks() {
            && more.elsewhere[0].sentence.hasPrefix("2 more mails wait at the relay for @cloud-07")
            && more.summary == MailQueueSummary(unread: 6, unanswered: 0, yours: 0),
            "mail the relay counts and this Mac did not send is not named: \(more.elsewhere)")
+    // Rows that are only the newest of more: the relay's surplus can be this Mac's older mail, so
+    // nothing is said to have bypassed this Mac, and the counts say that they are not all.
+    let cut = MailQueue(rows: [row(1, to: "cloud:web", state: "forwarded")],
+                        peers: [MailQueuePeer(id: "cloud:web", name: "cloud-07", unreadAtRelay: 3)], truncated: true)
+    expect(cut.truncated && cut.elsewhere.isEmpty && cut.only("cloud:web").truncated
+           && cut.summary == MailQueueSummary(unread: 1, unanswered: 0, yours: 0, truncated: true)
+           && cut.summary.text == "1 not read · older mail not counted"
+           && LauncherStatus.mailQueue(cut.summary).text == "1 not read · older mail not counted",
+           "rows that are only the newest of more still claim mail that bypassed this Mac: \(cut.elsewhere), \(cut.summary.text)")
     expect(MailQueue(rows: [], peers: [MailQueuePeer(id: "cloud:web", name: "cloud-07", unreadAtRelay: 1)])
             .elsewhere.first?.sentence.hasPrefix("1 more mail waits at the relay") == true,
            "one mail elsewhere is not counted in the singular")
@@ -256,6 +267,33 @@ func runMailQueueChecks() {
             fail("mail queue: the bare store could not be made")
         }
         sqlite3_close_v2(made)
+        // More rows than one read takes: the newest stay, the snapshot says that older ones are
+        // missing, and a mail's text is whole past a NUL inside it.
+        let many = root.appendingPathComponent("many.sqlite")
+        var crowd: OpaquePointer?
+        let more = MailQueueStore.rowLimit + 1
+        guard sqlite3_open_v2(many.path, &crowd, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK,
+              sqlite3_exec(crowd, "CREATE TABLE mail(n INTEGER PRIMARY KEY, recipient TEXT, sender TEXT, body TEXT, "
+                           + "timestamp REAL, seen INTEGER, reply_to TEXT, msg_id TEXT, state TEXT); "
+                           + "CREATE TABLE peers(id TEXT, name TEXT); INSERT INTO peers VALUES('claude:b','reviewer'); "
+                           + "WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i < \(more)) "
+                           + "INSERT INTO mail SELECT i,'claude:b','builder','invented ' || i,0,0,NULL,'m' || i,'active' FROM c; "
+                           + "UPDATE mail SET body = CAST(x'696e76656e746564006d61696c' AS TEXT) WHERE n = \(more)",
+                           nil, nil, nil) == SQLITE_OK else {
+            fail("mail queue: the store with many rows could not be made")
+        }
+        sqlite3_close_v2(crowd)
+        guard case let .success(newest)? = MailQueueStore(url: many).read() else {
+            fail("mail queue: the store with many rows was not read")
+        }
+        expect(newest.truncated && newest.rows.count == MailQueueStore.rowLimit
+               && newest.rows.first?.number == 2 && newest.rows.last?.number == Int64(more),
+               "a store with more rows than one read takes did not keep the newest and say so: "
+                + "\(newest.rows.count) rows from \(newest.rows.first?.number ?? 0) to \(newest.rows.last?.number ?? 0)")
+        expect(newest.rows.last?.body == "invented\u{0}mail", "a mail's text ended at a NUL inside it")
+        expect(MailQueue(rows: newest.rows, peers: newest.peers, truncated: newest.truncated).summary.text
+               == "\(MailQueueStore.rowLimit) not read · older mail not counted",
+               "the counts of a cut read do not say that older mail is missing")
         expect(MailQueueStore(url: bare).read() == .failure(.unknownSchema("mail.state"))
                && MailQueueReadError.unknownSchema("mail.state").message.contains("mail.state"),
                "a store without a needed column is not named")

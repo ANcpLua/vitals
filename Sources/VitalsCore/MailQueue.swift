@@ -313,28 +313,35 @@ public struct MailQueue: Equatable, Sendable {
     /// Oldest first within each group.
     public let mails: [QueuedMail]
     public let elsewhere: [Elsewhere]
+    /// The store held more mail than one read takes: these are the newest, and older mail is missing.
+    public let truncated: Bool
 
     public static let empty = MailQueue(mails: [], elsewhere: [])
 
-    init(mails: [QueuedMail], elsewhere: [Elsewhere]) {
+    init(mails: [QueuedMail], elsewhere: [Elsewhere], truncated: Bool = false) {
         self.mails = mails
         self.elsewhere = elsewhere
+        self.truncated = truncated
     }
 
     /// - Parameters:
     ///   - removing: The keys of mail to web chats that Alexander took back and the relay has not
     ///     answered for yet.
-    ///   - currentName: The name the roster shows now for a stored one, or nil to keep it.
-    public init(rows: [MailQueueRow], peers: [MailQueuePeer], removing: Set<String> = [],
+    ///   - truncated: The rows are only the newest of more, so older mail is missing from them.
+    ///   - currentName: The name the roster shows now for a name the store has no inbox for, or
+    ///     nil to keep it.
+    public init(rows: [MailQueueRow], peers: [MailQueuePeer], removing: Set<String> = [], truncated: Bool = false,
                 currentName: (String) -> String? = { _ in nil }) {
         let peerByID = Dictionary(peers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // The inbox is the key and the name is only shown: a chat keeps its inbox while agent-mail
-        // renames it (local-02 becomes localWorker-2), so a row's stored name counts only where the
-        // row names no inbox that the store knows.
+        // renames it (local-02 becomes localWorker-2). The store's name for that inbox is read with
+        // the mail and wins; the roster, which can be older, is asked only about a name that the
+        // row wrote and the store has no inbox for.
         func shown(_ stored: String, id: String) -> String {
-            let name = peerByID[id]?.name ?? (stored.isEmpty ? id : stored)
-            let bare = name.hasPrefix("@") ? String(name.dropFirst()) : name
-            return "@" + (currentName(bare) ?? bare)
+            func bare(_ name: String) -> String { name.hasPrefix("@") ? String(name.dropFirst()) : name }
+            if let peer = peerByID[id] { return "@" + bare(peer.name) }
+            let written = bare(stored.isEmpty ? id : stored)
+            return "@" + (currentName(written) ?? written)
         }
         var listed = rows.sorted { $0.number < $1.number }.compactMap { row -> QueuedMail? in
             guard let place = QueuedMail.place(of: row) else { return nil }
@@ -364,13 +371,17 @@ public struct MailQueue: Equatable, Sendable {
         for peer in peers.sorted(by: { $0.id < $1.id }) {
             guard let unread = peer.unreadAtRelay else { continue }
             let atRelay = listed.indices.filter { listed[$0].recipientID == peer.id && listed[$0].place == .atRelay }
+            // A mail agent-mail holds back for removal can have reached the relay just before. The
+            // relay counts it then, and it is no mail that did not pass through this Mac.
+            let heldBack = listed.filter { $0.recipientID == peer.id && $0.place == .removing }.count
             if atRelay.count > unread {
                 for index in atRelay.prefix(atRelay.count - unread) {
                     listed[index] = listed[index].moved(to: .unanswered)
                 }
-            } else if unread > atRelay.count {
+            } else if unread > atRelay.count + heldBack, !truncated {
+                // With older rows left out, the difference can be mail of this Mac that was not read.
                 elsewhere.append(Elsewhere(recipientID: peer.id, recipient: shown("", id: peer.id),
-                                           count: unread - atRelay.count))
+                                           count: unread - atRelay.count - heldBack))
             }
         }
         // A read mail stays listed only while its sender waits for the answer.
@@ -381,6 +392,7 @@ public struct MailQueue: Equatable, Sendable {
         }
         mails = listed
         self.elsewhere = elsewhere
+        self.truncated = truncated
     }
 
     public func mails(in group: QueuedMail.Group) -> [QueuedMail] {
@@ -390,7 +402,7 @@ public struct MailQueue: Equatable, Sendable {
     /// The mail of one inbox: what waits for it and what it sent.
     public func only(_ inboxID: String) -> MailQueue {
         MailQueue(mails: mails.filter { $0.involves(inboxID) },
-                  elsewhere: elsewhere.filter { $0.recipientID == inboxID })
+                  elsewhere: elsewhere.filter { $0.recipientID == inboxID }, truncated: truncated)
     }
 
     public var isEmpty: Bool { mails.isEmpty && elsewhere.isEmpty }
@@ -398,7 +410,7 @@ public struct MailQueue: Equatable, Sendable {
     public var summary: MailQueueSummary {
         MailQueueSummary(unread: mails(in: .unread).count + elsewhere.reduce(0) { $0 + $1.count },
                          unanswered: mails(in: .unanswered).count,
-                         yours: mails(in: .yours).count)
+                         yours: mails(in: .yours).count, truncated: truncated)
     }
 }
 
@@ -407,13 +419,16 @@ public struct MailQueueSummary: Equatable, Sendable {
     public let unread: Int
     public let unanswered: Int
     public let yours: Int
+    /// The counts are of the newest mail only, because the store held more than one read takes.
+    public let truncated: Bool
 
     public static let empty = MailQueueSummary(unread: 0, unanswered: 0, yours: 0)
 
-    public init(unread: Int, unanswered: Int, yours: Int) {
+    public init(unread: Int, unanswered: Int, yours: Int, truncated: Bool = false) {
         self.unread = max(0, unread)
         self.unanswered = max(0, unanswered)
         self.yours = max(0, yours)
+        self.truncated = truncated
     }
 
     public var text: String {
@@ -421,7 +436,8 @@ public struct MailQueueSummary: Equatable, Sendable {
         if unread > 0 { parts.append("\(unread) not read") }
         if unanswered > 0 { parts.append("\(unanswered) not answered") }
         if yours > 0 { parts.append("\(yours) held for you") }
-        return parts.isEmpty ? "no mail on its way" : parts.joined(separator: " · ")
+        let counts = parts.isEmpty ? "no mail on its way" : parts.joined(separator: " · ")
+        return truncated ? counts + " · older mail not counted" : counts
     }
 }
 

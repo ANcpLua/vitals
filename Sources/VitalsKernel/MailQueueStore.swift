@@ -24,10 +24,13 @@ public enum MailQueueReadError: Error, Equatable, Sendable {
 public struct MailQueueSnapshot: Equatable, Sendable {
     public let rows: [MailQueueRow]
     public let peers: [MailQueuePeer]
+    /// The store holds more such rows than one read takes, and `rows` are the newest of them.
+    public let truncated: Bool
 
-    public init(rows: [MailQueueRow], peers: [MailQueuePeer]) {
+    public init(rows: [MailQueueRow], peers: [MailQueuePeer], truncated: Bool = false) {
         self.rows = rows
         self.peers = peers
+        self.truncated = truncated
     }
 }
 
@@ -40,6 +43,8 @@ public struct MailQueueSnapshot: Equatable, Sendable {
 /// without is reported by name.
 public final class MailQueueStore: @unchecked Sendable {
     /// The preference that points the window at an invented queue for a proof or a demonstration.
+    /// The most rows one read takes. Past it the newest are kept and the snapshot says so.
+    public static let rowLimit = 2000
     public static let directoryKey = "MailQueueStoreDirectory"
 
     public let url: URL
@@ -178,9 +183,9 @@ public final class MailQueueStore: @unchecked Sendable {
             WHERE recipient <> 'human:local'
               AND (seen = 0 OR reply_to IS NOT NULL OR \(shownAt) > 0
                    OR state IN ('held', 'stopped', 'outbound', 'outbound_blob', 'retracting'))
-            ORDER BY n LIMIT 2000
+            ORDER BY n DESC LIMIT \(Self.rowLimit + 1)
             """
-        guard let rows = Self.rows(db, sql, { statement -> MailQueueRow in
+        guard let newestFirst = Self.rows(db, sql, { statement -> MailQueueRow in
             let answers = text(statement, 12)
             return MailQueueRow(
                 number: sqlite3_column_int64(statement, 0),
@@ -222,7 +227,9 @@ public final class MailQueueStore: @unchecked Sendable {
         }) else {
             return .failure(.unreadable(String(cString: sqlite3_errmsg(db))))
         }
-        return .success(MailQueueSnapshot(rows: rows, peers: peers))
+        // One row more than the limit was asked for: it says that older rows were left out.
+        let rows = Array(newestFirst.prefix(Self.rowLimit).reversed())
+        return .success(MailQueueSnapshot(rows: rows, peers: peers, truncated: newestFirst.count > Self.rowLimit))
     }
 
     /// The table's columns, empty for a table the store does not have, or nil when the file
@@ -249,8 +256,11 @@ public final class MailQueueStore: @unchecked Sendable {
         }
     }
 
+    /// The whole text with its byte count: a C string would end at a NUL inside a mail.
     private static func text(_ statement: OpaquePointer, _ column: Int32) -> String {
-        sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
+        let bytes = UnsafeBufferPointer(start: sqlite3_column_text(statement, column),
+                                        count: Int(sqlite3_column_bytes(statement, column)))
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 

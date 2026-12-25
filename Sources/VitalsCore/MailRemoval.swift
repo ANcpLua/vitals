@@ -74,7 +74,7 @@ public enum MailRemoval {
     ///   - relayTakesRetract: The relay link is on and its relay named `retract` in its roster.
     ///   - underway: The keys of mail to web chats whose answer from the relay is out.
     public static func offer(for mail: QueuedMail, relayTakesRetract: Bool, underway: Set<String> = []) -> Offer {
-        if mail.place == .removing || (mail.isHosted && underway.contains(mail.messageID)) { return .underway }
+        if mail.isHosted && underway.contains(mail.messageID) { return .underway }
         guard mail.kind.isPeerMail else {
             return .refused("agent-mail wrote this record itself. Only a chat's own mail can be taken back.")
         }
@@ -83,7 +83,12 @@ public enum MailRemoval {
         }
         switch mail.place {
         case .removing:
-            return .underway
+            // agent-mail holds the mail back and no question to the relay is on record: the file
+            // that remembers it was lost or could not be written. Removing it again asks anew.
+            guard mail.isHosted else { return .offered }
+            return relayTakesRetract ? .offered
+                : .refused("agent-mail holds this mail back and the relay has not been asked. "
+                    + "It can be asked once the relay link is on and its relay knows how.")
         case .held:
             return .refused("Held mail is dropped in Waiting for you.")
         case .stopped:
@@ -108,6 +113,8 @@ public enum MailRemoval {
         case underway
         case readAtRelay
         case goneAtRelay
+        /// The relay answered, and agent-mail could not record the answer. The question stays.
+        case unrecorded(RelayRetractStatus, String)
         case failed(String)
 
         public var word: String {
@@ -118,6 +125,7 @@ public enum MailRemoval {
             case .underway: "being removed"
             case .readAtRelay: "already read"
             case .goneAtRelay: "no longer at the relay"
+            case .unrecorded: "answer not recorded"
             case .failed: "not removed"
             }
         }
@@ -139,6 +147,9 @@ public enum MailRemoval {
             case .goneAtRelay:
                 "The relay no longer holds this mail for \(recipient): it expired there, or the chat read it before. "
                     + "Nothing was removed now."
+            case .unrecorded(let status, let detail):
+                "The relay answered \"\(MailRemoval.outcome(of: status).word)\" for \(recipient), and agent-mail could not "
+                    + "record it: \(detail) Vitals asks again when the relay link connects anew."
             case .failed(let detail):
                 "Not removed: \(detail)"
             }
@@ -147,7 +158,12 @@ public enum MailRemoval {
         /// Whether the mail is out of every inbox because of this attempt.
         public var took: Bool { self == .removed }
         /// Whether nothing more will come for this attempt.
-        public var isFinal: Bool { self != .underway }
+        public var isFinal: Bool {
+            switch self {
+            case .underway, .unrecorded: false
+            default: true
+            }
+        }
     }
 
     public static func outcome(of answer: QueueDropAnswer) -> Outcome {
@@ -170,11 +186,16 @@ public enum MailRemoval {
     /// What to say when agent-mail refused or could not be run. An agent-mail from before
     /// 2026-12-24 does not know the command and names it as an invalid choice.
     public static func failure(_ detail: String) -> Outcome {
+        .failed(reason(detail))
+    }
+
+    /// agent-mail's reason in one sentence: the last line of what it wrote.
+    public static func reason(_ detail: String) -> String {
         if detail.contains("_queue-drop") && detail.contains("invalid choice") {
-            return .failed("agent-mail on this Mac cannot take mail back yet.")
+            return "agent-mail on this Mac cannot take mail back yet."
         }
         let line = detail.split(whereSeparator: \.isNewline).last.map(String.init)?
             .trimmingCharacters(in: .whitespaces) ?? ""
-        return .failed(line.isEmpty ? "agent-mail gave no reason." : line)
+        return line.isEmpty ? "agent-mail gave no reason." : line
     }
 }

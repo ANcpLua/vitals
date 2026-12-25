@@ -72,6 +72,10 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         static let rules = Self(rawValue: 8)
     }
 
+    /// How often one connection hands the relay's answer about a mail taken back to agent-mail
+    /// before it stops asking the relay for it.
+    static let retractRecordAttempts = 3
+
     static func nextOutboundRetryDelay(after current: Double) -> Double {
         min(30.0, max(2.0, current * 2.0))
     }
@@ -287,6 +291,8 @@ private final class HostedAgentsConnection {
     /// The `retract` frames this connection sent and has no answer for. A new connection starts
     /// empty, so what still waits is asked again with the same key.
     private var inFlightRetractKeys: Set<String> = []
+    /// How often agent-mail failed to record the relay's answer for a key on this connection.
+    private var retractRecordFailures: [String: Int] = [:]
     private var outboundRetryAfter: [String: ContinuousClock.Instant] = [:]
     private var outboundRetryTask: Task<Void, Never>?
     private var outboundRetryDelay = 2.0
@@ -527,15 +533,30 @@ private final class HostedAgentsConnection {
                         scheduleOutboundRetry(for: key)
                     }
                 case .retractAck:
-                    guard let key = message.key, let raw = message.status else { continue }
-                    inFlightRetractKeys.remove(key)
-                    guard let status = RelayRetractStatus(rawValue: raw) else { continue }
-                    // agent-mail records the answer first. If that fails the question stays and
-                    // the next drain asks again; the relay repeats its answer for 30 days.
-                    if (try? await mail.queueRelayRemoved(key: key, status: status.rawValue)) != nil {
+                    // A status this Vitals does not know stays asked for this connection, so that
+                    // the question does not go out again with every drain.
+                    guard let key = message.key, let raw = message.status,
+                          let status = RelayRetractStatus(rawValue: raw) else { continue }
+                    // agent-mail records the answer first. If that fails the question stays; the
+                    // relay repeats its answer for 30 days.
+                    do {
+                        _ = try await mail.queueRelayRemoved(key: key, status: status.rawValue)
+                        inFlightRetractKeys.remove(key)
+                        retractRecordFailures.removeValue(forKey: key)
+                        if outboundRetryAfter.isEmpty { outboundRetryDelay = 2.0 }
                         retracts.answered(key: key, status: status)
-                    } else {
-                        scheduleOutboundRetry()
+                    } catch {
+                        let failures = retractRecordFailures[key, default: 0] + 1
+                        retractRecordFailures[key] = failures
+                        if failures < HostedAgentsLink.retractRecordAttempts {
+                            inFlightRetractKeys.remove(key)
+                            scheduleOutboundRetry()
+                        } else {
+                            // agent-mail keeps refusing, as one without the command would. This
+                            // connection stops asking; the next one asks again.
+                            if outboundRetryAfter.isEmpty { outboundRetryDelay = 2.0 }
+                            retracts.unrecorded(key: key, status: status, detail: error.localizedDescription)
+                        }
                     }
                 case .notices:
                     let items = message.items ?? []

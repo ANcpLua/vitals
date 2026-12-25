@@ -39,14 +39,23 @@ final class MailRetractCenter: ObservableObject {
         if relayTakesRetract != retract { relayTakesRetract = retract }
     }
 
-    /// Keeps the question before the link is woken, so that it survives a lost link.
-    func ask(_ retraction: MailRetraction) throws {
+    /// Keeps the question before the link is woken, so that it survives a lost link. A file that
+    /// cannot be written costs only the memory across a restart: the question still goes out, and
+    /// after a restart the mail that agent-mail holds back offers Remove again, which asks anew.
+    func ask(_ retraction: MailRetraction) {
         if !underway.contains(where: { $0.key == retraction.key }) {
-            let next = underway + [retraction]
-            try store.save(next)
-            underway = next
+            underway.append(retraction)
+            try? store.save(underway)
         }
         wakeLink?()
+    }
+
+    /// The relay answered and agent-mail keeps refusing to record it. The question stays on
+    /// record for the next connection, and the window says what happened.
+    func unrecorded(key: String, status: RelayRetractStatus, detail: String, now: Date = Date()) {
+        guard let asked = underway.first(where: { $0.key == key }) else { return }
+        note(id: "\(key)|cloud:\(asked.chat)", recipient: asked.recipient,
+             outcome: .unrecorded(status, MailRemoval.reason(detail)), now: now)
     }
 
     /// The relay answered and agent-mail has recorded it.
@@ -93,7 +102,7 @@ final class MailRemover {
             let data = try await mail.queueDrop(messageID: queued.messageID, recipientID: queued.recipientID)
             if let answer = QueueDropAnswer(json: data) {
                 if case .atRelay(let chat, let key) = answer {
-                    try center.ask(MailRetraction(key: key, chat: chat, recipient: queued.recipient, askedAt: Date()))
+                    center.ask(MailRetraction(key: key, chat: chat, recipient: queued.recipient, askedAt: Date()))
                 }
                 outcome = MailRemoval.outcome(of: answer)
             } else {
