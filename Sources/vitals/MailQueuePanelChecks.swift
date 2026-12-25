@@ -7,7 +7,88 @@ import VitalsKernel
 // Runs inside menu-overflow-selftest, on an invented store; no real mail is read.
 @MainActor
 enum MailQueuePanelChecks {
+    /// The two colours a drawn tag consists of, as the contrast between them: 1 when the word
+    /// cannot be told from its ground. The caller's word is a row of full blocks, so that its
+    /// colour fills whole pixels and the measure does not depend on how thin letters are smoothed.
+    static func tagContrast<Tag: View>(_ tag: Tag, on ground: NSColor, appearance: NSAppearance) throws -> Double {
+        let margin: CGFloat = 6
+        let view = NSHostingView(rootView: tag.padding(margin).background(Color(nsColor: ground)))
+        view.appearance = appearance
+        let size = view.fittingSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        window.alphaValue = 0
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.close() }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            throw CommandError.failure("A mail queue tag could not be drawn.")
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+
+        // Inside the capsule only: past the margin, its round ends and its edge.
+        let scale = CGFloat(rep.pixelsWide) / max(1, view.bounds.width)
+        let insetX = Int(((margin + 4) * scale).rounded(.up)), insetY = Int(((margin + 2) * scale).rounded(.up))
+        var counts: [UInt32: Int] = [:]
+        for y in insetY..<max(insetY, rep.pixelsHigh - insetY) {
+            for x in insetX..<max(insetX, rep.pixelsWide - insetX) {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                func byte(_ component: CGFloat) -> UInt32 { UInt32(max(0, min(255, (component * 255).rounded()))) }
+                let packed = byte(color.redComponent) << 16 | byte(color.greenComponent) << 8 | byte(color.blueComponent)
+                counts[packed, default: 0] += 1
+            }
+        }
+        let common = counts.sorted { $0.value > $1.value }.prefix(2).map(\.key)
+        guard common.count == 2 else { return 1 }
+        func luminance(_ packed: UInt32) -> Double {
+            func linear(_ channel: UInt32) -> Double {
+                let value = Double(channel & 0xFF) / 255
+                return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(packed >> 16) + 0.7152 * linear(packed >> 8) + 0.0722 * linear(packed)
+        }
+        let first = luminance(common[0]), second = luminance(common[1])
+        return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+    }
+
+    /// A tag's word stands out from its ground wherever a tag is drawn: on a plain row, and on the
+    /// selected row of a key window, where the background's prominence is raised and every system
+    /// style turns white. On 2026-12-25 the tag of the selected mail was white on white.
+    static func checkTags() throws {
+        // Gaps between the blocks, so that the ground shows inside the capsule too.
+        let blocks = "\u{2588} \u{2588} \u{2588}"
+        for name in [NSAppearance.Name.darkAqua, .aqua] {
+            guard let appearance = NSAppearance(named: name) else { continue }
+            var plain = NSColor.textBackgroundColor, selection = NSColor.selectedContentBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                plain = NSColor.textBackgroundColor.usingColorSpace(.sRGB) ?? plain
+                selection = NSColor.selectedContentBackgroundColor.usingColorSpace(.sRGB) ?? selection
+            }
+            let scheme: ColorScheme = name == .darkAqua ? .dark : .light
+            for increased in [false, true] {
+                let tag = MailQueueChip(blocks)
+                    .environment(\.backgroundProminence, increased ? .increased : .standard)
+                    .environment(\.colorScheme, scheme)
+                let contrast = try tagContrast(tag, on: increased ? selection : plain, appearance: appearance)
+                // A white word on the selection's blue reaches about 5 to 1 with no ground at all.
+                guard contrast >= (increased ? 3.5 : 4.5) else {
+                    throw CommandError.failure("A mail queue tag cannot be read on \(increased ? "the selected" : "a plain") row, \(scheme): its word and its ground differ by \(String(format: "%.2f", contrast)) to 1.")
+                }
+            }
+            // The measure itself: a word in the colour of its ground counts as unreadable.
+            let blind = Text(blocks).font(.caption2.weight(.medium)).foregroundStyle(Color.white)
+                .padding(.horizontal, 6).padding(.vertical, 1.5).background(Capsule().fill(Color.white))
+            guard try tagContrast(blind, on: selection, appearance: appearance) < 1.1 else {
+                throw CommandError.failure("The tag check does not notice a word in the colour of its ground.")
+            }
+        }
+    }
+
     static func run() throws {
+        try checkTags()
         func wait(_ what: String, until done: () -> Bool) throws {
             let deadline = Date().addingTimeInterval(6)
             while !done(), Date() < deadline {
