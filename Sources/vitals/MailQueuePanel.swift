@@ -564,41 +564,45 @@ struct MailQueueView: View {
 struct MailQueueChip: View {
     let text: String
     @Environment(\.backgroundProminence) private var prominence
-    @Environment(\.colorSchemeContrast) private var contrast
 
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        // The ground is the word's own colour, thinned, so the two are never the same. On the
-        // selected row of a key window every system style turns white: a ground with a style of
-        // its own (`.quaternary`) was as white there as the word on it (seen on 2026-12-25).
+        // The ground is a colour of its own with a fixed share of opacity, never a system style.
+        // On the selected row of a key window the system styles turn white, and on 2026-12-25 a
+        // ground drawn as `.quaternary` was as white there as the word on it.
         let onSelection = prominence == .increased
         Text(text)
             .font(.caption2.weight(.medium))
             .foregroundStyle(onSelection ? AnyShapeStyle(Color.white) : AnyShapeStyle(HierarchicalShapeStyle.primary))
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
-            .background(Capsule().fill(onSelection ? AnyShapeStyle(Color.white.opacity(Self.selectedGround))
-                                                   : AnyShapeStyle(HierarchicalShapeStyle.primary.opacity(Self.ground))))
-            .overlay {
-                // Increase Contrast: the capsule gets an edge, as its ground alone is faint.
-                if contrast == .increased {
-                    Capsule().strokeBorder(onSelection ? AnyShapeStyle(Color.white.opacity(0.9))
-                                                       : AnyShapeStyle(HierarchicalShapeStyle.primary.opacity(0.8)), lineWidth: 1)
-                }
-            }
+            .background(Capsule().fill(onSelection ? Color.white.opacity(Self.selectedGround)
+                                                   : Color(nsColor: .labelColor).opacity(Self.ground)))
     }
 
-    /// How much of the word's colour the ground takes: less on the selection's blue, where the
-    /// white word needs the darker ground to stand out.
+    /// The ground's share of the label colour on a plain row, and of white on the selection's
+    /// blue, where the white word needs the darker ground to stand out.
     static let ground = 0.3
     static let selectedGround = 0.16
+}
+
+/// The symbol of the place a mail is in, in the place's colour. On the selection's blue that
+/// colour is hard to see, so the symbol is white there; its shape and the word beside it say the
+/// place, and the colour only repeats it.
+struct MailQueuePlaceSymbol: View {
+    let place: QueuedMail.Place
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Image(systemName: place.symbol)
+            .foregroundStyle(prominence == .increased ? Color.white : place.tint)
+    }
 }
 
 struct MailQueueRowView: View {
     let mail: QueuedMail
     let now: Date
-    @Environment(\.backgroundProminence) private var prominence
 
     private var age: String {
         let age = Format.age(since: mail.sentAt, now: now)
@@ -607,10 +611,7 @@ struct MailQueueRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            // On the selection's blue the place's own blue is hard to see, so the symbol turns white
-            // there. Its shape and the word beside it say the place; the colour only repeats it.
-            Image(systemName: mail.place.symbol)
-                .foregroundStyle(prominence == .increased ? AnyShapeStyle(Color.white) : AnyShapeStyle(mail.place.tint))
+            MailQueuePlaceSymbol(place: mail.place)
                 .frame(width: 18)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
