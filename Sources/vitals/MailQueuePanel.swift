@@ -49,6 +49,14 @@ final class MailQueueModel: ObservableObject {
     @Published private(set) var missingFullTexts: Set<String> = []
     @Published private(set) var notice: String?
     @Published private(set) var now = Date()
+    /// Where the keyboard is in the window. The window says so, and the list and the mail's text
+    /// draw a frame from it: macOS draws none for a list with no row selected or for a text that
+    /// cannot be edited.
+    @Published var keyboard = KeyboardPlace.elsewhere
+
+    enum KeyboardPlace: Equatable {
+        case elsewhere, list, text
+    }
 
     private var isOpen = false
     private var watch: Task<Void, Never>?
@@ -333,6 +341,44 @@ final class MailQueuePanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
 
+    // MARK: Keyboard
+
+    /// Marks the view that holds the mail's text, so that the window knows it among other texts.
+    static let textIdentifier = NSUserInterfaceItemIdentifier("mailQueue.text")
+
+    /// Where the keyboard is, from what has it in a window that is or is not the key window.
+    static func keyboardPlace(isKey: Bool, responder: NSResponder?) -> MailQueueModel.KeyboardPlace {
+        guard isKey else { return .elsewhere }
+        if responder is NSTableView { return .list }
+        if (responder as? NSView)?.identifier == textIdentifier { return .text }
+        return .elsewhere
+    }
+
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let made = super.makeFirstResponder(responder)
+        noteKeyboardPlace()
+        return made
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        noteKeyboardPlace()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        noteKeyboardPlace()
+    }
+
+    private func noteKeyboardPlace() {
+        // The keyboard can move inside a SwiftUI update, which must not publish: tell the model after it.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let place = Self.keyboardPlace(isKey: self.isKeyWindow, responder: self.firstResponder)
+            if self.model.keyboard != place { self.model.keyboard = place }
+        }
+    }
+
     func attachContentIfNeeded() {
         if !(contentView is NSHostingView<MailQueueView>) {
             contentView = NSHostingView(rootView: MailQueueView(model: model))
@@ -459,8 +505,7 @@ struct MailQueueView: View {
                           systemImage: "line.3.horizontal.decrease.circle")
                         .font(.callout)
                     Spacer()
-                    Button("Show all mail") { model.show(only: nil) }
-                        .controlSize(.small)
+                    MailQueueButton("Show all mail") { model.show(only: nil) }
                 }
             }
             if shown.truncated {
@@ -537,6 +582,8 @@ struct MailQueueView: View {
             }
             .listStyle(.inset)
             .accessibilityLabel("Mail on its way")
+            // With a row selected, the row's colour says that the keyboard is in the list.
+            .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .list && model.selection == nil, inset: 2))
         }
     }
 
@@ -722,18 +769,17 @@ private struct MailQueueDetailView: View {
             Divider()
             MailQueueTextView(text: model.text(of: mail))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .text, inset: -5))
             if let sha = mail.longText, model.fullTexts[sha] == nil {
                 if model.missingFullTexts.contains(sha) {
                     Label("agent-mail no longer keeps the full text of this long message.", systemImage: "exclamationmark.triangle")
                         .font(.callout)
                 } else {
-                    Button("Show the whole long message") { model.loadFullText(of: mail) }
-                        .controlSize(.small)
+                    MailQueueButton("Show the whole long message") { model.loadFullText(of: mail) }
                 }
             }
             HStack(spacing: 8) {
-                Button("Copy text") { model.copyText(of: mail) }
-                    .controlSize(.small)
+                MailQueueButton("Copy text") { model.copyText(of: mail) }
                 if let notice = model.notice {
                     Text(notice)
                         .font(.caption)
@@ -751,6 +797,84 @@ private struct MailQueueDetailView: View {
             }
         }
         .padding(12)
+    }
+}
+
+/// A push button that Tab reaches whatever the macOS setting "Keyboard navigation" says. A SwiftUI
+/// button takes the keyboard only while that setting is on. With it off, as on Alexander's Mac on
+/// 2026-12-25, Tab went from the list to the mail's text and back and never reached a button.
+struct MailQueueButton: View {
+    let title: String
+    let action: @MainActor () -> Void
+
+    init(_ title: String, action: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        KeyButton(title: title, action: action)
+            .fixedSize()
+    }
+
+    private struct KeyButton: NSViewRepresentable {
+        let title: String
+        let action: @MainActor () -> Void
+
+        func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+        func makeNSView(context: Context) -> MailQueueKeyButton {
+            let button = MailQueueKeyButton(title: title, target: context.coordinator,
+                                            action: #selector(Coordinator.press))
+            button.controlSize = .small
+            button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+            return button
+        }
+
+        func updateNSView(_ button: MailQueueKeyButton, context: Context) {
+            context.coordinator.action = action
+            if button.title != title { button.title = title }
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: MailQueueKeyButton, context: Context) -> CGSize? {
+            nsView.fittingSize
+        }
+
+        @MainActor
+        final class Coordinator: NSObject {
+            var action: @MainActor () -> Void
+
+            init(action: @escaping @MainActor () -> Void) {
+                self.action = action
+            }
+
+            @objc func press() { action() }
+        }
+    }
+}
+
+/// The button itself: a stop for Tab also while macOS leaves buttons out of the Tab order. macOS
+/// draws its frame, and Space presses it.
+final class MailQueueKeyButton: NSButton {
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+}
+
+/// The frame around the place that has the keyboard, where macOS draws none.
+private struct MailQueueKeyboardFrame: ViewModifier {
+    let shown: Bool
+    /// Points inside the view's edge, or outside it when negative.
+    let inset: CGFloat
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if shown {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3)
+                    .padding(inset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }
 
@@ -773,6 +897,7 @@ private struct MailQueueTextView: NSViewRepresentable {
         view.textContainerInset = NSSize(width: 0, height: 6)
         view.textContainer?.lineFragmentPadding = 0
         view.setAccessibilityLabel("Mail text")
+        view.identifier = MailQueuePanel.textIdentifier
         view.string = text
         return scroll
     }
