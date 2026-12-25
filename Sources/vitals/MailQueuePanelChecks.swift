@@ -63,9 +63,11 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("A Mac without agent-mail's store does not show the mail queue button as off.")
         }
 
-        // The window lists the queue under the roster's present names.
+        // The window names a chat as the store names its inbox, also where the roster is older, and
+        // asks the roster only about a name whose inbox the store does not have.
+        let rosterNames = ["builder": "builder-stale", "cloud-unverified-sample": "cloud-unverified-renamed"]
         let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true,
-                                   currentName: { $0 == "builder" ? "builder-renamed" : nil },
+                                   currentName: { rosterNames[$0] },
                                    pause: .milliseconds(40), writePasteboard: { record.copied.append($0) })
         let panel = MailQueuePanel(model: model, autosave: false)
         panel.alphaValue = 0
@@ -77,8 +79,11 @@ enum MailQueuePanelChecks {
         try wait("the first read") { model.loaded }
         guard panel.isVisible, panel.contentView is NSHostingView<MailQueueView>, model.problem == nil,
               model.shown.summary == MailQueueSummary(unread: 8, unanswered: 1, yours: 2),
-              model.shown.mails.first?.sender == "@builder-renamed", model.opened == nil else {
+              model.shown.mails.first?.sender == "@builder", model.opened == nil else {
             throw CommandError.failure("The open mail queue window does not list the invented queue: \(model.shown.summary.text), \(model.problem ?? "no problem").")
+        }
+        guard model.shown.mails.contains(where: { $0.place == .held && $0.sender == "@cloud-unverified-renamed" }) else {
+            throw CommandError.failure("The mail queue window does not ask the roster about a sender whose inbox the store does not have.")
         }
 
         // The list keeps its share of the window, so that opening a mail does not move the rows.
