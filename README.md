@@ -358,7 +358,7 @@ remotes surface a non-fatal inline warning without failing the local clip.
 
 | Window | What you can see or do |
 | --- | --- |
-| System | Read CPU, memory pressure and disk headroom. Inspect 60 seconds of CPU history for a process and click it to stop, resume, interrupt or kill it. **Network per process** adds per-process rates; it runs `nettop` every 2 s while the window is open. |
+| System | Read CPU, memory pressure and disk headroom. Inspect 60 seconds of CPU history for a process and click it to stop, resume, interrupt or kill it. What runs in a terminal tab is one row with the program and its folder, such as `claude · website  ×12`. **Network per process** adds per-process rates; it runs `nettop` every 2 s while the window is open. |
 | Stay awake | Hold the Mac awake always, with the lid closed or with an external display attached. Lid and display modes allow closed-lid operation with an external display. Always also allows it without one. On battery the built-in screen may sleep while the Mac stays awake, and at 10% charge or at the macOS low battery warning Vitals holds nothing, so a closed Mac sleeps. `defaults write dev.ancplua.vitals awakeBatteryFloor -int 20` moves the floor and `0` turns it off. |
 | MCP servers | Inspect Claude Code's servers and cached tool names. Click a server to change its state for a project. |
 | API keys | See credential presence and the latest authentication evidence, one key per row with its results under it. See [credential checks](docs/agent-setup.md#verify-results). |

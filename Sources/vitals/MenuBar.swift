@@ -160,11 +160,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.onAuthentication = { [weak self] in self?.credentials.updateAuthentication($0) }
         claude.onChange = { [weak self] in
             guard let self else { return }
-            agentMail.setRowStatuses(claude.statusByPeerName)
-            agentMail.setActivity(claude.mailActivity)
+            let current = claude.model()
+            agentMail.setRowStatuses(current.statusByPeerName)
+            agentMail.setActivity(current.mailActivity)
             transcripts.refreshWindow()
             if self.agentsPanel?.isInView == true {
-                self.agentsPanel?.update(self.claude.model())
+                self.agentsPanel?.update(current)
             }
             guard menuIsOpen else { return }
             let directories = claude.sessionDirectories
@@ -173,7 +174,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 mcp.reload(sessionDirectories: directories)
             }
             updateLauncher()
-            updateClaudeView()
+            updateClaudeView(model: current)
         }
         agentMail.onRosterStale = { [weak self] in self?.claude.rosterIsStale() }
         agentMail.onRoster = { [weak self] peers in
@@ -394,9 +395,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if launcherView?.update(slices.compactMap { $0.entry() }) != true { render() }
     }
 
-    private func updateClaudeView() {
+    private func updateClaudeView(model prebuilt: ClaudeSectionModel? = nil) {
         guard menuIsOpen else { return }
-        let model = claude.model()
+        let model = prebuilt ?? claude.model()
         let targetWidth = model.menuWidth(for: activeAgentViewOptions, maxWidth: maxMenuWidth)
         let wide = model.usesMultiColumnLayout(for: activeAgentViewOptions)
         let refreshText = Self.refreshCaption(claude.refreshHint)

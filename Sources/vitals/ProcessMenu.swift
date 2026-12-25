@@ -3,12 +3,23 @@ import VitalsCore
 import VitalsKernel
 
 @MainActor
-final class ProcessMenu: NSObject {
+final class ProcessMenu: NSObject, NSMenuDelegate {
     var onRefresh: (() -> Void)?
 
     private static let networkDefaultsKey = "networkStatsEnabled"
+    private static let defaultHome: String = {
+        let home = NSHomeDirectory()
+        guard let resolved = realpath(home, nil) else { return home }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }()
     private(set) var networkEnabled = UserDefaults.standard.bool(forKey: ProcessMenu.networkDefaultsKey)
-    var width: CGFloat { networkEnabled ? 352 + ProcessRowView.networkWidth + 8 : 352 }
+    /// The width a `MenuListPanel` has by default: a program, its folder and the count fit in a row.
+    var width: CGFloat { networkEnabled ? 440 + ProcessRowView.networkWidth + 8 : 440 }
+    /// The folder a process runs in. The checks and the preview put invented folders here.
+    var folder: (Int32) -> String? = Sampler.workingDirectory
+    /// Resolved home directory used to abbreviate folders to `~`.
+    var home: String = ProcessMenu.defaultHome
 
     /// Raw per-process CPU for the sparklines and window-peak ranking.
     private var history = ProcessCPUHistory()
@@ -16,8 +27,22 @@ final class ProcessMenu: NSObject {
     private var networkTask: Task<Void, Never>?
     private var previousNetwork: NetworkFrame?
     private var networkRates: [Int32: NetworkRate] = [:]
-    private var groupRows: [(pid: Int32, name: String, identities: [ProcessCPUHistory.Identity], view: ProcessRowView)] = []
+    private var groupRows: [GroupRow] = []
+    /// The lines of the process list that was opened last.
     private var memberRows: [(pid: Int32, name: String, item: NSMenuItem)] = []
+
+    /// A row and the group it shows. It belongs to one terminal tab or app and stays in its place
+    /// while what runs there changes, so everything but the view is read again with each sample.
+    private struct GroupRow {
+        let view: ProcessRowView
+        /// What a click opens, filled at that moment: a Kill must hit what the row names then.
+        let choices = NSMenu()
+        var group: ProcessGroup?
+        var title = ""
+        var detail: String?
+        /// Everything that ran here in the 60 s window, not only what runs now.
+        var identities: [ProcessCPUHistory.Identity] = []
+    }
 
     func record(_ snapshot: Snapshot) -> Snapshot {
         history.record(snapshot.processes)
@@ -78,19 +103,17 @@ final class ProcessMenu: NSObject {
             Derive.groups(snapshot.processes).map { ($0.root.pid, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        for row in groupRows {
-            let series = history.series(row.identities)
-            let peak = series.compactMap { $0 }.max()
-            if let group = groups[row.pid] {
-                row.view.update(
-                    cpu: group.cpuPercent, mem: group.footprintBytes, name: groupName(group),
-                    exited: false, peak: peak, series: normalized(series),
-                    net: Network.groupRate(pids: group.members.map(\.pid), in: networkRates)
-                )
+        for index in groupRows.indices {
+            if let group = current(groupRows[index], in: groups) {
+                show(group, in: &groupRows[index])
             } else {
+                groupRows[index].group = nil
+                let row = groupRows[index]
+                let series = history.series(row.identities)
                 row.view.update(
-                    cpu: nil, mem: nil, name: "\(row.name)  exited",
-                    exited: true, peak: peak, series: normalized(series), net: nil
+                    cpu: nil, mem: nil, name: "\(row.title)  exited",
+                    exited: true, peak: series.compactMap { $0 }.max(), series: normalized(series), net: nil,
+                    detail: row.detail
                 )
             }
         }
@@ -149,10 +172,7 @@ final class ProcessMenu: NSObject {
             cpu: nil, mem: nil, name: "\(track.last.name)  exited",
             exited: true, peak: track.peak, series: normalized(track.samples), net: nil
         )
-        groupRows.append((
-            pid: track.last.pid, name: track.last.name,
-            identities: [ProcessCPUHistory.Identity(track.last)], view: view
-        ))
+        groupRows.append(GroupRow(view: view, title: track.last.name, identities: [ProcessCPUHistory.Identity(track.last)]))
         let item = NSMenuItem.wrapping(view, width: width)
         item.isEnabled = false
         return item
@@ -163,40 +183,78 @@ final class ProcessMenu: NSObject {
         series.map { $0.map { $0 / 100 } }
     }
 
-    private func groupName(_ group: ProcessGroup) -> String {
-        group.members.count > 1 ? "\(group.root.name)  ×\(group.members.count)" : group.root.name
-    }
-
     private func memberName(_ process: ProcessView) -> String {
         "\(process.name)  [\(process.pid)]"
     }
 
-    private func groupItem(_ group: ProcessGroup) -> NSMenuItem {
-        let identities = group.members.map(ProcessCPUHistory.Identity.init)
-        let series = history.series(identities)
-        let view = ProcessRowView(showsNetwork: networkEnabled)
-        view.update(
-            cpu: group.cpuPercent, mem: group.footprintBytes, name: groupName(group),
-            exited: false, peak: series.compactMap { $0 }.max(), series: normalized(series),
-            net: Network.groupRate(pids: group.members.map(\.pid), in: networkRates)
-        )
-        groupRows.append((pid: group.root.pid, name: group.root.name, identities: identities, view: view))
-        let item = NSMenuItem.wrapping(view, width: width)
-        if group.members.count == 1 {
-            item.submenu = actionMenu(for: group.root.pid)
-        } else {
-            let submenu = NSMenu()
-            submenu.addItems(group.members, visibleLimit: 20, noun: "member", makeItem: memberItem)
-            item.submenu = submenu
+    /// The group a row goes on with: the one of its shell or app, or, when an outer shell ended
+    /// first, the one of the inner shell or program that outlived it.
+    private func current(_ row: GroupRow, in groups: [Int32: ProcessGroup]) -> ProcessGroup? {
+        guard let last = row.group else { return nil }
+        if let group = groups[last.root.pid] { return group }
+        for step in last.hostChain.dropFirst() {
+            if let group = groups[step.pid], group.root.name == step.name { return group }
         }
+        return nil
+    }
+
+    private func show(_ group: ProcessGroup, in row: inout GroupRow) {
+        row.group = group
+        let rawFolder = group.folderProcess.flatMap { folder($0.pid) }
+        row.title = group.title(folder: rawFolder, home: home)
+        row.detail = rawFolder.flatMap { ProcessGroup.displayPath($0, home: home) }
+        let members = group.members.map(ProcessCPUHistory.Identity.init)
+        let known = Set(members)
+        row.identities = members + row.identities.filter { !known.contains($0) && history.contains($0) }
+        let series = history.series(row.identities)
+        row.view.update(
+            cpu: group.cpuPercent, mem: group.footprintBytes,
+            name: group.members.count > 1 ? "\(row.title)  ×\(group.members.count)" : row.title,
+            exited: false, peak: series.compactMap { $0 }.max(), series: normalized(series),
+            net: Network.groupRate(pids: group.members.map(\.pid), in: networkRates),
+            detail: row.detail
+        )
+    }
+
+    private func groupItem(_ group: ProcessGroup) -> NSMenuItem {
+        var row = GroupRow(view: ProcessRowView(showsNetwork: networkEnabled))
+        show(group, in: &row)
+        row.choices.appearance = NSAppearance(named: .darkAqua)
+        row.choices.delegate = self
+        groupRows.append(row)
+        let item = NSMenuItem.wrapping(row.view, width: width)
+        item.submenu = row.choices
         return item
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let row = groupRows.first(where: { $0.choices === menu }) else { return }
+        menu.removeAllItems()
+        memberRows.removeAll()
+        guard let group = row.group else {
+            menu.addItem(.label("No longer running"))
+            return
+        }
+        if group.members.count == 1 {
+            addActions(to: menu, for: group.root.pid)
+        } else {
+            menu.addItems(group.members, visibleLimit: 20, noun: "member", makeItem: memberItem)
+        }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard groupRows.contains(where: { $0.choices === menu }) else { return }
+        memberRows.removeAll()
     }
 
     private func memberItem(_ process: ProcessView) -> NSMenuItem {
         let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         setRowText(item, cpu: process.cpuPercent, mem: process.footprintBytes, name: memberName(process))
         memberRows.append((pid: process.pid, name: process.name, item: item))
-        item.submenu = actionMenu(for: process.pid)
+        let actions = NSMenu()
+        actions.appearance = NSAppearance(named: .darkAqua)
+        addActions(to: actions, for: process.pid)
+        item.submenu = actions
         return item
     }
 
@@ -233,15 +291,12 @@ final class ProcessMenu: NSObject {
         item.attributedTitle = attributed
     }
 
-    private func actionMenu(for pid: Int32) -> NSMenu {
-        let submenu = NSMenu()
-        submenu.appearance = NSAppearance(named: .darkAqua)
+    private func addActions(to submenu: NSMenu, for pid: Int32) {
         submenu.addItem(action("Stop (freeze, keep RAM)", #selector(stop(_:)), pid, color: Palette.amber))
         submenu.addItem(action("Resume", #selector(resume(_:)), pid, color: Palette.mint))
         submenu.addItem(.separator())
         submenu.addItem(action("Interrupt (graceful)", #selector(interrupt(_:)), pid, color: Palette.blue))
         submenu.addItem(action("Kill (force)", #selector(force(_:)), pid, color: Palette.coral))
-        return submenu
     }
 
     private func action(_ title: String, _ selector: Selector, _ pid: Int32, color: NSColor) -> NSMenuItem {
@@ -279,7 +334,7 @@ private final class ProcessHeaderView: NSView {
 
     init(showsNetwork: Bool) {
         self.showsNetwork = showsNetwork
-        super.init(frame: NSRect(x: 0, y: 0, width: 352, height: 28))
+        super.init(frame: NSRect(x: 0, y: 0, width: 440, height: 28))
 
         cpuLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold)
         memoryLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold)

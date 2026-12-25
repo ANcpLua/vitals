@@ -13,6 +13,7 @@ enum MenuInteractionChecks {
         let snapshot = processSnapshot()
         try checkPlacement(snapshot)
         try checkMembers(snapshot)
+        try checkProcessTitles(snapshot)
         try checkSessions()
         try checkColdSessions()
         try checkAgentRows()
@@ -460,6 +461,23 @@ enum MenuInteractionChecks {
         guard !system.isVisible, system.processes.rowCount == 0 else {
             throw CommandError.failure("The closed System window kept process rows.")
         }
+        // A saved narrow window near the screen's right edge must stay on screen when reopened wider.
+        if let screen = NSScreen.main {
+            let visible = screen.visibleFrame
+            let narrowName = "VitalsWideCheck-\(UUID().uuidString)"
+            defer { UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(narrowName)") }
+            let savedX = Int(visible.maxX - 352)
+            let savedY = Int(visible.minY + 100)
+            let saved = "\(savedX) \(savedY) 352 400 \(Int(screen.frame.minX)) \(Int(screen.frame.minY)) \(Int(screen.frame.width)) \(Int(screen.frame.height)) "
+            UserDefaults.standard.set(saved, forKey: "NSWindow Frame \(narrowName)")
+            let wide = MenuListPanel(title: "Wide", autosaveName: narrowName, width: 440, source: { menu })
+            wide.alphaValue = 0
+            wide.open(activating: false)
+            defer { wide.performClose(nil) }
+            guard wide.frame.width == 440, wide.frame.maxX <= visible.maxX + 0.5 else {
+                throw CommandError.failure("A wider list window poked past the right edge of the screen: \(wide.frame) vs \(visible).")
+            }
+        }
     }
 
     /// A feature window with the kinds of rows the features use, from invented entries.
@@ -506,8 +524,116 @@ enum MenuInteractionChecks {
             processes.append(ProcessView(pid: pid, ppid: index == 0 ? 0 : 1100, name: "example-\(index)",
                                          cpuPercent: Double(value), footprintBytes: UInt64(value), residentBytes: 1))
         }
+        // Two terminal tabs: a busy agent with two tests, and a shell that waits.
+        for (pid, ppid, name, cpu) in [(1200, 1, "zsh", 0.0), (1201, 1200, "claude", 3), (1202, 1201, "python3", 90),
+                                       (1203, 1201, "python3", 88), (1210, 1, "zsh", 0)] as [(Int32, Int32, String, Double)] {
+            processes.append(ProcessView(pid: pid, ppid: ppid, name: name, cpuPercent: cpu,
+                                         footprintBytes: 40 * 1_048_576, residentBytes: 1))
+        }
         return Snapshot(cpuPercent: 0, attributedCpuPercent: 0, cores: 1, memory: memory,
                         disk: DiskView(free: 30, available: 40, total: 60), processes: processes)
+    }
+
+    /// Where the invented terminal tabs run.
+    static func sampleFolder(_ pid: Int32) -> String? {
+        switch pid {
+        case 1201: "/example/projects/sample-service"
+        case 1200, 1210, 1211, 1212: "/example/projects/website"
+        default: nil
+        }
+    }
+
+    /// What a click on a process row opens, filled as AppKit does it.
+    private static func choices(of item: NSMenuItem) -> [NSMenuItem] {
+        guard let submenu = item.submenu else { return [] }
+        submenu.delegate?.menuNeedsUpdate?(submenu)
+        return submenu.items.filter { !$0.isSeparatorItem }
+    }
+
+    /// A row stays while its terminal tab changes, and says and offers what runs there now.
+    private static func checkProcessTitles(_ snapshot: Snapshot) throws {
+        let processes = ProcessMenu()
+        processes.folder = sampleFolder
+        processes.home = "/example"
+        let menu = NSMenu()
+        processes.addItems(to: menu, snapshot: processes.record(snapshot), limit: 10)
+        let items = menu.items.filter { $0.view is ProcessRowView }
+        let rows = items.compactMap { $0.view as? ProcessRowView }
+        func expect(_ labels: [String], _ moment: String) throws {
+            guard rows.map(\.rowLabel) == labels else {
+                throw CommandError.failure("Process rows \(moment) read \(rows.map(\.rowLabel)), not \(labels).")
+            }
+        }
+        /// The next sample: some processes gone, some new or changed.
+        func sample(without gone: Set<Int32> = [], with more: [ProcessView] = []) {
+            let replaced = gone.union(more.map(\.pid))
+            let next = Snapshot(cpuPercent: 0, attributedCpuPercent: 0, cores: 1, memory: snapshot.memory, disk: snapshot.disk,
+                                processes: snapshot.processes.filter { !replaced.contains($0.pid) } + more)
+            processes.update(processes.record(next))
+        }
+        func process(_ pid: Int32, _ ppid: Int32, _ name: String, _ cpu: Double) -> ProcessView {
+            ProcessView(pid: pid, ppid: ppid, name: name, cpuPercent: cpu, footprintBytes: 1_048_576, residentBytes: 1)
+        }
+        func targets(_ item: NSMenuItem) -> Set<Int32> {
+            Set(choices(of: item).compactMap { ($0.representedObject as? NSNumber)?.int32Value })
+        }
+        let example = "example-0  ×22"
+        try expect([example, "claude · sample-service  ×4", "zsh · website"], "at the start")
+        guard rows[1].toolTip?.hasPrefix("~/projects/sample-service · ") == true,
+              rows[0].toolTip?.hasPrefix("60 s window") == true,
+              rows[1].rowValue.contains(", in ~/projects/sample-service"),
+              !rows[0].rowValue.contains(", in ") else {
+            throw CommandError.failure("Process row tooltip or accessibility value did not include the abbreviated folder path: \(String(describing: rows[1].toolTip)), \(rows[1].rowValue).")
+        }
+        guard items[1].submenu?.appearance?.name == .darkAqua else {
+            throw CommandError.failure("Process row popup menu lost darkAqua appearance for Light Mode readability.")
+        }
+        guard targets(items[2]) == [1210] else { throw CommandError.failure("A waiting shell does not offer its own actions.") }
+
+        // An agent starts in the waiting shell. The click must not go on offering to kill the shell alone.
+        sample(with: [process(1211, 1210, "claude", 250)])
+        try expect([example, "claude · sample-service  ×4", "claude · website  ×2"], "after an agent started")
+        let members = choices(of: items[2])
+        guard targets(items[2]).isEmpty, members.count == 2, members.contains(where: { $0.title.hasSuffix("claude  [1211]") }),
+              members.contains(where: { $0.title.hasSuffix("zsh  [1210]") }) else {
+            throw CommandError.failure("A row whose tab changed offers the old processes: \(members.map(\.title)).")
+        }
+        // Closing the popup clears tracked member rows so closed menus are not updated every tick.
+        if let sub = items[2].submenu {
+            guard processes.rowCount == 5 else {
+                throw CommandError.failure("Opening a 2-member popup did not track its member rows: \(processes.rowCount).")
+            }
+            sub.delegate?.menuDidClose?(sub)
+            guard processes.rowCount == 3 else {
+                throw CommandError.failure("Closing a popup left stale member rows behind: \(processes.rowCount).")
+            }
+        }
+        guard rows[2].rowValue.contains("peak 250%") else {
+            throw CommandError.failure("The history of a row leaves out a process that started later: \(rows[2].rowValue).")
+        }
+
+        // Nested shell: zsh -> bash -> swift-build. When the outer zsh exits, the row follows bash -> swift-build.
+        sample(with: [process(1211, 1210, "bash", 1), process(1212, 1211, "swift-build", 120)])
+        try expect([example, "claude · sample-service  ×4", "swift-build · website  ×3"], "with a nested shell script")
+        sample(without: [1210], with: [process(1211, 1, "bash", 1), process(1212, 1211, "swift-build", 120)])
+        try expect([example, "claude · sample-service  ×4", "swift-build · website  ×2"], "after the outer shell ended")
+
+        // Re-sync the waiting shell tab and verify ending an agent returns to zsh.
+        sample(without: [1201, 1202, 1203, 1211, 1212])
+        try expect([example, "zsh · website", "swift-build · website  exited"], "after the agents ended")
+        guard rows[2].rowValue.contains("peak 250%") else {
+            throw CommandError.failure("The history of a row forgot a process that just ended: \(rows[2].rowValue).")
+        }
+
+        // The shell ends and its agent goes on without it, as after a closed tab.
+        sample()
+        sample(without: [1200], with: [process(1201, 1, "claude", 3)])
+        try expect([example, "claude · sample-service  ×3", "swift-build · website  exited"], "after the shell ended before its agent")
+        sample(without: [1200, 1201, 1202, 1203])
+        try expect([example, "claude · sample-service  exited", "swift-build · website  exited"], "after the agent ended too")
+        guard targets(items[1]).isEmpty, choices(of: items[1]).map(\.isEnabled) == [false] else {
+            throw CommandError.failure("A row whose processes are gone still offers actions.")
+        }
     }
 
     private static func checkMembers(_ snapshot: Snapshot) throws {
@@ -515,15 +641,18 @@ enum MenuInteractionChecks {
         let menu = NSMenu()
         processes.addItems(to: menu, snapshot: snapshot, limit: 10)
         menu.update()
-        guard let members = menu.items.compactMap(\.submenu).first,
+        guard let first = menu.items.first(where: \.hasSubmenu), !choices(of: first).isEmpty, let members = first.submenu,
               let more = members.item(withTitle: "Show 2 more members"),
               more.isEnabled, let hidden = more.submenu, hidden.items.count == 2 else {
             throw CommandError.failure("The process group did not expose its two hidden members.")
         }
+        guard hidden.appearance?.name == .darkAqua else {
+            throw CommandError.failure("The overflow member submenu lost darkAqua appearance.")
+        }
         for (index, row) in hidden.items.enumerated() {
             let expectedPID = 1120 + index
             let actions = row.submenu?.items.filter { !$0.isSeparatorItem } ?? []
-            guard actions.count == 4, actions.allSatisfy({
+            guard actions.count == 4, row.submenu?.appearance?.name == .darkAqua, actions.allSatisfy({
                 $0.target === processes && $0.action != nil && ($0.representedObject as? NSNumber)?.intValue == expectedPID
             }) else {
                 throw CommandError.failure("The hidden process \(expectedPID) lost its process actions.")
