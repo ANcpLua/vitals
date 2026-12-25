@@ -60,6 +60,14 @@ final class MailQueueModel: ObservableObject {
     @Published private(set) var removalArmed: QueuedMail.ID?
     /// The mail agent-mail is asked about right now.
     @Published private(set) var removalBusy: QueuedMail.ID?
+    /// Where the keyboard is in the window. The window says so, and the list and the mail's text
+    /// draw a frame from it: macOS draws none for a list with no row selected or for a text that
+    /// cannot be edited.
+    @Published var keyboard = KeyboardPlace.elsewhere
+
+    enum KeyboardPlace: Equatable {
+        case elsewhere, list, text
+    }
 
     private var isOpen = false
     private var watch: Task<Void, Never>?
@@ -429,6 +437,44 @@ final class MailQueuePanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
 
+    // MARK: Keyboard
+
+    /// Marks the view that holds the mail's text, so that the window knows it among other texts.
+    static let textIdentifier = NSUserInterfaceItemIdentifier("mailQueue.text")
+
+    /// Where the keyboard is, from what has it in a window that is or is not the key window.
+    static func keyboardPlace(isKey: Bool, responder: NSResponder?) -> MailQueueModel.KeyboardPlace {
+        guard isKey else { return .elsewhere }
+        if responder is NSTableView { return .list }
+        if (responder as? NSView)?.identifier == textIdentifier { return .text }
+        return .elsewhere
+    }
+
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let made = super.makeFirstResponder(responder)
+        noteKeyboardPlace()
+        return made
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        noteKeyboardPlace()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        noteKeyboardPlace()
+    }
+
+    private func noteKeyboardPlace() {
+        // The keyboard can move inside a SwiftUI update, which must not publish: tell the model after it.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let place = Self.keyboardPlace(isKey: self.isKeyWindow, responder: self.firstResponder)
+            if self.model.keyboard != place { self.model.keyboard = place }
+        }
+    }
+
     func attachContentIfNeeded() {
         if !(contentView is NSHostingView<MailQueueView>) {
             contentView = NSHostingView(rootView: MailQueueView(model: model))
@@ -555,8 +601,7 @@ struct MailQueueView: View {
                           systemImage: "line.3.horizontal.decrease.circle")
                         .font(.callout)
                     Spacer()
-                    Button("Show all mail") { model.show(only: nil) }
-                        .controlSize(.small)
+                    MailQueueButton("Show all mail") { model.show(only: nil) }
                 }
             }
             if shown.truncated {
@@ -633,6 +678,8 @@ struct MailQueueView: View {
             }
             .listStyle(.inset)
             .accessibilityLabel("Mail on its way")
+            // With a row selected, the row's colour says that the keyboard is in the list.
+            .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .list && model.selection == nil, inset: 2))
         }
     }
 
@@ -656,21 +703,47 @@ struct MailQueueView: View {
     }
 }
 
-private struct MailQueueChip: View {
+/// A word in a capsule: where a mail is, what kind it is.
+struct MailQueueChip: View {
     let text: String
+    @Environment(\.backgroundProminence) private var prominence
 
     init(_ text: String) { self.text = text }
 
     var body: some View {
+        // The ground is a colour of its own with a fixed share of opacity, never a system style.
+        // On the selected row of a key window the system styles turn white, and on 2026-12-25 a
+        // ground drawn as `.quaternary` was as white there as the word on it.
+        let onSelection = prominence == .increased
         Text(text)
             .font(.caption2.weight(.medium))
+            .foregroundStyle(onSelection ? AnyShapeStyle(Color.white) : AnyShapeStyle(HierarchicalShapeStyle.primary))
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
-            .background(Capsule().fill(.quaternary))
+            .background(Capsule().fill(onSelection ? Color.white.opacity(Self.selectedGround)
+                                                   : Color(nsColor: .labelColor).opacity(Self.ground)))
+    }
+
+    /// The ground's share of the label colour on a plain row, and of white on the selection's
+    /// blue, where the white word needs the darker ground to stand out.
+    static let ground = 0.3
+    static let selectedGround = 0.16
+}
+
+/// The symbol of the place a mail is in, in the place's colour. On the selection's blue that
+/// colour is hard to see, so the symbol is white there; its shape and the word beside it say the
+/// place, and the colour only repeats it.
+struct MailQueuePlaceSymbol: View {
+    let place: QueuedMail.Place
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Image(systemName: place.symbol)
+            .foregroundStyle(prominence == .increased ? Color.white : place.tint)
     }
 }
 
-private struct MailQueueRowView: View {
+struct MailQueueRowView: View {
     let mail: QueuedMail
     let now: Date
 
@@ -681,8 +754,7 @@ private struct MailQueueRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: mail.place.symbol)
-                .foregroundStyle(mail.place.tint)
+            MailQueuePlaceSymbol(place: mail.place)
                 .frame(width: 18)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
@@ -793,19 +865,18 @@ private struct MailQueueDetailView: View {
             Divider()
             MailQueueTextView(text: model.text(of: mail))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .text, inset: -5))
             if let sha = mail.longText, model.fullTexts[sha] == nil {
                 if model.missingFullTexts.contains(sha) {
                     Label("agent-mail no longer keeps the full text of this long message.", systemImage: "exclamationmark.triangle")
                         .font(.callout)
                 } else {
-                    Button("Show the whole long message") { model.loadFullText(of: mail) }
-                        .controlSize(.small)
+                    MailQueueButton("Show the whole long message") { model.loadFullText(of: mail) }
                 }
             }
             removal
             HStack(spacing: 8) {
-                Button("Copy text") { model.copyText(of: mail) }
-                    .controlSize(.small)
+                MailQueueButton("Copy text") { model.copyText(of: mail) }
                 if let notice = model.notice {
                     Text(notice)
                         .font(.caption)
@@ -846,10 +917,8 @@ private struct MailQueueDetailView: View {
                     Text("Remove it before \(mail.recipient) reads it? This cannot be undone.")
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Remove", role: .destructive) { model.remove(mail) }
-                        .controlSize(.small)
-                    Button("Keep") { model.keepMail() }
-                        .controlSize(.small)
+                    MailQueueButton("Remove", destructive: true) { model.remove(mail) }
+                    MailQueueButton("Keep") { model.keepMail() }
                 }
             case .offered:
                 if mail.place == .removing, model.removalOutcome(for: mail) == nil {
@@ -858,9 +927,9 @@ private struct MailQueueDetailView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Remove…") { model.armRemoval(of: mail) }
-                    .controlSize(.small)
-                    .accessibilityHint("Asks first. The mail is removed only if \(mail.recipient) has not read it.")
+                MailQueueButton("Remove…", help: "Asks first. The mail is removed only if \(mail.recipient) has not read it.") {
+                    model.armRemoval(of: mail)
+                }
             case .underway:
                 if model.removalOutcome(for: mail) == nil {
                     Label(MailRemoval.Outcome.underway.sentence(recipient: mail.recipient), systemImage: "hourglass")
@@ -872,6 +941,98 @@ private struct MailQueueDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// A push button that Tab reaches whatever the macOS setting "Keyboard navigation" says. A SwiftUI
+/// button takes the keyboard only while that setting is on. With it off, as on Alexander's Mac on
+/// 2026-12-25, Tab went from the list to the mail's text and back and never reached a button.
+struct MailQueueButton: View {
+    let title: String
+    /// The button removes something: macOS draws its title in the colour for that.
+    let destructive: Bool
+    /// What VoiceOver says after the title, where the title alone does not say what a press does.
+    let help: String?
+    let action: @MainActor () -> Void
+
+    init(_ title: String, destructive: Bool = false, help: String? = nil, action: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.destructive = destructive
+        self.help = help
+        self.action = action
+    }
+
+    var body: some View {
+        KeyButton(title: title, destructive: destructive, help: help, action: action)
+            .fixedSize()
+    }
+
+    private struct KeyButton: NSViewRepresentable {
+        let title: String
+        let destructive: Bool
+        let help: String?
+        let action: @MainActor () -> Void
+
+        func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+        func makeNSView(context: Context) -> MailQueueKeyButton {
+            let button = MailQueueKeyButton(title: title, target: context.coordinator,
+                                            action: #selector(Coordinator.press))
+            button.controlSize = .small
+            button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+            button.hasDestructiveAction = destructive
+            button.setAccessibilityHelp(help)
+            return button
+        }
+
+        func updateNSView(_ button: MailQueueKeyButton, context: Context) {
+            context.coordinator.action = action
+            if button.title != title { button.title = title }
+            if button.hasDestructiveAction != destructive { button.hasDestructiveAction = destructive }
+            if button.accessibilityHelp() != help { button.setAccessibilityHelp(help) }
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: MailQueueKeyButton, context: Context) -> CGSize? {
+            nsView.fittingSize
+        }
+
+        @MainActor
+        final class Coordinator: NSObject {
+            var action: @MainActor () -> Void
+
+            init(action: @escaping @MainActor () -> Void) {
+                self.action = action
+            }
+
+            @objc func press() { action() }
+        }
+    }
+}
+
+/// The button itself: a stop for Tab also while macOS leaves buttons out of the Tab order. macOS
+/// draws its frame, and Space presses it.
+final class MailQueueKeyButton: NSButton {
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+}
+
+/// The frame around the place that has the keyboard, where macOS draws none.
+private struct MailQueueKeyboardFrame: ViewModifier {
+    let shown: Bool
+    /// Points inside the view's edge, or outside it when negative.
+    let inset: CGFloat
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if shown {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    // The accent colour itself: the focus ring's colour is half transparent and was
+                    // 2.6 to 1 on the dark window, measured on the runner on 2026-12-25.
+                    .strokeBorder(Color(nsColor: .controlAccentColor), lineWidth: 3)
+                    .padding(inset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -896,6 +1057,7 @@ private struct MailQueueTextView: NSViewRepresentable {
         view.textContainerInset = NSSize(width: 0, height: 6)
         view.textContainer?.lineFragmentPadding = 0
         view.setAccessibilityLabel("Mail text")
+        view.identifier = MailQueuePanel.textIdentifier
         view.string = text
         return scroll
     }

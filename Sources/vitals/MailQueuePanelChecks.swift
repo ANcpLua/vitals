@@ -7,7 +7,142 @@ import VitalsKernel
 // Runs inside menu-overflow-selftest, on an invented store; no real mail is read.
 @MainActor
 enum MailQueuePanelChecks {
+    /// How far the word of a drawn tag stands out from the tag's ground, as a contrast ratio: 1
+    /// when the two cannot be told apart. The caller's word is a row of full blocks, so that its
+    /// colour fills whole pixels and the measure does not depend on how thin letters are smoothed.
+    static func tagContrast<Tag: View>(_ tag: Tag, on ground: NSColor, appearance: NSAppearance) throws -> Double {
+        let margin: CGFloat = 6
+        let view = NSHostingView(rootView: tag.padding(margin).background(Color(nsColor: ground)))
+        view.appearance = appearance
+        let size = view.fittingSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        window.alphaValue = 0
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.close() }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            throw CommandError.failure("A mail queue tag could not be drawn.")
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+
+        // Inside the capsule only: past the margin, its round ends and its edge.
+        let scale = CGFloat(rep.pixelsWide) / max(1, view.bounds.width)
+        let insetX = Int(((margin + 4) * scale).rounded(.up)), insetY = Int(((margin + 2) * scale).rounded(.up))
+        func luminance(_ color: NSColor) -> Double {
+            func linear(_ component: CGFloat) -> Double {
+                let value = Double(max(0, min(1, component)))
+                return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
+        }
+        // The capsule's ground is the luminance most pixels have; the word is what differs most from it.
+        var counts: [Int: Int] = [:]
+        var all: [Double] = []
+        for y in insetY..<max(insetY, rep.pixelsHigh - insetY) {
+            for x in insetX..<max(insetX, rep.pixelsWide - insetX) {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let value = luminance(color)
+                all.append(value)
+                counts[Int((value * 1000).rounded()), default: 0] += 1
+            }
+        }
+        guard let most = counts.max(by: { $0.value < $1.value }) else { return 1 }
+        let base = Double(most.key) / 1000
+        return all.map { (max($0, base) + 0.05) / (min($0, base) + 0.05) }.max() ?? 1
+    }
+
+    /// A tag's word stands out from its ground wherever a tag is drawn: on a plain row, and on the
+    /// selected row of a key window, where the background's prominence is raised and the system
+    /// styles turn white. Dark and light, each also with Increase Contrast. On 2026-12-25 the tag
+    /// of the selected mail was white on white on Alexander's Mac.
+    static func checkTags() throws {
+        // Gaps between the blocks, so that the ground shows inside the capsule too.
+        let blocks = "\u{2588} \u{2588} \u{2588}"
+        let appearances: [(NSAppearance.Name, ColorScheme)] = [
+            (.darkAqua, .dark), (.aqua, .light),
+            (.accessibilityHighContrastDarkAqua, .dark), (.accessibilityHighContrastAqua, .light),
+        ]
+        for (name, scheme) in appearances {
+            guard let appearance = NSAppearance(named: name) else { continue }
+            var plain = NSColor.textBackgroundColor, selection = NSColor.selectedContentBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                plain = NSColor.textBackgroundColor.usingColorSpace(.sRGB) ?? plain
+                selection = NSColor.selectedContentBackgroundColor.usingColorSpace(.sRGB) ?? selection
+            }
+            for increased in [false, true] {
+                let tag = MailQueueChip(blocks)
+                    .environment(\.backgroundProminence, increased ? .increased : .standard)
+                    .environment(\.colorScheme, scheme)
+                let contrast = try tagContrast(tag, on: increased ? selection : plain, appearance: appearance)
+                // 3 to 1 is the least for a control to be told from its ground. A white word on the
+                // selection's blue reaches about 5 to 1 with no ground at all.
+                guard contrast >= (increased ? 3.0 : 4.0) else {
+                    throw CommandError.failure("A mail queue tag cannot be read on \(increased ? "the selected" : "a plain") row, \(name.rawValue): its word and its ground differ by \(String(format: "%.2f", contrast)) to 1.")
+                }
+            }
+            // The measure itself: a word in the colour of its ground counts as unreadable.
+            let blind = Text(blocks).font(.caption2.weight(.medium)).foregroundStyle(Color.white)
+                .padding(.horizontal, 6).padding(.vertical, 1.5).background(Capsule().fill(Color.white))
+            guard try tagContrast(blind, on: selection, appearance: appearance) < 1.1 else {
+                throw CommandError.failure("The tag check does not notice a word in the colour of its ground.")
+            }
+        }
+    }
+
+    /// Tab's stops in the window: from the list through the mail's text and every button, and
+    /// back the other way. It walks the window's key views, which is what Tab does in a key
+    /// window; it presses no key, because a key reaches only a key window and a check's is none.
+    /// With SwiftUI buttons this walk went from the list to the text and back (runner, 2026-12-25).
+    static func checkKeyboard(_ panel: MailQueuePanel, buttons titles: [String], inOrder: Bool) throws {
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+        let all = panel.contentView.map(views(in:)) ?? []
+        guard let table = all.first(where: { $0 is NSTableView }),
+              let text = all.first(where: { $0.identifier == MailQueuePanel.textIdentifier }) else {
+            throw CommandError.failure("The mail queue window has no list or no mail text for the keyboard.")
+        }
+        let buttons = all.compactMap { $0 as? MailQueueKeyButton }
+        guard buttons.map(\.title).sorted() == titles.sorted(), buttons.allSatisfy(\.canBecomeKeyView) else {
+            throw CommandError.failure("The mail queue window's buttons are not the stops for Tab that it should have: \(buttons.map(\.title)).")
+        }
+        func walk(_ step: () -> Void) throws -> [String] {
+            guard panel.makeFirstResponder(table) else {
+                throw CommandError.failure("The mail list does not take the keyboard.")
+            }
+            var stops: [String] = []
+            for _ in 0..<(titles.count + 8) {
+                step()
+                let responder = panel.firstResponder
+                if responder === table { return stops }
+                if responder === text {
+                    stops.append("text")
+                } else if let button = responder as? MailQueueKeyButton {
+                    stops.append(button.title)
+                }
+            }
+            throw CommandError.failure("Tab does not come back to the mail list: \(stops).")
+        }
+        let forward = try walk { panel.selectNextKeyView(nil) }
+        let backward = try walk { panel.selectPreviousKeyView(nil) }
+        let expected = ["text"] + titles
+        guard inOrder ? forward == expected : forward.sorted() == expected.sorted(),
+              backward == Array(forward.reversed()) else {
+            let setting = NSApp.isFullKeyboardAccessEnabled ? "on" : "off"
+            throw CommandError.failure("Tab does not go from the mail list through the mail's text and every button: forward \(forward), backward \(backward), with the macOS setting Keyboard navigation \(setting).")
+        }
+        guard MailQueuePanel.keyboardPlace(isKey: true, responder: table) == .list,
+              MailQueuePanel.keyboardPlace(isKey: true, responder: text) == .text,
+              MailQueuePanel.keyboardPlace(isKey: true, responder: buttons.first) == .elsewhere,
+              MailQueuePanel.keyboardPlace(isKey: false, responder: table) == .elsewhere else {
+            throw CommandError.failure("The mail queue window does not know where the keyboard is.")
+        }
+    }
+
     static func run() throws {
+        try checkTags()
         func wait(_ what: String, until done: () -> Bool) throws {
             let deadline = Date().addingTimeInterval(6)
             while !done(), Date() < deadline {
@@ -114,6 +249,13 @@ enum MailQueuePanelChecks {
               long.text.contains("agent-mail blob \(sha)") else {
             throw CommandError.failure("A long message did not open with its short body.")
         }
+        // Tab reaches the list, the mail's text and both buttons, whatever macOS's setting says.
+        settle(0.3)
+        try checkKeyboard(panel, buttons: ["Show the whole long message", "Copy text"], inOrder: true)
+        settle(0.1)
+        guard model.keyboard == .elsewhere else {
+            throw CommandError.failure("A mail queue window that is not the key window drew a frame for the keyboard.")
+        }
         model.loadFullText(of: long)
         try wait("the long message's text") { model.fullTexts[sha] != nil }
         model.copyText(of: long)
@@ -134,6 +276,8 @@ enum MailQueuePanelChecks {
               model.shown.mails.contains(where: { $0.place == .unanswered && $0.sender == "@cloud-07" }) else {
             throw CommandError.failure("The window does not show one web chat's mail: \(model.shown.mails.map(\.spoken)).")
         }
+        settle(0.3)
+        try checkKeyboard(panel, buttons: ["Show all mail", "Copy text"], inOrder: false)
         model.show(only: MailQueueModel.Focus(inboxID: MailQueueFixture.docs, name: "@neon-docs"))
         guard model.shown.mails.count == 2, model.selection == nil, model.opened == nil else {
             throw CommandError.failure("A selection outside the chosen chat's mail was kept: \(model.shown.mails.map(\.spoken)).")
@@ -276,12 +420,16 @@ enum MailQueuePanelChecks {
         guard model.removalOffer(for: local) == .offered, model.removalOutcome(for: local) == nil else {
             throw CommandError.failure("Unread local mail does not offer Remove.")
         }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", "Remove…"], inOrder: false)
         model.remove(local)
         guard model.removalBusy == nil, called().isEmpty else {
             throw CommandError.failure("A mail was removed without the question before it.")
         }
         model.armRemoval(of: local)
         guard model.removalArmed == local.id else { throw CommandError.failure("Remove did not ask first.") }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", "Remove", "Keep"], inOrder: false)
         model.keepMail()
         model.remove(local)
         guard model.removalArmed == nil, model.removalBusy == nil, called().isEmpty else {

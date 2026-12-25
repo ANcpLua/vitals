@@ -150,6 +150,11 @@ while the relay link is on and its relay takes mail back. There is no button for
 chat was shown, for held and stopped mail, which **Waiting for you** decides, and for
 agent-mail's own records such as a dead letter; the window says why in each case.
 
+With the keyboard, the arrow keys move through the list, and Tab goes from the list to the
+mail's text, to each button and back to the list; Shift-Tab goes the other way and Space
+presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
+or off. A frame shows where the keyboard is; in the list the selected row's colour does.
+
 The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
 keeps nothing between two menus. The open window asks the store every two seconds whether
 anything was written and reads again only then; a covered or closed window does not ask.
