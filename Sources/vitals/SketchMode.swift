@@ -393,6 +393,8 @@ final class SketchCanvas: NSView {
         let stroke = current
         current = []
         needsDisplay = true
+        // A bare click on a number is no stroke and no new number.
+        guard SketchStroke.counts(stroke, pills: pills) else { return }
         onStroke?(stroke)
     }
 
@@ -422,13 +424,28 @@ final class SketchCanvas: NSView {
         for mark in marks {
             draw(stroke: mark.points)
         }
-        if !current.isEmpty {
+        // A press on a number shows nothing until it is dragged away: no dot flashes up.
+        if SketchStroke.counts(current, pills: pills) {
             draw(stroke: current)
         }
         for mark in marks {
-            drawNumber(mark.number, at: mark.start)
+            drawNumber(mark)
         }
     }
+
+    private static let numberAttributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+        .foregroundColor: NSColor(white: 0.08, alpha: 1)
+    ]
+
+    /// Where a mark's number stands. The core works it out, so that drawing and the click on it agree.
+    private func pill(of mark: SketchMark) -> SketchRect {
+        let textWidth = ("\(mark.number)" as NSString).size(withAttributes: SketchCanvas.numberAttributes).width
+        return SketchPill.rect(start: mark.start, textWidth: Double(textWidth),
+                               displayWidth: Double(bounds.width), displayHeight: Double(bounds.height))
+    }
+
+    private var pills: [SketchRect] { marks.map(pill(of:)) }
 
     private func draw(stroke points: [SketchPoint]) {
         guard let first = points.first else { return }
@@ -451,24 +468,19 @@ final class SketchCanvas: NSView {
     }
 
     /// A small white pill beside the stroke's start. The number is the mark's name in the text.
-    private func drawNumber(_ number: Int, at start: SketchPoint) {
-        let text = "\(number)" as NSString
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .bold),
-            .foregroundColor: NSColor(white: 0.08, alpha: 1)
-        ]
-        let size = text.size(withAttributes: attributes)
-        let width = max(22, size.width + 12)
-        let height: CGFloat = 20
-        let x = min(max(start.x + 8, 2), bounds.width - width - 2)
-        let y = min(max(start.y - height - 6, 2), bounds.height - height - 2)
-        let pill = NSBezierPath(roundedRect: NSRect(x: x, y: y, width: width, height: height), xRadius: height / 2, yRadius: height / 2)
+    private func drawNumber(_ mark: SketchMark) {
+        let text = "\(mark.number)" as NSString
+        let size = text.size(withAttributes: SketchCanvas.numberAttributes)
+        let place = pill(of: mark)
+        let rect = NSRect(x: place.x, y: place.y, width: place.width, height: place.height)
+        let shape = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
         NSColor.white.setFill()
-        pill.fill()
+        shape.fill()
         SketchCanvas.ink.setStroke()
-        pill.lineWidth = 1.5
-        pill.stroke()
-        text.draw(at: NSPoint(x: x + (width - size.width) / 2, y: y + (height - size.height) / 2), withAttributes: attributes)
+        shape.lineWidth = 1.5
+        shape.stroke()
+        text.draw(at: NSPoint(x: rect.minX + (rect.width - size.width) / 2, y: rect.minY + (rect.height - size.height) / 2),
+                  withAttributes: SketchCanvas.numberAttributes)
     }
 }
 

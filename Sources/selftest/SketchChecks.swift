@@ -31,6 +31,21 @@ func runSketchChecks() {
     expect(box.x == 10.4 && box.y == 5.2 && abs(box.width - 99.6) < 0.001 && abs(box.height - 34.8) < 0.001,
            "the box must be the smallest rectangle around all points of the stroke, it is \(box)")
 
+    // A click on a number is nothing, a click beside it is a dot, and a press on a number that is dragged away is a stroke.
+    let pill = SketchPill.rect(start: point(100, 100), textWidth: 8, displayWidth: 1470, displayHeight: 956)
+    expect(pill == SketchRect(x: 108, y: 74, width: 22, height: 20), "the number of a mark at (100, 100) stands at \(pill)")
+    let corner = SketchPill.rect(start: point(1465, 4), textWidth: 30, displayWidth: 1470, displayHeight: 956)
+    expect(corner == SketchRect(x: 1426, y: 2, width: 42, height: 20), "a number at the display's corner must stay inside it, it stands at \(corner)")
+    let onPill = point(118, 84)
+    expect(!SketchStroke.counts([onPill, onPill], pills: [pill]), "a click on a number became a mark")
+    expect(!SketchStroke.counts([onPill, point(120, 85.5), point(117, 83), onPill], pills: [pill]),
+           "a trembling press on a number became a mark")
+    expect(SketchStroke.counts([onPill, point(119, 85), point(140, 120)], pills: [pill]),
+           "a press on a number that is dragged away must be a stroke")
+    expect(SketchStroke.counts([point(300, 300), point(300, 300)], pills: [pill]), "a click on a free spot must be a dot with a number")
+    expect(!SketchStroke.counts([], pills: [pill]) && SketchStroke.counts([point(300, 300)], pills: []),
+           "nothing is no stroke, and a single point on a free spot is a dot")
+
     var components = DateComponents()
     components.year = 2026
     components.month = 12
@@ -129,5 +144,5 @@ func runSketchChecks() {
     } catch {
         fail("sketch: the store could not save: \(error)")
     }
-    print("ok    sketch: numbers without gaps, Undo, empty is Cancel, text in points, photo sentences, one folder each")
+    print("ok    sketch: numbers without gaps, Undo, empty is Cancel, a click on a number is nothing, text in points, photo sentences, one folder each")
 }

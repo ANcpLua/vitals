@@ -35,6 +35,56 @@ public struct SketchMark: Equatable, Sendable, Codable {
     }
 }
 
+/// A rectangle on a display, in points from its top left corner.
+public struct SketchRect: Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public func contains(_ point: SketchPoint) -> Bool {
+        point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height
+    }
+}
+
+/// The white pill with a mark's number. Its place is worked out here alone, for drawing it and for telling
+/// a click on it from a stroke.
+public enum SketchPill {
+    public static let height = 20.0
+
+    /// Beside the stroke's start, a little above it, and kept inside the display. `textWidth` is the width
+    /// of the number as it is drawn.
+    public static func rect(start: SketchPoint, textWidth: Double, displayWidth: Double, displayHeight: Double) -> SketchRect {
+        let width = max(22, textWidth + 12)
+        let x = min(max(start.x + 8, 2), displayWidth - width - 2)
+        let y = min(max(start.y - height - 6, 2), displayHeight - height - 2)
+        return SketchRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+/// Whether what the mouse did between down and up is a stroke.
+public enum SketchStroke {
+    /// A press that never leaves its place by more than this many points is a click, so that a trembling
+    /// hand draws nothing.
+    public static let tremor = 3.0
+
+    /// A click on a free spot is a dot with a number. A click on a number is nothing: a white pill with a 1
+    /// must not get a dot and a 2 of its own (Alexander, 2026-12-26). A press on a number that is dragged
+    /// away is a stroke like any other, from where it was pressed.
+    public static func counts(_ points: [SketchPoint], pills: [SketchRect]) -> Bool {
+        guard let start = points.first else { return false }
+        if points.contains(where: { hypot($0.x - start.x, $0.y - start.y) > tremor }) { return true }
+        return !pills.contains { $0.contains(start) }
+    }
+}
+
 /// A display as the sketch saw it: its name and its size in points.
 public struct SketchScreen: Equatable, Sendable, Codable {
     public let name: String
