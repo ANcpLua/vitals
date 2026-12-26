@@ -99,7 +99,9 @@ throttled.
 
 ## Checks
 
-`./pack.sh check` runs all of them. `core/build.sh DIRECTORY` builds the core alone, on macOS and Linux.
+`./pack.sh check` runs all of them. `install.sh`, and with it every update, leaves out `enforce.py` and
+`seal_test.py` when the core is the installed one, which passed them on this Mac: they run real processes for four
+minutes. `core/build.sh DIRECTORY` builds the core alone, on macOS and Linux.
 
 - `core/test/check.c`: the rule against idle, bursts, ten busy cores and random load.
 - `core/test/enforce.py`: the real guard and host against processes that run wild, hold 600 MB, hang, come by the
