@@ -148,6 +148,8 @@ def probe(provider, env):
                     and service and account and env.get('MCP_CLIENT_ID_SERVICE')):
                 return result('unchecked', 'Hosted MCP check needs the options ' + ', '.join(ROUTING))
             refresh, client = require(env, 'MCP_REFRESH_TOKEN', 'MCP_CLIENT_ID')
+            # Verify the current token fits security -i's line buffer before rotating it remotely.
+            _keychain_write_line(service, account, refresh)
             data = request('https://' + domain + '/oauth/token', body={
                 'grant_type': 'refresh_token', 'refresh_token': refresh, 'client_id': client})
             # Store rotated credentials before any further request so a failed probe cannot lose them.
@@ -264,25 +266,40 @@ def keychain(service, account=None, password=True):
         raise ProbeError('missing' if code == 44 else 'unavailable')
     return text.strip()
 
+# `/usr/bin/security -i` reads lines with a 4096-byte buffer (measured on macOS 2026-12-26).
+MAX_SECURITY_LINE_BYTES = 4095
+_SAFE_KEYCHAIN_TOKEN = re.compile(r'^[A-Za-z0-9._~+/=-]+$')
+
 def _quote_security_arg(text):
     if not text or any(ch in text for ch in ('\r', '\n', '\0')):
         raise ProbeError('unavailable')
     return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
-def write_keychain(service, account, value):
-    # Use stdin, never the process argument list. Hex-encode the secret with -X so quotes,
-    # spaces, backslashes or newlines cannot be mangled by security -i's line parser.
+def _keychain_write_line(service, account, value):
     if not isinstance(value, str):
         raise ProbeError('unavailable')
+    # Prefer -w for ordinary unquoted tokens (1x length, supports tokens up to ~3900 chars);
+    # fall back to -X hex when the value contains spaces, quotes, control chars or non-ASCII.
+    if value and _SAFE_KEYCHAIN_TOKEN.fullmatch(value):
+        secret_flag = '-w ' + value
+    else:
+        secret_flag = '-X ' + value.encode('utf-8').hex()
     line = (
         'add-generic-password -U -s '
         + _quote_security_arg(service)
         + ' -a '
         + _quote_security_arg(account)
-        + ' -X '
-        + value.encode('utf-8').hex()
+        + ' '
+        + secret_flag
         + '\n'
     )
+    if len(line.encode('utf-8')) > MAX_SECURITY_LINE_BYTES:
+        raise ProbeError('unavailable')
+    return line
+
+def write_keychain(service, account, value):
+    # Use stdin, never the process argument list.
+    line = _keychain_write_line(service, account, value)
     code, _ = command(['/usr/bin/security', '-i'], line)
     if code or keychain(service, account) != value:
         raise ProbeError('unavailable')
