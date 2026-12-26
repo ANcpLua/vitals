@@ -59,14 +59,14 @@ public struct SketchPen: Equatable, Sendable {
     }
 
     public private(set) var color = SketchColor.pink
-    /// True right after a Shift+R that made pink: the next Shift+R makes red.
+    /// True right after an R that made pink: the next R makes red.
     private var redIsNext = false
 
     public init() {}
 
-    /// Shift+R is pink, the colour a sketch starts with. A second Shift+R right after it is red, and a third
-    /// starts at pink again, from whatever colour the pen had. Shift+B is blue. A key that repeats because it
-    /// is held is no second press.
+    /// R is pink, the colour a sketch starts with. A second R right after it is red, and a third starts at
+    /// pink again, from whatever colour the pen had. B is blue. A key that repeats because it is held is no
+    /// second press.
     public mutating func press(_ key: Key, isRepeat: Bool) {
         guard !isRepeat else { return }
         switch key {
@@ -91,34 +91,80 @@ public struct SketchPen: Equatable, Sendable {
     }
 
     /// What the button's help says.
-    public static let help = "Shift+R is pink, Shift+R twice is red, Shift+B is blue. A click goes to the next colour."
+    public static let help = "Control+Option+R is pink, twice is red, Control+Option+B is blue. A click goes to the next colour."
 }
 
-/// What a key does while a picture is drawn. These are keys in Sketch's own panels, none is a system-wide
-/// hot key, and they do the same while the bar is hidden (Alexander, 2026-12-26: "sketch werd ich 100%
-/// hotkeys usen").
+/// What a key does while Sketch is on. Every one is held with Control and Option, because the person types in
+/// other apps meanwhile. Control+Option+H, which switches Sketch on and off, is a hot key and not in here.
 public enum SketchKey: Equatable, Sendable {
-    /// Shift+R and Shift+B pick the colour.
+    /// R and B pick the colour.
     case pen(SketchPen.Key)
-    /// Control+Option+H hides the bar, and shows it again.
-    case bar
-    /// Command+Z takes the last stroke away, as Undo does.
+    /// Z takes the last stroke away, as Undo does.
     case undo
-    /// Return and Enter are Done and Esc is Cancel, without the bar's buttons: a hidden button takes no key.
-    case done, cancel
+    /// Return and Enter are Done.
+    case done
 
-    /// `character` is the key as it reads without Control, Option and Command, since Option makes another
-    /// character of it. Shift+H is nothing, and so is every key that is not named here: Tab and Space do
-    /// what they did.
-    public static func of(_ character: String, shift: Bool, control: Bool, option: Bool, command: Bool) -> SketchKey? {
-        switch (character.lowercased(), shift, control, option, command) {
-        case ("r", true, false, false, false): .pen(.r)
-        case ("b", true, false, false, false): .pen(.b)
-        case ("h", false, true, true, false): .bar
-        case ("z", false, false, false, true): .undo
-        case ("\r", false, false, false, false), ("\u{3}", false, false, false, false): .done
-        case ("\u{1b}", false, false, false, false): .cancel
+    /// `code` is the key's place on the keyboard. Z and Y change places between an English and a German
+    /// keyboard, so both places are Undo.
+    public static func of(code: Int64, shift: Bool, control: Bool, option: Bool, command: Bool) -> SketchKey? {
+        guard control, option, !shift, !command else { return nil }
+        return switch code {
+        case 15: .pen(.r)
+        case 11: .pen(.b)
+        case 6, 16: .undo
+        case 36, 76: .done
         default: nil
+        }
+    }
+}
+
+/// What a press of the right mouse button becomes while Sketch is on: a stroke once it is dragged, and
+/// otherwise the right click it was, which goes on to the app under it.
+public struct SketchGesture: Equatable, Sendable {
+    public enum Step: Equatable, Sendable {
+        /// The press is held back until it is clear what it is.
+        case hold
+        case begin(from: SketchPoint, to: SketchPoint)
+        case extend(SketchPoint)
+        case end
+        /// The held press and its release belong to the app.
+        case click
+        /// The button went down before Sketch was on, so its events are not Sketch's.
+        case pass
+    }
+
+    private enum Phase: Equatable, Sendable {
+        case idle
+        case held(SketchPoint)
+        case drawing
+    }
+
+    private var phase = Phase.idle
+
+    public init() {}
+
+    public mutating func down(_ place: SketchPoint) -> Step {
+        phase = .held(place)
+        return .hold
+    }
+
+    public mutating func dragged(_ place: SketchPoint) -> Step {
+        switch phase {
+        case .idle: return .pass
+        case .drawing: return .extend(place)
+        case .held(let start):
+            guard hypot(place.x - start.x, place.y - start.y) > SketchStroke.tremor else { return .hold }
+            phase = .drawing
+            return .begin(from: start, to: place)
+        }
+    }
+
+    public mutating func up() -> Step {
+        defer { phase = .idle }
+        return switch phase {
+        case .idle: .pass
+        case .held: .click
+        case .drawing: .end
         }
     }
 }
@@ -248,20 +294,11 @@ public enum SketchPill {
     }
 }
 
-/// Whether what the mouse did between down and up is a stroke.
+/// What tells a stroke from a click.
 public enum SketchStroke {
-    /// A press that never leaves its place by more than this many points is a click, so that a trembling
-    /// hand draws nothing.
+    /// A press that never leaves its place by more than this many points is a click and no stroke, so that a
+    /// trembling hand draws nothing.
     public static let tremor = 3.0
-
-    /// A click on a free spot is a dot with a number. A click on a number is nothing: a white pill with a 1
-    /// must not get a dot and a 2 of its own (Alexander, 2026-12-26). A press on a number that is dragged
-    /// away is a stroke like any other, from where it was pressed.
-    public static func counts(_ points: [SketchPoint], pills: [SketchRect]) -> Bool {
-        guard let start = points.first else { return false }
-        if points.contains(where: { hypot($0.x - start.x, $0.y - start.y) > tremor }) { return true }
-        return !pills.contains { $0.contains(start) }
-    }
 }
 
 /// A display as the sketch saw it: its name and its size in points.
@@ -279,12 +316,6 @@ public struct SketchScreen: Equatable, Sendable, Codable {
 
 /// The marks of a sketch while it is drawn. The mode's panels only show what this decides.
 public struct SketchBoard: Equatable, Sendable {
-    public enum Finish: Equatable, Sendable {
-        /// Nothing was drawn: nothing is kept and the clipboard stays as it is.
-        case cancel
-        case save
-    }
-
     public private(set) var marks: [SketchMark] = []
 
     public init() {}
@@ -307,9 +338,6 @@ public struct SketchBoard: Equatable, Sendable {
     public mutating func undo() -> SketchMark? {
         marks.popLast()
     }
-
-    /// Done without a stroke does what Cancel does.
-    public var finish: Finish { isEmpty ? .cancel : .save }
 
     /// The count in the mode's bar.
     public var countText: String { SketchText.count(marks.count) }
@@ -356,7 +384,7 @@ public struct SketchRecord: Equatable, Sendable, Codable {
 }
 
 /// What `lootpov still` answered, or why there is no answer. lootpov has the right to record the screen;
-/// Vitals is signed ad hoc and would lose such a right with every install, so it never records by itself.
+/// Vitals has no such right and never records by itself.
 public enum SketchPhotoAnswer: Equatable, Sendable {
     case exit(Int32)
     /// The program is not on this Mac.
@@ -382,49 +410,6 @@ public enum SketchPhotoAnswer: Equatable, Sendable {
     }
 }
 
-/// Whether Done will have a photo of the display under the strokes. The mode asks once when it opens,
-/// never while it is open.
-public enum SketchPhotoAvailability: Equatable, Sendable {
-    /// Not answered yet.
-    case unknown
-    case available
-    /// A plain no, in words that finish "No screen photo: ".
-    case off(reason: String)
-    /// No program that could take one, or one that does not know the command yet.
-    case missing
-    /// It may or may not work at the moment Done is pressed.
-    case unsure
-
-    /// From the exit code of `lootpov still --check`.
-    public init(_ answer: SketchPhotoAnswer) {
-        switch answer {
-        case .exit(0): self = .available
-        case .exit(3): self = .off(reason: "lootpov is off")
-        case .exit(5): self = .off(reason: "macOS does not let lootpov record the screen")
-        // lootpov gives a picture to the installed Vitals only, which it knows by its place in the process tree.
-        case .exit(7): self = .off(reason: "lootpov did not accept Vitals as the caller")
-        case .exit(64), .missingProgram: self = .missing
-        default: self = .unsure
-        }
-    }
-
-    /// Done asks for a photo unless the answer was a plain no.
-    public var triesPhoto: Bool {
-        switch self {
-        case .available, .unsure, .unknown: true
-        case .off, .missing: false
-        }
-    }
-
-    /// Why Done kept the strokes alone without asking for a photo.
-    public var reasonWithoutPhoto: String {
-        switch self {
-        case .off(let reason): reason
-        default: "no screen photo yet"
-        }
-    }
-}
-
 /// The sketch in words: what goes to the clipboard beside the picture, so that a paste into a terminal
 /// tells an agent what the picture shows a person.
 public enum SketchText {
@@ -434,20 +419,6 @@ public enum SketchText {
         case 1: "1 mark"
         default: "\(marks) marks"
         }
-    }
-
-    /// The sentence above the bar. It says before the first stroke whether Done will have a photo of the
-    /// display under the strokes.
-    /// It ends with the key that hides the bar, which is also the key that brings it back.
-    public static func hint(_ photo: SketchPhotoAvailability) -> String {
-        let photoWords = switch photo {
-        case .unknown: "Draw with the mouse. Esc cancels."
-        case .available: "Draw with the mouse. Done puts the sketch and a screen photo on the clipboard, Esc cancels."
-        case .off(let reason): "Draw with the mouse. No screen photo: \(reason). Done saves the strokes only, Esc cancels."
-        case .missing: "Draw with the mouse. Done saves the strokes only for now, Esc cancels."
-        case .unsure: "Draw with the mouse. A screen photo may not be possible right now. Done saves at least the strokes, Esc cancels."
-        }
-        return photoWords + " Control+Option+H hides this bar."
     }
 
     /// What the mode says once Done has put a sketch on the clipboard. Without a photo it says why.
@@ -503,78 +474,38 @@ public enum SketchText {
     }
 }
 
-/// Whether Sketch is on, and what it does then. On 2026-12-26 three pictures took six presses on the Vitals
-/// menu, because every Done closed the mode; now Sketch stays on between pictures until it is switched off.
+/// Whether Sketch is on. While it is on, the right mouse button draws and everything else is as it was, so
+/// that Vitals and every other app can be used and drawn on (Alexander, 2026-12-26: "man kann nicht mehr
+/// vitals öffnen zum zeichnen").
 public enum SketchState: String, Equatable, Sendable, CaseIterable {
     /// No window and no work.
     case off
-    /// On, and the screen is the person's: only a small bar with Draw and Off stands there.
-    case ready
-    /// The drawing panels cover every display.
-    case drawing
+    /// macOS does not let Vitals take the right mouse button yet. Only the bar stands there and says so.
+    case blocked
+    case on
 
-    public enum Event: Equatable, Sendable, CaseIterable {
-        /// The Sketch button in the Vitals menu.
-        case menu
-        /// The small bar's buttons.
-        case draw, off
-        /// The drawing bar's buttons; Esc is Cancel.
-        case done, cancel
-    }
-
-    /// The menu's button switches Sketch on, straight into drawing, and off again from wherever it is. Done
-    /// and Cancel end one picture and leave Sketch on, so that the next picture is one press on Draw away.
-    public func after(_ event: Event) -> SketchState {
-        switch (self, event) {
-        case (.off, .menu): .drawing
-        case (_, .menu), (_, .off): .off
-        case (.ready, .draw): .drawing
-        case (.drawing, .done), (.drawing, .cancel): .ready
-        default: self
-        }
-    }
-
-    /// Whether this control throws a picture away that is being drawn: every one that ends it, but Done.
-    public func discards(_ event: Event) -> Bool {
-        self == .drawing && event != .done && after(event) != .drawing
-    }
-}
-
-/// Whether the bar is hidden while a picture is drawn. Control+Option+H switches it, and a key that repeats
-/// because it is held is no second press. It holds for the next pictures while Sketch is on. Off ends it,
-/// and so does a restart of Vitals, so that nobody is left without a way out.
-public struct SketchBarSwitch: Equatable, Sendable {
-    public private(set) var hidden = false
-
-    public init() {}
-
-    public mutating func press(isRepeat: Bool) {
-        guard !isRepeat else { return }
-        hidden.toggle()
-    }
-
-    public mutating func moved(to state: SketchState) {
-        guard state == .off else { return }
-        hidden = false
+    /// Control+Option+H and the menu's button switch Sketch off when it is on. From off and from blocked they
+    /// try to switch it on, which macOS allows or not.
+    public func pressed(allowed: Bool) -> SketchState {
+        self == .on ? .off : allowed ? .on : .blocked
     }
 }
 
 extension SketchText {
-    /// What the small bar says: what Done did, or that Sketch is on. While the drawing bar is hidden it names
-    /// the key that brings it back, so that the way back is in sight and needs no timer.
-    public static func ready(_ done: String? = nil, barHidden: Bool) -> String {
-        let words = done ?? "Sketch is on. Draw starts a picture, Off ends Sketch."
-        return barHidden ? words + " The bar is hidden while you draw: Control+Option+H shows it." : words
-    }
+    public static let hint = "Drag with the right mouse button to draw, everywhere. With Control+Option: "
+        + "Return is Done, Z is Undo, R and B pick the colour, H is off."
 
-    /// The keys of a picture, for the drawing surface's accessibility help.
-    public static let keys = "Return is Done, Esc cancels, Command+Z takes the last stroke away, "
-        + "Shift+R and Shift+B pick the colour, Control+Option+H hides or shows the bar."
+    public static let blocked = "Sketch needs the right mouse button. Switch on Vitals in System Settings, "
+        + "Privacy & Security, Accessibility. Then press Control+Option+H."
 }
 
 extension LauncherStatus {
-    /// The menu's button says whether Sketch is on, as a mark and in words: "Sketch, on, draw on the screen".
+    /// The menu's button says whether Sketch is on, as a mark and in words.
     public static func sketch(_ state: SketchState) -> LauncherStatus {
-        state == .off ? LauncherStatus(.off, "off, draw on the screen") : LauncherStatus(.good, "on, draw on the screen")
+        switch state {
+        case .off: LauncherStatus(.off, "off, draw on the screen")
+        case .blocked: LauncherStatus(.off, "off, needs Accessibility in System Settings")
+        case .on: LauncherStatus(.good, "on, the right mouse button draws")
+        }
     }
 }

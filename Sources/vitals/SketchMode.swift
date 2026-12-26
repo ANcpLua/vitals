@@ -8,11 +8,9 @@ enum SketchPhoto: Sendable {
     case failed(SketchPhotoAnswer)
 }
 
-/// Where a photo of a display comes from. Vitals takes none by itself: the app is signed ad hoc, so a
-/// screen recording right of its own would be lost with every install. It asks a program that has the right.
+/// Where a photo of a display comes from. Vitals takes none by itself and has no screen recording right: it
+/// asks a program that has one.
 protocol SketchPhotoSource: Sendable {
-    /// Whether a photo could be taken now, without taking one. Asked once when the mode opens.
-    func check() async -> SketchPhotoAnswer
     /// The display as it stands now, the strokes on it included.
     func photo(display: CGDirectDisplayID) async -> SketchPhoto
 }
@@ -22,10 +20,6 @@ protocol SketchPhotoSource: Sendable {
 /// A lootpov that does not know the command yet ends with 64, which reads as "no photo yet".
 struct LootpovSketchPhotoSource: SketchPhotoSource {
     var program = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/lootpov")
-
-    func check() async -> SketchPhotoAnswer {
-        await SketchPhotoProcess.run(program, ["still", "--check"], seconds: 1).answer
-    }
 
     func photo(display: CGDirectDisplayID) async -> SketchPhoto {
         let result = await SketchPhotoProcess.run(program, ["still", "--display", String(display)], seconds: 2)
@@ -74,26 +68,29 @@ enum SketchPhotoProcess {
     }
 }
 
-/// Sketch: draw over every display with the mouse. Each stroke gets a number near its start, and Done puts a
-/// picture and the same marks in words on the clipboard, so that a paste into a chat gives the picture and a
-/// paste into a terminal the text.
+/// Sketch: draw over every display with the right mouse button. Each stroke gets a number near its start, and
+/// Done puts a picture and the same marks in words on the clipboard, so that a paste into a chat gives the
+/// picture and a paste into a terminal the text.
 ///
-/// Sketch is off, ready or drawing (`SketchState`). The menu's button switches it on, straight into drawing,
-/// and off again. Done and Cancel end one picture and leave Sketch on: a small bar with Draw and Off stands
-/// above the Dock, and the screen is the person's until Draw. Nothing runs while Sketch is off, and in no
-/// state does it have a timer or a system-wide hot key.
+/// While Sketch is on, the panels with the strokes let every event through, and `SketchTap` takes only the
+/// right mouse button and a few keys held with Control and Option. So every app, and the open Vitals menu,
+/// can be used and drawn on. Nothing runs while Sketch is off, and in no state does it have a timer.
 @MainActor
 final class SketchMode: NSObject {
     private let store: SketchStore
     private let photoSource: any SketchPhotoSource
-    private(set) var state = SketchState.off
+    private(set) var state = SketchState.off {
+        didSet { if state != oldValue { onStatusChange?() } }
+    }
+    var onStatusChange: (@MainActor () -> Void)?
+    private var tap: SketchTap?
     private var panels: [SketchPanel] = []
     private var screens: [NSScreen] = []
-    private var readyBar: SketchReadyBar?
+    private var bar: SketchBar?
     private var board = SketchBoard()
     private var pen = SketchPen()
-    private var barSwitch = SketchBarSwitch()
-    private var photoAvailability = SketchPhotoAvailability.unknown
+    /// The stroke that is being drawn, in points of its display.
+    private var stroke: (screen: Int, points: [SketchPoint], color: SketchColor)?
     /// Counts the pictures begun, so that an answer meant for an earlier one is dropped.
     private var session = 0
     private var finishing = false
@@ -104,29 +101,52 @@ final class SketchMode: NSObject {
         super.init()
     }
 
-    /// The launcher button says whether Sketch is on, and a press switches it.
+    /// The launcher button says whether Sketch is on, and a press switches it. The menu stays open, so that
+    /// the menu itself can be drawn on.
     static func slice(state: @escaping @MainActor () -> SketchState, press: @escaping @MainActor () -> Void) -> LauncherSlice {
         LauncherSlice(id: "sketch") {
             LauncherEntry(id: "sketch", name: "Sketch", caption: "Sketch", face: .symbol("pencil"),
-                          status: .sketch(state()), open: press)
+                          status: .sketch(state()), keepsMenuOpen: true, open: press)
         }
     }
 
-    /// The Sketch button in the Vitals menu.
-    func menuPressed() {
-        go(.menu)
-    }
-
-    @objc func drawPressed(_ sender: Any?) {
-        go(.draw)
+    /// The Sketch button in the Vitals menu, and Control+Option+H.
+    func toggle() {
+        let started = state == .on ? nil : SketchTap.start { [weak self] event in self?.take(event) }
+        state = state.pressed(allowed: started != nil)
+        tap?.stop()
+        tap = started
+        close()
+        switch state {
+        case .off:
+            bar?.close()
+            bar = nil
+        case .blocked:
+            // macOS shows its own question once. It opens System Settings, where only the person can answer.
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            showBar().say(SketchText.blocked)
+        case .on:
+            pen = SketchPen()
+            open()
+            showBar().say(SketchText.hint)
+        }
+        refresh()
     }
 
     @objc func offPressed(_ sender: Any?) {
-        go(.off)
+        state = .off
+        tap?.stop()
+        tap = nil
+        close()
+        bar?.close()
+        bar = nil
     }
 
-    @objc func cancelPressed(_ sender: Any?) {
-        go(.cancel)
+    @objc func clearPressed(_ sender: Any?) {
+        guard !finishing else { return }
+        stroke = nil
+        board = SketchBoard()
+        refresh()
     }
 
     @objc func donePressed(_ sender: Any?) {
@@ -140,71 +160,62 @@ final class SketchMode: NSObject {
     }
 
     @objc func colorPressed(_ sender: Any?) {
-        guard !finishing else { return }
         pen.buttonPressed()
         refresh()
     }
 
-    /// Moves to the state the core names for this control, and shows what belongs to that state.
-    private func go(_ event: SketchState.Event, saying words: String? = nil) {
-        let before = state
-        state = state.after(event)
-        guard state != before else { return }
-        barSwitch.moved(to: state)   // Off brings a hidden bar back
-        switch state {
-        case .drawing:
-            if before == .off { pen = SketchPen() }   // pink each time Sketch is switched on
-            readyBar?.orderOut(nil)                   // the small bar is never in a photo
-            open()
-        case .ready:
-            let screen = close()
-            let bar = readyBar ?? SketchReadyBar(target: self, screen: screen)
-            readyBar = bar
-            bar.say(SketchText.ready(words, barHidden: barSwitch.hidden))
-            bar.orderFrontRegardless()
-        case .off:
-            close()
-            readyBar?.close()
-            readyBar = nil
+    private func take(_ event: SketchTap.Event) {
+        guard state == .on else { return }
+        switch event {
+        case .begin(let from, let to):
+            guard !finishing, let index = panels.firstIndex(where: { $0.holds(from) }) else { return }
+            stroke = (index, [panels[index].local(from), panels[index].local(to)], pen.color)
+            bar?.say(SketchText.hint)
+            refresh()
+        case .extend(let place):
+            guard let screen = stroke?.screen else { return }
+            stroke?.points.append(panels[screen].local(place))
+            panels[screen].canvas.live = stroke.map { ($0.points, $0.color) }
+        case .end:
+            guard let stroke else { return }
+            self.stroke = nil
+            board.add(points: stroke.points, screen: stroke.screen, color: stroke.color)
+            pen.strokeDrawn()
+            refresh()
+        case .key(let key, let isRepeat):
+            switch key {
+            case .done: if !isRepeat { finish() }
+            case .undo: undoPressed(nil)
+            case .pen(let key):
+                pen.press(key, isRepeat: isRepeat)
+                refresh()
+            }
         }
     }
 
-    /// A panel over every display, empty, with the pen as it was left.
+    /// A panel over every display. A display that comes, goes or changes its size begins a new picture, since
+    /// the old marks have lost their places.
     private func open() {
-        session += 1
-        finishing = false
-        board = SketchBoard()
-        photoAvailability = .unknown
         screens = NSScreen.screens
         for (index, screen) in screens.enumerated() {
-            let panel = SketchPanel(screen: screen, index: index, hint: SketchText.hint(photoAvailability), target: self)
-            panel.canvas.onStroke = { [weak self] points, color in self?.add(points, screen: index, color: color) }
-            panel.canvas.onKey = { [weak self] key, isRepeat in self?.press(key, isRepeat: isRepeat) }
-            panel.onCancel = { [weak self] in self?.go(.cancel) }
+            let panel = SketchPanel(screen: screen, index: index)
             panels.append(panel)
             panel.orderFrontRegardless()
         }
-        // The keyboard goes to the panel under the pointer, so that Esc and Tab work at once. The panels
-        // do not activate Vitals: the app in front stays in front.
-        let pointer = NSEvent.mouseLocation
-        (panels.first { NSMouseInRect(pointer, $0.frame, false) } ?? panels.first)?.makeKey()
-        refresh()
-
-        // Whether Done will have a screen photo is asked once, off the main thread. Drawing does not wait.
-        let asked = session
-        let source = photoSource
-        Task { @MainActor [weak self] in
-            let answer = await source.check()
-            guard let self, self.session == asked, !self.panels.isEmpty, !self.finishing else { return }
-            self.photoAvailability = SketchPhotoAvailability(answer)
-            self.refresh()
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    /// Takes the drawing panels away with what is on them, and says which display was used last.
-    @discardableResult
-    private func close() -> NSScreen? {
-        let screen = (panels.first { $0.isKeyWindow } ?? panels.first)?.screen
+    @objc private func screensChanged(_ note: Notification) {
+        // The Dock and the menu bar send this too, and the displays are as they were.
+        guard state == .on, NSScreen.screens.map(\.frame) != panels.map(\.frame) else { return }
+        close()
+        open()
+        refresh()
+    }
+
+    private func close() {
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for panel in panels {
             panel.orderOut(nil)
             panel.close()
@@ -212,64 +223,37 @@ final class SketchMode: NSObject {
         panels = []
         screens = []
         board = SketchBoard()
+        stroke = nil
         finishing = false
-        return screen
+        session += 1
     }
 
-    /// The keys of a picture. They do not go through the bar's buttons, so they work while the bar is hidden.
-    private func press(_ key: SketchKey, isRepeat: Bool) {
-        switch key {
-        case .cancel:
-            go(.cancel)
-        case .done:
-            if !isRepeat { finish() }
-        case .undo:
-            undoPressed(nil)
-        case .pen(let key):
-            guard !finishing else { return }
-            pen.press(key, isRepeat: isRepeat)
-            refresh()
-        case .bar:
-            guard !finishing else { return }
-            barSwitch.press(isRepeat: isRepeat)
-            refresh()
-        }
-    }
-
-    private func add(_ points: [SketchPoint], screen: Int, color: SketchColor) {
-        guard !finishing else { return }
-        board.add(points: points, screen: screen, color: color)
-        pen.strokeDrawn()
-        refresh()
+    private func showBar() -> SketchBar {
+        let pointer = NSEvent.mouseLocation
+        let shown = bar ?? SketchBar(target: self, screen: NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) })
+        bar = shown
+        shown.orderFrontRegardless()
+        return shown
     }
 
     private func refresh() {
         for (index, panel) in panels.enumerated() {
             panel.canvas.marks = board.marks.filter { $0.screen == index }
-            panel.canvas.color = pen.color
-            panel.bar.show(pen.color)
-            panel.bar.hint.stringValue = SketchText.hint(photoAvailability)
-            panel.bar.count.stringValue = board.countText
-            panel.bar.undo.isEnabled = !board.isEmpty
-            panel.bar.isHidden = barSwitch.hidden
-            // A hidden button is gone for Tab and for accessibility, and the surface takes the keyboard.
-            if barSwitch.hidden, panel.firstResponder !== panel.canvas { panel.makeFirstResponder(panel.canvas) }
+            panel.canvas.live = stroke.flatMap { $0.screen == index ? ($0.points, $0.color) : nil }
         }
+        bar?.show(pen.color, count: board.countText, empty: board.isEmpty, on: state == .on)
     }
 
     private func finish() {
-        guard state == .drawing, !finishing else { return }
-        // Done without a stroke is Cancel: nothing is kept and the clipboard stays as it is.
-        guard board.finish == .save else {
-            go(.cancel)
+        guard state == .on, !finishing else { return }
+        guard !board.isEmpty else {
+            bar?.say("Nothing is drawn yet. " + SketchText.hint)
             return
         }
         finishing = true
-        // The bar with its sentence goes first, so that neither a photo nor the picture of the strokes shows it.
-        for panel in panels {
-            panel.bar.isHidden = true
-            panel.displayIfNeeded()
-        }
+        stroke = nil
+        refresh()
+        bar?.orderOut(nil)   // never in a photo
         let asked = session
         Task { @MainActor [weak self] in
             // The time of a few screen refreshes, so that the display no longer shows what was just hidden.
@@ -278,33 +262,33 @@ final class SketchMode: NSObject {
         }
     }
 
-    /// Takes the pictures while the panels still stand, hands the sketch over, and leaves Sketch on.
+    /// Takes the pictures while the strokes still stand, hands the sketch over, and begins the next picture.
     private func complete(_ asked: Int) async {
-        guard session == asked, !panels.isEmpty else { return }
+        // Off or a changed display may end the picture at any time.
+        guard session == asked else { return }
         let marks = board.marks
         let displays = screens.map { SketchScreen(name: $0.localizedName, width: Int($0.frame.width), height: Int($0.frame.height)) }
         let drawn = panels.indices.filter { index in marks.contains { $0.screen == index } }
 
         // A photo of every display that has marks, or of none: one that fails leaves the strokes alone.
         var photos: [Int: Data] = [:]
-        var reason = photoAvailability.reasonWithoutPhoto
-        if photoAvailability.triesPhoto {
-            for index in drawn {
-                guard let display = screens[index].deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else {
-                    reason = SketchPhotoAnswer.exit(6).failure
-                    photos = [:]
-                    break
-                }
-                let photo = await photoSource.photo(display: display)
-                // Esc, Cancel or the menu's button may have ended the picture meanwhile.
-                guard session == asked, !panels.isEmpty else { return }
-                guard case .png(let data) = photo else {
-                    if case .failed(let answer) = photo { reason = answer.failure }
-                    photos = [:]
-                    break
-                }
-                photos[index] = data
+        var reason = SketchPhotoAnswer.exit(6).failure
+        for index in drawn {
+            guard let display = screens[index].deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else {
+                photos = [:]
+                break
             }
+            let photo = await photoSource.photo(display: display)
+            guard session == asked else {
+                bar?.orderFrontRegardless()
+                return
+            }
+            guard case .png(let data) = photo else {
+                if case .failed(let answer) = photo { reason = answer.failure }
+                photos = [:]
+                break
+            }
+            photos[index] = data
         }
         let photographed = !drawn.isEmpty && photos.count == drawn.count
 
@@ -319,7 +303,7 @@ final class SketchMode: NSObject {
         }
         let record = SketchRecord(number: store.nextNumber(), date: Date(), screens: displays, marks: marks,
                                   images: images, hasScreenshot: photographed, photoNote: photographed ? nil : reason)
-        var words: String
+        finishing = false
         do {
             let folder = try store.save(record, pictures: pictures)
             let item = NSPasteboardItem()
@@ -327,96 +311,140 @@ final class SketchMode: NSObject {
             item.setString(SketchText.text(record, folder: folder.path), forType: .string)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects([item])
-            words = SketchText.confirmation(hasScreenshot: photographed, reason: reason)
+            board = SketchBoard()
+            bar?.say(SketchText.confirmation(hasScreenshot: photographed, reason: reason))
         } catch {
-            words = "Sketch was not saved: \(error.localizedDescription)"
+            // The strokes stay, so that Done can be pressed again.
+            bar?.say("Sketch was not saved: \(error.localizedDescription)")
         }
-        // The small bar says what Done did, and stands ready for the next picture.
-        go(.done, saying: words)
+        refresh()
+        bar?.orderFrontRegardless()
     }
 }
 
-/// Sketch is on and the screen is the person's: a small bar above the Dock with Draw and Off, and what the
-/// last Done did. It takes no keyboard from the app in front, has no timer, and can be dragged by its ground.
-final class SketchReadyBar: NSPanel {
-    static let size = NSSize(width: 560, height: 72)
-
-    private let words = NSTextField(wrappingLabelWithString: "")
-    let draw: SketchKeyButton
-    let off: SketchKeyButton
-
-    init(target: SketchMode, screen: NSScreen?) {
-        draw = SketchKeyButton(title: "Draw", target: target, action: #selector(SketchMode.drawPressed(_:)))
-        off = SketchKeyButton(title: "Off", target: target, action: #selector(SketchMode.offPressed(_:)))
-        let size = SketchReadyBar.size
-        // Above the Dock of the display that was drawn on last.
-        let area = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
-        super.init(contentRect: NSRect(x: area.midX - size.width / 2, y: area.minY + 20, width: size.width, height: size.height),
-                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        title = "Sketch"
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        isFloatingPanel = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        becomesKeyOnlyIfNeeded = true
-        isMovableByWindowBackground = true
-        animationBehavior = .none
-
-        let surface = SketchSurface(frame: NSRect(origin: .zero, size: size))
-        surface.movesWindow = true
-        surface.appearance = NSAppearance(named: .darkAqua)
-        words.font = .systemFont(ofSize: 12.5)
-        words.textColor = .white
-        words.isSelectable = false
-        words.lineBreakMode = .byWordWrapping
-        words.maximumNumberOfLines = 3
-        words.frame = NSRect(x: 18, y: 12, width: size.width - 36 - 176, height: 48)
-        surface.addSubview(words)
-        draw.bezelStyle = .rounded
-        draw.keyEquivalent = "\r"
-        draw.frame = NSRect(x: size.width - 16 - 76 - 8 - 84, y: 20, width: 84, height: 32)
-        surface.addSubview(draw)
-        off.bezelStyle = .rounded
-        off.frame = NSRect(x: size.width - 16 - 76, y: 20, width: 76, height: 32)
-        surface.addSubview(off)
-        contentView = surface
-        setAccessibilityLabel("Sketch is on")
-        autorecalculatesKeyViewLoop = false
-        draw.nextKeyView = off
-        off.nextKeyView = draw
-        initialFirstResponder = draw
+/// Takes the right mouse button and Sketch's keys before any app gets them, also while a menu is open. macOS
+/// allows it only with the Accessibility right. The tap has a thread of its own, so that a busy main thread
+/// never holds up the mouse or the keyboard of the other apps. Of a key it looks at the place and at the
+/// modifiers, takes the few that are Sketch's, and keeps nothing.
+///
+/// `@unchecked Sendable`: `gesture` and `held` belong to the tap's thread, and the rest is set before it runs.
+final class SketchTap: @unchecked Sendable {
+    /// Places are points from the top left corner of the main display.
+    enum Event: Sendable {
+        case begin(SketchPoint, SketchPoint)
+        case extend(SketchPoint)
+        case end
+        case key(SketchKey, isRepeat: Bool)
     }
 
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+    private let handler: @MainActor @Sendable (Event) -> Void
+    private var port: CFMachPort?
+    private var loop: CFRunLoop?
+    private var gesture = SketchGesture()
+    private var held: CGEvent?
 
-    /// One to three lines, in the middle of the bar's height.
-    func say(_ text: String) {
-        words.stringValue = text
-        let width = words.frame.width
-        let needed = words.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 200)).height ?? 48
-        let height = min(needed, SketchReadyBar.size.height - 16)
-        words.frame = NSRect(x: 18, y: (SketchReadyBar.size.height - height) / 2, width: width, height: height)
+    private init(handler: @escaping @MainActor @Sendable (Event) -> Void) {
+        self.handler = handler
+    }
+
+    /// Nil when macOS does not let Vitals take events.
+    static func start(handler: @escaping @MainActor @Sendable (Event) -> Void) -> SketchTap? {
+        let tap = SketchTap(handler: handler)
+        let types: [CGEventType] = [.rightMouseDown, .rightMouseDragged, .rightMouseUp, .keyDown]
+        let mask = types.reduce(CGEventMask(0)) { $0 | (1 << CGEventMask($1.rawValue)) }
+        guard let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
+            callback: { proxy, type, event, info in
+                guard let info else { return Unmanaged.passUnretained(event) }
+                return Unmanaged<SketchTap>.fromOpaque(info).takeUnretainedValue().take(proxy, type, event)
+            },
+            userInfo: Unmanaged.passUnretained(tap).toOpaque()
+        ) else { return nil }
+        tap.port = port
+        // The thread holds the tap for as long as events can come.
+        let running = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            tap.loop = CFRunLoopGetCurrent()
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap.port, 0), .commonModes)
+            running.signal()
+            CFRunLoopRun()
+        }
+        thread.name = "Sketch"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        running.wait()
+        return tap
+    }
+
+    func stop() {
+        guard let port, let loop else { return }
+        CGEvent.tapEnable(tap: port, enable: false)
+        CFMachPortInvalidate(port)
+        CFRunLoopStop(loop)
+    }
+
+    private func report(_ event: Event) {
+        let handler = handler
+        // The main queue also runs while a menu of Vitals is open.
+        DispatchQueue.main.async { handler(event) }
+    }
+
+    private func take(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+        let place = SketchPoint(x: Double(event.location.x), y: Double(event.location.y))
+        let step: SketchGesture.Step
+        switch type {
+        case .rightMouseDown:
+            held = event.copy()
+            step = gesture.down(place)
+        case .rightMouseDragged: step = gesture.dragged(place)
+        case .rightMouseUp: step = gesture.up()
+        case .keyDown:
+            let flags = event.flags
+            guard let key = SketchKey.of(code: event.getIntegerValueField(.keyboardEventKeycode),
+                                         shift: flags.contains(.maskShift), control: flags.contains(.maskControl),
+                                         option: flags.contains(.maskAlternate), command: flags.contains(.maskCommand))
+            else { return Unmanaged.passUnretained(event) }
+            report(.key(key, isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0))
+            return nil
+        default:
+            // macOS switches a tap off that it found too slow. The next press begins afresh.
+            if let port, type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if case .end = gesture.up() { report(.end) }
+                CGEvent.tapEnable(tap: port, enable: true)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+        switch step {
+        case .hold: return nil
+        case .begin(let from, let to): report(.begin(from, to))
+        case .extend(let place): report(.extend(place))
+        case .end: report(.end)
+        case .click:
+            // The press that was held back goes on now, just before its release.
+            held?.timestamp = event.timestamp
+            held?.tapPostEvent(proxy)
+            return Unmanaged.passUnretained(event)
+        case .pass: return Unmanaged.passUnretained(event)
+        }
+        return nil
     }
 }
 
-/// One display's drawing surface: transparent, above pop-up menus, and it does not activate Vitals.
+/// One display's strokes: transparent, above pop-up menus, and it lets every event through.
 final class SketchPanel: NSPanel {
     /// One above the level of pop-up menus (101), measured with a throwaway probe on 2026-12-26.
     static let levelAboveMenus = 102
 
     let canvas: SketchCanvas
-    let bar: SketchBar
-    var onCancel: (() -> Void)?
+    /// The display as the events count: from the top left corner of the main display.
+    private let area: CGRect
 
-    init(screen: NSScreen, index: Int, hint: String, target: SketchMode) {
+    init(screen: NSScreen, index: Int) {
         canvas = SketchCanvas(frame: NSRect(origin: .zero, size: screen.frame.size))
-        bar = SketchBar(hint: hint, target: target)
+        let top = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+        area = CGRect(x: screen.frame.minX, y: top - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        title = "Sketch mode"
+        title = "Sketch"
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -426,116 +454,40 @@ final class SketchPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        ignoresMouseEvents = false
+        ignoresMouseEvents = true
         animationBehavior = .none
         contentView = canvas
-        // The bar stands above the Dock, not behind it. The canvas counts from the top.
-        let dock = screen.visibleFrame.minY - screen.frame.minY
-        let size = SketchBar.size
-        bar.frame = NSRect(x: (screen.frame.width - size.width) / 2, y: screen.frame.height - dock - 20 - size.height,
-                           width: size.width, height: size.height)
-        canvas.addSubview(bar)
         setFrame(screen.frame, display: true)
-        setAccessibilityLabel("Sketch mode, drawing surface of display \(index + 1)")
-        // Tab goes from the surface through the three buttons and back, with Keyboard navigation off too.
-        autorecalculatesKeyViewLoop = false
-        canvas.nextKeyView = bar.color
-        bar.color.nextKeyView = bar.undo
-        bar.undo.nextKeyView = bar.cancel
-        bar.cancel.nextKeyView = bar.done
-        bar.done.nextKeyView = canvas
-        initialFirstResponder = canvas
+        setAccessibilityLabel("Sketch, strokes on display \(index + 1)")
     }
 
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    override func cancelOperation(_ sender: Any?) {
-        onCancel?()
+    func holds(_ place: SketchPoint) -> Bool {
+        area.contains(CGPoint(x: place.x, y: place.y))
+    }
+
+    func local(_ place: SketchPoint) -> SketchPoint {
+        SketchPoint(x: place.x - Double(area.minX), y: place.y - Double(area.minY))
     }
 }
 
-/// Draws the strokes and their numbers, and turns the mouse into strokes. It has no frame: the bar on each
-/// display shows that the mode is on (Alexander after the first try, 2026-12-26).
+/// Draws the strokes and their numbers. It has no frame: the bar shows that Sketch is on (Alexander after the
+/// first try, 2026-12-26).
 final class SketchCanvas: NSView {
     static let ground = NSColor(srgbRed: SketchColor.ground.red, green: SketchColor.ground.green, blue: SketchColor.ground.blue, alpha: 1)
-
-    /// The pen's colour. A stroke keeps the colour it began with.
-    var color = SketchColor.pink
-    private var currentColor = SketchColor.pink
-    var onKey: ((SketchKey, Bool) -> Void)?
 
     var marks: [SketchMark] = [] {
         didSet { needsDisplay = true }
     }
-
-    var onStroke: (([SketchPoint], SketchColor) -> Void)?
-    private var current: [SketchPoint] = []
+    /// The stroke under the pen. It gets its number when the button is let go.
+    var live: ([SketchPoint], SketchColor)? {
+        didSet { needsDisplay = true }
+    }
     private var darkGround = false
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel("Sketch drawing surface")
-        setAccessibilityHelp(SketchText.keys)
-    }
-
-    required init?(coder: NSCoder) {
-        nil
-    }
-
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    /// The keys of a picture come here while this panel has the keyboard, also when Tab has put it on a
-    /// button: a key that the button does not take comes up here. Every other key goes on as before.
-    override func keyDown(with event: NSEvent) {
-        if !take(event) { super.keyDown(with: event) }
-    }
-
-    /// Command+Z and Control+Option+H can be offered as key equivalents before they are keys.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        (window?.isKeyWindow == true && take(event)) || super.performKeyEquivalent(with: event)
-    }
-
-    private func take(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags
-        guard event.type == .keyDown,
-              let key = SketchKey.of(event.charactersIgnoringModifiers ?? "", shift: flags.contains(.shift), control: flags.contains(.control),
-                                     option: flags.contains(.option), command: flags.contains(.command)) else { return false }
-        onKey?(key, event.isARepeat)
-        return true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        currentColor = color
-        current = [point(of: event)]
-        needsDisplay = true
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard !current.isEmpty else { return }
-        current.append(point(of: event))
-        needsDisplay = true
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard !current.isEmpty else { return }
-        current.append(point(of: event))
-        let stroke = current
-        current = []
-        needsDisplay = true
-        // A bare click on a number is no stroke and no new number.
-        guard SketchStroke.counts(stroke, pills: pills) else { return }
-        onStroke?(stroke, currentColor)
-    }
-
-    private func point(of event: NSEvent) -> SketchPoint {
-        let place = convert(event.locationInWindow, from: nil)
-        return SketchPoint(x: Double(place.x), y: Double(place.y))
-    }
 
     /// The strokes and their numbers alone, as a PNG: what Done keeps while no photo of the display comes.
     func strokesOnDarkGround() -> Data? {
@@ -549,19 +501,12 @@ final class SketchCanvas: NSView {
     override func draw(_ dirtyRect: NSRect) {
         if darkGround {
             SketchCanvas.ground.setFill()
-        } else {
-            // A trace of white on every point, so that the window server gives this window the mouse everywhere.
-            NSColor(white: 1, alpha: 0.01).setFill()
+            bounds.fill()
         }
-        bounds.fill()
-
         for mark in marks {
             draw(stroke: mark.points, color: mark.color)
         }
-        // A press on a number shows nothing until it is dragged away: no dot flashes up.
-        if SketchStroke.counts(current, pills: pills) {
-            draw(stroke: current, color: currentColor)
-        }
+        if let live { draw(stroke: live.0, color: live.1) }
         for mark in marks {
             drawNumber(mark)
         }
@@ -572,14 +517,12 @@ final class SketchCanvas: NSView {
         .foregroundColor: NSColor(white: 0.08, alpha: 1)
     ]
 
-    /// Where a mark's number stands. The core works it out, so that drawing and the click on it agree.
+    /// Where a mark's number stands. The core works it out.
     private func pill(of mark: SketchMark) -> SketchRect {
         let textWidth = ("\(mark.number)" as NSString).size(withAttributes: SketchCanvas.numberAttributes).width
         return SketchPill.rect(points: mark.points, textWidth: Double(textWidth),
                                displayWidth: Double(bounds.width), displayHeight: Double(bounds.height))
     }
-
-    private var pills: [SketchRect] { marks.map(pill(of:)) }
 
     private func draw(stroke points: [SketchPoint], color: SketchColor) {
         guard let first = points.first else { return }
@@ -626,7 +569,7 @@ extension SketchColor {
 }
 
 /// A dark rounded ground of its own, so that white words on it read the same over any desktop.
-class SketchSurface: NSView {
+final class SketchSurface: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let ground = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
         NSColor(srgbRed: 0.09, green: 0.10, blue: 0.12, alpha: 0.97).setFill()
@@ -636,101 +579,89 @@ class SketchSurface: NSView {
         ground.stroke()
     }
 
-    /// Whether the window can be dragged by this ground: the small bar of Sketch can, the drawing bar cannot.
-    var movesWindow = false
-    override var mouseDownCanMoveWindow: Bool { movesWindow }
-
-    /// A press on the ground is no stroke on the canvas under it.
-    override func mouseDown(with event: NSEvent) {
-        if movesWindow { super.mouseDown(with: event) }
-    }
+    override var mouseDownCanMoveWindow: Bool { true }
 }
 
-/// A button that Tab reaches while Keyboard navigation is off, which is the macOS default.
-final class SketchKeyButton: NSButton {
-    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
-}
+/// The one bar of Sketch, above the Dock of the display with the pointer: what the keys do or what the last
+/// Done did, the count, the colour and the buttons. It takes no keyboard from the app in front, has no timer,
+/// and can be dragged by its ground.
+final class SketchBar: NSPanel {
+    static let size = NSSize(width: 700, height: 100)
 
-/// The mode's controls at the bottom of each display: the sentence, the name, the count of marks, and
-/// the three buttons.
-final class SketchBar: SketchSurface {
-    /// High enough for a sentence of two lines above the controls.
-    static let size = NSSize(width: 700, height: 108)
-
-    let hint: NSTextField
-    let title = NSTextField(labelWithString: "Sketch mode")
-    let count = NSTextField(labelWithString: SketchText.count(0))
+    private let words = NSTextField(wrappingLabelWithString: "")
+    private let count = NSTextField(labelWithString: SketchText.count(0))
     /// One button for the pen's colour: a dot in the colour and its word, never the colour alone.
-    let color: SketchKeyButton
-    let undo: SketchKeyButton
-    let cancel: SketchKeyButton
-    let done: SketchKeyButton
+    private let color: NSButton
+    private let undo: NSButton
+    private let clear: NSButton
+    private let done: NSButton
+    private let off: NSButton
 
-    init(hint text: String, target: SketchMode) {
-        hint = NSTextField(wrappingLabelWithString: text)
-        color = SketchKeyButton(title: SketchColor.pink.word, target: target, action: #selector(SketchMode.colorPressed(_:)))
-        undo = SketchKeyButton(title: "Undo", target: target, action: #selector(SketchMode.undoPressed(_:)))
-        cancel = SketchKeyButton(title: "Cancel", target: target, action: #selector(SketchMode.cancelPressed(_:)))
-        done = SketchKeyButton(title: "Done", target: target, action: #selector(SketchMode.donePressed(_:)))
-        super.init(frame: NSRect(origin: .zero, size: SketchBar.size))
-        // The ground is dark whatever the system's appearance is, so the controls are drawn for dark.
-        appearance = NSAppearance(named: .darkAqua)
-        let width = SketchBar.size.width
+    init(target: SketchMode, screen: NSScreen?) {
+        color = NSButton(title: SketchColor.pink.word, target: target, action: #selector(SketchMode.colorPressed(_:)))
+        undo = NSButton(title: "Undo", target: target, action: #selector(SketchMode.undoPressed(_:)))
+        clear = NSButton(title: "Clear", target: target, action: #selector(SketchMode.clearPressed(_:)))
+        done = NSButton(title: "Done", target: target, action: #selector(SketchMode.donePressed(_:)))
+        off = NSButton(title: "Off", target: target, action: #selector(SketchMode.offPressed(_:)))
+        let size = SketchBar.size
+        let area = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
+        super.init(contentRect: NSRect(x: area.midX - size.width / 2, y: area.minY + 20, width: size.width, height: size.height),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        title = "Sketch"
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isFloatingPanel = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        becomesKeyOnlyIfNeeded = true
+        isMovableByWindowBackground = true
+        animationBehavior = .none
 
-        // The longer sentences need two lines. None is cut: "Esc cancels" stands at their end.
-        hint.font = .systemFont(ofSize: 12.5)
-        hint.textColor = .white
-        hint.isSelectable = false
-        hint.lineBreakMode = .byWordWrapping
-        hint.maximumNumberOfLines = 2
-        hint.frame = NSRect(x: 18, y: 56, width: width - 36, height: 40)
-        addSubview(hint)
-
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
-        title.textColor = .white
-        title.frame = NSRect(x: 18, y: 18, width: 100, height: 18)
-        addSubview(title)
-
+        let surface = SketchSurface(frame: NSRect(origin: .zero, size: size))
+        surface.appearance = NSAppearance(named: .darkAqua)
+        words.font = .systemFont(ofSize: 12.5)
+        words.textColor = .white
+        words.isSelectable = false
+        words.maximumNumberOfLines = 2
+        words.frame = NSRect(x: 18, y: 50, width: size.width - 36, height: 38)
+        surface.addSubview(words)
         count.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         count.textColor = NSColor.white.withAlphaComponent(0.8)
-        count.frame = NSRect(x: 124, y: 18, width: 110, height: 18)
-        addSubview(count)
-
-        done.keyEquivalent = "\r"
-        cancel.keyEquivalent = "\u{1b}"
-        var right = width - 16
-        let buttons: [(SketchKeyButton, CGFloat)] = [(done, 84), (cancel, 92), (undo, 84)]
-        for (button, buttonWidth) in buttons {
-            button.bezelStyle = .rounded
-            button.frame = NSRect(x: right - buttonWidth, y: 11, width: buttonWidth, height: 32)
-            right -= buttonWidth + 8
-            addSubview(button)
-        }
-        undo.isEnabled = false
-        undo.toolTip = "Command+Z"
-        undo.setAccessibilityHelp("Command+Z")
-
-        color.bezelStyle = .rounded
-        color.frame = NSRect(x: 232, y: 11, width: 96, height: 32)
+        count.frame = NSRect(x: 18, y: 17, width: 100, height: 18)
+        surface.addSubview(count)
+        color.frame = NSRect(x: 124, y: 10, width: 96, height: 32)
         color.setAccessibilityLabel("Color")
         color.setAccessibilityHelp(SketchPen.help)
         color.toolTip = SketchPen.help
-        addSubview(color)
-        show(.pink)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel("Sketch mode")
+        var right = size.width - 16
+        for button in [off, done, clear, undo] {
+            button.frame = NSRect(x: right - 84, y: 10, width: 84, height: 32)
+            right -= 92
+        }
+        for button in [color, undo, clear, done, off] {
+            button.bezelStyle = .rounded
+            surface.addSubview(button)
+        }
+        contentView = surface
+        setAccessibilityLabel("Sketch")
     }
 
-    /// The button says the colour as a word, with a dot in that colour before it.
-    func show(_ pen: SketchColor) {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    func say(_ text: String) {
+        words.stringValue = text
+    }
+
+    func show(_ pen: SketchColor, count text: String, empty: Bool, on: Bool) {
         let title = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: pen.nsColor, .font: NSFont.systemFont(ofSize: 13)])
         title.append(NSAttributedString(string: pen.word, attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13)]))
         color.attributedTitle = title
         color.setAccessibilityValue(pen.word)
-    }
-
-    required init?(coder: NSCoder) {
-        nil
+        count.stringValue = text
+        for button in [undo, clear, done] { button.isEnabled = !empty }
+        for view in [count, color, undo, clear, done] { view.isHidden = !on }
     }
 }

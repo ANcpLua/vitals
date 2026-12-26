@@ -101,7 +101,14 @@ pack() (
         return 1
     fi
     codesign --force --sign - "$app/Contents/MacOS/vitals-host"
-    codesign --force --sign - "$app"
+    # macOS ties a right such as Accessibility to the signature. An ad-hoc one is new with every build, so the
+    # right would be gone after each update. codesign-local (dotfiles) has one identity that stays on this Mac.
+    # Where it is missing, as in CI, or fails, the ad-hoc signature serves.
+    local signer="$HOME/.local/bin/codesign-local"
+    if ! { [[ -x $signer ]] && "$signer" sign "$app" dev.ancplua.vitals; }; then
+        [[ -x $signer ]] && echo 'codesign-local failed: signed ad hoc, so Sketch needs its Accessibility right again.' >&2
+        codesign --force --sign - "$app"
+    fi
     codesign --verify --deep --strict "$app"
     if [[ $checks == yes ]]; then
         export PYTHONDONTWRITEBYTECODE=1
