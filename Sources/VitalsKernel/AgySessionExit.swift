@@ -59,17 +59,17 @@ public enum AgySessionExit {
         guard let now else { return .notRunning }
         if now.isDetached { return signOut(session, mail) }
         guard let pid = session.ownPID, pid > 1, now.ownPID == pid else { return now.isSharedServer ? .sharedServer : .notRunning }
-        for _ in 0..<2 {
+        for _ in 0..<2 where processIsAlive(pid) {
             discardLostOutput(pid)
             guard kill(pid, SIGINT) == 0 else { break }
             let deadline = Date().addingTimeInterval(wait)
-            while Date() < deadline {
-                if !processIsAlive(pid) { return now.isSharedServer ? signOut(session, mail) : .exited }
+            while processIsAlive(pid), Date() < deadline {
                 usleep(250_000)
                 discardLostOutput(pid)
             }
         }
-        return processIsAlive(pid) ? .stillRunning : now.isSharedServer ? signOut(session, mail) : .exited
+        guard !processIsAlive(pid) else { return .stillRunning }
+        return now.isSharedServer ? signOut(session, mail) : .exited
     }
 
     private static func signOut(_ session: GeminiSession, _ mail: AgentMailClient) -> Outcome {

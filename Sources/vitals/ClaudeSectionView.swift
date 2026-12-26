@@ -1286,6 +1286,10 @@ final class AgentCardView: NSView {
         needsLayout = true
     }
 
+    private var buttons: [PillButton] { [copyButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton] }
+
+    override func accessibilityChildren() -> [Any]? { buttons.filter { !$0.isHidden } }
+
     override func accessibilityPerformPress() -> Bool {
         guard let row else { return false }
         if onToggleExpand != nil {
@@ -1538,16 +1542,6 @@ final class AgentCardView: NSView {
         setAccessibilityRole(.button)
         setAccessibilityHelp("Press to expand or collapse agent details")
         setAccessibilityExpanded(expanded)
-        var children: [Any] = []
-        if isCard { children.append(copyButton) }
-        if expanded {
-            children.append(drawerCopyButton)
-            if !resumeButton.isHidden { children.append(resumeButton) }
-            if !copyLogButton.isHidden { children.append(copyLogButton) }
-            if !exitButton.isHidden { children.append(exitButton) }
-            if !hideButton.isHidden { children.append(hideButton) }
-        }
-        setAccessibilityChildren(children)
 
         frame.size.height = computedHeight()
         updateCardChrome()
@@ -1696,7 +1690,6 @@ final class AgentCardView: NSView {
 extension AgentCardView: NSGestureRecognizerDelegate {
     func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
         let point = cardSurface.convert(event.locationInWindow, from: nil)
-        let buttons = [copyButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton]
         return !buttons.contains { !$0.isHidden && $0.frame.contains(point) }
     }
 }

@@ -210,6 +210,7 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         if unreadCount > 0 { try container.encode(unreadCount, forKey: .unreadCount) }
         if openRequests > 0 { try container.encode(openRequests, forKey: .openRequests) }
         try container.encodeIfPresent(reportTo, forKey: .reportTo)
+        try container.encodeIfPresent(reported, forKey: .reported)
         if !chain.isEmpty { try container.encode(chain, forKey: .chain) }
         if parked { try container.encode(parked, forKey: .parked) }
         if oneshot { try container.encode(oneshot, forKey: .oneshot) }

@@ -84,6 +84,7 @@ func runMailRosterChecks() {
                       reportTo: "@local-44", reported: false, chain: ["@local-44", "@local-45"]),
         AgentMailPeer(name: "cloud-web", label: "web", harness: "cloud", session: "web", live: false, cwd: "", via: "claude.ai"),
     ]
+    expect((try? JSONDecoder().decode([AgentMailPeer].self, from: JSONEncoder().encode(listed))) == listed, "a saved roster lost a field")
     let taken = listed.taking(reading([claude(waiter: 77), hosted]).states)
     expect(taken?[0].address == "local-45" && taken?[0].aliases == ["old"] && taken?[0].chain == ["@local-44", "@local-45"] && taken?[0].reportTo == "@local-44" && taken?[0].reported == false
            && taken?[0].live == false && taken?[0].reachable == true
