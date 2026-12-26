@@ -45,6 +45,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save Manually |
+| Sketch | sketch mode: draw on the screen, no window | nothing; it has no state while closed |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -477,6 +478,43 @@ adjust the tone volume. Space pauses or resumes the upload. Escape or clicking
 elsewhere closes the panel and stops the measurement. Upload stops automatically
 after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 `vitals placement 10 5`.
+
+## Sketch
+
+Press **Sketch** in the menu to show an agent what you mean on the screen. Every display gets a
+transparent panel with an orange frame, above windows and menus, and a bar above the Dock. The app
+in front stays in front. There is no hot key.
+
+Mouse down, drag and up is a stroke, and each stroke gets a number in a white pill at its start.
+**Undo** takes the last stroke away. **Cancel** or Escape closes the mode: nothing is kept and the
+clipboard stays as it is. **Done** without a stroke does the same. Tab moves between the three
+buttons, with Keyboard navigation off too.
+
+**Done** keeps the sketch in a folder of its own under
+`~/Library/Application Support/Vitals/sketches` (`sketch.json` and a PNG for each display with
+marks) and puts the picture and a text on the clipboard, so that a paste into a chat gives the
+picture and a paste into a terminal the text:
+
+```text
+Sketch 7 · 2026-12-26 06:45 · Display 1 (1470×956 points, image 2940×1912 px) · 2 marks
+Numbers are points from the top left corner of the display.
+1 · stroke from (10, 21) to (60, 5), box (10, 5, 100, 35)
+2 · stroke from (300, 410) to (520, 430), box (300, 404, 220, 26)
+Image: /Users/you/Library/Application Support/Vitals/sketches/sketch-0007/display-1.png
+```
+
+`vitals sketch` lists the kept sketches, and
+`vitals sketch show [N]` prints that text for sketch N or for the newest one. Vitals removes no
+sketch and no picture: they stay in that folder until you delete them, and a number is given once,
+so an old text in a chat cannot point at a newer picture.
+
+The photo of the screen under the strokes comes from `lootpov still`, because lootpov has the
+right to record the screen. Vitals is signed ad hoc, would lose such a right with every install,
+and never records by itself. The sentence above the buttons says before the first stroke whether a
+photo will come. Where none comes (lootpov is off, macOS does not let it record, it does not know
+`still` yet, or it does not answer in two seconds), the picture shows the strokes and their numbers
+on a dark ground, and the text and the line after **Done** say so. Nothing of the mode runs while
+it is closed.
 
 ## X Clips
 
