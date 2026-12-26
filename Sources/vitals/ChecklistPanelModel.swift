@@ -52,6 +52,9 @@ final class ChecklistPanelModel: ObservableObject {
     }
 
     private func layOut() { layout = ChecklistLayout(lists.map { ChecklistSummary($0) }, blocks: blocks) }
+    /// The width of the column with the blocks, once somebody has dragged its edge.
+    @Published var sidebarWidth: Double?
+    var keepSidebarWidth: (@MainActor (Double) -> Void)?
     /// Opens a message with the open lists of a project, or nil for a window that writes to nobody.
     var handOver: (@MainActor (ChecklistHandover) -> Void)?
     /// What goes to one agent together with this list.
