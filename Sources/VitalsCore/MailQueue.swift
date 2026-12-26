@@ -36,11 +36,15 @@ public struct MailQueueRow: Equatable, Sendable {
     public let quiet: Bool
     /// Why a dead letter's mail was not delivered (`dead`).
     public let reason: String
+    /// When Alexander removed the mail (`removed_at`, seconds since 1970), or 0. agent-mail keeps
+    /// such a row in the state `removed` while the removal can be taken back.
+    public let removedAt: Double
 
     public init(number: Int64, messageID: String, recipientID: String, addressed: String = "", sender: String,
                 senderID: String = "", body: String, sentAt: Date, state: String, seen: Bool = false,
                 shownAt: Double = 0, wantsReply: Bool = false, answers: String? = nil, urgent: Bool = false,
-                kind: String = "message", blob: String = "", quiet: Bool = false, reason: String = "") {
+                kind: String = "message", blob: String = "", quiet: Bool = false, reason: String = "",
+                removedAt: Double = 0) {
         self.number = number
         self.messageID = messageID
         self.recipientID = recipientID
@@ -59,6 +63,7 @@ public struct MailQueueRow: Equatable, Sendable {
         self.blob = blob
         self.quiet = quiet
         self.reason = reason
+        self.removedAt = removedAt
     }
 }
 
@@ -121,6 +126,9 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         /// Taken back by Alexander: agent-mail holds it, and the relay has not said yet whether the
         /// web chat fetched it.
         case removing
+        /// Removed by Alexander and out of its inbox. agent-mail keeps it for `MailRemoval.undoWindow`,
+        /// in which Undo puts it back.
+        case removed
 
         public var word: String {
             switch self {
@@ -133,6 +141,7 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .stopped: "stopped"
             case .unanswered: "no answer yet"
             case .removing: "being removed"
+            case .removed: "removed"
             }
         }
 
@@ -148,6 +157,9 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .stopped: "Stopped at the hop limit. Continue or dismiss it in Waiting for you."
             case .unanswered: "\(recipient) has read it and has not answered yet."
             case .removing: "Being removed: the relay has not said yet whether \(recipient) fetched it."
+            case .removed:
+                "You removed it from the inbox of \(recipient). Undo puts it back for \(MailRemoval.undoMinutes) minutes "
+                    + "after the removal; then only a sender that asked for an answer is told."
             }
         }
 
@@ -156,19 +168,22 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .waiting, .parked, .shown, .leaving, .atRelay, .removing: .unread
             case .unanswered: .unanswered
             case .held, .stopped: .yours
+            case .removed: .removed
             }
         }
     }
 
-    /// The three lists of the window.
+    /// The lists of the window: the three of mail that is on its way, and below them the mail
+    /// Alexander removed, while Undo can put it back.
     public enum Group: String, Sendable, CaseIterable {
-        case unread, unanswered, yours
+        case unread, unanswered, yours, removed
 
         public var title: String {
             switch self {
             case .unread: "Not read yet"
             case .unanswered: "Read, no answer yet"
             case .yours: "Waiting for you"
+            case .removed: "Removed, can be put back"
             }
         }
     }
@@ -221,9 +236,16 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
     /// of the relay, or what a chat wrote with `agent-mail close --reason`. A chat's words are mail
     /// text, which that list leaves out, so there the note says only that the window shows them.
     public let noteWithoutChatText: String?
+    /// Until when Undo puts a removed mail back, or nil for a mail that is not removed.
+    public let undoUntil: Date?
     let number: Int64
 
     public var isHosted: Bool { recipientID.hasPrefix("cloud:") }
+
+    /// The ID of the mail with this message ID in this inbox, as the window selects it.
+    public static func id(messageID: String, recipientID: String) -> String {
+        "\(messageID)|\(recipientID)"
+    }
 
     /// The first line with text, for the row.
     public var firstLine: String {
@@ -272,6 +294,8 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         case "stopped": return .stopped
         case "outbound", "outbound_blob": return .leaving
         case "retracting": return .removing
+        // Only agent-mail's removal writes this state, and it writes the time with it.
+        case "removed": return row.removedAt > 0 ? .removed : nil
         case "forwarded":
             if !row.seen { return .atRelay }
             return row.wantsReply ? .unanswered : nil
@@ -307,7 +331,7 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
 
     init(_ row: MailQueueRow, place: Place, recipient: String, sender: String, note: String? = nil,
          noteWithoutChatText: String? = nil, recipientAlso: String? = nil, senderAlso: String? = nil) {
-        id = "\(row.messageID.isEmpty ? "n\(row.number)" : row.messageID)|\(row.recipientID)"
+        id = Self.id(messageID: row.messageID.isEmpty ? "n\(row.number)" : row.messageID, recipientID: row.recipientID)
         messageID = row.messageID
         recipientID = row.recipientID
         senderID = row.senderID
@@ -323,6 +347,7 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         longText = row.blob.isEmpty ? nil : row.blob
         self.note = note
         self.noteWithoutChatText = noteWithoutChatText ?? note
+        undoUntil = place == .removed ? Date(timeIntervalSince1970: row.removedAt + MailRemoval.undoWindow) : nil
         number = row.number
     }
 
@@ -347,6 +372,8 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         longText = mail.longText
         note = mail.note
         noteWithoutChatText = mail.noteWithoutChatText
+        // A mail is moved between places of mail that is on its way, never to or from `removed`.
+        undoUntil = mail.undoUntil
         number = mail.number
     }
 }
@@ -477,6 +504,14 @@ public struct MailQueue: Equatable, Sendable {
     public func mails(in group: QueuedMail.Group) -> [QueuedMail] {
         mails.filter { $0.place.group == group }
             .sorted { ($0.sentAt, $0.number) > ($1.sentAt, $1.number) }
+    }
+
+    /// The queue without the removed mail whose time for Undo is over. agent-mail deletes such a
+    /// row with its next sweep, which can be later than the moment the time ends.
+    public func current(at now: Date) -> MailQueue {
+        guard mails.contains(where: { $0.place == .removed && !MailRemoval.canUndo($0, now: now) }) else { return self }
+        return MailQueue(mails: mails.filter { $0.place != .removed || MailRemoval.canUndo($0, now: now) },
+                         elsewhere: elsewhere, truncated: truncated)
     }
 
     /// The mail of one inbox: what waits for it and what it sent.

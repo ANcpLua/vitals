@@ -33,10 +33,13 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
         public let state: String
         /// What one of agent-mail's own records tells its recipient, left out for a chat's mail.
         public let note: String?
+        /// Until when Undo in the window, or `agent-mail _queue-restore`, puts a mail back that
+        /// Alexander removed. Left out for every other mail.
+        public let undoUntil: Date?
     }
 
     public struct Group: Encodable, Equatable, Sendable {
-        /// `unread`, `unanswered` or `yours`.
+        /// `unread`, `unanswered`, `yours` or `removed`.
         public let id: String
         /// The heading in the window, without its count.
         public let title: String
@@ -68,7 +71,9 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
     public let mailText: String
 
     /// - Parameter age: The age of a time as a row shows it, without `ago`.
-    public init(_ queue: MailQueue, testQueue: Bool, now: Date, age: (Date, Date) -> String) {
+    public init(_ stored: MailQueue, testQueue: Bool, now: Date, age: (Date, Date) -> String) {
+        // As the window lists it: without the removed mail whose time for Undo is over.
+        let queue = stored.current(at: now)
         func chat(_ address: String, also: String?, inbox: String) -> Chat {
             Chat(address: address, also: also, inbox: inbox.contains(":") ? inbox : "")
         }
@@ -89,7 +94,7 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
                             to: chat(mail.recipient, also: mail.recipientAlso, inbox: mail.recipientID),
                             sentAt: mail.sentAt, age: since == "just now" ? since : "\(since) ago",
                             tags: mail.tags, state: mail.place.sentence(recipient: mail.recipient),
-                            note: mail.noteWithoutChatText)
+                            note: mail.noteWithoutChatText, undoUntil: mail.undoUntil)
             })
         }
         atRelayOnly = queue.elsewhere.map { rest in

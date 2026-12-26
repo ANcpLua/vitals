@@ -515,11 +515,24 @@ enum MailQueuePanelChecks {
         let helper = root.appendingPathComponent("agent-mail")
         let calls = root.appendingPathComponent("calls")
         let delivered = root.appendingPathComponent("delivered")
+        // With these files the stand-in answers as an agent-mail from before 2026-12-26, which
+        // kept no copy of a removed mail, and as one whose time for Undo is over.
+        let keepsNoCopy = root.appendingPathComponent("keeps-no-copy")
+        let undoIsOver = root.appendingPathComponent("undo-is-over")
         let script = """
         #!/bin/sh
         here="$(dirname "$0")"
         echo "$*" >> "$here/calls"
         store="$AGENT_MAIL_STATE/mail.sqlite"
+        if [ "$1" = "_queue-restore" ]; then
+            if [ -e "$here/undo-is-over" ]; then
+                printf '{"id":"%s","state":"gone"}' "$2"
+            else
+                /usr/bin/sqlite3 "$store" "UPDATE mail SET state=removed_from,removed_at=0,removed_from='' WHERE msg_id='$2' AND recipient='$3' AND state='removed'"
+                printf '{"id":"%s","state":"restored","recipient":"%s"}' "$2" "$3"
+            fi
+            exit 0
+        fi
         [ "$1" = "_queue-drop" ] || exit 2
         if [ "$3" = "--relay-removed" ]; then
             printf '{"key":"%s","status":"%s","found":true}' "$2" "$4"
@@ -528,15 +541,26 @@ enum MailQueuePanelChecks {
         elif [ "${3#cloud:}" != "$3" ]; then
             /usr/bin/sqlite3 "$store" "UPDATE mail SET state='retracting' WHERE msg_id='$2' AND recipient='$3' AND state<>'forwarded'"
             printf '{"id":"%s","state":"atRelay","chat":"%s","key":"%s"}' "$2" "${3#cloud:}" "$2"
-        else
+        elif [ -e "$here/keeps-no-copy" ]; then
             /usr/bin/sqlite3 "$store" "DELETE FROM mail WHERE msg_id='$2' AND recipient='$3'"
             printf '{"id":"%s","state":"removed"}' "$2"
+        else
+            /usr/bin/sqlite3 "$store" "UPDATE mail SET removed_from=state,state='removed',removed_at=CAST(strftime('%s','now') AS REAL) WHERE msg_id='$2' AND recipient='$3'"
+            printf '{"id":"%s","state":"removed","undoUntil":"2099-01-01T00:00:00Z"}' "$2"
         fi
         """
         try Data(script.utf8).write(to: helper)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         func called() -> [String] {
             ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        func change(_ sql: String) throws {
+            var writer: OpaquePointer?
+            defer { sqlite3_close_v2(writer) }
+            guard sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+                  sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else {
+                throw CommandError.failure("The invented mail store could not be changed: \(sql)")
+            }
         }
 
         @MainActor final class Record {
@@ -588,13 +612,77 @@ enum MailQueuePanelChecks {
         guard model.removalArmed == nil, model.removalBusy == nil, called().isEmpty else {
             throw CommandError.failure("Keep did not leave the mail where it was.")
         }
+        guard model.keepsRemoved,
+              MailRemoval.question(for: local, keepsRemoved: model.keepsRemoved).contains("You can undo it for 10 minutes.") else {
+            throw CommandError.failure("The question before a removal does not say that it can be undone, on a store that keeps removed mail.")
+        }
         model.armRemoval(of: local)
         model.remove(local)
         try wait("agent-mail's answer for local mail") { model.removalOutcome(for: local) == .removed && model.removalBusy == nil }
+        // agent-mail keeps the removed mail for ten minutes. So long it stays open and listed, in
+        // the list of removed mail, and the strip over its text carries Undo.
+        try wait("the removed mail in the list of removed mail") { model.opened?.place == .removed }
+        guard called() == ["_queue-drop \(local.messageID) \(local.recipientID)"], !model.openedLeft,
+              model.shown.mails(in: .removed).map(\.id) == [local.id],
+              !model.shown.mails(in: .unread).contains(where: { $0.id == local.id }),
+              let kept = model.opened, kept.text == local.text, model.undoOffered(for: kept),
+              MailRemoval.wasRemoved(kept, after: model.removalOutcome(for: kept)) else {
+            throw CommandError.failure("A removed mail that agent-mail keeps is not listed as removed, with Undo: \(called()).")
+        }
+        model.armRemoval(of: kept)
+        guard model.removalArmed == nil else {
+            throw CommandError.failure("A removed mail can be armed for removal again.")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", MailQueueRemovedStrip.undoTitle], inOrder: false)
+
+        // When the ten minutes are over the mail leaves the list and stays open to be read, with
+        // no Undo. agent-mail's sweep deletes the row later; the store here still has it.
+        try change("UPDATE mail SET removed_at=removed_at-660 WHERE msg_id='\(local.messageID)'")
+        try wait("the end of the time for Undo") { model.openedLeft }
+        guard model.shown.mails(in: .removed).isEmpty, model.opened?.id == local.id, !model.undoOffered(for: kept),
+              MailRemoval.departure(removed: MailRemoval.wasRemoved(kept, after: model.removalOutcome(for: kept))).word == "removed" else {
+            throw CommandError.failure("A removed mail whose time for Undo is over is still listed, or is not kept open as a removed one.")
+        }
+        model.undoRemoval(of: kept)
+        guard model.removalBusy == nil, called().count == 1 else {
+            throw CommandError.failure("Undo asked agent-mail after its time was over.")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text"], inOrder: false)
+        try change("UPDATE mail SET removed_at=removed_at+660 WHERE msg_id='\(local.messageID)'")
+        try wait("the removed mail back in its time for Undo") { !model.openedLeft && model.opened?.place == .removed }
+
+        // agent-mail says the time is over although the window still offered Undo: nothing comes
+        // back, and the window says so.
+        try Data().write(to: undoIsOver)
+        model.undoRemoval(of: kept)
+        try wait("agent-mail's answer to an Undo that came too late") { model.removalOutcome(for: local) == .undoOver && model.removalBusy == nil }
+        try FileManager.default.removeItem(at: undoIsOver)
+        guard model.opened?.place == .removed, called().last == "_queue-restore \(local.messageID) \(local.recipientID)" else {
+            throw CommandError.failure("An Undo that came too late changed the mail, or agent-mail was not asked: \(called()).")
+        }
+
+        // Undo puts the mail back where it was, and the window stays on it.
+        model.undoRemoval(of: kept)
+        try wait("agent-mail's answer to Undo") { model.removalOutcome(for: local) == .restored && model.removalBusy == nil }
+        try wait("the mail back in the list it was in") { model.opened?.place == .waiting }
+        guard called().count == 3, model.selection == local.id, !model.openedLeft, model.shown.mails(in: .removed).isEmpty,
+              model.shown.mails(in: .unread).contains(where: { $0.id == local.id }), model.removalOffer(for: local) == .offered else {
+            throw CommandError.failure("Undo did not put the removed mail back where it was: \(called()).")
+        }
+
+        // An agent-mail from before 2026-12-26 keeps no copy: the mail leaves the queue at once,
+        // stays open to be read, and the window says that it was removed. Nothing offers Undo.
+        try Data().write(to: keepsNoCopy)
+        model.armRemoval(of: local)
+        model.remove(local)
+        try wait("the answer of an agent-mail that keeps no copy") { model.removalOutcome(for: local) == .removed && model.removalBusy == nil }
         try wait("the removed mail leaving the list") { model.openedLeft }
-        guard called() == ["_queue-drop \(local.messageID) \(local.recipientID)"], model.opened?.id == local.id,
-              !model.queue.mails.contains(where: { $0.id == local.id }) else {
-            throw CommandError.failure("Removing unread local mail did not call agent-mail once, or the mail is still listed: \(called()).")
+        try FileManager.default.removeItem(at: keepsNoCopy)
+        guard model.opened?.id == local.id, !model.queue.mails.contains(where: { $0.id == local.id }),
+              let gone = model.opened, !model.undoOffered(for: gone) else {
+            throw CommandError.failure("Removing mail that agent-mail does not keep left it listed, or offers Undo: \(called()).")
         }
         // The removed mail is still open to be read, and the window says that it was removed.
         guard model.opened?.text == local.text, model.removalOutcome(for: local)?.stillShown != nil,
@@ -748,24 +836,37 @@ enum MailQueuePanelChecks {
             model.keepMail()
             center.note(id: first.id, recipient: first.recipient, outcome: .delivered)
             try draw("mail-queue-too-late", .aqua)
-            // A mail that was just removed and is still open, in a window that is locked in front.
-            // A window that cannot be seen reads nothing, and this one is transparent: let it read
-            // that the mail is gone.
+            // A mail that was just removed, in a window that is locked in front. agent-mail keeps
+            // it for ten minutes: it stands in the list of removed mail, and the strip over its
+            // text names the time and carries Undo. A window that cannot be seen reads nothing,
+            // and this one is transparent: let it read what the store says.
             model.isInView = { true }
             center.note(id: first.id, recipient: first.recipient, outcome: .removed)
-            var writer: OpaquePointer?
-            if sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK {
-                sqlite3_exec(writer, "DELETE FROM mail WHERE msg_id='\(first.messageID)'", nil, nil, nil)
+            func change(_ sql: String) {
+                var writer: OpaquePointer?
+                if sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK {
+                    sqlite3_exec(writer, sql, nil, nil, nil)
+                }
+                sqlite3_close_v2(writer)
             }
-            sqlite3_close_v2(writer)
+            change("UPDATE mail SET removed_from=state,state='removed',removed_at=\(Date().timeIntervalSince1970) "
+                + "WHERE msg_id='\(first.messageID)'")
+            let kept = Date(timeIntervalSinceNow: 5)
+            while model.opened?.place != .removed, Date() < kept { settle(0.05) }
+            guard model.opened?.place == .removed else {
+                throw CommandError.failure("The preview's removed mail is not listed as removed.")
+            }
+            model.toggleLock()
+            try draw("mail-queue-removed", .darkAqua)
+            try draw("mail-queue-removed-light", .aqua)
+            // The same mail once agent-mail no longer keeps it: out of the list, and still open.
+            change("DELETE FROM mail WHERE msg_id='\(first.messageID)'")
             let left = Date(timeIntervalSinceNow: 5)
             while !model.openedLeft, Date() < left { settle(0.05) }
             guard model.openedLeft else {
                 throw CommandError.failure("The preview's removed mail did not leave the invented queue.")
             }
-            model.toggleLock()
-            try draw("mail-queue-removed", .darkAqua)
-            try draw("mail-queue-removed-light", .aqua)
+            try draw("mail-queue-removed-over", .darkAqua)
         }
         return images
     }
