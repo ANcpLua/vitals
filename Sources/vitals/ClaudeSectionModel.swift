@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import VitalsClaude
 import VitalsCore
 import VitalsKernel
@@ -112,8 +113,9 @@ struct ClaudeSectionModel: Equatable {
     /// False until agent-mail has answered once; until then nobody is known not to be in the mail list.
     var rosterRead = true
     let pendingQuestions: Set<String>
-    /// All hosted relay peers from the roster, kept so `mailActivity` feeds `lastCallAt` to Message agents'
-    /// 60-min quiet filter even after a hosted chat leaves Active Sessions.
+    /// All hosted relay peers from the roster, kept so `mailActivity` feeds `lastCallAt` to Message agents, which
+    /// sorts hosted chats by it, even after a hosted chat leaves Active Sessions. No filter goes by it since
+    /// 2026-12-26: a hosted chat is never left out as quiet.
     private let hostedPeers: [AgentMailPeer]
 
     init(telemetry: ClaudeTelemetrySnapshot, geminiUsage: GeminiUsageSnapshot = .empty,
@@ -1102,6 +1104,21 @@ struct SessionLine: Equatable {
     }
 
     var plain: String { segments.map(\.text).joined() }
+
+    /// Without the cells that stand for the gauge.
+    var spoken: String { segments.filter { $0.gauge == nil }.map(\.text).joined().replacing("  ", with: " ") }
+
+    /// The same line for a SwiftUI window. What has no colour of its own takes the one around it.
+    @MainActor
+    var text: Text {
+        segments.reduce(Text(verbatim: "")) { line, segment in
+            guard let gauge = segment.gauge, let drawn = Self.gauge(gauge, color: segment.color, font: .systemFont(ofSize: 11)).image else {
+                let part = Text(verbatim: segment.text)
+                return Text("\(line)\(segment.color == Palette.detail ? part : part.foregroundStyle(Color(nsColor: segment.color)))")
+            }
+            return Text("\(line)\(Text(Image(nsImage: drawn)).baselineOffset(1))")
+        }
+    }
 
     @MainActor
     func attributed(_ font: NSFont) -> NSAttributedString {

@@ -17,9 +17,15 @@ public enum AgentMailError: LocalizedError, Equatable {
 
 public struct AgentMailClient: Sendable {
     private let executable: URL
+    /// A mailbox folder of its own for agent-mail (`AGENT_MAIL_STATE`), or nil for the Mac's mailbox.
+    private let state: URL?
 
-    public init(executable: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/agent-mail")) {
+    /// - Parameter state: The folder of a test mailbox. agent-mail then reads and writes there
+    ///   and leaves the Mac's own mailbox alone.
+    public init(executable: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/agent-mail"),
+                state: URL? = nil) {
         self.executable = executable
+        self.state = state
     }
 
     public func roster(snapshot: Bool = false) async throws -> [AgentMailPeer] {
@@ -32,11 +38,45 @@ public struct AgentMailClient: Sendable {
     }
 
     public func read(retainingReplies: Bool = false) async throws -> [AgentMailMessage] {
-        try await call(retainingReplies ? ["--human", "read", "--retain-replies"] : ["--human", "read"])
+        let inbox: Inbox = try await call(retainingReplies ? ["--human", "read", "--retain-replies"] : ["--human", "read"])
+        return inbox.messages
     }
 
     public func pollReplies() async throws -> [AgentMailMessage] {
-        try await call(["--human", "read", "--replies-only"])
+        let inbox: Inbox = try await call(["--human", "read", "--replies-only"])
+        return inbox.messages
+    }
+
+    /// What a read of `@human` returns. Beside messages it can hold agent-mail's own records, which have neither
+    /// `from` nor `text`: until 2026-12-26 one of them made the whole read unreadable, and agent-mail deletes a
+    /// record once it was read. A dead letter is kept as a line from agent-mail, because for a request that its
+    /// recipient closed nothing else tells Alexander; any other record is passed over.
+    private struct Inbox: Decodable {
+        let messages: [AgentMailMessage]
+
+        private struct Record: Decodable {
+            let kind: String?
+            let recipient: String?
+            let dead: String?
+            let preview: String?
+        }
+
+        init(from decoder: Decoder) throws {
+            var list = try decoder.unkeyedContainer()
+            var found: [AgentMailMessage] = []
+            while !list.isAtEnd {
+                if let message = try? list.decode(AgentMailMessage.self) {
+                    found.append(message)
+                } else {
+                    let record = try list.decode(Record.self)
+                    if let line = AgentMailMessage.record(kind: record.kind, recipient: record.recipient,
+                                                          dead: record.dead, preview: record.preview) {
+                        found.append(line)
+                    }
+                }
+            }
+            messages = found
+        }
     }
 
     public func send(to address: String, text: String, requestReply: Bool = false,
@@ -171,6 +211,25 @@ public struct AgentMailClient: Sendable {
         try await bridge(["_held-drop", messageID])
     }
 
+    /// Takes one unread mail out of one inbox (agent-mail since 2026-12-24). The answer's `state` is
+    /// `removed`, `delivered`, `gone`, or `atRelay` with `chat` and `key` for mail to a web chat,
+    /// which agent-mail then holds back until `queueRelayRemoved` records the relay's answer.
+    public func queueDrop(messageID: String, recipientID: String) async throws -> Data {
+        try await bridge(["_queue-drop", messageID, recipientID])
+    }
+
+    /// Puts a mail back that `queueDrop` removed, while agent-mail keeps it (10 minutes; agent-mail
+    /// since 2026-12-26). The answer's `state` is `restored` with the `id` and the `recipient` the
+    /// mail has from now on, `gone`, `atRelay` or `notRemoved`.
+    public func queueRestore(messageID: String, recipientID: String) async throws -> Data {
+        try await bridge(["_queue-restore", messageID, recipientID])
+    }
+
+    /// Records what the relay's `retract_ack` said: `removed`, `read` or `gone`. It can be repeated.
+    public func queueRelayRemoved(key: String, status: String) async throws -> Data {
+        try await bridge(["_queue-drop", key, "--relay-removed", status])
+    }
+
     public func stoppedContinue(messageID: String) async throws -> Data {
         try await bridge(["_stopped-continue", messageID])
     }
@@ -302,7 +361,20 @@ public struct AgentMailClient: Sendable {
         guard !argv.contains(nil) else { throw AgentMailError.unavailable(path) }
         argv.append(nil)
         var child: pid_t = 0
-        guard posix_spawn(&child, path, &actions, &attributes, &argv, environ) == 0 else {
+        guard let state else {
+            guard posix_spawn(&child, path, &actions, &attributes, &argv, environ) == 0 else {
+                throw AgentMailError.unavailable(path)
+            }
+            return child
+        }
+        // A test mailbox: the child gets this process's environment with its own AGENT_MAIL_STATE.
+        var variables = ProcessInfo.processInfo.environment
+        variables["AGENT_MAIL_STATE"] = state.path
+        var envp = variables.map { strdup("\($0.key)=\($0.value)") }
+        defer { envp.forEach { free($0) } }
+        guard !envp.contains(nil) else { throw AgentMailError.unavailable(path) }
+        envp.append(nil)
+        guard posix_spawn(&child, path, &actions, &attributes, &argv, &envp) == 0 else {
             throw AgentMailError.unavailable(path)
         }
         return child

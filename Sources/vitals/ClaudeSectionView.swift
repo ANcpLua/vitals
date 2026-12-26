@@ -997,7 +997,22 @@ final class AgentCardView: NSView {
     private var isExpanded = false
     private(set) var rowID = ""
     private var row: AgentSessionRow?
-    private var copiedText = ""
+    /// Put together only when it is copied.
+    private var copiedText: () -> String = { "" }
+    /// What a closed card shows, as it was last drawn.
+    private struct Look: Equatable {
+        let name: String, title: String?, subtitle: String?, harness: String, workspace: String?
+        let place: AgentPlace, attached: Bool
+        let turn: ClaudeSessionsSnapshot.Turn, state: String
+        let context: String, contextTone: AgentTone
+        /// The gauge moves in steps of a point, not with every second.
+        let chip: CompactCacheChip?, detached: Bool?
+        let alert: AgentCardAlert?, dimmed: Bool, contrast: Bool
+        let width: CGFloat
+    }
+    private var look: Look?
+    /// How often the card was drawn anew, for the check.
+    private(set) var drawings = 0
     private var logPath: String?
     private var burn: SessionBurn?
     private var hasSubtitle = false
@@ -1203,8 +1218,9 @@ final class AgentCardView: NSView {
     }
 
     @objc private func copySession() {
-        guard row != nil, !copiedText.isEmpty else { return }
-        copyText(copiedText)
+        let text = copiedText()
+        guard row != nil, !text.isEmpty else { return }
+        copyText(text)
         copyButton.flashSymbolSuccess()
     }
 
@@ -1307,18 +1323,43 @@ final class AgentCardView: NSView {
         return parts.joined(separator: "\n")
     }
 
+    private var chevronPointsDown: Bool?
+
+    private func look(_ row: AgentSessionRow, model: ClaudeSectionModel, status: AgentRowStatus, attached: Bool) -> Look {
+        let context = model.compactContext(row)
+        var chip = model.compactCacheChip(row)
+        if let shown = chip, case .gauge(let share) = shown.kind {
+            chip = CompactCacheChip(kind: .gauge((share * 36).rounded() / 36), text: shown.text, tone: shown.tone)
+        }
+        return Look(name: model.boardName(row), title: model.chatTitle(row), subtitle: model.cardSubtitle(row), harness: row.harnessBadge,
+                    workspace: row.shortWorkspace, place: model.place(row), attached: attached, turn: status.turn, state: status.boardText,
+                    context: context.text, contextTone: context.tone, chip: chip, detached: row.isDetachedSurface ? model.isDetachedCold(row) : nil,
+                    alert: model.cardAlert(row), dimmed: isDimmed(row, model: model), contrast: Palette.increaseContrast, width: frame.width)
+    }
+
+    private func isDimmed(_ row: AgentSessionRow, model: ClaudeSectionModel) -> Bool {
+        guard let session = row.session, model.autoFix[session.pid] != nil, case .closed? = model.autoFixState(session) else { return false }
+        return true
+    }
+
     /// - Parameter attached: A helper that stands below its own main agent.
     func update(_ row: AgentSessionRow, model: ClaudeSectionModel, expanded: Bool, attached: Bool = false) {
         self.row = row
         self.rowID = row.stableID
         self.place = model.place(row)
         self.isExpanded = expanded
-        self.copiedText = model.copyText(for: row)
+        self.copiedText = { model.copyText(for: row) }
         self.logPath = model.primaryTranscriptPath(for: row)
         self.burn = row.session.flatMap { model.burns[$0.pid] }
 
         let status = model.status(row)
         let turn = status.turn
+        // A reading changes one or two agents; the other cards look as before and keep their layers. An open one is
+        // always filled again, because its details count seconds.
+        let now = expanded ? nil : look(row, model: model, status: status, attached: attached)
+        if let now, now == look { return }
+        look = now
+        drawings += 1
         let accentColor: NSColor = switch turn {
         case .working: Palette.blue
         case .needsYou, .asksYou: Palette.amber
@@ -1354,10 +1395,11 @@ final class AgentCardView: NSView {
         statusPill.layer?.borderColor = helper ? NSColor.clear.cgColor
             : accentColor.withAlphaComponent(Palette.increaseContrast ? 0.55 : 0.30).cgColor
 
-        let chevronName = expanded ? "chevron.down" : "chevron.right"
-        let chevronCfg = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
-        chevronView.image = NSImage(systemSymbolName: chevronName, accessibilityDescription: expanded ? "Collapse" : "Expand")?
-            .withSymbolConfiguration(chevronCfg)
+        if chevronPointsDown != expanded {
+            chevronPointsDown = expanded
+            chevronView.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: expanded ? "Collapse" : "Expand")?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold))
+        }
 
         if !helper, let subtitle = model.cardSubtitle(row) {
             subtitleLabel.stringValue = subtitle
@@ -1429,12 +1471,7 @@ final class AgentCardView: NSView {
             hasAlert = false
         }
 
-        if let session = row.session, model.autoFix[session.pid] != nil, let state = model.autoFixState(session),
-           case .closed = state {
-            alphaValue = Palette.increaseContrast ? 0.78 : 0.62
-        } else {
-            alphaValue = 1
-        }
+        alphaValue = isDimmed(row, model: model) ? (Palette.increaseContrast ? 0.78 : 0.62) : 1
 
         let innerWidth = max(120, frame.width - outerHorizontalInset * 2 - Self.cardLeftPadding - Self.cardRightPadding)
         if expanded {
@@ -1767,16 +1804,23 @@ final class PillButton: NSView {
         needsLayout = true
     }
 
+    /// The symbol that is shown: the same one set again would be drawn again.
+    private var shownSymbol: String?
+
     private func applyContent(symbol: String?, title: String) {
-        if let symbol, !symbol.isEmpty {
+        if let symbol, !symbol.isEmpty, symbol == shownSymbol {
+            iconView.isHidden = false
+        } else if let symbol, !symbol.isEmpty {
+            shownSymbol = symbol
             let cfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
             iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
             iconView.isHidden = false
         } else {
+            shownSymbol = nil
             iconView.image = nil
             iconView.isHidden = true
         }
-        titleLabel.stringValue = title
+        if titleLabel.stringValue != title { titleLabel.stringValue = title }
         titleLabel.isHidden = title.isEmpty
     }
 
@@ -1904,16 +1948,17 @@ final class PillButton: NSView {
         let hasTitle = !titleLabel.isHidden
         let iconSize: CGFloat = 11
         let rawW = rawTextWidth
-        let fieldW = hasTitle ? rawW + 6 : 0
+        // A label that shows what is cut needs 8 points beside its text; with 6 it cut one that had room.
+        let fieldW = hasTitle ? rawW + 8 : 0
         let gap: CGFloat = (hasIcon && hasTitle) ? 3 : 0
         let contentW = (hasIcon ? iconSize : 0) + gap + rawW
-        var x = max(3, floor((bounds.width - contentW) / 2))
+        var x = max(4, floor((bounds.width - contentW) / 2))
         if hasIcon {
             iconView.frame = NSRect(x: x, y: floor((bounds.height - iconSize) / 2), width: iconSize, height: iconSize)
             x += iconSize + gap
         }
         if hasTitle {
-            titleLabel.frame = NSRect(x: x - 3, y: floor((bounds.height - 14) / 2), width: max(0, min(fieldW, bounds.width - x)), height: 14)
+            titleLabel.frame = NSRect(x: x - 4, y: floor((bounds.height - 14) / 2), width: max(0, min(fieldW, bounds.width - x)), height: 14)
         }
     }
 }

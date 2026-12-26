@@ -17,8 +17,10 @@ enum AgentMailPanelChecks {
         args = sys.argv[1:]
         root = pathlib.Path(__file__).parent
         if args == ["list", "--json", "--snapshot"]:
-            out = [dict(name=n, label=n.upper(), harness="claude", session=n, cwd="/work", live=n!="idle")
-                   for n in ("first","second","idle","human")]
+            # Two in a turn, one that mail wakes, one that reads it with its next turn, and one agent-mail can't reach.
+            out = [dict(name=n, label=n.upper(), harness="claude", session=n, cwd="/work",
+                        live=n in ("first","second","human"), reachable=n!="closed", parked=n=="parked")
+                   for n in ("first","second","idle","parked","closed","human")]
             if (root/"hosted").exists():
                 out.append(dict(name="cloud-chat", label="chat", harness="cloud", session="chat", cwd="", live=True))
         elif args == ["--human", "read", "--retain-replies"]:
@@ -88,10 +90,103 @@ enum AgentMailPanelChecks {
         }
         guard signer.calls.isEmpty else { throw CommandError.failure("Peer mail asked for a signature.") }
         try checkSignedMail(model, signer: signer, directory: directory, sent: lines.count)
+        try checkLapsedTick(model, signer: signer, directory: directory)
         panel.close()
+        try checkDraftKept(executable: executable, directory: directory)
         try checkObservation(in: directory)
         try checkBridgeObservation(in: directory)
         try AgentQuestionChecks.run(directory: directory)
+    }
+
+    /// The window on an invented roster, dark and light, after one message to all: who can be reached and how,
+    /// who is left out and why, and the receipt. The agents in it exist nowhere. Returns the names written.
+    static func writePreviews(to folder: URL) throws -> [String] {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitals-message-agents-preview-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("agent-mail-fixture")
+        try #"""
+        #!/usr/bin/python3
+        import datetime, json, sys
+        args = sys.argv[1:]
+        def ago(minutes):
+            then = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=minutes)
+            return then.strftime("%Y-%m-%dT%H:%M:%SZ")
+        def chat(name, address, harness="claude", **more):
+            entry = dict(name=name, address=address, label=address, harness=harness, session=name,
+                         cwd="/example/project", live=False, reachable=True)
+            entry.update(more)
+            return entry
+        roster = [
+            chat("claude-example-0a", "localOrchestrator-41", live=True),
+            chat("claude-example-0b", "localWorker-42"),
+            chat("claude-example-0c", "localOrchestrator-43", parked=True),
+            chat("claude-example-0d", "localWorker-44", reachable=False),
+            chat("neon-example-0e", "localWorker-45", harness="agy", live=True),
+            chat("claude-example-0f", "localOrchestrator-46"),
+            chat("cloud-example-coordinator", "cloud-07", harness="cloud", reachable=False, cwd="", via="claude.ai", lastCallAt=ago(90)),
+            chat("cloud-example-notes", "cloud-08", harness="cloud", reachable=False, cwd="", via="gemini-web", lastCallAt=ago(2900)),
+            dict(name="human", label="human", harness="human", session="local", cwd="/example", live=True),
+        ]
+        states = {"claude-example-0a": "delivered", "claude-example-0b": "woke", "claude-example-0c": "parked"}
+        if args == ["list", "--json", "--snapshot"]:
+            out = roster
+        elif args == ["--human", "read", "--retain-replies"]:
+            out = []
+        elif args[:2] == ["--human", "send"]:
+            name = args[-1].lstrip("@")
+            out = {"acceptedByLocalInbox": [name], "state": states.get(name, "queuedForRelay")}
+            if name.startswith("cloud-"): out["nudge"] = "none: no cloud session is known for this chat"
+        else:
+            sys.exit(2)
+        print(json.dumps(out))
+        """#.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory)
+        let now = Date()
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        model.setActivity(AgentMailActivity(subagentSessions: ["neon-example-0e"], lastActive: [
+            "claude-example-0a": ago(1), "claude-example-0b": ago(12), "claude-example-0c": ago(25),
+            "claude-example-0d": ago(5), "neon-example-0e": ago(2), "claude-example-0f": ago(200),
+            "cloud-example-coordinator": ago(90), "cloud-example-notes": ago(2900),
+        ]))
+        model.refreshRoster()
+        try wait { !model.listing && !model.peers.isEmpty }
+        model.mode = .mail
+        model.toAll = true
+        model.draft = "Going to sleep. Work on without me and put what needs me on a Human line."
+        model.send()
+        try wait { !model.sending }
+        model.draft = "Going to sleep. Work on without me and put what needs me on a Human line."
+        let panel = AgentMailPanel(model: model)
+        panel.alphaValue = 0
+        defer { panel.close() }
+        func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        panel.orderFrontRegardless()
+        var names: [String] = []
+        for (name, appearance) in [("message-agents", NSAppearance.Name.darkAqua), ("message-agents-light", .aqua)] {
+            panel.appearance = NSAppearance(named: appearance)
+            panel.setContentSize(NSSize(width: 860, height: 980))
+            settle(0.8)
+            guard let content = panel.contentView,
+                  let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }
+            // The window's ground does not draw off screen; its colour is laid down first.
+            if let context = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    NSRect(origin: .zero, size: rep.size).fill()
+                }
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            content.cacheDisplay(in: content.bounds, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+            try png.write(to: folder.appendingPathComponent("\(name).png"))
+            names.append(name)
+        }
+        return names
     }
 
     /// Stands in for the Secure Enclave, whose prompt only Alexander can answer.
@@ -134,7 +229,12 @@ enum AgentMailPanelChecks {
         model.draft = "Test body"
         model.send()
         try wait { !model.sending }
-        guard model.delivery?.hasSuffix("As peer mail only: @cloud-chat.") == true else {
+        guard model.delivery == """
+            Sent to 3 of 3.
+            Waits at the relay for their next turn there, as peer mail only because the relay carries no signature: @cloud-chat.
+            Accepted: @first, @second.
+            Left out: @idle (no response seen), @parked (no response seen).
+            """ else {
             throw CommandError.failure("A hosted chat, which gets no proof, was not named: \(model.delivery ?? "nothing")")
         }
         model.beginReply(model.inbox[0])
@@ -157,24 +257,216 @@ enum AgentMailPanelChecks {
         }
     }
 
-    /// "All agents" lists every inbox but @human; "Ignore subagents" drops agy child
-    /// conversations, and "Ignore agents without a response for 60 min or more" drops agents
-    /// quiet for an hour or longer, or with no visible activity unless they are live.
+    /// A tick can be older than the list. An agent that is out of reach by the time of Send gets nothing, loses its
+    /// tick and is named in the receipt; when nobody ticked is left, nothing is signed or sent.
+    private static func checkLapsedTick(_ model: AgentMailModel, signer: Signer, directory: URL) throws {
+        func sends() throws -> Int {
+            try String(contentsOf: directory.appendingPathComponent("sends"), encoding: .utf8).split(separator: "\n").count
+        }
+        let before = try sends()
+        let signed = signer.calls.count
+        model.mode = .signed
+        model.toAll = false
+        model.requestReply = false
+        model.draft = "Test body"
+        model.selection = ["closed"]
+        model.send()
+        try wait { !model.sending }
+        guard try sends() == before, signer.calls.count == signed, model.selection.isEmpty, model.draft == "Test body",
+              model.delivery == "No inbox accepted the message.\nLeft out: @closed (not reachable any more)." else {
+            throw CommandError.failure("A tick on an agent out of reach was signed or sent: \(model.delivery ?? "nothing")")
+        }
+        model.mode = .mail
+        model.selection = ["first", "closed"]
+        model.send()
+        try wait { !model.sending }
+        guard try sends() == before + 1, model.selection.isEmpty, model.draft.isEmpty,
+              model.delivery == "Accepted: @first.\nLeft out: @closed (not reachable any more)." else {
+            throw CommandError.failure("One of two ticked agents was out of reach, and the other did not get the mail alone: \(model.delivery ?? "nothing")")
+        }
+    }
+
+    /// What is begun in Compose is in a file half a second later, a new start of Vitals takes it over with its
+    /// recipients, and sending it removes the file. A reply finds its request again, and the window that was open
+    /// returns. On 2026-12-26 an update restarted Vitals while Alexander was typing, and the text was gone.
+    private static func checkDraftKept(executable: URL, directory: URL) throws {
+        let store = ComposeDraftStore(url: directory.appendingPathComponent("draft/message-draft.json"))
+        func start() -> AgentMailModel {
+            AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory, drafts: store)
+        }
+        func sends() throws -> [[String]] {
+            try String(contentsOf: directory.appendingPathComponent("sends"), encoding: .utf8)
+                .split(separator: "\n").map { try JSONDecoder().decode([String].self, from: Data($0.utf8)) }
+        }
+        let recent = AgentMailActivity(lastActive: ["idle": Date().addingTimeInterval(-5 * 60)])
+        let before = start()
+        before.refreshRoster()
+        try wait { !before.listing }
+        before.setActivity(recent)
+        before.mode = .mail
+        before.requestReply = true
+        before.skipSubagents = false
+        before.selection = ["first", "idle"]
+        before.draft = "Test body"
+        let begun = ComposeDraft(text: "Test body", recipients: ["first", "idle"], requestReply: true,
+                                 skipSubagents: false, signed: false)
+        // Nothing asks for the file: typing writes it.
+        try wait { store.load() != nil }
+        guard store.load() == begun else {
+            throw CommandError.failure("Typing did not put the draft with its recipients into its file: \(String(describing: store.load()))")
+        }
+
+        // The process ends here in a real restart. The new one knows no agent yet, then the agents, then what they did.
+        let after = start()
+        guard after.draft == "Test body", after.mode == .mail, after.requestReply, !after.skipSubagents, !after.toAll,
+              after.selection.isEmpty, !after.canSend, after.composed == begun else {
+            throw CommandError.failure("A new start did not take over the draft: \(after.composed)")
+        }
+        after.refreshRoster()
+        try wait { !after.listing }
+        guard after.selection == ["first"], after.composed == begun else {
+            throw CommandError.failure("The tick of an agent that the list did not offer yet was dropped: \(after.selection) \(after.composed)")
+        }
+        after.setActivity(recent)
+        guard after.selection == ["first", "idle"], after.canSend else {
+            throw CommandError.failure("A tick did not come back when its agent was offered: \(after.selection)")
+        }
+        let sent = try sends().count
+        after.send()
+        try wait { !after.sending }
+        guard after.draft.isEmpty, store.load() == nil, !FileManager.default.fileExists(atPath: store.url.path),
+              try sends().dropFirst(sent) == [["--human", "send", "--request-reply", "--", "@first"],
+                                               ["--human", "send", "--request-reply", "--", "@idle"]] else {
+            throw CommandError.failure("The draft from before the restart did not go to its recipients, or stayed in its file once sent.")
+        }
+        guard start().draft.isEmpty else { throw CommandError.failure("A sent draft came back after another start.") }
+
+        // A reply keeps its request and nobody else, though "All agents" was on before it.
+        let replying = start()
+        replying.readInbox()
+        try wait { !replying.reading && !replying.inbox.isEmpty }
+        replying.toAll = true
+        replying.beginReply(replying.inbox[0])
+        replying.draft = "Test body"
+        replying.setPanelOpen(true)
+        replying.setPanelOpen(false)    // closing the window writes at once
+        guard store.load() == ComposeDraft(text: "Test body", replyID: "request") else {
+            throw CommandError.failure("Closing the window did not keep the reply for its request alone: \(String(describing: store.load()))")
+        }
+        let resumed = start()
+        guard resumed.draft == "Test body", !resumed.toAll, resumed.replyingTo == nil, !resumed.canSend else {
+            throw CommandError.failure("A reply from before a restart could go out before its request was found.")
+        }
+        resumed.readInbox()
+        try wait { !resumed.reading && resumed.replyingTo != nil }
+        guard resumed.replyingTo?.message.replyID == "request", resumed.canSend else {
+            throw CommandError.failure("A reply from before a restart did not find its request again.")
+        }
+        // A request that was answered or closed meanwhile leaves the text in Compose with nobody chosen.
+        try store.save(ComposeDraft(text: "Test body", replyID: "closed-meanwhile"))
+        let orphan = start()
+        orphan.readInbox()
+        try wait { !orphan.reading && orphan.composed.replyID == nil }
+        guard orphan.replyingTo == nil, orphan.draft == "Test body", !orphan.canSend else {
+            throw CommandError.failure("A reply whose request is gone chose a recipient by itself, or lost its text.")
+        }
+        orphan.draft = ""
+        guard !FileManager.default.fileExists(atPath: store.url.path) else {
+            throw CommandError.failure("Deleting the text left the draft in its file.")
+        }
+
+        // The window that was open returns after a restart, and a closed one stays closed. It takes the keyboard
+        // back only where it had it and text stood in it: then the next keys go on in the text, at its end.
+        guard let scratch = ScratchDefaults() else { throw CommandError.failure("The self-test could not create its settings.") }
+        defer { scratch.remove() }
+        func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3)) }
+        AccessoryApplication.keyboardTurn()
+        let shown = AgentMailPanel(model: orphan, remembering: scratch.defaults)
+        shown.restoreIfLeftOpen()
+        guard !shown.isVisible else { throw CommandError.failure("Message agents appeared on start though it was never opened.") }
+        shown.open()
+        settle()
+        guard shown.isKeyWindow else { throw CommandError.failure("Message agents did not get the keyboard when it was opened.") }
+        // The process ends here in a real restart: no close() runs, and nothing takes the keyboard from the window.
+        // It had the keyboard, but no text stood in it.
+        let empty = AgentMailPanel(model: orphan, remembering: scratch.defaults)
+        empty.restoreIfLeftOpen()
+        settle()
+        guard empty.isVisible, !empty.isKeyWindow, shown.isKeyWindow, empty.contentView != nil else {
+            throw CommandError.failure("Message agents did not return after a restart, or took the keyboard though no text was begun in it.")
+        }
+        empty.orderOut(nil)
+        // Text stands in it, and it has the keyboard.
+        try store.save(ComposeDraft(text: "Test body"))
+        let typing = start()
+        let typed = AgentMailPanel(model: typing, remembering: scratch.defaults)
+        typed.restoreIfLeftOpen()
+        settle()
+        guard typed.isKeyWindow, let editor = typed.firstResponder as? NSTextView, editor.string == "Test body",
+              editor.selectedRange() == NSRange(location: 9, length: 0) else {
+            throw CommandError.failure("A window somebody was typing in did not take the keyboard back into its text, at the end: \(String(describing: typed.firstResponder))")
+        }
+        shown.orderOut(nil)
+        // Text stands in it, but another window had the keyboard when Vitals ended.
+        let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        other.makeKeyAndOrderFront(nil)
+        settle()
+        guard !typed.isKeyWindow else { throw CommandError.failure("Another window did not take the keyboard in the self-test.") }
+        typed.orderOut(nil)
+        let behind = AgentMailPanel(model: typing, remembering: scratch.defaults)
+        behind.restoreIfLeftOpen()
+        settle()
+        guard behind.isVisible, !behind.isKeyWindow, other.isKeyWindow else {
+            throw CommandError.failure("A window with text that had no keyboard before the restart took it after.")
+        }
+        other.close()
+        behind.close()
+        let closed = AgentMailPanel(model: typing, remembering: scratch.defaults)
+        closed.restoreIfLeftOpen()
+        guard !closed.isVisible else { throw CommandError.failure("A Message agents window that was closed returned after a restart.") }
+        typing.draft = ""
+
+        // The mark of the last key moves every two seconds at most.
+        let mark = TypingMark(url: directory.appendingPathComponent("draft/last-key"))
+        let watch = TypingWatch(mark: mark)
+        let first = Date(timeIntervalSince1970: 1_800_000_000)
+        func marked(_ seconds: TimeInterval) -> Bool {
+            mark.last.map { abs($0.timeIntervalSince(first) - seconds) < 0.001 } == true
+        }
+        watch.keyWentDown(at: first)
+        guard marked(0) else { throw CommandError.failure("A key left no mark.") }
+        watch.keyWentDown(at: first.addingTimeInterval(1.9))
+        guard marked(0) else { throw CommandError.failure("Two keys within two seconds wrote the mark twice.") }
+        watch.keyWentDown(at: first.addingTimeInterval(2))
+        guard marked(2) else { throw CommandError.failure("A later key did not move the mark.") }
+    }
+
+    /// "All agents" lists every inbox but @human that agent-mail can deliver to; "Ignore subagents" drops agy child
+    /// conversations, and "Ignore agents on this Mac without a response for 60 min or more" drops agents
+    /// quiet for an hour or longer, or with no visible activity unless they are live. Whoever a filter drops, and
+    /// whoever can't be reached though it was active within the hour, stands under "Left out" with the reason.
     private static func checkRecipientFilters(_ model: AgentMailModel) throws {
         func names() -> [String] { model.recipients.map(\.name) }
-        guard model.skipSubagents, model.skipQuiet, names() == ["first", "second"] else {
-            throw CommandError.failure("All agents did not start with both filters on and without @idle and @human.")
+        func leftOut() -> [String] { model.audience.leftOut.map { "\($0.peer.name): \($0.reason(now: .now))" } }
+        guard model.skipSubagents, model.skipQuiet, names() == ["first", "second"],
+              leftOut() == ["idle: no response seen", "parked: no response seen"] else {
+            throw CommandError.failure("All agents did not start with both filters on, or did not say whom they leave out: \(names()) \(leftOut())")
         }
         model.skipQuiet = false
-        guard names() == ["first", "second", "idle"] else {
-            throw CommandError.failure("Without the quiet filter, an idle agent was missing or @human was listed.")
+        guard names() == ["first", "second", "idle", "parked"], leftOut().isEmpty else {
+            throw CommandError.failure("Without the quiet filter, a reachable idle agent was missing, or @human or an agent that agent-mail can't reach was offered: \(names()) \(leftOut())")
         }
         model.skipQuiet = true
         let now = Date()
         model.setActivity(AgentMailActivity(subagentSessions: ["second"],
-                                            lastActive: ["first": now.addingTimeInterval(-60 * 60)]))
-        guard names().isEmpty else {
-            throw CommandError.failure("A subagent or an agent quiet for 60 minutes was listed.")
+                                            lastActive: ["first": now.addingTimeInterval(-60 * 60),
+                                                         "closed": now.addingTimeInterval(-5 * 60)]))
+        guard names().isEmpty,
+              leftOut() == ["first: quiet for 60 min", "second: subagent",
+                            "closed: idle, and agent-mail has closed its address",
+                            "idle: no response seen", "parked: no response seen"] else {
+            throw CommandError.failure("A subagent or an agent quiet for 60 minutes was listed, or an agent out of reach was not named: \(names()) \(leftOut())")
         }
         model.skipSubagents = false
         model.setActivity(AgentMailActivity(subagentSessions: ["second"],

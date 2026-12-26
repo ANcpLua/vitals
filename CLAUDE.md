@@ -37,8 +37,8 @@ button that opens a window, and nothing that runs while the window is closed. Wh
 reports is decided in `VitalsCore` (`LauncherStatus`) and tested with sample data; a feature
 whose content is a list of rows shows it in a `MenuListPanel` behind a `WindowSlot`, which
 holds the window only while it is open. `vitals launcher-preview DIRECTORY` draws the
-launcher and both window kinds, and **Waiting for you**, one checklist and **Mail queue** in dark
-and light, from invented states.
+launcher and both window kinds, and **Waiting for you**, one checklist, **Mail queue** and
+**Message agents** in dark and light, from invented states.
 
 Keep changes to registry fields or provider checks aligned with the
 [schema](schema/keys.schema.json), [example](examples/keys.example.json) and setup guide.
@@ -57,12 +57,26 @@ installed app. For docs-only changes, verify the paths, commands and examples ag
 
 A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.
 
+Build a feature for an agent first (since 2026-12-26). An agent can operate it and check its result, through the CLI or through accessibility, and has used it on Alexander's path before Alexander is asked to try it. That morning Alexander found the menu cut off at the screen's edge and **YOU n** folded out of the menu bar on the built-in display, where no agent had looked. What an agent cannot check is named as open in the handover, and that feature is not built further until an agent can check it.
+
+Less code is less to maintain. Build what somebody needs now, and guard against a rare case once it has happened (since 2026-12-26).
+
 Before an agent takes the screen for that proof, it adds one line to its checklist and goes on
 with other work: `Human: Wir brauchen 5 min Full Control zum E2E-Testen: <window or button>`. The
 tick means that the five minutes begin: Alexander is ready and then tells all agents that computer
 use has the screen (since 2026-12-26). So have the build installed and the clicks written down
 before you add the line, stay within the five minutes, and note on the checklist when the screen
-is free again.
+is free again. The tick goes to the chat that wrote the line, and the checklist window says under
+the line whether that chat acts on it now. A chat that no tick wakes, which `agent-mail list` shows
+as `(parked)` and which a web chat always is, loses those minutes: on 2026-12-26 a session of
+Claude.app saw its tick 12.5 minutes late. Such a chat hands the line to a session that is woken
+and lets that one write it.
+
+The tick itself wakes a terminal session that waits for mail. It woke neither a cloud chat nor a
+Claude.app session on 2026-12-26: the session on the Mac saw the tick 12.5 minutes later, with its
+next turn. A cloud chat that takes the screen therefore names its session to agent-mail first (the
+`Session:` line of the skill `mac-agents`); the note Alexander sends to all agents after the tick
+then woke it within half a minute. Look again once a tick reaches such chats by itself.
 
 Since 2026-12-09 Claude's computer use can do that proof on Vitals (done on the installed
 `bd4ad2b`, and on the launcher of `46fd194` on 2026-12-10). The tool offers an app for approval
@@ -90,13 +104,36 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   that shows a control is reachable, not that a click works.
 - Full-screen screenshots hide every app that is not approved and leave it hidden, so show those
   apps again when you are done, and do not take the screen while Alexander is working at the Mac.
+  The tool refuses Finder's **Show All** (2026-12-26), so tell Alexander which apps stayed hidden.
+- A full-screen screenshot shows whatever else is on screen. On 2026-12-26 two of them showed a
+  Finder window with the names of private files and the **Progress checklists** window that stood
+  open. With other windows on screen, look at the menu bar with `zoom` on its strip. A picture
+  of the open menu is a full-screen one and shows those windows too, so give Finder a window on a
+  folder made for the proof before it (not tried yet) and say in the report what else the picture
+  showed. The menu bar's items change place, and on the built-in display macOS folds some behind
+  an arrow, so take an item's place from a zoom made just before the click. `app_list_windows` gives a window's title and place without a picture; it holds the
+  app's windows until `app_release`, and another session's proof waited for that release.
+- A window that returns after a restart can lie behind the app in front, and so can one that was
+  opened earlier. **Progress checklists** returns behind it. **Message agents** does too, unless
+  text was begun in it and it had the keyboard: then it comes to the front (since 2026-12-26, not
+  yet shown on the installed app). On 2026-12-26 at 07:22 a click and seven typed characters meant
+  for **Message agents** went to a Finder window that covered it. The first character was a space,
+  which opens Quick Look there, the letters moved Finder's selection, and a private document of
+  Alexander's very likely opened as a preview. Before a proof types, it clicks the window's title
+  bar and types one letter, and the date of `~/Library/Application Support/Vitals/last-key` has to
+  move, so note that date first; the file is missing before the first key. It is empty: Vitals
+  sets its date when a key reaches one of its windows, every two seconds at most, so leave two
+  seconds after an earlier key in Vitals. No test text begins with a space.
+  Close each window the proof opened right after its step; one that was open before stays open.
 - The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages**, **Mail queue** and
   **Checklists** show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
   2026-12-10 and, minutes after letting it through once, the one that opens **Transcripts**. Where
   it lets a click through, the window's title read through accessibility is the proof, with no
   screenshot while the window is open; a refused click goes to Alexander on the `Human:` line.
   **Clipboard** is proven on a test history and **Mail queue** on a test queue (both below). A tick
-  in the checklist window is recorded as Alexander's. Screenshots of the menu show the agents' names and stay out of the repository.
+  in the checklist window is recorded as Alexander's. So is a removal with **x** there, which moves the item to
+  `~/Downloads/vitalschecklist` and takes its text out of the list's activity (since 2026-12-26), so press it on a
+  line of a list made for the proof. Screenshots of the menu show the agents' names and stay out of the repository.
 - A feature window opens with no row in keyboard focus. Click its title bar, then Tab reaches the
   first row and Shift-Tab the last. The clipboard panel closes when Vitals stops being active, so
   what a proof does in it belongs in the batch that opened it.
@@ -110,8 +147,15 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   A look that the runner's pictures show is not yet the look on the Mac.
 - **Mail queue** and **Messages** take the keyboard while another app stays in front. The tool
   then refuses keys ("Vitals" holds keyboard focus while "Finder" is frontmost). Call
-  `open_application` for Vitals and send the keys in the next batch; two batches later they were
-  refused again (2026-12-26). Alexander's own keys need no such step.
+  `open_application` for Vitals and send the keys in the next batch. On 2026-12-26 they were
+  refused again two batches later in one run and went through for three batches in another, so
+  call it again when a key is refused. Alexander's own keys need no such step. Bring the window
+  forward with a click on its title bar before that call: at 04:27 that day, with a Finder window
+  lying over **Mail queue**, the batch after `open_application` sent Tab and Space to Finder,
+  where Space opened Quick Look.
+- The approval for the apps does not last the night. Between two proofs on 2026-12-26 (01:10 and
+  04:22) it was gone, `list_granted_applications` was empty, and only Alexander can approve a new
+  request. Look at the list before you tell anybody when the screen time begins.
 - A background `app_type` in `replace` mode writes over the whole field. On 2026-12-26 it wrote
   over a draft Alexander was typing in **Messages**, so write nothing into a window they are using.
 - A macOS prompt on screen is Alexander's to answer, and the tool refuses clicks on it. **Send** as
@@ -127,9 +171,28 @@ another restart. `swift run selftest clipboard-fixture /absolute/folder 300` fil
 
 For the mail queue window, do the same on a test queue, because the real one is the agents' mail:
 `swift run selftest mail-queue-fixture /absolute/folder` writes an invented store in agent-mail's
-layout, and `defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder`
+layout, whose two Claude sessions carry numbers (a count after the folder adds so many unread notes,
+for a list longer than its window), and `defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder`
 with a restart points the installed app at it. The button's state and the window's title say
 **test queue** until `defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart.
+`vitals mail-queue` prints what the window lists, in its order and without mail text, so a proof can
+compare the window with it. On an installed build up to `02eac07` call it by the bundle's path
+(`~/Applications/Vitals.app/Contents/MacOS/vitals`): through `~/.local/bin/vitals` it read the real
+queue while the window showed the test queue.
+On a test queue **Remove…** runs the deployed `agent-mail` against that folder (`AGENT_MAIL_STATE`),
+so the removal there is agent-mail's own; mail to a web chat is refused, because no relay holds it.
+The test queue has an archive of five invented mails behind **Show the archive**. The real archive is
+mail that no agent reads (agent-mail lists it only for Vitals and Alexander's own terminal), so a proof
+opens the archive on the test queue alone.
+Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours;
+**Progress checklists** and **Message agents** come back, the latter with the text begun in it,
+and in front with the keyboard if it had it and text stood in it. Before
+it swaps a running app, `./install.sh` waits until no key has gone to a window of Vitals for 30
+seconds, five minutes at most, so an install right after a proof that typed there sits for up to
+30 seconds (since 2026-12-26, `vitals typing-pause`). In
+the real queue computer use cannot pick one mail without opening others: a row is named by sender,
+recipient and place, a search by title in the background tools found no row, and only the rows on
+screen are in the tree (2026-12-26). A test there is two clicks for Alexander on the `Human:` line.
 
 Selftests are executables so Command Line Tools suffice. Use `./pack.sh DIRECTORY`
 when you need to keep a signed app for inspection. DIRECTORY is a temporary one or one whose

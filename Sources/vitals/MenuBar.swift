@@ -11,9 +11,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
-    private var menuIsOpen = false
+    private var menuOpenedAt: ContinuousClock.Instant?
+    private var menuIsOpen: Bool { menuOpenedAt != nil }
+    private var readingPause: Duration { ScanPace.pause(menuOpenFor: menuOpenedAt.map { $0.duration(to: .now) }) }
     private let claude = ClaudeMonitor()
-    private let agentMail = AgentMailModel()
+    private let agentMail = AgentMailModel(drafts: ComposeDraftStore())
+    private let typing = TypingWatch()
     private var mailPanel: AgentMailPanel?
     private var agentsPanel: AgentsPanel?
     private var mcpDirectories: [String] = []
@@ -23,6 +26,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let system = SystemWindow()
     private lazy var placementPanel = PlacementPanel()
     private lazy var xClipsPanel = XClipsPanel()
+    private lazy var sketchMode = SketchMode()
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
     private let awake = AwakeMenu()
@@ -64,7 +68,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         messagesSlice,
         mailQueue.slice,
         transcripts.slice,
-        XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() })
+        XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
+        SketchMode.slice(start: { [weak self] in self?.sketchMode.start() })
     ]
 
     /// The features above, then a button for each adapter (`adapters/README.md`).
@@ -76,7 +81,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var checklistWatch: DispatchSourceFileSystemObject?
     private var checklistReloadTask: Task<Void, Never>?
     private var checklistReloadDirty = false
-    private lazy var waitingItem = WaitingStatusItem { [weak self] in self?.checklistPanel.openForYou() }
+    private lazy var waitingItem: WaitingStatusItem = {
+        let item = WaitingStatusItem { [weak self] in self?.checklistPanel.openForYou() }
+        item.readings = { [weak self] in
+            guard let window = self?.statusItem.button?.window, let screen = window.screen ?? NSScreen.main else { return nil }
+            return (Double(screen.frame.maxX - window.frame.minX), window.occlusionState.contains(.visible))
+        }
+        return item
+    }()
     private var waitingWatch = WaitingWatch(
         known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
     private let humanEventDispatcher = ChecklistHumanEventDispatcher()
@@ -94,7 +106,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var activeAgentViewOptions = AgentViewOptions()
 
     /// The menu refreshes faster while it or the System window shows live numbers.
-    private var showsLiveNumbers: Bool { menuIsOpen || system.isVisible }
+    /// Every 2 s instead of 5. A menu that stays open gets there after a glance.
+    private var showsLiveNumbers: Bool { system.isVisible || readingPause == ScanPace.menu }
 
     func start() {
         statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .regular)
@@ -148,7 +161,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.isVisible = { [weak self] in
             self?.menuIsOpen == true || self?.mailPanel?.isInView == true || self?.agentsPanel?.isInView == true
         }
-        claude.isMenuOpen = { [weak self] in self?.menuIsOpen == true }
+        claude.readingPause = { [weak self] in self?.readingPause ?? ScanPace.window }
         NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
         ) { [weak self] notification in
@@ -195,6 +208,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         Task { await agentMail.questions.recoverSavedVotes() }
         claude.start()
+        typing.start()
+        // An update restarts Vitals, which closes every window. Message agents comes back where it was, with
+        // what was begun in it.
+        if AgentMailPanel.wasLeftOpen(in: .standard) { mailWindow().restoreIfLeftOpen() }
         refresh()
         Task { [weak self] in
             while !Task.isCancelled {
@@ -252,7 +269,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     if let notice = WaitingWatch.notice(for: new) {
                         WaitingAlert.announce(title: notice.title, message: notice.message)
                     }
-                    await self.humanEventDispatcher.dispatch(lists: lists)
+                    let told = await self.humanEventDispatcher.dispatch(lists: lists)
+                    if !told.isEmpty, self.checklistPanelLoaded { self.checklistPanel.noteTold(told) }
                 }
             } while self.checklistReloadDirty
             self.checklistReloadTask = nil
@@ -260,7 +278,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        menuIsOpen = true
+        resetMenuFit()
+        menuOpenedAt = .now
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(true)
         claude.refreshSessions()
@@ -272,7 +291,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
-        menuIsOpen = false
+        resetMenuFit()
+        menuOpenedAt = nil
         activeAgentViewOptions = AgentViewOptions()
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(false)
@@ -343,7 +363,43 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private var maxMenuWidth: CGFloat {
         let screen = statusItem.button?.window?.screen ?? NSScreen.main
-        return max(Self.menuWidth, (screen?.visibleFrame.width ?? 1_280) - 24)
+        let onScreen = max(Self.menuWidth, (screen?.visibleFrame.width ?? 1_280) - 24)
+        return min(onScreen, fitLimit ?? onScreen)
+    }
+
+    /// The width the open menu may have so that it ends before the screen does (`MenuFit`), once it was seen
+    /// past the edge. Nil again when the menu closes.
+    private var fitLimit: CGFloat?
+    private var fitChecks = 0
+    private var fitCheck: Timer?
+
+    /// Looks where macOS put the open menu, a moment after it was drawn anew, and draws it narrower when it
+    /// ends past the screen's right edge. Three times per opening at most.
+    private func checkMenuFit() {
+        guard menuIsOpen, fitCheck == nil, fitChecks < 3 else { return }
+        let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.fitCheck = nil
+                guard self.menuIsOpen, let window = self.launcherView?.window ?? self.claudeView?.window,
+                      let visible = (window.screen ?? NSScreen.main)?.visibleFrame,
+                      let limit = MenuFit.widthLimit(menuLeft: window.frame.minX, menuRight: window.frame.maxX,
+                                                     screenRight: visible.maxX, least: Self.menuWidth) else { return }
+                self.fitChecks += 1
+                self.fitLimit = CGFloat(limit)
+                self.render()
+            }
+        }
+        fitCheck = timer
+        // The menu tracks the mouse in a run loop mode of its own.
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func resetMenuFit() {
+        fitCheck?.invalidate()
+        fitCheck = nil
+        fitLimit = nil
+        fitChecks = 0
     }
 
     /// The menu holds three things: the launcher, the Claude + Agents block and Quit.
@@ -394,6 +450,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         view.add(to: menu, options: options)
         menu.addItem(.separator())
         menu.addItem(quitItem())
+        checkMenuFit()
     }
 
     static func refreshCaption(_ hint: String) -> String {
@@ -470,18 +527,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.mailPanel == nil {
-                    let panel = AgentMailPanel(model: self.agentMail)
-                    panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
-                    self.mailPanel = panel
-                }
-                self.mailPanel?.open()
+                self.mailWindow().open()
                 self.claude.refreshSessions()
             }
         }
     }
 
+    private func mailWindow() -> AgentMailPanel {
+        if let mailPanel { return mailPanel }
+        let panel = AgentMailPanel(model: agentMail, remembering: .standard)
+        panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
+        mailPanel = panel
+        return panel
+    }
+
     @objc private func quit() {
+        agentMail.keepDraft()
         hostedAgents.control.stop()
         clipboard.stop()
         clipboard.poll()

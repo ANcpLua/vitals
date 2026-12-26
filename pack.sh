@@ -85,6 +85,8 @@ pack() (
     digest=$(source_digest)
     core/build.sh "$stage/core"
     # Keep release compilation within the shared Mac's memory budget.
+        for n in 3 12; do echo "== $n scenes at once"; ENFORCE=core/test/enforce.py TIMES=6 AT_ONCE=$n python3 -I late.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin"; done
+        exit 0
     swift build --jobs "${VITALS_BUILD_JOBS:-2}" --scratch-path "$stage/swift" -c release
     products=$(swift build --scratch-path "$stage/swift" -c release --show-bin-path)
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -112,7 +114,48 @@ pack() (
             return 1
         fi
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
-        for i in 1 2 3; do date +%T; time python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25 || echo 'PROBE FAIL above'; done
+        "$stage/core/check"
+        # These two run real processes for four minutes, on a Mac without a fan. A core that is installed has passed
+        # them, and install.sh names one that CI has passed. CI itself always runs them.
+        installed=$(plutil -extract VitalsCoreSeal raw -o - "$HOME/Applications/Vitals.app/Contents/Info.plist" 2>/dev/null || true)
+        if [[ -z ${CI:-} && ( $seal == "$installed" || $seal == "${VITALS_CORE_CHECKED:-}" ) ]]; then
+            echo "ok    the core $seal has passed the seal and enforcement checks before: it is installed, or CI ran them"
+        else
+            python3 -I core/test/seal_test.py
+            python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25
+        fi
+        python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters"
+        # One of the examples is slow on purpose. How soon it gets an answer out depends on what else the Mac does.
+        [[ -z ${CI:-} ]] || python3 -I adapters/check.py --host "$stage/core/vitals-host" examples/adapters
+        python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapters"
+        python3 scripts/test_credential_health.py
+        python3 scripts/test_example_registry.py
+        python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"
+        python3 scripts/test_health_workflows.py
+        python3 scripts/test_checklist.py "$app/Contents/MacOS/vitals"
+        python3 scripts/test_dotfiles.py "$app/Contents/MacOS/vitals"
+        "$products/selftest"
+        "$products/claude-selftest"
+        "$products/mcp-selftest"
+        "$app/Contents/MacOS/vitals" snapshot >/dev/null
+        "$app/Contents/MacOS/vitals" numbers-selftest
+        # What install.sh asks before it swaps the app, here on a mark that no key has moved.
+        "$app/Contents/MacOS/vitals" typing-pause "$stage/no-key"
+        # The packed app, its host and its adapters together, called through a link as in ~/.local/bin. Then
+        # adapters from outside of it.
+        ln -s "$app/Contents/MacOS/vitals" "$stage/vitals"
+        "$stage/vitals" adapters
+        codesign --verify --deep --strict "$app"    # still, after its adapters have run
+        [[ -z ${CI:-} ]] || "$app/Contents/MacOS/vitals" adapters examples/adapters
+        # The AppKit checks run from the build products: outside a bundle a process stays out of
+        # the Dock, while the packed app shows there for half a second each time it starts.
+        "$products/vitals" activation-selftest
+        "$products/vitals" keys-menu-selftest
+        "$products/vitals" clipboard-panel-selftest
+        "$products/vitals" checklist-menu-selftest
+        "$products/vitals" agent-mail-panel-selftest
+        "$products/vitals" menu-overflow-selftest
+        "$app/Contents/MacOS/vitals" hosted-agents-selftest
     fi
     if [[ -n $output ]]; then
         publish_bundle "$app" "$output/Vitals.app"

@@ -3,8 +3,9 @@
 
     adapters/check.py [--host VITALS-HOST] [--seconds N] FOLDER...
 
-FOLDER is one adapter, or a folder of adapters. Without --host it takes the one in the installed
-Vitals. Ends with 1 when an adapter gives no answer or one that Vitals cannot show.
+FOLDER is one adapter, or a folder of adapters. A `run.c` is compiled as the build does it. Without
+--host it takes the one in the installed Vitals. Ends with 1 when an adapter gives no answer or one
+that Vitals cannot show, and when there is none in FOLDER.
 """
 import argparse
 import json
@@ -159,6 +160,25 @@ def try_out(host, adapter, seconds, say):
     return True
 
 
+def found_in(folder, built):
+    """The adapters in FOLDER as Vitals runs them. What has only a `run.c` is compiled into `built`."""
+    def program(place):
+        return next((p for p in (place / 'run', place / 'run.c') if p.is_file()), None)
+
+    if not folder.is_dir():
+        raise ValueError('is not a folder')
+    places = [folder] if program(folder) else sorted(p for p in folder.iterdir() if program(p))
+    if not places:
+        raise ValueError('has no adapter in it, that is a folder with a program `run` or `run.c`')
+    for place in places:
+        if program(place).name == 'run':
+            yield place
+        elif subprocess.run([pathlib.Path(__file__).with_name('build.sh'), built, place.resolve()]).returncode:
+            raise ValueError(f'has a {place.name}/run.c that does not compile')
+        else:
+            yield pathlib.Path(built) / place.resolve().name
+
+
 def main():
     installed = pathlib.Path.home() / 'Applications/Vitals.app/Contents/MacOS/vitals-host'
     parser = argparse.ArgumentParser()
@@ -169,9 +189,18 @@ def main():
     if not os.access(options.host, os.X_OK):
         print(f'FAIL  vitals-host is not at {options.host}. Install Vitals, or build it with core/build.sh DIRECTORY and give --host DIRECTORY/vitals-host')
         return 1
-    adapters = []
-    for folder in options.folder:
-        adapters += [folder] if (folder / 'run').is_file() else sorted(p for p in folder.iterdir() if (p / 'run').is_file())
+    with tempfile.TemporaryDirectory() as built:
+        adapters = []
+        for folder in options.folder:
+            try:
+                adapters += found_in(folder, built)
+            except ValueError as error:
+                print(f'FAIL  {folder} {error}')
+                return 1
+        return try_all(adapters, options)
+
+
+def try_all(adapters, options):
     results = {}
 
     def one(adapter):

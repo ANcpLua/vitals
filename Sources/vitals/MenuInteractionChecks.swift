@@ -58,6 +58,7 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The board does not list main agents with their helpers below and the nameless last: \(clean).")
         }
         try checkBoardLooks(model, rows: allRows)
+        try checkBoardWindow(model, rows: model.displayedRows(for: AgentViewOptions()))
         // In its own column a helper of another column's agent stands alone.
         guard let agy = model.displayedLanes().first(where: { $0.lane == .antigravity }), model.attachedHelpers(in: agy.rows).isEmpty else {
             throw CommandError.failure("The detached agy chats look like helpers of the agy chat above them.")
@@ -65,6 +66,7 @@ enum MenuInteractionChecks {
         try checkBoardOrder(now: now, telemetry: telemetry)
         try checkTitles(now: now, telemetry: telemetry)
         try checkNarrowButton()
+        try checkInvisibleWindows()
         // Copy all always prints every agent, including hidden detached workers and cold sessions.
         let copyAll = model.copyAllText()
         guard copyAll.contains("Background skill check"),
@@ -173,6 +175,15 @@ enum MenuInteractionChecks {
                 if let title = titles[name], !shown.contains(where: { $0.hasPrefix(title) && !$0.hasPrefix(name) }) {
                     throw CommandError.failure("\(name) does not say what it is about: \(shown).")
                 }
+                // A reading that changes nothing about a closed card leaves its layers alone.
+                if !expanded {
+                    let before = card.drawings
+                    card.update(row, model: model, expanded: false, attached: attached.contains(row.stableID))
+                    guard card.drawings == before else { throw CommandError.failure("\(name) is drawn again although nothing changed.") }
+                    card.update(row, model: model, expanded: false, attached: !attached.contains(row.stableID))
+                    guard card.drawings == before + 1 else { throw CommandError.failure("\(name) looks as before although it changed.") }
+                    card.update(row, model: model, expanded: false, attached: attached.contains(row.stableID))
+                }
                 // The command that opens the conversation again carries the ID of the running session.
                 if let session = row.session {
                     var copied: String?
@@ -243,6 +254,21 @@ enum MenuInteractionChecks {
         }
     }
 
+    /// The windows of the checks are on the screen, but nobody sees them.
+    private static func checkInvisibleWindows() throws {
+        let ways: [(NSWindow) -> Void] = [{ $0.orderFront(nil) }, { $0.makeKeyAndOrderFront(nil) }, { $0.orderFrontRegardless() },
+                                          { $0.orderFront(nil); $0.makeKey() }]
+        for show in ways {
+            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            show(window)
+            guard window.isVisible, window.alphaValue == 0, window.ignoresMouseEvents, !window.isKeyWindow else {
+                throw CommandError.failure("The window of a check is \(window.isVisible ? "seen on the screen, in the way of the mouse or has the keyboard" : "not opened").")
+            }
+        }
+    }
+
     /// AppKit turns a negative width round, and the title of a button narrower than its margin stood out on the left.
     private static func checkNarrowButton() throws {
         let button = PillButton(symbol: nil, title: "claude --resume", accessibility: "Copy")
@@ -250,6 +276,81 @@ enum MenuInteractionChecks {
         button.layout()
         guard let title = button.subviews.first(where: { $0 is NSTextField }), title.frame.minX >= 0 else {
             throw CommandError.failure("The title of a narrow button stands out on the left.")
+        }
+        // In the narrowest column of the menu, what a click answers is not cut.
+        let resume = PillButton(symbol: "doc.on.doc", title: "claude --resume 00000000-0000-4000-8000-000000000000", accessibility: "Copy")
+        resume.showsWhatIsCut = true
+        resume.frame = NSRect(x: 0, y: 0, width: 240, height: 22)
+        resume.layout()
+        for answer in ["Copied: paste it in a terminal", "Copied"] {
+            resume.flashSuccess(answer)
+            resume.layout()
+            guard let field = resume.subviews.compactMap({ $0 as? NSTextField }).first, let cell = field.cell, field.stringValue == answer,
+                  cell.expansionFrame(withFrame: field.bounds, in: field).isEmpty else {
+                throw CommandError.failure("The answer \(answer) of a button is cut.")
+            }
+        }
+    }
+
+    /// In the Agents window each main agent is one button for VoiceOver and agents, with its name and state, and an open
+    /// card's buttons say different things.
+    private static func checkBoardWindow(_ model: ClaudeSectionModel, rows: [AgentSessionRow]) throws {
+        // On macOS 27.0.1, which GitHub's runner had on 2026-12-26, SwiftUI's own answer to `accessibilityLabel` calls
+        // itself without end when it is asked inside the app. On 27.3 it answers.
+        guard ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)) else {
+            Printer.out("skip  the elements of the Agents window: SwiftUI cannot be asked for them before macOS 27.3")
+            return
+        }
+        let panel = AgentsPanel(initialModel: model, rememberingAutosave: false)
+        panel.setContentSize(NSSize(width: 1_700, height: 900))
+        panel.attachContentIfNeeded()
+        defer { panel.contentView = nil }
+        guard let content = panel.contentView else { throw CommandError.failure("The Agents window has no content.") }
+        // SwiftUI builds these elements only once somebody asks for them the way VoiceOver does. The method returns
+        // nothing, so `perform`, which expects an object back, is not for it.
+        typealias Setter = @convention(c) (AnyObject, Selector, AnyObject, AnyObject) -> Void
+        let set = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        guard let app = NSApp, app.responds(to: set) else { throw CommandError.failure("AppKit no longer takes AXEnhancedUserInterface.") }
+        func assist(_ on: Bool) { unsafeBitCast(app.method(for: set), to: Setter.self)(app, set, NSNumber(value: on), "AXEnhancedUserInterface" as NSString) }
+        assist(true)
+        defer { assist(false) }
+        func ask(_ element: Any, _ question: String) -> String? {
+            let element = element as AnyObject, question = NSSelectorFromString(question)
+            return element.responds(to: question) ? element.perform(question)?.takeUnretainedValue() as? String : nil
+        }
+        // A lazy column names only what is in view. The depth has an end, in case an element names one above it.
+        func elements(_ element: Any, depth: Int = 0) -> [Any] {
+            guard depth < 12 else { return [] }
+            var children = (element as? any NSAccessibilityProtocol)?.accessibilityChildren() ?? []
+            let visible = NSSelectorFromString("accessibilityVisibleChildren")
+            if children.isEmpty, ask(element, "accessibilityRole") == "AXOpaqueProviderGroup", (element as AnyObject).responds(to: visible) {
+                children = (element as AnyObject).perform(visible)?.takeUnretainedValue() as? [Any] ?? []
+            }
+            return [element] + children.flatMap { elements($0, depth: depth + 1) }
+        }
+        func buttons() -> [(label: String, value: String)] {
+            content.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            return elements(content).filter { ask($0, "accessibilityRole") == "AXButton" }
+                .map { (ask($0, "accessibilityLabel") ?? "", ask($0, "accessibilityValue") ?? "") }
+        }
+        let mains = rows.filter { if case .helper = model.place($0) { false } else { true } }
+        let closed = buttons()
+        for row in mains {
+            guard closed.contains(where: { $0.label.hasPrefix("Agent \(model.boardName(row))") && $0.value.hasSuffix(", collapsed") }) else {
+                throw CommandError.failure("\(model.boardName(row)) has no element of its own in the window: \(closed).")
+            }
+        }
+        panel.store.options.expandedIDs = [mains[0].stableID]
+        let open = buttons()
+        guard open.contains(where: { $0.label.hasPrefix("Agent \(model.boardName(mains[0]))") && $0.value.hasSuffix(", expanded") }),
+              ["Copy", "Copy log", "Reveal", "Exit"].allSatisfy({ name in open.contains { $0.label == name } }) else {
+            throw CommandError.failure("An open card in the window offers \(open.map(\.label)).")
+        }
+        // The cache line draws its gauge; the cells that stand for it are for plain text only.
+        let spoken = elements(content).filter { ask($0, "accessibilityRole") == "AXStaticText" }.flatMap { [ask($0, "accessibilityLabel"), ask($0, "accessibilityValue")].compactMap(\.self) }
+        guard spoken.contains(where: { $0.hasPrefix("cache ● ") && $0.contains("left") }), !spoken.contains(where: { $0.contains("▓") || $0.contains("░") }) else {
+            throw CommandError.failure("The cache line of an open card reads \(spoken.filter { $0.hasPrefix("cache") }).")
         }
     }
 
@@ -1010,12 +1111,12 @@ enum MenuInteractionChecks {
             telemetry: telemetry, sessions: .empty, now: now,
             peers: [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud]
         )
-        let hostedRecipients = AgentMailRecipients.select(
+        let hostedRecipients = AgentMailRecipients.audience(
             [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud],
             activity: hostedModel.mailActivity,
             filter: AgentMailRecipientFilter(),
             now: now
-        ).map(\.name)
+        ).members.map(\.peer.name)
         // Idle hosted ghosts (>2h, 0 open, 0 unread) and every hosted chat silent for over a day
         // (unread mail or not) auto-hide; recent (<2h) and pending hosted rows stay visible.
         guard hostedModel.rows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x",
@@ -1029,7 +1130,9 @@ enum MenuInteractionChecks {
               hostedModel.detailLines(claudeHostedRow, width: 320).map(\.plain) == ["last call 1m ago · hosted relay inbox"],
               hostedModel.detailLines(geminiHostedRow, width: 320).map(\.plain) == ["last call 2m ago · hosted relay inbox"],
               hostedModel.detailLines(pendingHostedRow, width: 320).map(\.plain) == ["last call 5h ago · 1 open · 2 unread · hosted relay inbox"],
-              hostedRecipients == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x", "cloud-opus-rollout-v2k7"] else {
+              // A hosted chat is never left out as quiet: its mail waits at the relay (2026-12-26).
+              hostedRecipients == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x", "cloud-opus-rollout-v2k7",
+                                   "cloud-opus-pending-7p7p", "cloud-opus-notes-3q3q", "cloud-opus-old-9z9z"] else {
             throw CommandError.failure("Hosted relay freshness, via platform or composer quiet filter did not match: rows=\(hostedModel.rows.map { $0.peer?.name ?? "" }), recipients=\(hostedRecipients)")
         }
 

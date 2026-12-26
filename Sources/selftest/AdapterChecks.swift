@@ -44,6 +44,15 @@ func runAdapterChecks() async {
     expect(GuardReport(slow, age: 600) == nil, "the report of a guard that no longer runs is shown as current")
     expect(GuardReport(Data("{}".utf8), age: 1) == nil, "an empty report is taken")
 
+    let defaults = UserDefaults(suiteName: "vitals.guard.check")!
+    defer { defaults.removePersistentDomain(forName: "vitals.guard.check") }
+    let usual = GuardReportFile.configured(defaults)
+    defaults.set("here/state", forKey: GuardReportFile.pathKey)
+    let relative = GuardReportFile.configured(defaults)
+    defaults.set("/tmp/example.state", forKey: GuardReportFile.pathKey)
+    expect(usual.path == "/var/run/vitals-guard.state" && relative == usual && GuardReportFile.configured(defaults).path == "/tmp/example.state",
+           "a trial of the guard cannot say where its report is, or something else than a full path counts")
+
     await runAdapterHostCheck(expect)
     print("ok    adapters: answers, trouble, a host that ends and starts again, the guard's report")
 }

@@ -1,5 +1,7 @@
 import Foundation
+import os
 import VitalsCore
+import VitalsKernel
 
 // A launcher button replaces a text row, so its state must say what the row said: the tone picks
 // the colour, the badge a count or a mark, the text the words. A wrong tone hides a problem behind
@@ -9,6 +11,28 @@ func runLauncherChecks() {
     func expect(_ condition: Bool, _ message: String) {
         if !condition { fail("launcher: \(message)") }
     }
+    // The open menu ends before its screen does. The numbers are those of 2026-12-26: a screen of 1470
+    // points and a menu of 926 that stood from 583 to 1509.
+    expect(MenuFit.widthLimit(menuLeft: 583, menuRight: 1509, screenRight: 1470, least: 388) == 879,
+           "a menu past the screen's right edge was not told the width that fits from its left edge on")
+    expect(MenuFit.widthLimit(menuLeft: 544, menuRight: 1470, screenRight: 1470, least: 388) == nil
+               && MenuFit.widthLimit(menuLeft: 544, menuRight: 1470.4, screenRight: 1470, least: 388) == nil
+               && MenuFit.widthLimit(menuLeft: 1043, menuRight: 1431, screenRight: 1470, least: 388) == nil,
+           "a menu that lies within its screen was made narrower")
+    expect(MenuFit.widthLimit(menuLeft: 1300, menuRight: 1688, screenRight: 1470, least: 388) == 388,
+           "a menu was made narrower than its one column")
+    // YOU n is tried at places further and further right until it is drawn. A stand-in for the menu bar:
+    // what is saved at `foldedFrom` or more stays folded. The numbers are those of 2026-12-26: the readings'
+    // left edge 415 points from the right, 430 folded, 215 drawn.
+    func places(foldedFrom: Double) -> [Double] {
+        var tried = [WaitingPlace.first(readingsLeft: 415)]
+        while let last = tried.last, last >= foldedFrom, let next = WaitingPlace.next(after: last) { tried.append(next) }
+        return tried
+    }
+    expect(places(foldedFrom: 400) == [515, 257.5], "the item was not drawn at the second place: \(places(foldedFrom: 400))")
+    expect(places(foldedFrom: 250) == [515, 257.5, 128.75], "the item was not drawn at the third place: \(places(foldedFrom: 250))")
+    expect(places(foldedFrom: 0).count == 10 && places(foldedFrom: 0).last.map { $0 < 2 } == true,
+           "a search in a bar that folds everything did not end: \(places(foldedFrom: 0))")
     for tone in LauncherStatus.Tone.allCases where tone != .neutral {
         expect(tone.mark != nil, "the tone \(tone.rawValue) has no mark, so its colour would be the only sign")
     }
@@ -78,6 +102,28 @@ func runLauncherChecks() {
 }
 
 /// Agents write their files several times a second; the readings must not follow every write.
+/// Three pieces of work asked for at once run one after the other, each gets its own result, and the next still runs later.
+func runOneAtATimeChecks() async {
+    let running = OSAllocatedUnfairLock(initialState: (now: 0, most: 0, order: [Int]()))
+    let queue = OneAtATime()
+    @Sendable func work(_ number: Int) async -> Int {
+        running.withLock { $0.now += 1; $0.most = max($0.most, $0.now); $0.order.append(number) }
+        try? await Task.sleep(for: .milliseconds(20))
+        running.withLock { $0.now -= 1 }
+        return number * 10
+    }
+    let results = await withTaskGroup(of: Int.self) { group in
+        for number in 1...3 { group.addTask { await queue.run { await work(number) } } }
+        return await group.reduce(into: Set<Int>()) { $0.insert($1) }
+    }
+    let after = await queue.run { await work(4) }
+    let seen = running.withLock { $0 }
+    guard results == [10, 20, 30], after == 40, seen.most == 1, seen.order.count == 4 else {
+        fail("one at a time: \(seen.most) ran at once, results \(results.sorted()) and \(after)")
+    }
+    print("ok    one at a time: the large programs never run side by side")
+}
+
 func runScanPaceChecks() {
     func expect(_ delay: Duration, menuOpen: Bool, since: Duration?, _ message: String) {
         let read = ScanPace.delay(pause: menuOpen ? ScanPace.menu : ScanPace.window, sinceLast: since)
@@ -95,6 +141,10 @@ func runScanPaceChecks() {
     guard ScanPace.hurried(sinceLast: nil) == .zero, ScanPace.hurried(sinceLast: .seconds(9)) == .zero,
           ScanPace.hurried(sinceLast: .milliseconds(500)) == .milliseconds(1_500) else {
         fail("scan pace: an agent that signed in waits for more than 2 s, or not at all right after a reading")
+    }
+    guard ScanPace.pause(menuOpenFor: nil) == ScanPace.window, ScanPace.pause(menuOpenFor: .seconds(19)) == ScanPace.menu,
+          ScanPace.pause(menuOpenFor: .seconds(20)) == ScanPace.window else {
+        fail("scan pace: a menu that is looked at reads as seldom as a window, or one left open as often as at first")
     }
     // A change every 100 ms for a minute.
     var last: Duration?

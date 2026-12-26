@@ -60,6 +60,9 @@ enum PreviewCommands {
         let windowURL = directory.appendingPathComponent("agents-window.png")
         try SessionsPreview.writeWindow(sampleModel, to: windowURL)
         Printer.out("wrote \(windowURL.path)")
+        let detailsURL = directory.appendingPathComponent("agents-window-details.png")
+        try SessionsPreview.writeWindow(sampleModel, details: true, to: detailsURL)
+        Printer.out("wrote \(detailsURL.path)")
     }
 
     static func placement(_ arguments: [String]) throws {
@@ -111,7 +114,8 @@ enum PreviewCommands {
                       .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2))),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
-                      LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips"))
+                      LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips")),
+                entry("sketch", "Sketch", "Sketch", .symbol("pencil"), .sketch)
             ]
         }
         // One adapter beside the built-in features, as adapters/README.md describes it.
@@ -149,8 +153,10 @@ enum PreviewCommands {
         for (name, image) in checklists { try write(image, name) }
         let mailQueue = try MailQueuePanelChecks.previewImages()
         for (name, image) in mailQueue { try write(image, name) }
+        let messages = try MainActor.assumeIsolated { try AgentMailPanelChecks.writePreviews(to: directory) }
         let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
             + mailQueue.map(\.name)
+            + messages
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }
 

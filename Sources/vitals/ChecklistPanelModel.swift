@@ -103,26 +103,32 @@ final class ChecklistPanelModel: ObservableObject {
         assign(item: item.id, toHuman: false, in: list)
     }
 
+    /// Moves an item to the person's folder with every wording it had. The store does both under one
+    /// lock, from the list as it stands in the file and not as this window last read it.
     func remove(item: ChecklistItem, from list: WorkChecklist) {
         guard list.finishedAt == nil else { return }
         let creatorLabel = list.creator.map { WorkChecklist.displayCreator($0, peers: peers).label }
-        do {
-            let exported = try archive.save(
-                item: item, from: list, removedBy: .user, creatorDisplay: creatorLabel
-            )
-            if save({ try $0.remove(item: item.id, in: list.id, actor: .user) }) != nil {
-                tickedHere.remove(item.id)
-                lastArchived = exported
-            } else {
-                try? FileManager.default.removeItem(at: exported)
-            }
-        } catch {
-            editError = "Could not save item to \(archive.directory.path): \(error.localizedDescription)"
+        var folder: URL?
+        let removed = save { store in
+            let moved = try store.remove(item: item.id, in: list.id, actor: .user, movingTo: archive,
+                                         creatorDisplay: creatorLabel)
+            folder = moved.folder
+            return moved.list
         }
+        guard removed != nil else { return }
+        tickedHere.remove(item.id)
+        lastArchived = folder
     }
 
     func updatePeers(_ updated: [AgentMailPeer]) {
         if peers != updated { peers = updated }
+    }
+
+    /// What came of telling the agents about clicks: the line under each item says whom Vitals told and whether
+    /// that chat acts on it now, so Alexander knows before they wait for it.
+    func noteTold(_ notices: [String: [ChecklistTickNotice]]) {
+        guard !notices.isEmpty else { return }
+        told.merge(notices) { _, new in new }
     }
 
     var selectionChanged: ((ChecklistSelection?) -> Void)?
@@ -131,6 +137,8 @@ final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var tickedHere: Set<String> = []
     /// The item in "Waiting for you" whose reason for handing it back is being written.
     @Published var handingBack: String?
+    /// By item: whom Vitals told about the last click on it, and how that got there.
+    @Published private(set) var told: [String: [ChecklistTickNotice]] = [:]
     let store: ChecklistStore
     private let archive: ChecklistArchiveWriter
     private var watcher: DispatchSourceFileSystemObject?
@@ -168,6 +176,7 @@ final class ChecklistPanelModel: ObservableObject {
     func releaseData() {
         lists.removeAll()
         tickedHere.removeAll()
+        told.removeAll()
         creating = false
         loadError = nil
         editError = nil

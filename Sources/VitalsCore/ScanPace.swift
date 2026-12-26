@@ -10,11 +10,19 @@ public enum ScanPace {
     public static let burst: Duration = .milliseconds(200)
     /// The menu is open for a moment and looked at.
     public static let menu: Duration = .seconds(2)
+    /// How long that moment is. A menu left open for five minutes read every 2 s all the time and took Vitals to
+    /// 4.6 % of a core together with an open Agents window (2026-12-26).
+    public static let glance: Duration = .seconds(20)
     /// A window can stay open all day.
     public static let window: Duration = .seconds(5)
     /// A name, a role or a sign-out stands in Vitals within three seconds (Alexander, 2026-12-24), agent-mail's
     /// own time included. That is rare, so it may be asked for sooner than the agents' files.
     public static let names: Duration = .seconds(2)
+
+    /// The pause while the menu is open for `openFor`, nil when it is closed. After a glance it is a window like the others.
+    public static func pause(menuOpenFor openFor: Duration?) -> Duration {
+        openFor.map { $0 < glance ? menu : window } ?? window
+    }
 
     /// For an agent that signed in and is not on the board: at once, or as soon as the last reading
     /// is 2 s old. With the roster before it and the reading after it that stays within 3 s.

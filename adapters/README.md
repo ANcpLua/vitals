@@ -19,7 +19,7 @@ Try it: `adapters/check.py adapters/disk` says whether Vitals can show the answe
 That is all. `./install.sh` puts it into the app, where it gets a button in the menu and a window behind
 it, without a line of Swift. `vitals adapters` prints what each adapter says at the moment.
 
-A program that starts slowly is better written in C: `run.c` in place of `run`, and the build compiles it
+A program that starts slowly is better written in C: `run.c` in place of `run`. The build and `check.py` compile it
 ([agents](agents/run.c) is one). Python needed more than a second for its first start on macOS.
 
 ## The answer
@@ -42,6 +42,8 @@ holds paths, one per line. When one of them changes, Vitals asks at once instead
 - Between two questions your program stands still, with everything it started. So do not start threads
   or timers: collect and answer when you are asked. Leave no helper behind that has a process group of its own
   and no parent (`(timeout 60 work &)`, or `set -m`): it is held like a window and not like your adapter.
+- Write nothing beside your program. It runs inside the signed app, and a changed file there makes the Mac
+  build and install Vitals again every 15 minutes. What you want to keep belongs in `~/Library/Caches`.
 - All adapters together get 0.4 % of one CPU core and 100 MB, each an equal part of it, and what one does
   not need goes to the others. If yours is expensive, it is asked less often. Nobody else notices, and
   Vitals never gets slower. [greedy](../examples/adapters/greedy/run)

@@ -311,6 +311,12 @@ final class LoopbackRelay {
         listener.cancel()
     }
 
+    /// Ends the present connection and keeps listening, as a relay that restarts does.
+    func drop() {
+        connection?.cancel()
+        connection = nil
+    }
+
     private func accept(_ connection: NWConnection) {
         self.connection?.cancel()
         self.connection = connection

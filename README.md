@@ -45,6 +45,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save Manually |
+| Sketch | sketch mode: draw on the screen, no window | nothing; it has no state while closed |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -65,6 +66,22 @@ also reword an item (`vitals checklist edit ID ITEM TEXT`) or take a wrong one o
 (`vitals checklist remove ID ITEM`), and **Activity** names both with the item's text.
 Finish a list once everything is checked. You can reopen it later.
 
+The **x** on an item's row removes it, and moves it to `~/Downloads/vitalschecklist` first: a
+folder per item, named by the day, the start of its text and its ID, with one Markdown file for
+every wording the item kept (`1-2026-12-26-NAME.md` and so on, each with who wrote it, when, and
+whether that was an agent, a web chat or your click) and `removed.md`, which says which list
+the item stood on, who removed it and when. **Activity** then still says who did what to the
+item and when, and no longer what it said; the copy the relay holds for web chats follows with
+the next push. From then on the folder tells the item's text, and the list does not. What
+quoted the text before stays where it is: a **Hand back** note, which is an item of its own on
+the list, the `[vitals]` lines that told an agent about an earlier click or web chat's write on
+the item, the banner that announced it, and the log of a chat that read the list; the first
+three quote the text, or its start when it is long.
+That folder is written only by your own removal, so it holds what you took off and nothing else. An item keeps its wordings itself (since 2026-12-26),
+so they outlast the 128 changes of **Activity**: its first wording and its newest 31. Agents
+read them with `vitals checklist show ID --audit`. Of an item reworded before that day the
+folder has what **Activity** still told, and a wording nobody can date or name any more says so.
+
 **Waiting for you** at the top of the window collects the open items that need you from
 every checklist: a decision, a sign-in, a check only you can make. The badge on the
 **Checklists** button shows their number. A tick there is saved in the item's own list, and the item stays visible
@@ -72,6 +89,16 @@ until you select something else, so a slip can be taken back. Inside a list thes
 are grouped under **For you**, the rest under **For agents**. Right-click an item to
 assign it to yourself or to hand it back. Agents mark such an item by starting its text
 with `Human:`.
+
+A click on an item is told to the chat that wrote the line, or else to the one that made the list,
+a web or cloud chat included, and a line under the item says what came of it before you wait for
+that chat: **@name reads it now**, **@name was woken**, **@name is woken through the relay** for a
+Claude Code cloud session, **Nothing wakes @name: it reads this with its next turn** for an idle
+chat without a waiter, such as most sessions of Claude.app, or **at its next turn there** for a web
+chat, and **@name can't be reached**, with **nobody was told** when no chat has it. When the writer
+does not act on it at once and somebody else made the list, that chat is told as well, with who the
+writer is, and the line names both, the one that acts first. A change a web chat makes itself is told to the list's maker, not
+back to the chat.
 
 When an item did not work for you, press **Hand back** on its row in **Waiting for you** and
 say why. The item goes back to the agents, and what you wrote lands on its list as an item
@@ -89,17 +116,47 @@ carries the sound, so Do Not Disturb or another Focus silences both. An item you
 to yourself in Vitals stays quiet; one a web chat puts in front of you is announced.
 
 **Message agents…** opens your mailbox, `@human`. Select one or several addresses, or choose
-**All agents**, which mails every listed agent directly, idle ones included. Two filters, both on
-when the window opens, decide who is listed: **Ignore subagents** leaves out agy chats that run
-as another chat's subagent, and **Ignore agents without a response for 60 min or more** leaves
-out agents whose last activity (a Claude Code session's last API request, an agy chat's last
-transcript step) is an hour old or older, and agents without visible activity unless agent-mail
-reports them live. An agent that refuses the mail, for example because its prompt cache is cold,
-is named under "Not sent" and the others still get it.
+**All agents**, which mails every agent under **Can be reached** directly, idle ones included.
+Only an agent that agent-mail can deliver to stands there, and each row says how the mail gets to
+it: a working agent reads it at its next step, **Mail wakes it** for an idle one with a waiter,
+**Reads it with its next message** for an idle one that nothing wakes, such as a session of
+Claude.app, and **Reads it at its next turn there** for a web or cloud chat, whose mail waits at
+the relay. Two filters, both on when the window opens, decide who else is left out:
+**Ignore subagents** leaves out agy chats that run as another chat's subagent, and
+**Ignore agents on this Mac without a response for 60 min or more** leaves out agents whose last
+activity (a Claude Code session's last API request, an agy chat's last transcript step) is an hour
+old or older, and agents without visible activity unless agent-mail reports them live. A web or
+cloud chat is never left out as quiet, because the time of its last call to the relay says nothing
+about whether it still works. Whoever a filter leaves out stands under **Left out** with the
+reason, before you send, and so does an agent that was active within the hour and that agent-mail
+can't reach; agents that ended are not listed.
+
+After **Send** the lines under the message name every recipient once, by the name the list shows:
+who reads it now, who was woken, whose mail waits for their next message or at the relay (where a
+message sent as **Me** arrives as peer mail only, which the same sentence says), who refused it and
+why, and whom the message did not go to. An agent that refuses the mail is named under "Not sent"
+and the others still get it. An agent you ticked that has gone quiet or out of reach since gets
+nothing, loses its tick and is named under "Left out".
+
+What you begin in **Compose** is kept. Half a second after a change, while there is text, the
+text, the agents you ticked, **All agents**, **Request a reply**, the two filters and **Send as** are in a file on this
+Mac that only you can read (`~/Library/Application Support/Vitals/message-draft.json`). Closing the
+window keeps them, and so does a restart of Vitals: a window that was open comes back where it
+was, with the text in it. If it had the keyboard and text stood in it, it comes to the front with
+the keyboard at the end of your text, so the next keys go on there. Otherwise it stays behind the
+app you are working in. A tick comes back when its agent
+stands under **Can be reached** again, which can take a moment right after a restart. A reply comes
+back as a reply while its request is still open in the inbox; otherwise its text stands in
+**Compose** with nobody chosen. The file is removed when the message has gone out or you delete its
+text, and nothing of it leaves the Mac. It stays, like the draft in the window, when you cancel the
+prompt, a reply fails, or an agent you ticked by name refuses the mail. The text of **Chat about this** is not kept.
+
+In **Inbox**, a line from `@agent-mail` is agent-mail's own word that mail of yours reached nobody,
+for example a request that nobody answered within a day or that its recipient closed.
 
 **Send as** decides what the agents make of it:
 
-- **Me**, chosen when Vitals starts, asks for Touch ID or your login password when you press **Send**. macOS shows that
+- **Me**, chosen when Vitals starts without a draft, asks for Touch ID or your login password when you press **Send**. macOS shows that
   prompt; it shows how your message begins and the recipient, or how many there are. Your confirmation lets the Mac's Secure Enclave sign the text,
   the recipients and the time, once for all recipients. agent-mail checks the signature when an agent reads the
   mail and then tells it that this is your own word, as if you had typed it in its chat. An agent can press the
@@ -114,39 +171,132 @@ run ([setup](docs/agent-setup.md)).
 Incoming messages appear in **Inbox**. **Keep on top** pins the window above other apps.
 
 **Mail queue** shows what the agents wrote to each other and what nobody has read or answered
-yet. Your own mailbox is not in it. The window reads agent-mail's store on this Mac and changes
-nothing there. It has three lists, oldest mail first:
+yet, and lets you take a mail back while it is unread. Your own mailbox is not in it. The window
+reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists of mail
+that is on its way and a fourth of mail you removed, each with its newest mail first, under a
+heading that stays at the top as a bar while its rows scroll:
 
 - **Not read yet**: mail in a local agent's inbox (`waits`, or `waits quietly` when it does not
   wake the chat), mail a hook has shown while the chat's log has not confirmed that it arrived
-  (`shown`), mail on this Mac on its way to the relay (`leaving`), and mail the relay keeps
-  until a web chat reads it (`at the relay`).
+  (`shown`), mail on this Mac on its way to the relay (`leaving`), mail the relay keeps until a
+  web chat reads it (`at the relay`), and mail you took back while the relay has not answered
+  yet (`being removed`).
 - **Read, no answer yet**: a request its recipient has read and not answered.
 - **Waiting for you**: held and stopped mail. It is listed to be read; you release, drop,
   continue or dismiss it in **Waiting for you** of the checklist window, as before.
+- **Removed, can be put back**: mail you removed, for the 10 minutes in which **Undo** puts it
+  back (`removed`). No count includes it.
+
+A row calls a chat by the name agents write to, which is its number on this Mac
+(`@localWorker-35`) or a web chat's `@cloud-17`, as agent-mail's own list does. The opened mail
+adds the chat's other name below: its session's name, or the web chat's own.
 
 Select a mail to read it. The right half names sender, recipient and time, says in a sentence
-where the mail is, and shows the text, which you can select or take with **Copy text**. A long
+where the mail is, and shows the text, which you can select or take with **Copy text**. That is
+a copy like any other, so the text is in the **Clipboard** history afterwards. A long
 message shows its first line until you press **Show the whole long message**. A mail that its
-chat reads while you look at it stays there with **left the queue**. For a web chat the relay
+chat reads while you look at it stays there with **left the queue**, and so does one that goes
+into your archive meanwhile. For a web chat the relay
 counts unread mail that never passed through this Mac, such as mail from another web chat;
 **At the relay only** says how many, and Vitals cannot show their text. Mail between two web
 chats and mail the relay still holds for this Mac are not listed, and the window says so.
 
+The lock at the window's top right, or ⌘L, keeps the window in front of other applications'
+windows, so a click elsewhere no longer covers it. Unlocked, it lies among them like any
+window, and **Mail queue** in the menu brings it back as you left it. The button shows a closed
+white lock on red while locked, and the lock is remembered across closes and restarts.
+
+**Remove…** takes the selected mail back, for the case that its sender has changed its mind
+and you are faster than the recipient. The button turns into **Remove**, which does it, and
+**Undo** then stands over the mail's text for 10 minutes. Before the second press, Esc or
+another mail in the list leaves the mail where it is.
+agent-mail decides in one step whether the mail was still unread, so the answer is true even
+when the chat reads at that moment:
+
+- **Removed**: the mail is out of its inbox unread, and nobody is told. agent-mail keeps it for
+  10 minutes (since 2026-12-26). So long it stands under **Removed, can be put back** and stays
+  open for you: it reads **removed**, a frame stands around its text, and the strip on top of
+  the frame names the time until which **Undo**, on that strip, puts it back where it was. Mail
+  to a web chat goes out again under a new ID. When the time is over, the mail leaves the list,
+  and a sender that asked for an answer is told, if its chat is still there. The text you have
+  open stays to be read until you select another mail or close the window.
+- **Already delivered**: the chat has it. Nothing was removed.
+- **No longer there**: the mail was read, answered, expired or removed meanwhile.
+
+Mail to a web chat is at the relay, and only the relay knows whether the chat has fetched it.
+agent-mail holds such a mail back, Vitals asks the relay, and the mail reads **being removed**
+until the relay answers: removed, **already read**, or **no longer at the relay**, which also
+comes for a mail the chat read long ago. Vitals keeps the question across a lost link and a
+restart and asks again until the answer comes. The button is there for mail to a web chat only
+while the relay link is on and its relay takes mail back. There is no button for a mail its
+chat was shown, for held and stopped mail, which **Waiting for you** decides, and for
+agent-mail's own records such as a dead letter; the window says why in each case.
+
 With the keyboard, the arrow keys move through the list, and Tab goes from the list to the
 mail's text, to each button and back to the list; Shift-Tab goes the other way and Space
 presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
-or off. A frame shows where the keyboard is; in the list the selected row's colour does.
+or off. A frame shows where the keyboard is; in the list the selected row's colour does. When a
+press with Space replaces the button, the keyboard goes on to what follows: from **Remove…** to
+**Remove**, with Esc back to **Remove…**, from **Show the whole long message** to the text, and
+from **Undo** to the list. The window writes out only what did not work; VoiceOver is also told
+that a mail was removed or put back.
+
+**Show the archive** in the window's head turns the window to your archive, and **Show the
+queue** turns it back. A day after a chat ended, agent-mail moves the mail it had not read into
+the archive (since 2026-12-26). No chat reads it there, and nothing but you removes it. The line
+beside the button says how many mails the archive holds and how many of them were never read.
+The archive has three lists, each with the mail archived last first:
+
+- **Never read**: messages that were never put before their chat. The row says `never read`
+  beside a closed envelope with a dot.
+- **Shown, maybe read**: messages that were put before their chat at least once, while the
+  chat's log shows no trace of them. The row says `maybe read` beside an eye.
+- **Automatic notes**: agent-mail's own records, and notes that wake nobody, such as a start
+  note. Each says `never read` or `maybe read` as well.
+
+**Remove…** works there as in the queue, also on a record agent-mail wrote: the mail stands
+under **Removed, can be put back** for 10 minutes, **Undo** puts it back into the archive, and
+nobody is told. An old mail without an ID is named to agent-mail by its row number (`n123`). An
+agent-mail that does not know that form yet refuses before it opens its store, and the window
+says "agent-mail on this Mac cannot remove a mail without an ID yet." The window reads the
+archive's mail only while it shows the archive, and at most the 500 mails archived last; the
+count beside the button is of all of them.
+
+The chat of an archived mail has no inbox any more, so the window names it from agent-mail's
+store alone: by the number agent-mail keeps for a chat that is gone (`localWorker-31`), else by
+the name the sender wrote on the mail. It does not ask the agents' present list, where a chat
+that lives now can have taken that name.
+
+Nothing of the archive is in `vitals mail-queue` or reaches the relay, and `agent-mail _archive`
+answers no chat, so it is in no list that an agent or a web chat reads. That is no lock: a
+process with a shell of yours can read agent-mail's store file. `agent-mail _archive` in your
+own terminal prints the same mail.
+
+An agent reads the same list with `vitals mail-queue`: the lists in the window's order, both
+names of each chat, the words on each row and the sentence that says where the mail is, as
+JSON. A mail you removed is in the group `removed` with `undoUntil`, the time until which Undo
+puts it back. It prints no mail text; a chat reads its own mail with agent-mail. A dead
+letter's reason is printed where agent-mail wrote it; one a chat wrote itself is mail text and
+stays in the window.
+
+A web chat reads that list through the relay's tool `mail_queue`, once its relay offers it. Vitals
+tells the relay in its snapshot that it takes the call (`mail_queue`), reads the store once for
+each call and answers with the same groups, names, times, tags and sentences. It names at most 20
+mails, the longest waiting of all groups first, and each group's count says how many it holds. A mail's note, an
+inbox's ID, the store's path and every mail text stay on the Mac; the relay would drop them too.
 
 The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
 keeps nothing between two menus. The open window asks the store every two seconds whether
 anything was written and reads again only then; a covered or closed window does not ask.
 
 To try the window without the agents' mail, point Vitals at a test queue and restart it. The
-button's state and the window's title say **test queue** while it is set.
+button's state and the window's title say **test queue** while it is set. **Remove…** and
+**Undo** then run agent-mail on that folder alone, and mail to a web chat cannot be taken back
+there, because the test queue has no relay. Its archive holds five invented mails of a chat
+that ended.
 
 ```sh
-swift run selftest mail-queue-fixture /absolute/folder
+swift run selftest mail-queue-fixture /absolute/folder      # add a number for so many more unread notes
 defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder
 launchctl kickstart -k "gui/$(id -u)/dev.ancplua.vitals"
 ```
@@ -216,7 +366,7 @@ read 2026-12-22). Vitals can't see that setting, so leave it on **Always ask**. 
 `{"name": "cloud-NAME", "human": true, "via": "claude.ai"}`, where `via` is the platform the
 relay read from the chat's sign-in. Any other platform, or none as from an older relay, stays
 `human: false`. Such a write wakes the session that owns the line, as your click does. A removed
-line leaves no file in Downloads; **Activity** keeps its text.
+line leaves no folder in Downloads; **Activity** keeps its text.
 
 On the two lists Vitals keeps for agent mail, **Agent mail: held** and **Agent mail: dead
 letters**, a hosted chat can only tick or remove a dead letter, which closes a notice; removing
@@ -344,6 +494,43 @@ elsewhere closes the panel and stops the measurement. Upload stops automatically
 after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 `vitals placement 10 5`.
 
+## Sketch
+
+Press **Sketch** in the menu to show an agent what you mean on the screen. Every display gets a
+transparent panel with an orange frame, above windows and menus, and a bar above the Dock. The app
+in front stays in front. There is no hot key.
+
+Mouse down, drag and up is a stroke, and each stroke gets a number in a white pill at its start.
+**Undo** takes the last stroke away. **Cancel** or Escape closes the mode: nothing is kept and the
+clipboard stays as it is. **Done** without a stroke does the same. Tab moves between the three
+buttons, with Keyboard navigation off too.
+
+**Done** keeps the sketch in a folder of its own under
+`~/Library/Application Support/Vitals/sketches` (`sketch.json` and a PNG for each display with
+marks) and puts the picture and a text on the clipboard, so that a paste into a chat gives the
+picture and a paste into a terminal the text:
+
+```text
+Sketch 7 · 2026-12-26 06:45 · Display 1 (1470×956 points, image 2940×1912 px) · 2 marks
+Numbers are points from the top left corner of the display.
+1 · stroke from (10, 21) to (60, 5), box (10, 5, 100, 35)
+2 · stroke from (300, 410) to (520, 430), box (300, 404, 220, 26)
+Image: /Users/you/Library/Application Support/Vitals/sketches/sketch-0007/display-1.png
+```
+
+`vitals sketch` lists the kept sketches, and
+`vitals sketch show [N]` prints that text for sketch N or for the newest one. Vitals removes no
+sketch and no picture: they stay in that folder until you delete them, and a number is given once,
+so an old text in a chat cannot point at a newer picture.
+
+The photo of the screen under the strokes comes from `lootpov still`, because lootpov has the
+right to record the screen. Vitals is signed ad hoc, would lose such a right with every install,
+and never records by itself. The sentence above the buttons says before the first stroke whether a
+photo will come. Where none comes (lootpov is off, macOS does not let it record, it does not know
+`still` yet, or it does not answer in two seconds), the picture shows the strokes and their numbers
+on a dark ground, and the text and the line after **Done** say so. Nothing of the mode runs while
+it is closed.
+
 ## X Clips
 
 Press **X Clips** in the menu to archive an X post or long-form X Article locally into
@@ -374,8 +561,8 @@ remotes surface a non-fatal inline warning without failing the local clip.
 | Dotfiles | The button shows **In sync** or how many checks failed. The window lists deployed files, Brewfile dependencies and the checkout's upstream status. Results are reused for five minutes. **Check Again** refreshes them immediately. |
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
-`vitals adapters`, `vitals checklist list` or `vitals dotfiles` for the corresponding terminal
-view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
+`vitals adapters`, `vitals checklist list`, `vitals mail-queue` or `vitals dotfiles` for the
+corresponding terminal view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
 Anthropic agent key. The shared credential skill resolves its file on demand for
 Claude Code API work. See [credential setup](docs/agent-setup.md#restore-local-credentials).
 For development and release checks, read [CLAUDE.md](CLAUDE.md).

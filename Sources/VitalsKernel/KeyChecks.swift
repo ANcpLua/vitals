@@ -254,59 +254,19 @@ public enum KeyChecks {
     }
 
     private static func shellDefines(variable: String, in text: String) -> Bool {
-        let prefix = variable + "="
+        let escaped = NSRegularExpression.escapedPattern(for: variable)
+        guard let regex = try? NSRegularExpression(pattern: "(?:^|[;\\s])\(escaped)=(\"[^\"]+\"|'[^']+'|[^\\s;\"'#]+)") else {
+            return false
+        }
         for rawLine in text.split(whereSeparator: \.isNewline) {
-            var line = rawLine.trimmingCharacters(in: .whitespaces)
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
-            if line.hasPrefix("export") {
-                let afterExport = line.dropFirst("export".count)
-                if let first = afterExport.first, first.isWhitespace {
-                    line = afterExport.trimmingCharacters(in: .whitespaces)
-                }
-            }
-            guard line.hasPrefix(prefix) else { continue }
-            var value = stripShellComment(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-            if (value.hasPrefix("\"") && value.hasSuffix("\"") && value.count >= 2)
-                || (value.hasPrefix("'") && value.hasSuffix("'") && value.count >= 2) {
-                value = String(value.dropFirst().dropLast())
-            }
-            if !value.isEmpty {
+            let range = NSRange(line.startIndex..<line.endIndex, in: line)
+            if regex.firstMatch(in: line, range: range) != nil {
                 return true
             }
         }
         return false
-    }
-
-    private static func stripShellComment(_ raw: Substring) -> String {
-        var inSingle = false
-        var inDouble = false
-        var escaped = false
-        var previousWasWhitespace = true
-        var result = ""
-        for ch in raw {
-            if escaped {
-                result.append(ch)
-                escaped = false
-                previousWasWhitespace = false
-                continue
-            }
-            if ch == "\\", !inSingle {
-                result.append(ch)
-                escaped = true
-                previousWasWhitespace = false
-                continue
-            }
-            if ch == "'", !inDouble {
-                inSingle.toggle()
-            } else if ch == "\"", !inSingle {
-                inDouble.toggle()
-            } else if ch == "#", !inSingle, !inDouble, previousWasWhitespace {
-                break
-            }
-            result.append(ch)
-            previousWasWhitespace = ch.isWhitespace
-        }
-        return result
     }
 
     private static func run(_ path: String, _ arguments: [String]) -> Int32 {

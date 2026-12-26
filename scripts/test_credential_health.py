@@ -135,12 +135,24 @@ class HealthTests(unittest.TestCase):
         self.assertNotIn('MCP_URL', env, 'a routing option the entry does not set must not come from the env file')
         self.assertEqual(env['UNRELATED'], 'kept')
 
-    def test_write_keychain_hex_encodes_secret_and_rejects_control_chars(self):
+    def test_write_keychain_uses_w_for_long_plain_tokens_and_hex_for_special_chars(self):
         captured = []
-        secret = "tok'en \"with\" \\slash\nand spaces"
         def fake_command(arguments, input_text=None):
             captured.append((arguments, input_text))
             return 0, ''
+
+        long_token = ('Ab09._~+/=-' * 273)[:3000]
+        with patch.object(h, 'command', side_effect=fake_command), patch.object(h, 'keychain', return_value=long_token):
+            h.write_keychain('example-refresh', 'example', long_token)
+        self.assertEqual(len(captured), 1)
+        args, line = captured[0]
+        self.assertEqual(args, ['/usr/bin/security', '-i'])
+        self.assertIn(' -w ' + long_token + '\n', line)
+        self.assertNotIn(' -X ', line)
+        self.assertLess(len(line.encode('utf-8')), 4096)
+
+        captured.clear()
+        secret = "tok'en \"with\" \\slash\nand spaces"
         with patch.object(h, 'command', side_effect=fake_command), patch.object(h, 'keychain', return_value=secret):
             h.write_keychain('svc "a"\\b', 'acct name', secret)
         self.assertEqual(len(captured), 1)
@@ -150,8 +162,22 @@ class HealthTests(unittest.TestCase):
         self.assertIn('-a "acct name"', line)
         self.assertIn('-X ' + secret.encode('utf-8').hex() + '\n', line)
         self.assertNotIn("'", line)
+
         with self.assertRaises(h.ProbeError):
             h.write_keychain('svc\nbad', 'acct', 'secret')
+
+        oversized = 'x' * 5000
+        with patch.object(h, 'command') as run_cmd:
+            with self.assertRaises(h.ProbeError):
+                h.write_keychain('example-refresh', 'example', oversized)
+            run_cmd.assert_not_called()
+
+        env = {'MCP_REFRESH_TOKEN': oversized, 'MCP_CLIENT_ID': 'client', 'AUTH0_DOMAIN': 'tenant.example.com',
+               'MCP_URL': 'https://mcp.example.com/mcp', 'MCP_REFRESH_SERVICE': 'example-refresh',
+               'MCP_CLIENT_ID_SERVICE': 'example-client', 'MCP_KEYCHAIN_ACCOUNT': 'example'}
+        with patch.object(h, 'request') as requested:
+            self.assertEqual(h.probe('auth0', env)['state'], 'unavailable')
+            requested.assert_not_called()
 
 
 class RegistryHealthTests(unittest.TestCase):
