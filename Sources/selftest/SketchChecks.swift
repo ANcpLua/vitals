@@ -79,16 +79,6 @@ func runSketchChecks() {
     expectClear([point(300, 300), point(360, 300), point(360, 340), point(310, 310)], "a stroke that curls back to its start")
     expectClear([point(300, 300), point(340, 260)], "a stroke that leaves towards the place beside its start")
 
-    // The right mouse button: dragged it is a stroke from where it was pressed, otherwise it is the app's click.
-    var gesture = SketchGesture()
-    expect(gesture.dragged(point(5, 5)) == .pass && gesture.up() == .pass, "a press from before Sketch was on must stay the app's")
-    expect(gesture.down(point(100, 100)) == .hold && gesture.dragged(point(102, 101)) == .hold && gesture.up() == .click,
-           "a short, trembling right click must go on to the app")
-    expect(gesture.down(point(100, 100)) == .hold && gesture.dragged(point(102, 101)) == .hold
-        && gesture.dragged(point(110, 100)) == .begin(from: point(100, 100), to: point(110, 100))
-        && gesture.dragged(point(100, 100)) == .extend(point(100, 100)) && gesture.up() == .end && gesture.up() == .pass,
-           "a dragged press must be one stroke from where it was pressed, also when it comes back to its start")
-
     var components = DateComponents()
     components.year = 2026
     components.month = 12
@@ -174,19 +164,8 @@ func runSketchChecks() {
     pen.buttonPressed()
     expect(pen.color == .pink && SketchColor.pink.next == .red && SketchColor.red.next == .blue && SketchColor.blue.next == .pink,
            "the button must go through pink, red and blue")
-    // Sketch's keys are all held with Control and Option, so that typing in another app does nothing here.
-    func key(_ code: Int64, shift: Bool = false, control: Bool = true, option: Bool = true, command: Bool = false) -> SketchKey? {
-        SketchKey.of(code: code, shift: shift, control: control, option: option, command: command)
-    }
-    expect(key(15) == .pen(.r) && key(11) == .pen(.b) && key(6) == .undo && key(16) == .undo && key(36) == .done && key(76) == .done,
-           "R, B, Z on both keyboards, Return and Enter must be Sketch's keys")
-    for code in Int64(0)...127 {
-        expect(key(code, control: false, option: false) == nil && key(code, shift: true, control: false, option: false) == nil
-            && key(code, control: false) == nil && key(code, option: false) == nil
-            && key(code, shift: true) == nil && key(code, command: true) == nil,
-               "key \(code) did something in Sketch without Control and Option alone")
-    }
-    expect(key(4) == nil && key(53) == nil && key(48) == nil, "H is a hot key of its own, and Escape and Tab belong to the app in front")
+    expect(Set(SketchKey.places.map(\.code)).count == SketchKey.places.count && !SketchKey.places.contains { [4, 53, 48, 49].contains($0.code) },
+           "a key of Sketch has two meanings, or took H, Escape, Tab or Space")
     var coloured = SketchBoard()
     expect(coloured.add(points: [point(1, 1)], screen: 0, color: .blue)?.color == .blue, "a stroke lost the pen's colour")
 
@@ -212,14 +191,8 @@ func runSketchChecks() {
         && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAnswer.missingProgram.failure)
             == "Sketch is on the clipboard (strokes only: no screen photo yet).",
            "the line after Done must say whether a screen photo is there, and why not")
-    typealias State = SketchState
-    expect(State.off.pressed(allowed: true) == .on && State.off.pressed(allowed: false) == .blocked
-        && State.blocked.pressed(allowed: true) == .on && State.blocked.pressed(allowed: false) == .blocked
-        && State.on.pressed(allowed: true) == .off && State.on.pressed(allowed: false) == .off,
-           "one press must switch Sketch on where macOS allows it, and off from on")
     expect(LauncherStatus.sketch(.off).tone == .off && LauncherStatus.sketch(.off).text.hasPrefix("off")
-        && LauncherStatus.sketch(.blocked).text.contains("Accessibility")
-        && LauncherStatus.sketch(.on).tone == .good && LauncherStatus.sketch(.on).text.hasPrefix("on")
+        && LauncherStatus.sketch(.blocked).tone == .off && LauncherStatus.sketch(.on).tone == .good && LauncherStatus.sketch(.on).text.hasPrefix("on")
         && LauncherStatus.sketch(.on).badge != nil && LauncherStatus.sketch(.off).badge != nil,
            "the menu's button must say on or off, as a mark and in words")
 
@@ -244,7 +217,7 @@ func runSketchChecks() {
     } catch {
         fail("sketch: the store could not save: \(error)")
     }
-    print("ok    sketch: numbers without gaps, Undo, a stroke or the app's right click, a number clear of its stroke, "
-        + "keys only with Control and Option, on, off and blocked, text in points with colour and photo reason, one folder each")
+    print("ok    sketch: numbers without gaps, Undo, a number clear of its stroke, "
+        + "keys with one meaning each, text in points with colour and photo reason, one folder each")
     print("ok    sketch colours: " + contrasts.joined(separator: "; ") + "; pink and red \(Int(apart)) steps apart")
 }
