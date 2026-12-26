@@ -107,7 +107,7 @@ func runSketchChecks() {
     }
     let marks = [
         SketchMark(number: 1, screen: 0, points: [point(10.4, 20.6), point(110, 40), point(60, 5.2)]),
-        SketchMark(number: 2, screen: 1, points: [point(5, 5)])
+        SketchMark(number: 2, screen: 1, points: [point(5, 5)], color: .red)
     ]
     let screens = [SketchScreen(name: "Built-in", width: 1470, height: 956), SketchScreen(name: "Side", width: 2048, height: 1152)]
     let images = [
@@ -118,12 +118,12 @@ func runSketchChecks() {
     let expected = """
         Sketch 7 · 2026-12-26 06:45 · Display 1 (1470×956 points, image 2940×1912 px) · 1 mark
         Numbers are points from the top left corner of the display.
-        1 · stroke from (10, 21) to (60, 5), box (10, 5, 100, 35)
+        1 · pink · stroke from (10, 21) to (60, 5), box (10, 5, 100, 35)
         Image: /tmp/sketch/display-1.png (strokes only, no screen photo)
 
         Sketch 7 · 2026-12-26 06:45 · Display 2 (2048×1152 points, image 2048×1152 px) · 1 mark
         Numbers are points from the top left corner of the display.
-        2 · stroke from (5, 5) to (5, 5), box (5, 5, 0, 0)
+        2 · red · stroke from (5, 5) to (5, 5), box (5, 5, 0, 0)
         Image: /tmp/sketch/display-2.png (strokes only, no screen photo)
         """
     let text = SketchText.text(strokesOnly, folder: "/tmp/sketch", timeZone: utc)
@@ -146,6 +146,60 @@ func runSketchChecks() {
     guard let before = try? decoder.decode(SketchRecord.self, from: Data(old.utf8)) else { fail("sketch: a sketch.json without photoNote no longer reads") }
     expect(before.photoNote == nil && SketchText.text(before, folder: "/tmp/sketch", timeZone: utc).hasSuffix("(strokes only, no screen photo)"),
            "a sketch kept without a reason must read as before")
+    expect(before.marks.first?.color == .purple && SketchText.text(before, folder: "/tmp/sketch", timeZone: utc).contains("1 · purple · stroke from"),
+           "a mark kept before there were colours must read as purple")
+
+    // The one pen: pink first, Shift+R twice is red, Shift+B is blue, from whatever colour it had.
+    var pen = SketchPen()
+    expect(pen.color == .pink, "a sketch must start with pink")
+    func after(_ keys: [SketchPen.Key], from start: SketchColor) -> SketchColor {
+        var pen = SketchPen()
+        while pen.color != start { pen.buttonPressed() }
+        for key in keys { pen.press(key, isRepeat: false) }
+        return pen.color
+    }
+    for start in SketchColor.choices {
+        expect(after([.r], from: start) == .pink && after([.r, .r], from: start) == .red && after([.r, .r, .r], from: start) == .pink,
+               "from \(start.rawValue), Shift+R must be pink, twice red and three times pink again")
+        expect(after([.b], from: start) == .blue && after([.r, .b, .r], from: start) == .pink,
+               "from \(start.rawValue), Shift+B must be blue, and a Shift+R after it starts at pink")
+    }
+    pen.press(.r, isRepeat: false)
+    pen.press(.r, isRepeat: true)
+    expect(pen.color == .pink, "a key that repeats because it is held counted as a second press")
+    pen.press(.r, isRepeat: false)
+    expect(pen.color == .red, "the second press after a held key must still make red")
+    pen.strokeDrawn()
+    pen.press(.r, isRepeat: false)
+    expect(pen.color == .pink, "after a stroke in red, Shift+R must be pink")
+    pen.buttonPressed()
+    pen.press(.r, isRepeat: false)
+    expect(pen.color == .pink, "after a click on the button, Shift+R must start at pink")
+    pen.buttonPressed()
+    pen.buttonPressed()
+    pen.buttonPressed()
+    expect(pen.color == .pink && SketchColor.pink.next == .red && SketchColor.red.next == .blue && SketchColor.blue.next == .pink,
+           "the button must go through pink, red and blue")
+    expect(SketchPen.key("R", shift: true, otherModifiers: false) == .r && SketchPen.key("b", shift: true, otherModifiers: false) == .b
+        && SketchPen.key("r", shift: false, otherModifiers: false) == nil && SketchPen.key("r", shift: true, otherModifiers: true) == nil
+        && SketchPen.key("s", shift: true, otherModifiers: false) == nil && SketchPen.key("\r", shift: true, otherModifiers: false) == nil,
+           "only Shift+R and Shift+B are colour keys")
+    var coloured = SketchBoard()
+    expect(coloured.add(points: [point(1, 1)], screen: 0, color: .blue)?.color == .blue, "a stroke lost the pen's colour")
+
+    // Each colour can be told from white and from the dark ground of a picture without a photo.
+    let white = (red: 1.0, green: 1.0, blue: 1.0)
+    var contrasts: [String] = []
+    for color in SketchColor.choices {
+        let onWhite = SketchColor.contrast(color.components, white), onGround = SketchColor.contrast(color.components, SketchColor.ground)
+        contrasts.append("\(color.rawValue) \(String(format: "%.2f", onWhite)) on white and \(String(format: "%.2f", onGround)) on the dark ground")
+        expect(onWhite >= 3 && onGround >= 3, "\(color.rawValue) reaches \(onWhite) to 1 on white and \(onGround) to 1 on the dark ground, under 3")
+    }
+    let pink = SketchColor.pink.components, red = SketchColor.red.components
+    let apart = (abs(pink.red - red.red) + abs(pink.green - red.green) + abs(pink.blue - red.blue)) * 255
+    expect(apart >= 80, "pink and red differ by \(apart) of 765 steps only, they must be easy to tell apart")
+    expect(SketchColor.pink.word == "Pink" && SketchColor.red.word == "Red" && SketchColor.blue.word == "Blue", "the button's words changed")
+
 
     // The sentence above the bar, from what `lootpov still --check` answers.
     let answers: [(SketchPhotoAnswer, SketchPhotoAvailability, String)] = [
@@ -205,5 +259,7 @@ func runSketchChecks() {
     } catch {
         fail("sketch: the store could not save: \(error)")
     }
-    print("ok    sketch: numbers without gaps, Undo, empty is Cancel, a click on a number is nothing, text in points, photo sentences, one folder each")
+    print("ok    sketch: numbers without gaps, Undo, empty is Cancel, a click on a number is nothing, a number clear of its stroke, "
+        + "the pen's keys, text in points with colour and photo reason, photo sentences, one folder each")
+    print("ok    sketch colours: " + contrasts.joined(separator: "; ") + "; pink and red \(Int(apart)) steps apart")
 }

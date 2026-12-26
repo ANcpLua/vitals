@@ -11,17 +11,125 @@ public struct SketchPoint: Equatable, Sendable, Codable {
     }
 }
 
+/// The colour of the one pen. Pink is what a new sketch starts with: on the dark ground of a picture without
+/// a photo it reads best (Alexander, 2026-12-26). A colour has no meaning of its own; the text names it as a word.
+public enum SketchColor: String, Sendable, Codable, CaseIterable {
+    case pink, red, blue
+    /// What every mark had before there were colours. It cannot be chosen.
+    case purple
+
+    /// The colours the pen can take, in the order a click on the bar's button goes through them.
+    public static let choices: [SketchColor] = [.pink, .red, .blue]
+    /// The ground of a picture that shows the strokes alone.
+    public static let ground = (red: 0.09, green: 0.10, blue: 0.12)
+
+    /// The word on the bar's button.
+    public var word: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    public var next: SketchColor {
+        guard let index = SketchColor.choices.firstIndex(of: self) else { return .pink }
+        return SketchColor.choices[(index + 1) % SketchColor.choices.count]
+    }
+
+    /// sRGB, 0 to 1: #FF2D95, #F0302B, #2F80FF, and the purple of the first version.
+    public var components: (red: Double, green: Double, blue: Double) {
+        switch self {
+        case .pink: (1.0, 45.0 / 255, 149.0 / 255)
+        case .red: (240.0 / 255, 48.0 / 255, 43.0 / 255)
+        case .blue: (47.0 / 255, 128.0 / 255, 1.0)
+        case .purple: (0.69, 0.45, 1.0)
+        }
+    }
+
+    /// How well two colours can be told apart by their brightness, from 1 to 21, as WCAG 2 counts it.
+    public static func contrast(_ one: (red: Double, green: Double, blue: Double), _ other: (red: Double, green: Double, blue: Double)) -> Double {
+        func luminance(_ color: (red: Double, green: Double, blue: Double)) -> Double {
+            func linear(_ value: Double) -> Double { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+        }
+        let first = luminance(one), second = luminance(other)
+        return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+    }
+}
+
+/// The one pen: its colour, and how keys and the bar's button change it while the mode is open.
+public struct SketchPen: Equatable, Sendable {
+    public enum Key: Equatable, Sendable {
+        case r, b
+    }
+
+    public private(set) var color = SketchColor.pink
+    /// True right after a Shift+R that made pink: the next Shift+R makes red.
+    private var redIsNext = false
+
+    public init() {}
+
+    /// Shift+R and Shift+B are the colour keys. Nothing else is, so Return, Esc, Tab and Space do what they did.
+    public static func key(_ character: String, shift: Bool, otherModifiers: Bool) -> Key? {
+        guard shift, !otherModifiers else { return nil }
+        switch character.lowercased() {
+        case "r": return .r
+        case "b": return .b
+        default: return nil
+        }
+    }
+
+    /// Shift+R is pink, the colour a sketch starts with. A second Shift+R right after it is red, and a third
+    /// starts at pink again, from whatever colour the pen had. Shift+B is blue. A key that repeats because it
+    /// is held is no second press.
+    public mutating func press(_ key: Key, isRepeat: Bool) {
+        guard !isRepeat else { return }
+        switch key {
+        case .b:
+            color = .blue
+            redIsNext = false
+        case .r:
+            color = redIsNext ? .red : .pink
+            redIsNext.toggle()
+        }
+    }
+
+    /// "Right after" ends with a stroke.
+    public mutating func strokeDrawn() {
+        redIsNext = false
+    }
+
+    /// A click on the bar's button goes on to the next colour: pink, red, blue.
+    public mutating func buttonPressed() {
+        color = color.next
+        redIsNext = false
+    }
+
+    /// What the button's help says.
+    public static let help = "Shift+R is pink, Shift+R twice is red, Shift+B is blue. A click goes to the next colour."
+}
+
 /// One stroke of a sketch. Its number is drawn at its start and names it in the text.
 public struct SketchMark: Equatable, Sendable, Codable {
     public let number: Int
     /// Which of the sketch's displays it was drawn on.
     public let screen: Int
     public let points: [SketchPoint]
+    public let color: SketchColor
 
-    public init(number: Int, screen: Int, points: [SketchPoint]) {
+    public init(number: Int, screen: Int, points: [SketchPoint], color: SketchColor = .pink) {
         self.number = number
         self.screen = screen
         self.points = points
+        self.color = color
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case number, screen, points, color
+    }
+
+    /// A mark kept before there were colours has none in its file: it was purple.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        number = try values.decode(Int.self, forKey: .number)
+        screen = try values.decode(Int.self, forKey: .screen)
+        points = try values.decode([SketchPoint].self, forKey: .points)
+        color = try values.decodeIfPresent(SketchColor.self, forKey: .color) ?? .purple
     }
 
     public var start: SketchPoint { points.first ?? SketchPoint(x: 0, y: 0) }
@@ -168,9 +276,9 @@ public struct SketchBoard: Equatable, Sendable {
     /// The next number is one more than the last mark's, so a stroke that was taken back leaves no gap.
     /// A stroke without a point is no mark.
     @discardableResult
-    public mutating func add(points: [SketchPoint], screen: Int) -> SketchMark? {
+    public mutating func add(points: [SketchPoint], screen: Int, color: SketchColor = .pink) -> SketchMark? {
         guard !points.isEmpty else { return nil }
-        let mark = SketchMark(number: (marks.last?.number ?? 0) + 1, screen: screen, points: points)
+        let mark = SketchMark(number: (marks.last?.number ?? 0) + 1, screen: screen, points: points, color: color)
         marks.append(mark)
         return mark
     }
@@ -358,7 +466,7 @@ public enum SketchText {
             ]
             for mark in marks {
                 let box = mark.box
-                lines.append("\(mark.number) · stroke from (\(whole(mark.start.x)), \(whole(mark.start.y))) to "
+                lines.append("\(mark.number) · \(mark.color.rawValue) · stroke from (\(whole(mark.start.x)), \(whole(mark.start.y))) to "
                     + "(\(whole(mark.end.x)), \(whole(mark.end.y))), box "
                     + "(\(whole(box.x)), \(whole(box.y)), \(whole(box.width)), \(whole(box.height)))")
             }
