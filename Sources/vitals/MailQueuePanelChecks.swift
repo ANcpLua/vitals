@@ -542,16 +542,26 @@ enum MailQueuePanelChecks {
         // kept no copy of a removed mail, and as one whose time for Undo is over.
         let keepsNoCopy = root.appendingPathComponent("keeps-no-copy")
         let undoIsOver = root.appendingPathComponent("undo-is-over")
+        // And with this one as an agent-mail that knows a mail by its ID alone, not by its row.
+        let knowsNoRows = root.appendingPathComponent("knows-no-rows")
         let script = """
         #!/bin/sh
         here="$(dirname "$0")"
         echo "$*" >> "$here/calls"
         store="$AGENT_MAIL_STATE/mail.sqlite"
+        mail="msg_id='$2' AND recipient='$3'"
+        case "$2" in n[0-9]*)
+            if [ -e "$here/knows-no-rows" ]; then
+                echo "ValueError: badly formed hexadecimal UUID string" >&2
+                exit 1
+            fi
+            mail="n=${2#n} AND msg_id='' AND recipient='$3'"
+        esac
         if [ "$1" = "_queue-restore" ]; then
             if [ -e "$here/undo-is-over" ]; then
                 printf '{"id":"%s","state":"gone"}' "$2"
             else
-                /usr/bin/sqlite3 "$store" "UPDATE mail SET state=removed_from,removed_at=0,removed_from='' WHERE msg_id='$2' AND recipient='$3' AND state='removed'"
+                /usr/bin/sqlite3 "$store" "UPDATE mail SET state=removed_from,removed_at=0,removed_from='' WHERE $mail AND state='removed'"
                 printf '{"id":"%s","state":"restored","recipient":"%s"}' "$2" "$3"
             fi
             exit 0
@@ -562,13 +572,13 @@ enum MailQueuePanelChecks {
         elif [ -e "$here/delivered" ]; then
             printf '{"id":"%s","state":"delivered"}' "$2"
         elif [ "${3#cloud:}" != "$3" ]; then
-            /usr/bin/sqlite3 "$store" "UPDATE mail SET state='retracting' WHERE msg_id='$2' AND recipient='$3' AND state<>'forwarded'"
+            /usr/bin/sqlite3 "$store" "UPDATE mail SET state='retracting' WHERE $mail AND state<>'forwarded'"
             printf '{"id":"%s","state":"atRelay","chat":"%s","key":"%s"}' "$2" "${3#cloud:}" "$2"
         elif [ -e "$here/keeps-no-copy" ]; then
-            /usr/bin/sqlite3 "$store" "DELETE FROM mail WHERE msg_id='$2' AND recipient='$3'"
+            /usr/bin/sqlite3 "$store" "DELETE FROM mail WHERE $mail"
             printf '{"id":"%s","state":"removed"}' "$2"
         else
-            /usr/bin/sqlite3 "$store" "UPDATE mail SET removed_from=state,state='removed',removed_at=CAST(strftime('%s','now') AS REAL) WHERE msg_id='$2' AND recipient='$3'"
+            /usr/bin/sqlite3 "$store" "UPDATE mail SET removed_from=state,state='removed',removed_at=CAST(strftime('%s','now') AS REAL) WHERE $mail"
             printf '{"id":"%s","state":"removed","undoUntil":"2099-01-01T00:00:00Z"}' "$2"
         fi
         """
@@ -836,6 +846,40 @@ enum MailQueuePanelChecks {
               model.shownArchive.mails(in: .removed).isEmpty, model.selection == never.id else {
             throw CommandError.failure("Undo did not put the mail back into the archive: \(called()).")
         }
+
+        // An old mail without an ID: agent-mail is told its row. One that knows no rows refuses,
+        // which the window says in a sentence of its own, and the mail stays where it is.
+        let aged = model.shownArchive.mails(in: .neverRead)[1]
+        try change("UPDATE mail SET msg_id='' WHERE msg_id='\(aged.messageID)'")
+        try wait("the archived mail without an ID") { model.shownArchive.mails.contains(where: \.messageID.isEmpty) }
+        guard let nameless = model.shownArchive.mails(in: .neverRead).first(where: \.messageID.isEmpty),
+              nameless.text == aged.text, nameless.key.hasPrefix("n"), model.removalOffer(for: nameless) == .offered else {
+            throw CommandError.failure("An archived mail without an ID cannot be removed.")
+        }
+        model.selection = nameless.id
+        try Data().write(to: knowsNoRows)
+        model.armRemoval(of: nameless)
+        model.remove(nameless)
+        try wait("the refusal of an agent-mail that knows no rows") { model.removalOutcome(for: nameless) != nil && model.removalBusy == nil }
+        guard model.removalOutcome(for: nameless) == .failed("agent-mail on this Mac cannot remove a mail without an ID yet."),
+              model.opened?.place == .neverRead, model.archiveCount?.total == MailQueueFixture.archived else {
+            throw CommandError.failure("An agent-mail that knows no rows is not named: \(String(describing: model.removalOutcome(for: nameless))).")
+        }
+        try FileManager.default.removeItem(at: knowsNoRows)
+        model.armRemoval(of: nameless)
+        model.remove(nameless)
+        try wait("the mail without an ID among the archive's removed mail") { model.opened?.place == .removed && model.removalBusy == nil }
+        guard called().last == "_queue-drop \(nameless.key) \(nameless.recipientID)", let gone = model.opened,
+              gone.id == nameless.id, model.removalOutcome(for: gone) == .removed, model.undoOffered(for: gone) else {
+            throw CommandError.failure("A mail without an ID was not removed by its row: \(called()).")
+        }
+        model.undoRemoval(of: gone)
+        try wait("the mail without an ID back in the archive") { model.opened?.place == .neverRead && model.removalBusy == nil }
+        guard called().last == "_queue-restore \(nameless.key) \(nameless.recipientID)", model.selection == nameless.id,
+              model.removalOutcome(for: nameless) == .restored, model.archiveCount?.total == MailQueueFixture.archived else {
+            throw CommandError.failure("Undo did not put back a mail without an ID: \(called()).")
+        }
+
         // Back in the queue the archive's mail is let go, and one chat's mail is asked for there.
         model.showArchive(false)
         try wait("the queue again") { !model.showsArchive && !model.reading }

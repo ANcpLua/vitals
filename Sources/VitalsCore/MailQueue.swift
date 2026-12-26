@@ -272,6 +272,11 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
 
     public var isHosted: Bool { recipientID.hasPrefix("cloud:") }
 
+    /// What agent-mail is told the mail by: its message ID, or `n` and its row number for an old
+    /// mail that has none. agent-mail takes that form for a local inbox since 2026-12-26 (its
+    /// `_queue-drop` and `_queue-restore`); one from before refuses it before it touches its store.
+    public var key: String { messageID.isEmpty ? "n\(number)" : messageID }
+
     /// The ID of the mail with this message ID in this inbox, as the window selects it.
     public static func id(messageID: String, recipientID: String) -> String {
         "\(messageID)|\(recipientID)"

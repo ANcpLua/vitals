@@ -99,7 +99,7 @@ final class MailRemover {
     func remove(_ queued: QueuedMail) async -> MailRemoval.Outcome {
         let outcome: MailRemoval.Outcome
         do {
-            let data = try await mail.queueDrop(messageID: queued.messageID, recipientID: queued.recipientID)
+            let data = try await mail.queueDrop(messageID: queued.key, recipientID: queued.recipientID)
             if let answer = QueueDropAnswer(json: data) {
                 if case .atRelay(let chat, let key) = answer {
                     center.ask(MailRetraction(key: key, chat: chat, recipient: queued.recipient, askedAt: Date()))
@@ -109,7 +109,7 @@ final class MailRemover {
                 outcome = .failed("agent-mail's answer could not be read.")
             }
         } catch {
-            outcome = MailRemoval.failure(error.localizedDescription)
+            outcome = MailRemoval.failure(error.localizedDescription, byRow: queued.messageID.isEmpty)
         }
         center.note(id: queued.id, recipient: queued.recipient, outcome: outcome)
         return outcome
@@ -122,7 +122,7 @@ final class MailRemover {
         let outcome: MailRemoval.Outcome
         var back: QueuedMail.ID?
         do {
-            let data = try await mail.queueRestore(messageID: queued.messageID, recipientID: queued.recipientID)
+            let data = try await mail.queueRestore(messageID: queued.key, recipientID: queued.recipientID)
             if let answer = QueueRestoreAnswer(json: data) {
                 if case .restored(let id, let recipientID) = answer {
                     back = QueuedMail.id(messageID: id, recipientID: recipientID)
@@ -132,7 +132,7 @@ final class MailRemover {
                 outcome = .undoFailed("agent-mail's answer could not be read.")
             }
         } catch {
-            outcome = MailRemoval.undoFailure(error.localizedDescription)
+            outcome = MailRemoval.undoFailure(error.localizedDescription, byRow: queued.messageID.isEmpty)
         }
         // The removal's outcome gives way to this one, under the old ID and under the new one.
         center.note(id: queued.id, recipient: queued.recipient, outcome: outcome)

@@ -251,13 +251,13 @@ The archive has three lists, each with the mail archived last first:
 - **Automatic notes**: agent-mail's own records, and notes that wake nobody, such as a start
   note. Each says `never read` or `maybe read` as well.
 
-**Remove…** works there as in the queue, and on every mail that has an ID, also on a record
-agent-mail wrote: the mail stands under **Removed, can be put back** for 10 minutes, **Undo**
-puts it back into the archive, and nobody is told. An old mail without an ID is refused, because
-agent-mail is told by the ID which mail to remove; its removal by row number was written and not
-deployed on 2026-12-26, and Vitals does not use it yet. The window reads the archive's mail only
-while it shows the archive, and at most the 500 mails archived last; the count beside the button
-is of all of them.
+**Remove…** works there as in the queue, also on a record agent-mail wrote: the mail stands
+under **Removed, can be put back** for 10 minutes, **Undo** puts it back into the archive, and
+nobody is told. An old mail without an ID is named to agent-mail by its row number (`n123`). An
+agent-mail that does not know that form yet refuses before it opens its store, and the window
+says "agent-mail on this Mac cannot remove a mail without an ID yet." The window reads the
+archive's mail only while it shows the archive, and at most the 500 mails archived last; the
+count beside the button is of all of them.
 
 The chat of an archived mail has no inbox any more, so the window names it from agent-mail's
 store alone: by the number agent-mail keeps for a chat that is gone (`localWorker-31`), else by
