@@ -46,6 +46,33 @@ enum MailQueueCommand {
         }
         guard arguments.isEmpty else { throw CommandError.usage("mail-queue") }
         let configuration = MailQueueStore.configured(MailQueueStore.appDefaults)
+        do {
+            Printer.out(try text(Output(store: configuration.url.path, report: try report(configuration))))
+        } catch let unread as Unread {
+            throw CommandError.failure(unread.full + (configuration.isTest ? " (test queue at \(configuration.url.path))" : ""))
+        }
+    }
+
+    /// Why the queue could not be listed.
+    struct Unread: LocalizedError, Equatable {
+        /// For a web chat: SQLite's detail can name a file on this Mac and is left out.
+        let message: String
+        /// For the command's own output, with that detail.
+        let full: String
+        var errorDescription: String? { message }
+
+        init(_ error: MailQueueReadError?) {
+            full = error?.message ?? "The mail store was not read."
+            if case .unreadable? = error {
+                message = "agent-mail's store cannot be read"
+            } else {
+                message = full
+            }
+        }
+    }
+
+    /// One read of the store the window reads, as the window lists it.
+    static func report(_ configuration: (url: URL, isTest: Bool), now: Date = Date()) throws -> MailQueueReport {
         // The window takes what Alexander took back and the relay has not answered for from this file.
         let waiting = configuration.isTest
             ? MailRetractionStore(url: configuration.url.deletingLastPathComponent().appendingPathComponent("mail-retractions.json"))
@@ -54,13 +81,17 @@ enum MailQueueCommand {
         case .success(let snapshot)?:
             let queue = MailQueue(rows: snapshot.rows, peers: snapshot.peers,
                                   removing: Set(waiting.load().map(\.key)), truncated: snapshot.truncated)
-            let report = MailQueueReport(queue, testQueue: configuration.isTest, now: Date()) { Format.age(since: $0, now: $1) }
-            Printer.out(try text(Output(store: configuration.url.path, report: report)))
+            return MailQueueReport(queue, testQueue: configuration.isTest, now: now) { Format.age(since: $0, now: $1) }
         case .failure(let error)?:
-            throw CommandError.failure(error.message + (configuration.isTest ? " (test queue at \(configuration.url.path))" : ""))
+            throw Unread(error)
         case nil:
-            throw CommandError.failure("The mail store was not read.")
+            throw Unread(nil)
         }
+    }
+
+    /// The answer to the relay's call `mail_queue`: the same read, without what stays on the Mac.
+    static func relayData(_ configuration: (url: URL, isTest: Bool) = MailQueueStore.configured(MailQueueStore.appDefaults)) throws -> Data {
+        try MailQueueRelayReport(try report(configuration)).json()
     }
 
     /// The JSON as it is printed: keys in a fixed order, times as ISO 8601 in UTC.

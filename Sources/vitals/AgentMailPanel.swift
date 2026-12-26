@@ -502,6 +502,8 @@ final class AgentMailPanel: NSPanel {
     // The menu app remembers an open window across its own restarts. Self-tests pass no defaults.
     private let defaults: UserDefaults?
     private static let openKey = "AgentMailPanelOpen"
+    /// Whether the window has the keyboard, noted as it changes: a restart ends the app without a word.
+    private static let keyboardKey = "AgentMailPanelHasKeyboard"
 
     static func wasLeftOpen(in defaults: UserDefaults) -> Bool {
         defaults.bool(forKey: openKey)
@@ -547,16 +549,58 @@ final class AgentMailPanel: NSPanel {
     }
 
     /// An update restarts Vitals, which closes every window. Show this one again where it was, with the text
-    /// begun in it, behind the application the human is working in: it takes no key that was meant for that one.
+    /// begun in it. Where somebody was typing in it, it comes to the front with the keyboard in the text, at its
+    /// end, so that the next keys go on there. Otherwise it stays behind the application the human is working in
+    /// and takes no key that was meant for that one.
     func restoreIfLeftOpen() {
-        guard defaults?.bool(forKey: Self.openKey) == true, !isVisible else { return }
+        guard let defaults, defaults.bool(forKey: Self.openKey), !isVisible else { return }
         if !(contentView is NSHostingView<AgentMailBrowser>) { contentView = makeContentView() }
         model.setPanelOpen(true)
-        orderFront(nil)
+        guard model.composed.takesKeyboardBack(hadKeyboard: defaults.bool(forKey: Self.keyboardKey)) else {
+            return orderFront(nil)
+        }
+        makeKeyAndOrderFront(nil)
+        orderFrontRegardless()
+        resumeTyping()
+    }
+
+    /// SwiftUI builds the text's editor with the window's first layout, so this looks for it for a second.
+    private func resumeTyping(attempt: Int = 0) {
+        guard isVisible else { return }
+        if let editor = contentView.flatMap(Self.editor) {
+            makeFirstResponder(editor)
+            let end = NSRange(location: (editor.string as NSString).length, length: 0)
+            editor.setSelectedRange(end)
+            editor.scrollRangeToVisible(end)
+        } else if attempt < 20 {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(50))
+                self?.resumeTyping(attempt: attempt + 1)
+            }
+        }
+    }
+
+    private static func editor(in view: NSView) -> NSTextView? {
+        if let text = view as? NSTextView, text.isEditable { return text }
+        for child in view.subviews {
+            if let found = editor(in: child) { return found }
+        }
+        return nil
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        defaults?.set(true, forKey: Self.keyboardKey)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        defaults?.set(false, forKey: Self.keyboardKey)
     }
 
     override func close() {
         defaults?.set(false, forKey: Self.openKey)
+        defaults?.set(false, forKey: Self.keyboardKey)
         model.setPanelOpen(false)
         super.close()
         onClose?()

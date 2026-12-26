@@ -20,6 +20,12 @@ func runComposeDraftChecks() {
     let plain = ComposeDraft(text: "note", recipients: ["first", "second"], toAll: true, skipQuiet: false)
     guard plain.restored == plain else { fail("a draft that is no reply changed on its way back") }
 
+    // The window takes the keyboard back only where somebody was typing: text in it, and the keyboard at the end.
+    guard plain.takesKeyboardBack(hadKeyboard: true), !plain.takesKeyboardBack(hadKeyboard: false),
+          !ComposeDraft(text: " ", toAll: true).takesKeyboardBack(hadKeyboard: true) else {
+        fail("a window nobody was typing in would take the keyboard after a restart, or one somebody was typing in would not")
+    }
+
     // Ticks return as their agents show: one is offered at once, one after its activity is known, one never.
     var ticks = ComposeDraft.settle(ticked: [], awaited: ["first", "idle", "gone"], offered: ["first", "second"])
     guard ticks.ticked == ["first"], ticks.awaited == ["idle", "gone"] else { fail("a tick did not wait for its agent") }

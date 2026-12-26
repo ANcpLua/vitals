@@ -171,6 +171,9 @@ enum HostedAgentsProtocol {
             case mailRead = "mail_read"
             case mailWait = "mail_wait"
             case mailReply = "mail_reply"
+            /// Since 2026-12-26, and only from a relay that saw `mail_queue` in the snapshot: what
+            /// the **Mail queue** window lists. It belongs to no inbox and comes with empty arguments.
+            case mailQueue = "mail_queue"
         }
 
         struct Arguments: Decodable, Sendable {
@@ -208,6 +211,13 @@ enum HostedAgentsProtocol {
                 case replyID = "reply_id"
                 case inReplyTo = "in_reply_to"
             }
+
+            /// The arguments of a call that has none.
+            static let none = Arguments(
+                chat: "", list: nil, action: nil, item: nil, to: nil, text: nil, requestReply: nil, urgent: nil,
+                wakeCold: nil, seconds: nil, replyID: nil, key: nil, via: nil, thread: nil, hop: nil, queued: nil,
+                inReplyTo: nil, released: nil, requestID: nil
+            )
         }
 
         let name: Name
@@ -218,14 +228,17 @@ enum HostedAgentsProtocol {
 
         /// `mailItemKind` is the link store's answer for an item on the two agent-mail lists.
         /// Without it no kind is known and every hosted change there is refused.
+        /// `mailQueue` reads what the **Mail queue** window lists, as JSON without mail text.
         func run(
             store: ChecklistStore,
             mail: AgentMailClient,
             deadline: Date,
             mailItemKind: @escaping @Sendable (String) -> AgentMailItemKind? = { _ in nil },
-            cacheLookup: @Sendable (AgentMailPeer) -> ColdWake.Cache? = { ColdWake.cache(of: $0) }
+            cacheLookup: @Sendable (AgentMailPeer) -> ColdWake.Cache? = { ColdWake.cache(of: $0) },
+            mailQueue: @escaping @Sendable () throws -> Data = { try MailQueueCommand.relayData() }
         ) async throws -> ResultData {
-            guard arguments.chat.range(of: "\\A[a-z0-9][a-z0-9-]{0,31}\\z", options: .regularExpression) != nil else {
+            guard name == .mailQueue
+                    || arguments.chat.range(of: "\\A[a-z0-9][a-z0-9-]{0,31}\\z", options: .regularExpression) != nil else {
                 throw RelayError.invalidArguments
             }
             let seconds = deadline.timeIntervalSinceNow
@@ -313,6 +326,9 @@ enum HostedAgentsProtocol {
                     hop: arguments.hop,
                     queued: arguments.queued ?? false
                 )
+            case .mailQueue:
+                // One read of agent-mail's store, off the main thread, as the window's own reads are.
+                return .mail(try await Task.detached(priority: .utility) { try mailQueue() }.value)
             }
             let raw = try await mail.cloud(command, chat: arguments.chat, deadline: min(deadline, .now + 20))
             if name == .mailReply, let peers = preReplyPeers {
@@ -369,6 +385,7 @@ enum HostedAgentsProtocol {
 
     enum ResultData: Sendable {
         case checklist(WorkChecklist)
+        /// JSON from agent-mail, or the mail queue's.
         case mail(Data)
 
         func frame(id: UUID) throws -> String {
@@ -488,11 +505,12 @@ enum HostedAgentsProtocol {
     /// a relayed mail_send or mail_reply; a relay sees none from a Vitals before 2026-12-11 and
     /// then refuses a longer hosted send itself. `checklist_edit` tells it that this Vitals knows
     /// the checklist actions `edit` and `remove`; an unknown action in a call ends the link, so
-    /// the relay passes them on only when it is true (2026-12-21).
+    /// the relay passes them on only when it is true (2026-12-21). `mail_queue` tells it in the
+    /// same way that this Vitals takes the call `mail_queue` (2026-12-26).
     static func snapshotFrame(checklists: Any, roster: Any, rules: Any) throws -> String {
         try encode("snapshot", fields: [
             "version": version, "checklists": checklists, "roster": roster, "rules": rules,
-            "blob_max": blobMax, "checklist_edit": true
+            "blob_max": blobMax, "checklist_edit": true, "mail_queue": true
         ])
     }
 
@@ -548,4 +566,21 @@ enum HostedAgentsProtocol {
         return try encode("outbound_deliver", fields: fields)
     }
 
+}
+
+extension HostedAgentsProtocol.Operation {
+    /// Every call names an inbox in its arguments, except `mail_queue`, whose arguments are empty.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(Name.self, forKey: .name)
+        if name == .mailQueue {
+            arguments = .none
+        } else {
+            arguments = try container.decode(Arguments.self, forKey: .arguments)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, arguments
+    }
 }

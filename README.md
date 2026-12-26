@@ -141,7 +141,9 @@ What you begin in **Compose** is kept. Half a second after a change, while there
 text, the agents you ticked, **All agents**, **Request a reply**, the two filters and **Send as** are in a file on this
 Mac that only you can read (`~/Library/Application Support/Vitals/message-draft.json`). Closing the
 window keeps them, and so does a restart of Vitals: a window that was open comes back where it
-was, behind the app you are working in, with the text in it. A tick comes back when its agent
+was, with the text in it. If it had the keyboard and text stood in it, it comes to the front with
+the keyboard at the end of your text, so the next keys go on there. Otherwise it stays behind the
+app you are working in. A tick comes back when its agent
 stands under **Can be reached** again, which can take a moment right after a restart. A reply comes
 back as a reply while its request is still open in the inbox; otherwise its text stands in
 **Compose** with nobody chosen. The file is removed when the message has gone out or you delete its
@@ -232,6 +234,12 @@ both names of each chat, the words on each row and the sentence that says where 
 as JSON. It prints no mail text; a chat reads its own mail with agent-mail. A dead letter's
 reason is printed where agent-mail wrote it; one a chat wrote itself is mail text and stays in
 the window.
+
+A web chat reads that list through the relay's tool `mail_queue`, once its relay offers it. Vitals
+tells the relay in its snapshot that it takes the call (`mail_queue`), reads the store once for
+each call and answers with the same groups, names, times, tags and sentences. It names at most 20
+mails, the longest waiting of all groups first, and each group's count says how many it holds. A mail's note, an
+inbox's ID, the store's path and every mail text stay on the Mac; the relay would drop them too.
 
 The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
 keeps nothing between two menus. The open window asks the store every two seconds whether
