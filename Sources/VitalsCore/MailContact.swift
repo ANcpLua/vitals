@@ -15,7 +15,7 @@ public enum MailContact: Equatable, Sendable {
     case hosted
     /// It ended. `reopen` is the command that opens its conversation again, where this Mac still has it.
     case ended(reopen: String?)
-    /// Idle, and agent-mail takes no mail for it.
+    /// agent-mail takes no mail for it, and Vitals knows no command that opens it again.
     case closed
     /// agent-mail lists no such inbox any more.
     case gone
@@ -33,7 +33,8 @@ public enum MailContact: Equatable, Sendable {
         case .hosted: self = .hosted
         case .none(.ended): self = .ended(reopen: reopen)
         case .none(.oneShot): self = .ended(reopen: nil)
-        case .none(.closed): self = .closed
+        // agent-mail looked for a process that has the session open and found none.
+        case .none(.closed): self = reopen.map { MailContact.ended(reopen: $0) } ?? .closed
         }
     }
 
@@ -59,7 +60,7 @@ public enum MailContact: Equatable, Sendable {
         case .hosted: "Web or cloud chat: reads it at its next turn there."
         case .ended(.some): "Ended. Reopen it in a terminal, then you can message it."
         case .ended(nil): "Ended: it takes no mail."
-        case .closed: "Idle, and agent-mail has closed its address: write in its own window."
+        case .closed: "Not reachable: agent-mail takes no mail for it now."
         case .gone: "No longer there: agent-mail has no inbox for it."
         }
     }

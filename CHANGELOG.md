@@ -2,6 +2,12 @@
 
 ## 2026-12-26
 
+- **Message agents: an open session that nothing wakes keeps its address.** Alexander's picture at 15:46 showed one agent in two states: **Mail queue** said that it reads a message with its next turn, **Message agents** said that its address was closed, and **Send** stayed grey.
+  - **Why.** Both ask agent-mail, but **Message agents** then took the state from its own reading of the database, whose rule was from 2026-12-24. agent-mail takes mail for an idle Claude Code session as long as a process has it open (since 2026-12-26), and the reading closed the address two minutes after each turn. It also dropped that a chat is a one-shot run or that nothing wakes it.
+  - **The change.** A session that agent-mail lists as open stays open until it signs out. This holds for every session without a waiter, such as those of Claude.app, and also for the list and **All agents**. An `agy` chat without a waiter reads **Reads it with its next message** now and not **Mail wakes it**.
+  - **Mail queue** offers **Copy reopen command** also for a Claude Code session that never signed out and that no process has open.
+  - **Not changed:** the list Vitals sends to the relay uses the same reading and can still leave out such a session.
+  - **Checks.** `selftest` holds each case. **Not proven yet:** the message on the installed app.
 - **Mail queue: write to a mail's recipient.** Alexander found nothing to press at a mail that was read and not answered.
   - **The button.** **Message @agent** opens **Message agents** with that agent ticked and a line that names the mail and quotes nothing. Only **Send** sends. A quiet agent is ticked although the filter for quiet agents stays on, and **All agents** still leaves it out.
   - **Before you send** both windows say how the agent is: working, idle, cold with the time and the tokens a wake reads again, a web chat, ended, or no longer there. For a Claude Code session that ended and whose conversation is still on this Mac, **Copy reopen command** takes the button's place.

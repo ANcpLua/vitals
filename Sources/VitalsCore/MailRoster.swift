@@ -60,7 +60,10 @@ public struct MailInboxState: Equatable, Sendable {
     /// In a turn, whatever its registration says.
     public let active: Bool
     public let live: Bool
+    /// Within its registration. A Claude Code chat past it can still read mail: `AgentMailPeer.taking`.
     public let reachable: Bool
+    /// Something waits for this chat's mail and starts a turn for it.
+    public let wakes: Bool
     /// The chat that no rule touches is always on the relay's list, under whatever name it has.
     public let untouched: Bool
     public let lastCall: Double
@@ -76,8 +79,8 @@ public struct MailInboxState: Equatable, Sendable {
         harness = row.harness
         active = row.active
         live = registered && (hosted ? row.lastCall > 0 && now - row.lastCall < Self.hostedWork : row.active)
-        let read = row.active || row.harness == .agy
-            || (row.harness == .claude && row.waiter.map { $0 <= 0 || runs($0) } == true)
+        wakes = row.waiter.map { $0 <= 0 || runs($0) } == true
+        let read = row.active || row.harness == .agy || (row.harness == .claude && wakes)
         reachable = registered && !row.oneshot && !hosted && read
         untouched = row.isUntouched
         lastCall = row.lastCall
@@ -121,15 +124,23 @@ public struct MailRosterReading: Equatable, Sendable {
 }
 
 extension AgentMailPeer {
+    /// agent-mail also takes mail for an idle Claude Code chat whose registration has lapsed, as long as a process has
+    /// its session open: nothing wakes it, and it reads the mail with its next turn. The database does not tell, so
+    /// such a chat stays as agent-mail listed it, until it signs out and agent-mail is asked again. Until
+    /// 2026-12-26 this reading closed its address two minutes after each turn, and **Mail queue** said otherwise.
     func taking(_ state: MailInboxState) -> AgentMailPeer {
         let hosted = harnessKind == .cloud
+        let open = harnessKind == .claude && reachable && signedOut == nil && !oneshot
+        let reads = state.reachable || open
+        let local = harnessKind == .claude || harnessKind == .agy
         return AgentMailPeer(
             name: name, label: label, harness: harness, session: session, live: state.live, cwd: cwd,
             address: address, ref: ref, aliases: aliases, via: via,
             lastCallAt: hosted && state.lastCall > 0 ? Date(timeIntervalSince1970: state.lastCall) : nil,
-            reachable: state.reachable, signedOut: signedOut,
+            reachable: reads, signedOut: signedOut,
             unreadCount: hosted ? state.unreadCount : 0, openRequests: hosted ? state.openRequests : 0,
-            reportTo: reportTo, reported: reported, chain: chain
+            reportTo: reportTo, reported: reported, chain: chain,
+            parked: reads && local && !state.active && !state.wakes, oneshot: oneshot
         )
     }
 }
