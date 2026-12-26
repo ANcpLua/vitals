@@ -688,6 +688,7 @@ runAgentSessionCopyChecks()
 runTranscriptLedgerChecks()
 runMailQueueChecks()
 runMailArchiveChecks()
+runMailContactChecks()
 runComposeDraftChecks()
 
 do {

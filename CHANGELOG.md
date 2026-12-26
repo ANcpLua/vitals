@@ -2,6 +2,13 @@
 
 ## 2026-12-26
 
+- **Mail queue: write to a mail's recipient.** Alexander found nothing to press at a mail that was read and not answered.
+  - **The button.** **Message @agent** opens **Message agents** with that agent ticked and a line that names the mail and quotes nothing. Only **Send** sends. A quiet agent is ticked although the filter for quiet agents stays on, and **All agents** still leaves it out.
+  - **Before you send** both windows say how the agent is: working, idle, cold with the time and the tokens a wake reads again, a web chat, ended, or no longer there. For a Claude Code session that ended and whose conversation is still on this Mac, **Copy reopen command** takes the button's place.
+  - **Cost.** Opening a mail runs `agent-mail list` once; the list then serves for 15 seconds. While a mail stays open it is asked again after 30 seconds at the earliest, and only when agent-mail's store changed. A closed window asks nothing.
+  - **Checks.** `selftest` holds the states and the line; `agent-mail-panel-selftest` and the mail queue's window check hold the tick, a begun text and an agent that ended before the press. **Not proven yet:** the clicks on the installed app, and waking a cold session this way.
+  - **Not in this change:** clearing a read mail from the list, and a reopen command for `agy` chats.
+
 - **Reading the agents' logs no longer holds all of them in memory at once.** A log of Vitals' memory every 2 minutes (06:53 to 12:44) showed about 130 MB with one window and 160 MB with two, and 477 and 493 MB at 09:50 and 09:54, just under the 500 MB Vitals may use. 24 agents were listed that morning.
   - **Why, as far as measured.** What `FileHandle` reads stays until the memory pool around it ends, and a scan reads up to 1 MB of every Claude Code log and 4 MB of every `agy` log in one pool. 200 files of 1 MB held 200 MB in a test, with a pool for each file nothing. Whether this explains the whole peak is not known: it has not come back since.
   - **Numbers.** Highest memory of one command on the real logs with 9 agents, debug build: `vitals transcripts` 49 to 34 MB, `vitals burn` 36 to 24 MB, `vitals gemini` 24 to 18 MB.

@@ -1,6 +1,7 @@
 import AppKit
 import SQLite3
 import SwiftUI
+import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
@@ -514,6 +515,95 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("The mail queue feature kept its closed window's mail.")
         }
         try runRemoval()
+        try runContact()
+    }
+
+    /// Writing to a mail's recipient. A stand-in gives the list of agents; nobody is written to or woken.
+    private static func runContact() throws {
+        func wait(_ what: String, until done: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(8)
+            while !done(), Date() < deadline {
+                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
+            }
+            if !done() { throw CommandError.failure("The mail contact check timed out: \(what).") }
+        }
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitals-mail-contact-panel-\(getpid())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try MailQueueFixture.write(to: root)
+        let helper = root.appendingPathComponent("agent-mail"), roster = root.appendingPathComponent("roster.json")
+        try Data("""
+        #!/bin/sh
+        [ "$*" = "list --json --snapshot" ] || exit 2
+        cat "$(dirname "$0")/roster.json"
+        """.utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+
+        @MainActor final class Record {
+            var written: [(name: String, reference: String)] = []
+            var copied: [String] = []
+        }
+        let record = Record()
+        let home = ClaudeHome(root: root.appendingPathComponent("claude", isDirectory: true))
+        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true,
+                                   contacts: MailContactReader(client: AgentMailClient(executable: helper, state: root),
+                                                               home: home, keeps: 0),
+                                   pause: .milliseconds(40), writePasteboard: { record.copied.append($0) })
+        model.write = { mail, peer in record.written.append((peer.name, MailContact.reference(to: mail))) }
+        let panel = MailQueuePanel(model: model, autosave: false)
+        panel.alphaValue = 0
+        model.isInView = { true }
+        panel.open(activating: false)
+        defer { panel.close() }
+        try wait("the first read") { model.loaded }
+        guard let mail = model.queue.mails.first(where: { $0.kind.isPeerMail && $0.recipientID.hasPrefix("claude:") && $0.longText == nil && !$0.messageID.isEmpty }) else {
+            throw CommandError.failure("The invented queue has no mail to a Claude Code session.")
+        }
+        let session = String(mail.recipientID.dropFirst("claude:".count))
+        func list(_ state: String) throws {
+            // The first has the name of the recipient and another inbox: the name must not find it.
+            let other = #"{"name":"reviewer","label":"x","harness":"claude","session":"other","live":true,"cwd":"/work"}"#
+            let its = #"{"name":"its-inbox","label":"x","harness":"claude","session":"\#(session)","cwd":"/work",\#(state)}"#
+            try Data("[\(other),\(its)]".utf8).write(to: roster)
+        }
+        let message = "Message \(mail.recipient)"
+
+        try list(#""live":true,"reachable":true"#)
+        model.selection = mail.id
+        try wait("the working recipient") { model.contact == .works }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", message], inOrder: false)
+        model.message(about: mail)
+        try wait("Message agents for the recipient") { record.written.count == 1 }
+        guard record.written[0].name == "its-inbox", record.written[0].reference.contains(mail.messageID) else {
+            throw CommandError.failure("The button chose another agent, or lost the mail: \(record.written).")
+        }
+
+        // It ended before the press: nothing opens, and its conversation can be opened again.
+        let project = home.root.appendingPathComponent("projects").appendingPathComponent(ClaudeTranscripts.slug("/work"))
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try Data().write(to: project.appendingPathComponent(session + ".jsonl"))
+        try list(#""live":false,"reachable":false,"signedOut":"2026-12-26T10:00:00Z""#)
+        model.message(about: mail)
+        let command = "cd '/work' && claude --resume '\(session)'"
+        try wait("the recipient that ended") { model.contact == .ended(reopen: command) }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", "Copy reopen command"], inOrder: false)
+        model.copyReopen(command)
+        guard record.written.count == 1, record.copied == [command] else {
+            throw CommandError.failure("Message agents opened for an agent that ended, or its command was not copied.")
+        }
+
+        // Without a list nothing is claimed, and the button asks again.
+        try FileManager.default.removeItem(at: roster)
+        model.message(about: mail)
+        try wait("the missing list") { model.contactProblem != nil && model.contact == nil }
+        try Data("[]".utf8).write(to: roster)
+        model.message(about: mail)
+        try wait("the recipient that is not listed") { model.contact == .gone }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text"], inOrder: false)
+        guard record.written.count == 1 else { throw CommandError.failure("Message agents opened for nobody.") }
     }
 
     /// Taking a mail back in the window. A stand-in answers as agent-mail does and changes the

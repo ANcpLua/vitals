@@ -150,6 +150,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         adapters.start(onChange: launcherChanged)
         mailQueue.onStatusChange = launcherChanged
         mailQueue.currentName = { [weak self] name in self?.agentMail.shownName(name) }
+        mailQueue.write = { [weak self] peer, reference in
+            guard let self else { return }
+            mailWindow().open()
+            agentMail.write(to: peer, beginning: reference)
+        }
         mcp.sessionDirectories = { [weak self] in self?.claude.sessionDirectories ?? [] }
         transcripts.model = { [weak self] in self?.claude.model() }
         system.onVisibilityChange = { [weak self] visible in
