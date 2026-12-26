@@ -244,10 +244,10 @@ button stands what a message meets, and **Message agents** says it again above *
 - **Cold**: the message wakes it too, and it reads its whole context again at full price. The line
   says for how long it has been idle and about how many tokens that is.
 - **Idle, and nothing wakes it**, or a **web or cloud chat**: it reads the message with its next turn.
-- **Ended**: agent-mail takes no mail for it. If this Mac still has a Claude Code session's
-  conversation, **Copy reopen command** stands in the button's place. Run the command in a
+- **Ended**: agent-mail takes no mail for it. If no process has a Claude Code session open
+  and this Mac still has its conversation, **Copy reopen command** stands in the button's place. Run the command in a
   terminal; once the session is back, you can message it.
-- **No longer there**, or its address is closed: the line says so and there is no button.
+- **No longer there**, or not reachable: the line says so and there is no button.
 
 With the keyboard, the arrow keys move through the list, and Tab goes from the list to the
 mail's text, to each button and back to the list; Shift-Tab goes the other way and Space

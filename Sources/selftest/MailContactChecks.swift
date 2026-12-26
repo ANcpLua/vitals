@@ -19,8 +19,8 @@ func runMailContactChecks() {
     expect(MailContact(peer(parked: true), cold: cold) == .nextTurn, "an agent that nothing wakes is said to be woken")
     expect(MailContact(peer("cloud")) == .hosted, "a web chat")
     expect(MailContact(peer(reachable: false, ended: true), reopen: "command").reopen == "command", "an ended agent lost its command")
-    expect(MailContact(peer(reachable: false), reopen: "command") == .closed,
-           "an agent that still runs offers to open its conversation a second time")
+    expect(MailContact(peer(reachable: false), reopen: "command").reopen == "command" && MailContact(peer(reachable: false)) == .closed,
+           "a session that no process has open does not offer the way back, or claims one")
     expect(MailContact(peer(reachable: false, oneshot: true)) == .ended(reopen: nil), "a one-shot run that is over")
     expect(MailContact(nil) == .gone, "an inbox that is not listed")
 
