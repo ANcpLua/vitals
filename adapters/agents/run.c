@@ -365,10 +365,11 @@ static bool read_parents(other *agy) {
 
 /* agent-mail numbers every chat since 2026-12-24 (mail_names.py: spell, by_id). The number is the chat, and the role
  * before it only says what it does: `localWorker-47`, or `localOrchestrator-46` for every other one. A hosted chat has
- * its number from the relay, as `cloud-07`. `@cordinator` has no number. */
+ * its number from the relay, as `cloud-07`. The chat that no rule touches has no number: the held row 0 of `names` says
+ * which session it is, under whatever name (until 2026-12-26 the name `cordinator` was asked for as well). */
 #define NUMBERED(what) "(SELECT " what " FROM mail.names WHERE names.id = peers.id AND held = 1 AND n > 0 " \
-    "AND NOT (lower(peers.address) = 'cordinator' AND EXISTS(SELECT 1 FROM mail.names AS kept WHERE kept.id = peers.id " \
-    "AND kept.n = 0 AND kept.held = 1)) ORDER BY since, n LIMIT 1)"
+    "AND NOT EXISTS(SELECT 1 FROM mail.names AS kept WHERE kept.id = peers.id AND kept.n = 0 AND kept.held = 1) " \
+    "ORDER BY since, n LIMIT 1)"
 
 /* The whole answer, and when the next row lapses without anybody writing to the database. */
 static char *listing(double now, double *lapse) {

@@ -181,9 +181,15 @@ with tempfile.TemporaryDirectory() as folder:
         if [a for a in ('@localWorker-06', '@localWorker-07') if roles[a] == 'orchestrator'] != [leads]:
             fail(f'@orchestrator is {said}, and the roles are {roles}')
     (state / 'orchestrator.json').unlink()
+    # Row 0 names a session: the chat that no rule touches keeps its place under a new name, and has a number
+    # again once agent-mail no longer holds that row for it.
     register('agy:twin', 'neon-twin', address='renamed')
+    if '@renamed' not in rows() or '@localWorker-08' in rows():
+        fail(f'the chat that no rule touches got a number with its new name: {sorted(map(str, rows()))}')
+    with database:
+        database.execute('UPDATE names SET held=0 WHERE n=0')
     if '@localWorker-08' not in rows():
-        fail('a chat that gave up the name @cordinator has no number')
+        fail('a chat that gave up the place that no rule touches has no number')
     with database:
         database.execute('DROP TABLE names')
         # The relay numbers the hosted chats.
