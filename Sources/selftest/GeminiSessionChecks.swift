@@ -10,6 +10,7 @@ func runGeminiSessionChecks() {
     checkGeminiUsageParsing()
     checkAgyTranscriptParsing()
     checkAgySessionExit()
+    checkAgyWindows()
     checkChromiumSNSSParsing()
     checkGeminiSessionStoreEndToEnd()
     // With the record that drops the oldest pages of a tab, which the fixture has no use for.
@@ -77,6 +78,81 @@ private func checkGeminiUsageParsing() {
         }
     } catch {
         fail("GeminiUsageParser threw on valid agy usage JSON: \(error)")
+    }
+}
+
+/// Chats on the shared server: which process is whose window, and Exit ends that one alone.
+private func checkAgyWindows() {
+    let a = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", b = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
+    func line(_ clock: String, _ message: String) -> String { "I1226 \(clock).123456     800 example.go:42] \(message)\n" }
+    func started(_ pid: Int32) -> String { line("07:15:10", "Starting language server process with pid \(pid)") }
+    func shows(_ id: String, at clock: String = "07:15:18") -> String { line(clock, "Streaming conversation \(id)") }
+    func window(_ pid: Int32, _ path: String, _ pieces: String...) -> AgyWindow {
+        var log = AgyWindow.Log()
+        pieces.forEach { log.append($0) }
+        return AgyWindow(pid: pid, logPath: path, log: log)
+    }
+    let helper = line("07:16:00", "Starting conversation update stream for \(b)")
+    let stopped = line("08:00:00", "Stopping conversation stream")
+    let cases: [(String, [AgyWindow], [String: Int32])] = [
+        ("two windows, a helper's stream is no chat", [window(11, "1", started(11), shows(a) + helper), window(12, "2", started(12) + shows(b))], [a: 11, b: 12]),
+        ("a window that went to another chat", [window(11, "1", started(11) + shows(a), stopped + shows(b, at: "08:00:01"))], [b: 11]),
+        ("a window that left its chat", [window(11, "1", started(11) + shows(a) + stopped)], [:]),
+        ("one chat in two windows", [window(11, "1", started(11) + shows(a)), window(12, "2", started(12) + shows(a))], [:]),
+        ("two windows with one log", [window(11, "1", started(11) + shows(b)), window(12, "1", started(11) + shows(b))], [:]),
+        ("a log that two windows wrote", [window(11, "1", started(11) + stopped + shows(a))], [:]),
+        ("a log of another process", [window(11, "1", started(12) + shows(a))], [:]),
+        ("text that only quotes such lines", [window(11, "1", started(11) + "Streaming conversation \(a)\n" + line("07:16:00", "said: Streaming conversation \(a)"))], [:])
+    ]
+    for (name, windows, expected) in cases where AgyWindow.byConversation(windows) != expected {
+        fail("agy windows, \(name): \(AgyWindow.byConversation(windows))")
+    }
+
+    // Two real processes stand in for the windows. This one stands in for the server.
+    let home = GeminiHome(root: FileManager.default.temporaryDirectory.appendingPathComponent("vitals-agy-windows-\(UUID().uuidString)", isDirectory: true))
+    defer { try? FileManager.default.removeItem(at: home.root) }
+    do {
+        for directory in [home.logDirectory, home.daemonDirectory] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try Data(#"{"pid":\#(getpid()),"port":50555}"#.utf8).write(to: home.sharedServerURL)
+        func open(_ name: String, _ chat: String) throws -> (process: Process, log: FileHandle) {
+            let url = home.logDirectory.appendingPathComponent(name)
+            try Data().write(to: url)
+            let process = Process(), log = try FileHandle(forWritingTo: url)
+            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            process.arguments = ["60"]
+            process.standardError = log
+            try process.run()
+            try log.write(contentsOf: Data((started(process.processIdentifier) + shows(chat)).utf8))
+            return (process, log)
+        }
+        let first = try open("cli-1.log", a), second = try open("cli-2.log", b)
+        defer { [first, second].forEach { $0.process.terminate() } }
+        let pids = [getpid(), first.process.processIdentifier, second.process.processIdentifier]
+        func windows() -> [String: Int32] { GeminiSessionStore.windowPIDs(home: home, agyPIDs: pids, server: getpid()) }
+        guard windows() == [a: pids[1], b: pids[2]] else { fail("agy windows were not found by their logs: \(windows())") }
+
+        func chat(_ id: String, window: Int32?) -> GeminiSession {
+            GeminiSession(environment: .antigravity, sessionId: id, pid: getpid(), status: .idle, isSharedServer: true, windowPID: window)
+        }
+        guard chat(a, window: nil).processText == "shared server", chat(a, window: getpid()).ownPID == nil,
+              chat(a, window: 11).processText == "shared server · window pid 11",
+              chat(a, window: 11).plainLine().contains("shared server pid \(getpid())  ·  window pid 11  ·") else {
+            fail("a chat on the shared server must not show the server's pid as its own: \(chat(a, window: 11).plainLine())")
+        }
+        // The first window goes to another chat after its card was drawn.
+        try first.log.write(contentsOf: Data((stopped + shows(b, at: "08:00:01")).utf8))
+        let moved = AgySessionExit.end(chat(a, window: pids[1]), home: home, agyPIDs: pids)
+        try first.log.write(contentsOf: Data((line("08:00:02", "Stopping conversation stream") + shows(a, at: "08:00:03")).utf8))
+        guard moved == .notRunning, first.process.isRunning,
+              AgySessionExit.end(chat(a, window: nil), home: home, agyPIDs: pids) == .sharedServer,
+              AgySessionExit.end(chat(a, window: pids[1]), home: home, agyPIDs: pids) == .exited,
+              !first.process.isRunning, second.process.isRunning else {
+            fail("Exit on a shared-server chat must end its window and no other process: \(moved)")
+        }
+    } catch {
+        fail("agy windows fixture error: \(error)")
     }
 }
 

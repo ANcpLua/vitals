@@ -1215,7 +1215,7 @@ enum MenuInteractionChecks {
         )
         guard let detachedRow = detachedModel.rows.first,
               detachedRow.context == "agy (detached) · neon xhigh · /example",
-              detachedModel.copyText(for: detachedRow).contains("State & PID: working (detached) · pid 55099"),
+              detachedModel.copyText(for: detachedRow).contains("State: working (detached on shared server)\n"),
               detachedModel.usageBars.map(\.label) == ["Gemini · 5-hour", "Gemini · Weekly"] else {
             throw CommandError.failure("Detached shared-server agy row or compact Gemini usage bars did not match.")
         }
@@ -1223,6 +1223,17 @@ enum MenuInteractionChecks {
         detachedView.update(detachedRow, model: detachedModel, expanded: true)
         guard detachedView.exitButton.isHidden else {
             throw CommandError.failure("Shared-server agy cards must hide Exit so one card never kills the shared server.")
+        }
+        for (window, offered) in [(nil, false), (55_100, true)] as [(Int32?, Bool)] {
+            let attached = GeminiSession(environment: .antigravity, sessionId: detachedSession.sessionId, pid: 55_099,
+                                         status: .idle, cwd: "/example", isSharedServer: true, windowPID: window)
+            let attachedModel = ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now, gemini: [attached])
+            detachedView.update(attachedModel.rows[0], model: attachedModel, expanded: true)
+            guard detachedView.exitButton.isHidden != offered,
+                  !attachedModel.copyText(for: attachedModel.rows[0]).contains("55099"),
+                  (AgentsPanelModel(section: attachedModel).exitKey(for: attachedModel.rows[0]) != nil) == offered else {
+                throw CommandError.failure("A shared-server card offers Exit when its window is known, and only then: \(String(describing: window))")
+            }
         }
         let usageSection = ClaudeSectionView(model: detachedModel, width: MenuBarController.menuWidth)
         usageSection.layoutSubtreeIfNeeded()
