@@ -347,6 +347,20 @@ enum MenuInteractionChecks {
               ["Copy", "Copy log", "Reveal", "Exit"].allSatisfy({ name in open.contains { $0.label == name } }) else {
             throw CommandError.failure("An open card in the window offers \(open.map(\.label)).")
         }
+        func exit() -> NSRect? {
+            _ = buttons()
+            let frame = NSSelectorFromString("accessibilityFrame")
+            let button = elements(content).first { ask($0, "accessibilityRole") == "AXButton" && ask($0, "accessibilityLabel")?.hasPrefix("Exit") == true } as AnyObject?
+            guard let button, button.responds(to: frame), let method = button.method(for: frame) else { return nil }
+            return unsafeBitCast(method, to: (@convention(c) (AnyObject, Selector) -> NSRect).self)(button, frame)
+        }
+        let place = exit()
+        panel.store.leftBehind = { _ in "1 unread mail" }
+        panel.store.exitClicked(for: mains[0])
+        let asking = exit()
+        guard let place, let asking, asking.minY == place.minY, elements(content).contains(where: { ask($0, "accessibilityValue")?.hasPrefix("Exit leaves") == true || ask($0, "accessibilityLabel")?.hasPrefix("Exit leaves") == true }) else {
+            throw CommandError.failure("The question of Exit moved the button away from the pointer: \(String(describing: place)) to \(String(describing: asking))")
+        }
         // The cache line draws its gauge; the cells that stand for it are for plain text only.
         let spoken = elements(content).filter { ask($0, "accessibilityRole") == "AXStaticText" }.flatMap { [ask($0, "accessibilityLabel"), ask($0, "accessibilityValue")].compactMap(\.self) }
         guard spoken.contains(where: { $0.hasPrefix("cache ● ") && $0.contains("left") }), !spoken.contains(where: { $0.contains("▓") || $0.contains("░") }) else {

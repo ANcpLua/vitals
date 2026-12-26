@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- **Agents window: the second click on Exit finds the button.** With mail or a report left behind, the sentence "Exit leaves 1 unread mail" came above the buttons and pushed **Exit?** down, so a second click at the same place closed the card instead (a click test at 12:41). The sentence stands below the buttons now, and `menu-overflow-selftest` holds the button in its place.
+  - **Proven by clicks** on the installed `ad77999`, on test chats of their own: **Exit** closes the window, signs the chat out and the card goes, while the shared server and the other chats run on. A chat that was writing signed itself in again with its next hook and kept its card and **Exit**; a second **Exit** after its turn ended it. A chat without a window is signed out. **Not clicked:** **Exit** on a card in the menu, and a chat that owes a report.
 - **Checklists: going from list to list stays fast.** Every switch in the window made the next one slower, for as long as the window was open.
   - **Why.** The right side was replaced directly inside the split view (`HSplitView`), and that keeps something of each side it had. A split view replaced by a plain row did not do it, and leaving out the sidebar, the rows' menus, checkboxes or the text field changed nothing.
   - **The change.** The right side stands in a view of its own, which stays when its content changes.
