@@ -33,6 +33,12 @@ func runChecklistGroupChecks() {
     let many = (0..<20).flatMap { number in (0..<2).map { list("List \($0)", "Projects/p\(number)") } }
     expect(ChecklistGroups.of(many).values.allSatisfy { (0..<ChecklistGroups.shades).contains($0.shade) }, "a colour that does not exist")
 
+    // The column with the blocks: half the window, at most the standard width, and a chosen one where it fits.
+    for (chosen, window, width) in [(nil, 1120, 520), (nil, 800, 400), (nil, 600, 260), (700, 1120, 700), (700, 900, 560), (50, 900, 240)]
+        as [(Double?, Double, Double)] {
+        let shown = ChecklistSidebar.width(chosen: chosen, window: window)
+        expect(shown == width, "the blocks are \(shown) wide in a window of \(window)")
+    }
     expect(ChecklistShade.all.count == ChecklistGroups.shades, "a project without a colour of its own")
     for shade in ChecklistShade.all + [.none] {
         expect(shade.ground.contrast(to: shade.counter) >= 4.5 && shade.ground.contrast(to: ChecklistShade.white) >= 4.5,

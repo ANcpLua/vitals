@@ -13,7 +13,9 @@ struct ChecklistBrowser: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HSplitView {
+            GeometryReader { window in
+              let width = ChecklistSidebar.width(chosen: model.sidebarWidth, window: window.size.width)
+              HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
                         model.creating = true
@@ -21,6 +23,7 @@ struct ChecklistBrowser: View {
                         Label("New checklist", systemImage: "plus")
                     }
                     .keyboardShortcut("n")
+                    .controlSize(.large)
                     .padding(12)
 
                     List(selection: Binding<ChecklistSelection?>(
@@ -33,21 +36,24 @@ struct ChecklistBrowser: View {
                         }
                     )) {
                         if model.showsForYou {
-                            Section("For you") {
+                            Section {
                                 let selected = !model.creating && model.selection == .forYou
                                 // The list's own icon and badge keep a dark colour on the selected row.
                                 HStack(spacing: 6) {
                                     Image(systemName: "person")
                                     Text("Waiting for you").lineLimit(1)
                                     Spacer(minLength: 4)
-                                    Text("\(model.waitingCount)").font(.caption).monospacedDigit()
+                                    Text("\(model.waitingCount)").monospacedDigit()
                                 }
+                                    .font(ChecklistRow.titleFont)
                                     .accessibilityElement(children: .ignore)
                                     .accessibilityLabel("Waiting for you, \(model.waitingCount)")
                                     .foregroundStyle(selected ? Color.white : Color.primary)
                                     .modifier(ChecklistBlock(shade: .none, selected: selected, isPlain: !selected))
                                     .help("Open items that wait for you, collected from every checklist.")
                                     .tag(ChecklistSelection.forYou)
+                            } header: {
+                                Text("For you").font(ChecklistRow.lineFont.weight(.semibold))
                             }
                         }
                         blocks
@@ -92,10 +98,11 @@ struct ChecklistBrowser: View {
                     .help("How Vitals tells you when an agent puts a new item in front of you. Choosing a sound plays it.")
                     .padding(12)
                 }
-                .frame(minWidth: 150, idealWidth: 190, maxWidth: 290)
+                .frame(width: width)
 
-                // One view of its own for the split view, which otherwise keeps something of every pane that was
-                // replaced here: each switch between two lists made the next one 1 ms slower (2026-12-26).
+                ChecklistSidebarEdge(width: width, window: window.size.width, model: model)
+                    .zIndex(1)
+
                 VStack(spacing: 0) {
                     switch model.activePane {
                     case .forYou:
@@ -112,7 +119,9 @@ struct ChecklistBrowser: View {
                         Spacer()
                     }
                 }
-                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+              }
+              .coordinateSpace(.named(ChecklistSidebarEdge.space))
             }
             if let saved = model.lastArchived {
                 Divider()
@@ -169,7 +178,7 @@ struct ChecklistBrowser: View {
         let entries = model.layout.entries
         if !entries.isEmpty {
             let lists = Dictionary(model.lists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            Section("In progress") {
+            Section {
                 ForEach(entries, id: \.self) { entry in
                     switch entry {
                     case .project(let name):
@@ -186,6 +195,8 @@ struct ChecklistBrowser: View {
                     guard let first = source.first else { return }
                     model.arrange(model.layout.moving(from: first, to: target))
                 }
+            } header: {
+                Text("In progress").font(ChecklistRow.lineFont.weight(.semibold))
             }
         }
     }
@@ -196,12 +207,12 @@ struct ChecklistBrowser: View {
 
     private func stackName(_ name: String, entry: ChecklistLayout.Entry) -> some View {
         Text(name.isEmpty ? "No project" : name)
-            .font(.caption.weight(.semibold))
+            .font(ChecklistRow.lineFont.weight(.semibold))
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 6)
+            .padding(.top, 8)
             .contentShape(Rectangle())
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 2, trailing: 4))
             .selectionDisabled()
@@ -214,8 +225,10 @@ struct ChecklistBrowser: View {
     @ViewBuilder
     private func section(_ heading: String, lists: [WorkChecklist], areBlocks: Bool) -> some View {
         if !lists.isEmpty {
-            Section(heading) {
+            Section {
                 ForEach(lists, id: \.id) { row($0, isBlock: areBlocks) }
+            } header: {
+                Text(heading).font(ChecklistRow.lineFont.weight(.semibold))
             }
         }
     }
@@ -251,6 +264,49 @@ private extension Color {
     }
 }
 
+/// The edge between the blocks and the open list. Dragging it, its arrow keys and VoiceOver change the width, which
+/// stays until somebody changes it again.
+private struct ChecklistSidebarEdge: View {
+    static let space = "checklists"
+    let width: Double
+    let window: Double
+    let model: ChecklistPanelModel
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor))
+            .frame(width: 1)
+            // A line to look at, and room to take hold of it that leaves no gap beside the column.
+            .contentShape(Rectangle().inset(by: -4))
+            .pointerStyle(.columnResize)
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.space))
+                .onChanged { model.sidebarWidth = fitting($0.location.x) }
+                .onEnded { keep($0.location.x) })
+            .focusable(interactions: .activate)
+            .onKeyPress(.leftArrow) { keep(width - 20); return .handled }
+            .onKeyPress(.rightArrow) { keep(width + 20); return .handled }
+            .help("Drag to make the blocks wider or narrower.")
+            .accessibilityElement()
+            .accessibilityLabel("Width of the checklists column")
+            .accessibilityValue("\(Int(width)) points")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: keep(width + 20)
+                case .decrement: keep(width - 20)
+                @unknown default: break
+                }
+            }
+    }
+
+    private func fitting(_ width: Double) -> Double { ChecklistSidebar.width(chosen: width, window: window) }
+
+    private func keep(_ width: Double) {
+        let fitted = fitting(width)
+        model.sidebarWidth = fitted
+        model.keepSidebarWidth?(fitted)
+    }
+}
+
 /// The title of the agent's chat and the names it had before, in one line.
 /// - Parameter heading: The project's name above the block. A chat that is called the same would only repeat it.
 @MainActor
@@ -272,12 +328,16 @@ struct ChecklistRow: View {
     let isBlock: Bool
     let shade: ChecklistShade
 
+    // Half as large again as the text beside them: the blocks are what one looks for here.
+    static let titleFont = Font.system(size: 20)
+    static let lineFont = Font.system(size: 15)
+
     var body: some View {
         // A finished list is a plain row until it is selected.
         let isPlain = !isBlock && !selected
-        VStack(alignment: .leading, spacing: 4) {
-            Text(list.title).fontWeight(isPlain ? .regular : .medium).lineLimit(2)
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(list.title).font(Self.titleFont.weight(isPlain ? .regular : .medium)).lineLimit(3)
+            HStack(spacing: 7) {
                 if let left = list.leftText {
                     badge(left, symbol: list.items.allSatisfy(\.done) ? "checkmark" : nil, isPlain: isPlain,
                           words: Color(shade.ground), ground: Color(shade.counter))
@@ -290,8 +350,7 @@ struct ChecklistRow: View {
                 }
             }
             if !otherNames.isEmpty {
-                // One line, so that more blocks fit; the opened list shows all of it.
-                Text(otherNames).font(.caption).lineLimit(1).foregroundStyle(isPlain ? Color.secondary : Color.white)
+                Text(otherNames).font(Self.lineFont).lineLimit(2).foregroundStyle(isPlain ? Color.secondary : Color.white)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -306,12 +365,12 @@ struct ChecklistRow: View {
             Text(text).lineLimit(1).truncationMode(.middle)
         }
         if isPlain {
-            label.font(.caption).foregroundStyle(.secondary)
+            label.font(Self.lineFont).foregroundStyle(.secondary)
         } else {
-            label.font(.caption.weight(.semibold))
+            label.font(Self.lineFont.weight(.semibold))
                 .foregroundStyle(words)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
                 .background(Capsule().fill(ground))
         }
     }
@@ -325,10 +384,10 @@ private struct ChecklistBlock: ViewModifier {
     let isPlain: Bool
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RoundedRectangle(cornerRadius: 10)
         content
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .background(shape.fill(isPlain ? Color.clear : Color(shade.ground)))
             .overlay {
                 if selected {
