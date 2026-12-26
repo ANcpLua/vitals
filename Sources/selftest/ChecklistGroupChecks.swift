@@ -33,6 +33,22 @@ func runChecklistGroupChecks() {
     let many = (0..<20).flatMap { number in (0..<2).map { list("List \($0)", "Projects/p\(number)") } }
     expect(ChecklistGroups.of(many).values.allSatisfy { (0..<ChecklistGroups.shades).contains($0.shade) }, "a colour that does not exist")
 
+    // One message for a project's open lists, and the agent it is suggested for.
+    let orchard = ChecklistHandover(with: lists[2].id, lists: lists, groups: groups)
+    expect(orchard?.lists.map(\.title) == ["Orchard map", "Apple sorter", "Rules for pruning"]
+           && ChecklistHandover(with: lists[7].id, lists: lists, groups: groups) == nil, "the lists that go to one agent")
+    expect(lists.filter { orchard?.message.contains($0.id) == true }.count == 3 && (orchard?.message.utf8.count ?? 0) < 1_500,
+           "the message lacks a list or is long: \(orchard?.message ?? "")")
+    func peer(_ name: String, _ folder: String = "") -> AgentMailPeer {
+        AgentMailPeer(name: name, label: name, harness: "claude", session: name, live: false, cwd: folder, reachable: true)
+    }
+    let maker = peer("lead"), neighbour = peer("near", "/Users/sample/Projects/orchard"), stranger = peer("far", "/elsewhere")
+    let cold = MailContact.cold(idle: 9_000, tokens: 900_000)
+    expect(orchard?.agent(among: [(stranger, .works), (neighbour, .works), (maker, .wakes)])?.name == "lead"
+           && orchard?.agent(among: [(stranger, .works), (neighbour, .works), (maker, cold)])?.name == "near"
+           && orchard?.agent(among: [(stranger, .works), (neighbour, .nextTurn), (maker, cold)]) == nil,
+           "a cold agent, or one that knows nothing of the lists, is suggested")
+
     let agent = ChecklistActor(name: "lead", human: false)
     if var work = try? WorkChecklist(title: "Work", workspace: "/w", actor: agent) {
         expect(!work.allTicked, "a list without items counts as done")

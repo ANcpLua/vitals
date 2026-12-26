@@ -334,6 +334,12 @@ private struct ChecklistDetail: View {
                     Button("Reopen") { model.save { try $0.reopen(list.id, actor: .user) } }
                 }
             }
+            if let handover = model.handover(with: list) {
+                Button("Hand \(handover.lists.count) open lists of \(handover.project) to one agent…") {
+                    model.handOver?(handover)
+                }
+                .help("Opens Message agents with these lists and a warm agent that knows them. Nothing is sent yet.")
+            }
             let mine = list.items.filter(\.forHuman)
             let others = list.items.filter { !$0.forHuman }
             List {

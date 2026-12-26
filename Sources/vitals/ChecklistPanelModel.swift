@@ -35,6 +35,13 @@ final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var lists: [WorkChecklist] = []
     /// The project each open list belongs to, by the list's ID.
     @Published private(set) var groups: [String: ChecklistGroups.Group] = [:]
+    /// Opens a message with the open lists of a project, or nil for a window that writes to nobody.
+    var handOver: (@MainActor (ChecklistHandover) -> Void)?
+    /// What goes to one agent together with this list.
+    func handover(with list: WorkChecklist) -> ChecklistHandover? {
+        guard handOver != nil, groups[list.id] != nil else { return nil }
+        return ChecklistHandover(with: list.id, lists: lists.map(ChecklistSummary.init), groups: groups)
+    }
     @Published private(set) var peers: [AgentMailPeer] = []
     @Published private(set) var loadError: String?
     @Published var editError: String?

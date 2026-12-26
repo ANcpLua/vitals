@@ -25,14 +25,26 @@ final class MailContactReader {
 
     /// The inbox is the key, never the name: a new chat can have the name of one that ended.
     func find(_ inboxID: String) async throws -> Found {
-        let peers: [AgentMailPeer]
-        if let last, Date().timeIntervalSince(last.at) < keeps {
-            peers = last.peers
-        } else {
-            peers = try await client.roster(snapshot: true)
-            last = (Date(), peers)
+        await look(at: try await roster().first { "\($0.harness):\($0.session)" == inboxID })
+    }
+
+    /// The agents on this Mac that pass the test and take mail, each with what a message meets there.
+    func all(where fits: (AgentMailPeer) -> Bool) async throws -> [(peer: AgentMailPeer, contact: MailContact)] {
+        var found: [(peer: AgentMailPeer, contact: MailContact)] = []
+        for peer in try await roster() where peer.name != "human" && AgentMailReach(peer).takesMail && fits(peer) {
+            found.append((peer, await look(at: peer).contact))
         }
-        let peer = peers.first { "\($0.harness):\($0.session)" == inboxID }
+        return found
+    }
+
+    private func roster() async throws -> [AgentMailPeer] {
+        if let last, Date().timeIntervalSince(last.at) < keeps { return last.peers }
+        let peers = try await client.roster(snapshot: true)
+        last = (Date(), peers)
+        return peers
+    }
+
+    private func look(at peer: AgentMailPeer?) async -> Found {
         guard let peer, peer.harnessKind == .claude, !peer.live else {
             return Found(contact: MailContact(peer), peer: peer)
         }

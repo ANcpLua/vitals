@@ -500,6 +500,15 @@ enum AgentMailPanelChecks {
             throw CommandError.failure("A mail of the test queue ticked an agent.")
         }
         model.draft = ""
+        // A whole message can go out as it is, once somebody is ticked.
+        model.write(to: nil, beginning: "Read these lists.", whole: true, nobody: "Nobody is warm.")
+        guard model.delivery == "Nobody is warm.", !model.canSend else {
+            throw CommandError.failure("A message without an agent can be sent, or does not say why nobody is ticked.")
+        }
+        model.selection = ["first"]
+        guard model.canSend else { throw CommandError.failure("A whole message can't be sent as it is.") }
+        model.selection = []
+        model.draft = ""
         guard model.selection.isEmpty, !model.recipients.contains(where: { $0.name == "idle" }) else {
             throw CommandError.failure("The agent of a mail stayed chosen after its text was gone.")
         }
