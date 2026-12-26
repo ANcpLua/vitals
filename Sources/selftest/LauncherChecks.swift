@@ -11,6 +11,16 @@ func runLauncherChecks() {
     func expect(_ condition: Bool, _ message: String) {
         if !condition { fail("launcher: \(message)") }
     }
+    // The open menu ends before its screen does. The numbers are those of 2026-12-26: a screen of 1470
+    // points and a menu of 926 that stood from 583 to 1509.
+    expect(MenuFit.widthLimit(menuLeft: 583, menuRight: 1509, screenRight: 1470, least: 388) == 879,
+           "a menu past the screen's right edge was not told the width that fits from its left edge on")
+    expect(MenuFit.widthLimit(menuLeft: 544, menuRight: 1470, screenRight: 1470, least: 388) == nil
+               && MenuFit.widthLimit(menuLeft: 544, menuRight: 1470.4, screenRight: 1470, least: 388) == nil
+               && MenuFit.widthLimit(menuLeft: 1043, menuRight: 1431, screenRight: 1470, least: 388) == nil,
+           "a menu that lies within its screen was made narrower")
+    expect(MenuFit.widthLimit(menuLeft: 1300, menuRight: 1688, screenRight: 1470, least: 388) == 388,
+           "a menu was made narrower than its one column")
     for tone in LauncherStatus.Tone.allCases where tone != .neutral {
         expect(tone.mark != nil, "the tone \(tone.rawValue) has no mark, so its colour would be the only sign")
     }
