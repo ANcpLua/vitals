@@ -230,7 +230,7 @@ final class MailDatabaseReader: @unchecked Sendable {
             id: row[0], name: row[1], address: row[2], naming: Array(row[3...9]),
             active: number(11) != 0, until: number(12), oneshot: number(13) != 0, lastCall: number(14),
             unreadCount: Int(number(15)), openRequests: Int(number(16)),
-            waiter: Double(row[17]).flatMap { Int32(exactly: $0) }, holdsUntouchedName: number(10) != 0
+            waiter: Double(row[17]).flatMap { Int32(exactly: $0) }, isUntouched: number(10) != 0
         )
     }
 

@@ -227,16 +227,19 @@ public final class MailQueueStore: @unchecked Sendable {
         let unread = peerColumns.contains("unread_count") ? "unread_count" : "NULL"
         // agent-mail numbers every chat on this Mac since 2026-12-24 and calls it by that number
         // (`spell` and `by_id` in its `mail_names.py`, read at dotfiles 9b2f5f9 on 2026-12-26; the
-        // adapter `agents` reads the same). The chat that keeps the name `cordinator` has no number.
+        // adapter `agents` reads the same). The chat that no rule touches has no number: the held
+        // row 0 of `names` says which session that is, whatever its name. Until 2026-12-26 the name
+        // `cordinator` was asked for here as well, so that chat got a number when Alexander renamed
+        // it. agent-mail decides by the row alone from dotfiles 7dd8e12 on (read on its branch that
+        // day); the one before takes the row from a chat that no longer has the name.
         // A store from before has no such table, and its chats keep the names they have.
         let names = columns(db, of: "names") ?? []
         let numbered = names.isSuperset(of: ["n", "id", "role", "since", "held"]) && peerColumns.contains("address")
             ? """
               COALESCE((SELECT 'local' || CASE WHEN role = 'Worker' THEN 'Worker' ELSE 'Orchestrator' END || printf('-%02d', n)
                         FROM names WHERE names.id = peers.id AND held = 1 AND n > 0
-                          AND NOT (lower(COALESCE(peers.address,'')) = 'cordinator'
-                                   AND EXISTS (SELECT 1 FROM names AS kept
-                                               WHERE kept.id = peers.id AND kept.n = 0 AND kept.held = 1))
+                          AND NOT EXISTS (SELECT 1 FROM names AS kept
+                                          WHERE kept.id = peers.id AND kept.n = 0 AND kept.held = 1)
                         ORDER BY since, n LIMIT 1), '')
               """
             : "''"
@@ -386,7 +389,9 @@ public enum MailQueueFixture {
         try peer("human:local", "human", address: "human")
         if numbered {
             // agent-mail's own table (`mail_schema.py`). The reviewer's row of an earlier session
-            // is no longer held, and its role is one that is spelled as an orchestrator.
+            // is no longer held, and its role is one that is spelled as an orchestrator. The docs
+            // chat holds row 0, the place of the chat that no rule touches, under a name of its
+            // own: it has a number too and is not called by it.
             try run("""
                 CREATE TABLE names (
                     n INTEGER NOT NULL, id TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
@@ -394,7 +399,9 @@ public enum MailQueueFixture {
                 INSERT INTO names(n,id,role,boss,since,held) VALUES
                     (12,\(quoted(builder)),'Worker','',2,1),
                     (7,\(quoted(reviewer)),'Chief','',1,1),
-                    (5,\(quoted(reviewer)),'Worker','',0.5,0);
+                    (5,\(quoted(reviewer)),'Worker','',0.5,0),
+                    (9,\(quoted(docs)),'Worker','',1,1),
+                    (0,\(quoted(docs)),'','',3,1);
                 """)
         }
 
