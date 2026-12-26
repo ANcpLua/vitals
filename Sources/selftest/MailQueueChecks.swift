@@ -334,6 +334,30 @@ func runMailQueueChecks() {
                && !printed.contains("Invented note") && !printed.contains("launcher spacing")
                && !printed.contains("cleanup script") && !printed.contains("second sample"),
                "what an agent reads lacks a name or a tag, or carries mail text")
+        // What goes to the relay for a web chat is the same list with fewer fields: no note, no
+        // inbox and no path, and each time as text.
+        let relayed = MailQueueRelayReport(report)
+        let relayedText = String(decoding: (try? relayed.json()) ?? Data(), as: UTF8.self)
+        let relayedObject = (try? JSONSerialization.jsonObject(with: Data(relayedText.utf8))) as? [String: Any]
+        let relayedMails = (relayedObject?["groups"] as? [[String: Any]])?.flatMap { $0["mails"] as? [[String: Any]] ?? [] } ?? []
+        expect(relayed.groups.map(\.id) == report.groups.map(\.id) && relayed.groups.map(\.count) == report.groups.map(\.count)
+               && relayed.groups[0].mails.map(\.id) == report.groups[0].mails.map(\.id)
+               && relayed.summary == report.summary && relayed.unread == report.unread && relayed.testQueue
+               && relayed.atRelayOnly.map(\.count) == report.atRelayOnly.map(\.count),
+               "the list for the relay is not the list an agent reads on the Mac")
+        expect(Set(relayedObject?.keys.map { $0 } ?? [])
+               == ["testQueue", "summary", "unread", "unanswered", "heldForYou", "olderMailLeftOut", "groups", "atRelayOnly"]
+               && relayedMails.count == 40
+               && relayedMails.allSatisfy { Set($0.keys) == ["id", "from", "to", "sentAt", "age", "tags", "state"] }
+               && relayedMails.allSatisfy { ($0["sentAt"] as? String)?.hasSuffix("Z") == true }
+               && relayedMails.allSatisfy { mail in
+                   ["from", "to"].allSatisfy { Set((mail[$0] as? [String: Any] ?? [:]).keys).isSubset(of: ["address", "also"]) }
+               },
+               "the list for the relay has other fields than the relay passes on, or a time that is no text")
+        expect(relayedText.contains("\"also\":\"builder\"") && !relayedText.contains("\"note\"") && !relayedText.contains("\"inbox\"")
+               && !relayedText.contains("mailText") && !relayedText.contains(MailQueueFixture.builder) && !relayedText.contains("Invented note")
+               && !relayedText.contains("launcher spacing") && !relayedText.contains("second sample"),
+               "the list for the relay carries a note, an inbox or mail text")
         // A dead letter's reason can be what a chat wrote with `agent-mail close --reason`. The
         // window shows it; the list for agents names only the reasons agent-mail writes itself.
         let closed = MailQueue(rows: [

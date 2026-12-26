@@ -99,3 +99,75 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
         mailText = "Not printed. The Mail queue window shows it to Alexander, and a chat reads its own mail with agent-mail."
     }
 }
+
+/// The report as it leaves the Mac for a web chat, in answer to the relay's call `mail_queue`: the
+/// fields the relay passes on, and no others. The relay drops the rest itself (`note`, because a
+/// chat can write a reason into it, `inbox`, a session's ID, and `mailText`); what does not leave
+/// the Mac cannot be passed on by a relay that forgot to.
+public struct MailQueueRelayReport: Encodable, Equatable, Sendable {
+    public struct Chat: Encodable, Equatable, Sendable {
+        public let address: String
+        public let also: String?
+
+        init(_ chat: MailQueueReport.Chat) {
+            address = chat.address
+            also = chat.also
+        }
+    }
+
+    public struct Mail: Encodable, Equatable, Sendable {
+        public let id: String
+        public let from: Chat
+        public let to: Chat
+        public let sentAt: Date
+        public let age: String
+        public let tags: [String]
+        public let state: String
+    }
+
+    public struct Group: Encodable, Equatable, Sendable {
+        public let id: String
+        public let title: String
+        public let count: Int
+        public let mails: [Mail]
+    }
+
+    public struct Elsewhere: Encodable, Equatable, Sendable {
+        public let to: Chat
+        public let count: Int
+        public let state: String
+    }
+
+    public let testQueue: Bool
+    public let summary: String
+    public let unread: Int
+    public let unanswered: Int
+    public let heldForYou: Int
+    public let olderMailLeftOut: Bool
+    public let groups: [Group]
+    public let atRelayOnly: [Elsewhere]
+
+    public init(_ report: MailQueueReport) {
+        testQueue = report.testQueue
+        summary = report.summary
+        unread = report.unread
+        unanswered = report.unanswered
+        heldForYou = report.heldForYou
+        olderMailLeftOut = report.olderMailLeftOut
+        groups = report.groups.map { group in
+            Group(id: group.id, title: group.title, count: group.count, mails: group.mails.map { mail in
+                Mail(id: mail.id, from: Chat(mail.from), to: Chat(mail.to), sentAt: mail.sentAt, age: mail.age,
+                     tags: mail.tags, state: mail.state)
+            })
+        }
+        atRelayOnly = report.atRelayOnly.map { Elsewhere(to: Chat($0.to), count: $0.count, state: $0.state) }
+    }
+
+    /// The JSON the relay gets: times as ISO 8601 text, which is what it reads `sentAt` as.
+    public func json() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(self)
+    }
+}

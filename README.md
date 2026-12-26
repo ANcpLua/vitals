@@ -196,6 +196,11 @@ as JSON. It prints no mail text; a chat reads its own mail with agent-mail. A de
 reason is printed where agent-mail wrote it; one a chat wrote itself is mail text and stays in
 the window.
 
+A web chat reads that list through the relay's tool `mail_queue`, once its relay offers it. Vitals
+tells the relay in its snapshot that it takes the call (`mail_queue`), reads the store once for
+each call and answers with the same groups, names, times, tags and sentences. A mail's note, an
+inbox's ID, the store's path and every mail text stay on the Mac; the relay would drop them too.
+
 The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
 keeps nothing between two menus. The open window asks the store every two seconds whether
 anything was written and reads again only then; a covered or closed window does not ask.
