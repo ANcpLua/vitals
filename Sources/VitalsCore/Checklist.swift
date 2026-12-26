@@ -765,30 +765,11 @@ public struct WaitingWatch: Sendable {
             // Not the list's creator: on a list of the person's own that would put their name to
             // a line somebody else wrote.
             if let author = first.waitingBy?.label, !author.isEmpty {
-                return ("Waiting for you", "\(text) · \(author) · \(first.title)")
+                return ("New item for you", "\(text) · \(author) · \(first.title)")
             }
-            return ("Waiting for you", "\(text) · \(first.title)")
+            return ("New item for you", "\(text) · \(first.title)")
         }
-        return ("\(items.count) new items wait for you", "\(text), and \(items.count - 1) more")
-    }
-}
-
-/// What the menu bar says about the checklist items that wait for the person: a button of its
-/// own, there exactly while something waits.
-public struct WaitingBadge: Equatable, Sendable {
-    public let count: Int
-
-    public init?(waiting: Int) {
-        guard waiting > 0 else { return nil }
-        count = waiting
-    }
-
-    /// Short, for the menu bar.
-    public var title: String { "YOU \(count)" }
-
-    /// What VoiceOver and other tools read instead of the short title.
-    public var accessibilityLabel: String {
-        count == 1 ? "1 item waiting for you" : "\(count) items waiting for you"
+        return ("\(items.count) new items for you", "\(text), and \(items.count - 1) more")
     }
 }
 

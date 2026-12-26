@@ -34,7 +34,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | **RELAY ON** pill | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up |
 | Pressure pill (**GREEN**, **YELLOW**, **RED**) | System: CPU, memory and disk, the top processes with 60 s of history, the network switch | memory pressure |
 | Placement | the hotspot placement window | nothing; it measures only while open |
-| Checklists | Progress checklists | how many items wait for you |
+| Checklists | Progress checklists | how many lists are open |
 | Clipboard | the clipboard history | what stops the history, if anything |
 | API keys | the key register as a list | keys that are missing or want a look |
 | Dotfiles | the dotfiles checks | in sync, or how many checks failed |
@@ -89,11 +89,8 @@ so they outlast the 128 changes of **Activity**: its first wording and its newes
 read them with `vitals checklist show ID --audit`. Of an item reworded before that day the
 folder has what **Activity** still told, and a wording nobody can date or name any more says so.
 
-**Waiting for you** at the top of the window collects the open items that need you from
-every checklist: a decision, a sign-in, a check only you can make. The badge on the
-**Checklists** button shows their number. A tick there is saved in the item's own list, and the item stays visible
-until you select something else, so a slip can be taken back. Inside a list these items
-are grouped under **For you**, the rest under **For agents**. Right-click an item to
+Inside a list the items that need you stand under **For you**: a decision, a sign-in, a check only
+you can make. The rest is under **For agents**. Right-click an item to
 assign it to yourself or to hand it back. Agents mark such an item by starting its text
 with `Human:`.
 
@@ -107,16 +104,14 @@ does not act on it at once and somebody else made the list, that chat is told as
 writer is, and the line names both, the one that acts first. A change a web chat makes itself is told to the list's maker, not
 back to the chat.
 
-When an item did not work for you, press **Hand back** on its row in **Waiting for you** and
+When an item did not work for you, press **Hand back** on its row and
 say why. The item goes back to the agents, and what you wrote lands on its list as an item
 for them: `Handed back "choose the release day": it was a Sunday`. Return sends it, Escape
 or **Cancel** drops it, and an empty reason hands the item back without a note.
 
-While two such items are open, the menu bar shows a button of its own next to the readings:
-**YOU 2** in a filled capsule. One click on it opens them. The readings open the menu as
-before. When an agent puts a new item
+When an agent puts a new item
 in front of you, Vitals shows a banner and plays a sound, and a click on the banner opens
-the same view. The banner names who put the item there. macOS asks once whether Vitals may send notifications. The bell at the bottom of the
+its list. The banner names who put the item there. macOS asks once whether Vitals may send notifications. The bell at the bottom of the
 checklist window holds the one choice for this: no notification, a banner without sound,
 or a banner with one of the system sounds, which plays when you choose it. The banner
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
@@ -191,7 +186,7 @@ heading that stays at the top as a bar while its rows scroll:
   yet (`being removed`).
 - **Read, no answer yet**: a request its recipient has read and not answered.
 - **Waiting for you**: held and stopped mail. It is listed to be read; you release, drop,
-  continue or dismiss it in **Waiting for you** of the checklist window, as before.
+  continue or dismiss it in the checklists **Agent mail: held** and **Agent mail: dead letters**.
 - **Removed, can be put back**: mail you removed, for the 10 minutes in which **Undo** puts it
   back (`removed`). No count includes it.
 
@@ -236,7 +231,7 @@ until the relay answers: removed, **already read**, or **no longer at the relay*
 comes for a mail the chat read long ago. Vitals keeps the question across a lost link and a
 restart and asks again until the answer comes. The button is there for mail to a web chat only
 while the relay link is on and its relay takes mail back. There is no button for a mail its
-chat was shown, for held and stopped mail, which **Waiting for you** decides, and for
+chat was shown, for held and stopped mail, which their checklists decide, and for
 agent-mail's own records such as a dead letter; the window says why in each case.
 
 **Message** on an agent's card, in the menu and in the **Agents** window, opens **Message agents** with that agent

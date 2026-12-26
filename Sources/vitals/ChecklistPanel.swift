@@ -17,11 +17,11 @@ final class ChecklistPanel: NSPanel {
         defaults.bool(forKey: openKey)
     }
 
-    /// The launcher button: its badge counts what waits for the person.
-    static func slice(waiting: @escaping @MainActor () -> Int, open: @escaping @MainActor () -> Void) -> LauncherSlice {
+    /// The launcher button. What waits for the person has a banner and stands in its own list.
+    static func slice(openLists: @escaping @MainActor () -> Int, open: @escaping @MainActor () -> Void) -> LauncherSlice {
         LauncherSlice(id: "checklists") {
             LauncherEntry(id: "checklists", name: "Progress checklists", caption: "Checklists", face: .symbol("checklist"),
-                          status: .checklists(waiting: waiting()), open: open)
+                          status: .checklists(open: openLists()), open: open)
         }
     }
 
@@ -30,9 +30,9 @@ final class ChecklistPanel: NSPanel {
          remembering defaults: UserDefaults? = nil) {
         self.defaults = defaults
         model = ChecklistPanelModel(store: store, archive: archive)
-        model.selection = ChecklistSelection(persisted: defaults?.string(forKey: Self.selectionKey))
+        model.selection = defaults?.string(forKey: Self.selectionKey)
         model.selectionChanged = { [defaults] selection in
-            defaults?.set(selection?.persistedValue, forKey: Self.selectionKey)
+            defaults?.set(selection, forKey: Self.selectionKey)
         }
         model.sidebarWidth = defaults?.object(forKey: Self.sidebarKey) as? Double
         model.keepSidebarWidth = { [defaults] in defaults?.set($0, forKey: Self.sidebarKey) }
@@ -110,10 +110,10 @@ final class ChecklistPanel: NSPanel {
         orderFrontRegardless()
     }
 
-    /// A click on the banner for a new item lands on the block, or on the first list once nothing waits.
-    func openForYou() {
+    /// A click on the banner for a new item lands on its list.
+    func open(list: String) {
         open()
-        model.select(.forYou)
+        model.select(list)
     }
 
     /// An update restarts Vitals, which closes every window. Show the panel again

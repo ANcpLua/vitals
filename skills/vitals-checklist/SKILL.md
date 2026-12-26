@@ -5,7 +5,7 @@ description: >-
   a shared Vitals checklist on this Mac: vitals checklist create, list, show,
   add, check, edit, remove, assign, waiting, changes, watch, finish or reopen,
   setting VITALS_CHECKLIST_ACTOR, recording background jobs or subagents, adding
-  or handling Human: lines in Waiting for you, reading [vitals] wakeup lines, or
+  or handling Human: lines, reading [vitals] wakeup lines, or
   reacting to Hand back notes from Alexander or a web chat. For finding or
   storing API keys and credentials use vitals-keys; for direct session-to-session
   messages use agent-messaging.
@@ -75,7 +75,7 @@ vitals checklist check "$list_id" "$item_id"
   steering is accounted for, run `vitals checklist finish "$list_id"`; use
   `vitals checklist reopen "$list_id"` if that work resumes.
 
-## Human lines and Waiting for you
+## Human lines
 
 Add a `Human:` line only for steps `~/.claude/CLAUDE.md` leaves to Alexander ("What stays
 Alexander's" and "Websites and apps"):
@@ -91,9 +91,10 @@ Alexander's" and "Websites and apps"):
 Any agent may add a `Human:` line directly, workers included; with a `Report to:` line,
 also mail the line to each report target. Choices an agent can make on its own (release
 day, implementation detail, routine cleanup) stay under your Vollmacht and go on agent
-lines with the reading noted. Vitals gathers every `Human:` line into **Waiting for
-you**, announces each new one with a banner and sound, and counts open ones in the menu
-bar, so keep records, results, notes, and agent decisions on agent lines.
+lines with the reading noted. Vitals announces each new `Human:` line with a banner and
+sound, and a click on it opens the list, where the line stands under **For you**. Since
+2026-12-26 no window collects these lines and the menu bar does not count them, so keep
+records, results, notes, and agent decisions on agent lines.
 
 ```sh
 vitals checklist add "$list_id" "Human: confirm the passkey prompt in Chrome for the GitHub App"
@@ -107,7 +108,7 @@ vitals checklist assign "$list_id" "$item_id" human
   chat that it is done).
 - **Ticks and Hand back:** accept a tick on a `Human:` line (from the app or a web chat)
   as completed work, and an untick as back in scope. Assigning a `Human:` line back to
-  `agents` hands it to you; since 2026-12-10 **Hand back** in **Waiting for you** does
+  `agents` hands it to you; since 2026-12-10 **Hand back** on the line does
   that and adds Alexander's reason to the list as an agent item,
   `Handed back "<start of the line>": <reason>` — read it as what failed for them,
   reproduce it on their path, and answer on the list.

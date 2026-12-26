@@ -60,7 +60,7 @@ func runChecklistChecks() {
         expect(single.itemAdder(for: single.items[0].id) == agent && single.itemAdder(for: helperItem) == helper,
                "itemAdder did not return each item's author")
         let one = WaitingWatch.notice(for: single.waiting)
-        expect(one?.title == "Waiting for you" && one?.message == "Human: choose · Test agent · Release",
+        expect(one?.title == "New item for you" && one?.message == "Human: choose · Test agent · Release",
                "the banner for one item is wrong: \(one?.message ?? "nil")")
         let anonymous = ChecklistWaiting(list: single.id, title: "Release", workspace: "", item: single.items[0].id,
                                          text: "Human: choose", createdBy: nil)
@@ -69,17 +69,9 @@ func runChecklistChecks() {
         try single.add("Human: sign", actor: agent)
         try single.add("Human: read", actor: agent)
         let three = WaitingWatch.notice(for: single.waiting)
-        expect(three?.title == "3 new items wait for you" && three?.message == "Human: choose, and 2 more",
+        expect(three?.title == "3 new items for you" && three?.message == "Human: choose, and 2 more",
                "the banner for several items is wrong")
         expect(WaitingWatch.notice(for: []) == nil, "an empty change made a banner")
-
-        expect(WaitingBadge(waiting: 0) == nil && WaitingBadge(waiting: -1) == nil,
-               "the menu bar got a waiting button with nothing waiting")
-        let two = WaitingBadge(waiting: 2)
-        expect(two?.title == "YOU 2" && two?.accessibilityLabel == "2 items waiting for you",
-               "the waiting button for two items reads \(two?.title ?? "nothing") and \(two?.accessibilityLabel ?? "nothing")")
-        expect(WaitingBadge(waiting: 1)?.accessibilityLabel == "1 item waiting for you",
-               "the waiting button counts one item in the plural")
     } catch {
         fail("checklist watch: \(error.localizedDescription)")
     }

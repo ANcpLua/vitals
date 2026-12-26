@@ -97,7 +97,7 @@ enum PreviewCommands {
                 entry("system", "System", "System", .pill(calm ? "GREEN" : "RED"),
                       .system(pressure: calm ? .green : .red, networkPerProcess: !calm)),
                 entry("placement", "Placement", "Placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
-                entry("checklists", "Progress checklists", "Checklists", .symbol("checklist"), .checklists(waiting: calm ? 0 : 2)),
+                entry("checklists", "Progress checklists", "Checklists", .symbol("checklist"), .checklists(open: calm ? 3 : 12)),
                 entry("clipboard", "Clipboard", "Clipboard", .symbol("doc.on.clipboard.fill"),
                       LauncherStatus(calm ? .neutral : .bad, calm ? "200 entries" : "200 entries · macOS denies pasteboard access")),
                 entry("keys", "API keys", "API keys", .symbol("key.fill"),

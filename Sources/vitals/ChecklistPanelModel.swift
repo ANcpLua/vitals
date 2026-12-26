@@ -2,29 +2,8 @@ import Foundation
 import VitalsCore
 import VitalsKernel
 
-/// Typed sidebar selection in ``ChecklistPanel``: either the cross-list "Waiting for you" view or one checklist ID.
-enum ChecklistSelection: Hashable {
-    case forYou
-    case list(String)
-
-    private static let forYouWireValue = "for-you"
-
-    init?(persisted: String?) {
-        guard let persisted, !persisted.isEmpty else { return nil }
-        self = persisted == Self.forYouWireValue ? .forYou : .list(persisted)
-    }
-
-    var persistedValue: String {
-        switch self {
-        case .forYou: Self.forYouWireValue
-        case .list(let id): id
-        }
-    }
-}
-
 /// Exhaustive detail pane rendered on the right side of ``ChecklistBrowser``.
 enum ChecklistPane {
-    case forYou
     case list(WorkChecklist)
     case newChecklist
     case unavailable
@@ -70,58 +49,26 @@ final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var loadError: String?
     @Published var editError: String?
     @Published var lastArchived: URL?
-    @Published var selection: ChecklistSelection? {
+    /// The selected list's ID.
+    @Published var selection: String? {
         didSet {
             guard selection != oldValue else { return }
-            if selection != .forYou, !tickedHere.isEmpty { tickedHere = [] }
-            if selection != .forYou, handingBack != nil { handingBack = nil }
+            if handingBack != nil { handingBack = nil }
             selectionChanged?(selection)
-        }
-    }
-
-    struct ForYouGroup: Identifiable {
-        let list: WorkChecklist
-        let items: [ChecklistItem]
-        var id: String { list.id }
-    }
-
-    var waitingCount: Int { lists.reduce(0) { $0 + $1.waitingForHuman.count } }
-    var showsForYou: Bool { waitingCount > 0 || !tickedHere.isEmpty }
-    var forYouGroups: [ForYouGroup] {
-        lists.compactMap { list in
-            let items = list.items.filter { $0.forHuman && (!$0.done || tickedHere.contains($0.id)) }
-            return items.isEmpty ? nil : ForYouGroup(list: list, items: items)
         }
     }
 
     var activePane: ChecklistPane {
         if creating { return .newChecklist }
-        switch selection {
-        case .forYou:
-            return .forYou
-        case .list(let id):
-            if let list = lists.first(where: { $0.id == id }) { return .list(list) }
-        case nil:
-            break
-        }
+        if let list = lists.first(where: { $0.id == selection }) { return .list(list) }
         return loadError == nil ? .newChecklist : .unavailable
     }
 
-    /// Selects an entry if it exists, and leaves the selection alone otherwise.
-    func select(_ destination: ChecklistSelection) {
-        let valid: Bool
-        switch destination {
-        case .forYou: valid = showsForYou
-        case .list(let id): valid = lists.contains(where: { $0.id == id })
-        }
-        guard valid else { return }
+    /// Selects a list if it exists, and leaves the selection alone otherwise.
+    func select(_ list: String) {
+        guard lists.contains(where: { $0.id == list }) else { return }
         creating = false
-        selection = destination
-    }
-
-    func setFromForYou(_ done: Bool, item: String, in list: String) {
-        if done { tickedHere.insert(item) }
-        save { try $0.set(done, item: item, in: list, actor: .user) }
+        selection = list
     }
 
     func assign(item: String, toHuman: Bool, in list: String) {
@@ -149,7 +96,6 @@ final class ChecklistPanelModel: ObservableObject {
             return moved.list
         }
         guard removed != nil else { return }
-        tickedHere.remove(item.id)
         lastArchived = folder
     }
 
@@ -168,11 +114,9 @@ final class ChecklistPanelModel: ObservableObject {
         told.merge(notices) { _, new in new }
     }
 
-    var selectionChanged: ((ChecklistSelection?) -> Void)?
+    var selectionChanged: ((String?) -> Void)?
     @Published var creating = false
-    /// Items ticked in the block during this visit. They stay in view until the person moves on.
-    @Published private(set) var tickedHere: Set<String> = []
-    /// The item in "Waiting for you" whose reason for handing it back is being written.
+    /// The item whose reason for handing it back is being written.
     @Published var handingBack: String?
     /// By item: whom Vitals told about the last click on it, and how that got there.
     @Published private(set) var told: [String: [ChecklistTickNotice]] = [:]
@@ -213,7 +157,6 @@ final class ChecklistPanelModel: ObservableObject {
     func releaseData() {
         lists.removeAll()
         layout = ChecklistLayout()
-        tickedHere.removeAll()
         told.removeAll()
         creating = false
         loadError = nil
@@ -226,13 +169,7 @@ final class ChecklistPanelModel: ObservableObject {
             lists = try store.lists()
             blocks = try store.blocks()
             layOut()
-            let valid: Bool
-            switch selection {
-            case .forYou: valid = showsForYou
-            case .list(let id): valid = lists.contains(where: { $0.id == id })
-            case nil: valid = false
-            }
-            if !valid { selection = lists.first.map { .list($0.id) } }
+            if !lists.contains(where: { $0.id == selection }) { selection = lists.first?.id }
             loadError = nil
         } catch {
             loadError = error.localizedDescription

@@ -125,9 +125,9 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         case leaving
         /// At the relay, until the web chat reads its mail.
         case atRelay
-        /// Held back for Alexander, who releases or drops it in Waiting for you.
+        /// Held back for Alexander, who releases or drops it in the checklist Agent mail: held.
         case held
-        /// Stopped at the hop limit, for Alexander to continue or dismiss in Waiting for you.
+        /// Stopped at the hop limit, for Alexander to continue or dismiss in the checklist Agent mail: dead letters.
         case stopped
         /// Read by its chat, and the sender still waits for the answer.
         case unanswered
@@ -168,8 +168,8 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .shown: "Was shown to \(recipient); its log has not confirmed yet that the mail arrived."
             case .leaving: "On this Mac, on its way to the relay for \(recipient)."
             case .atRelay: "At the relay until \(recipient) reads its mail, which a web chat does when its next turn starts."
-            case .held: "Held back for you. Release or drop it in Waiting for you."
-            case .stopped: "Stopped at the hop limit. Continue or dismiss it in Waiting for you."
+            case .held: "Held back for you. Release or drop it in the checklist Agent mail: held."
+            case .stopped: "Stopped at the hop limit. Continue or dismiss it in the checklist Agent mail: dead letters."
             case .unanswered: "\(recipient) has read it and has not answered yet."
             case .removing: "Being removed: the relay has not said yet whether \(recipient) fetched it."
             case .removed:

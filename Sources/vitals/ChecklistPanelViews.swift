@@ -26,7 +26,7 @@ struct ChecklistBrowser: View {
                     .controlSize(.large)
                     .padding(12)
 
-                    List(selection: Binding<ChecklistSelection?>(
+                    List(selection: Binding<String?>(
                         get: { model.creating ? nil : model.selection },
                         set: { destination in
                             if let destination {
@@ -35,27 +35,6 @@ struct ChecklistBrowser: View {
                             }
                         }
                     )) {
-                        if model.showsForYou {
-                            Section {
-                                let selected = !model.creating && model.selection == .forYou
-                                // The list's own icon and badge keep a dark colour on the selected row.
-                                HStack(spacing: 6) {
-                                    Image(systemName: "person")
-                                    Text("Waiting for you").lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Text("\(model.waitingCount)").monospacedDigit()
-                                }
-                                    .font(ChecklistRow.titleFont)
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel("Waiting for you, \(model.waitingCount)")
-                                    .foregroundStyle(selected ? Color.white : Color.primary)
-                                    .modifier(ChecklistBlock(shade: .none, selected: selected, isPlain: !selected))
-                                    .help("Open items that wait for you, collected from every checklist.")
-                                    .tag(ChecklistSelection.forYou)
-                            } header: {
-                                Text("For you").font(ChecklistRow.lineFont.weight(.semibold))
-                            }
-                        }
                         blocks
                         // Nothing is left to do in these, and nobody has pressed Finish.
                         section("All ticked", lists: model.lists.filter(\.allTicked), areBlocks: true)
@@ -63,7 +42,7 @@ struct ChecklistBrowser: View {
                     }
                     .listStyle(.sidebar)
                     .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                        guard press.modifiers.contains(.option), case .list(let id) = model.selection else { return .ignored }
+                        guard press.modifiers.contains(.option), let id = model.selection else { return .ignored }
                         step(.list(id), up: press.key == .upArrow)
                         return .handled
                     }
@@ -105,14 +84,12 @@ struct ChecklistBrowser: View {
 
                 VStack(spacing: 0) {
                     switch model.activePane {
-                    case .forYou:
-                        ForYouDetail(model: model)
                     case .list(let list):
                         ChecklistDetail(model: model, list: list)
                             .id(list.id)
                     case .newChecklist:
                         NewChecklistForm(model: model) { id in
-                            if let id { model.selection = .list(id) }
+                            if let id { model.selection = id }
                             model.creating = false
                         }
                     case .unavailable:
@@ -237,7 +214,7 @@ struct ChecklistBrowser: View {
         let shown = list.creator.map { WorkChecklist.displayCreator($0, peers: model.peers) }
         let group = model.groups[list.id]
         let other = list.creator.map { otherNamesLine($0, model: model, under: group?.name) } ?? ""
-        let selected = !model.creating && model.selection == .list(list.id)
+        let selected = !model.creating && model.selection == list.id
         return ChecklistRow(list: list, creator: shown?.label, otherNames: other, live: shown?.isLive ?? false, selected: selected,
                             isBlock: isBlock, shade: ChecklistShade.of(group?.shade))
             .help(shown.map { "\(list.title)\nCreated by \($0.label)" + (other.isEmpty ? "" : "\n\(other)") } ?? list.title)
@@ -245,7 +222,7 @@ struct ChecklistBrowser: View {
             .accessibilityLabel(spoken(list, creator: shown?.label, otherNames: other, live: shown?.isLive ?? false, project: group?.name))
             // Room between the blocks, because those of one stack have one colour.
             .listRowInsets(isBlock ? EdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2) : nil)
-            .tag(ChecklistSelection.list(list.id))
+            .tag(list.id)
     }
 
     private func spoken(_ list: WorkChecklist, creator: String?, otherNames: String, live: Bool, project: String?) -> String {
@@ -499,7 +476,9 @@ private struct ChecklistDetail: View {
     var list: WorkChecklist
     @ViewState private var newItem = ""
     @ViewState private var showsActivity = false
+    @ViewState private var reason = ""
     @FocusState private var focusesItem: Bool
+    @FocusState private var focusesReason: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -588,12 +567,38 @@ private struct ChecklistDetail: View {
                     .toggleStyle(.checkbox)
                     .disabled(list.finishedAt != nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    if list.finishedAt == nil, item.forHuman, !item.done, model.handingBack != item.id {
+                        // The way to say "this did not work" sits on the row, not in a menu behind a right-click.
+                        Button("Hand back") {
+                            reason = ""
+                            model.handingBack = item.id
+                            focusesReason = true
+                        }
+                        .buttonStyle(.link)
+                        .accessibilityLabel("Hand back \(item.text)")
+                    }
                     if list.finishedAt == nil {
                         ChecklistRemoveButton(item: item) { model.remove(item: item, from: list) }
                     }
                 }
                 ItemHistoryCaption(item: item, peers: model.peers)
                 if let notices = model.told[item.id], !notices.isEmpty { TickNoticeCaption(notices: notices) }
+                if model.handingBack == item.id {
+                    HStack(spacing: 8) {
+                        TextField("What did not work?", text: $reason)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($focusesReason)
+                            .onSubmit { handBack(item) }
+                            .accessibilityLabel("Reason for handing back, read by the agents")
+                        Button("Hand back") { handBack(item) }
+                        Button("Cancel") {
+                            model.handingBack = nil
+                            reason = ""
+                        }
+                        .keyboardShortcut(.cancelAction)
+                    }
+                    .padding(.leading, 22)
+                }
             }
             // Keep rows on Toggle checkboxes rather than `.textSelection(.enabled)` so clicking
             // the label still toggles the item; full item text copies via right-click Copy below.
@@ -626,116 +631,18 @@ private struct ChecklistDetail: View {
         }
     }
 
+    private func handBack(_ item: ChecklistItem) {
+        model.handBack(item: item, in: list.id, reason: reason)
+        model.handingBack = nil
+        reason = ""
+    }
+
     private func add() {
         guard !newItem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if model.save({ try $0.add(newItem, to: list.id, actor: .user) }) != nil {
             newItem = ""
             focusesItem = true
         }
-    }
-}
-
-/// The person's open items from every list in one place. A tick is saved in the item's own list.
-private struct ForYouDetail: View {
-    @ObservedObject var model: ChecklistPanelModel
-    @ViewState private var reason = ""
-    @FocusState private var focusesReason: Bool
-
-    private func handBack(_ item: ChecklistItem, in list: String) {
-        model.handBack(item: item, in: list, reason: reason)
-        model.handingBack = nil
-        reason = ""
-    }
-
-    var body: some View {
-        let groups = model.forYouGroups
-        let open = model.waitingCount
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Waiting for you").font(.title2.weight(.semibold))
-            Text(open == 0 ? "Nothing is waiting for you"
-                 : "\(open) open \(open == 1 ? "item" : "items") in \(groups.count) \(groups.count == 1 ? "checklist" : "checklists")")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            List {
-                ForEach(groups) { group in
-                    Section {
-                        ForEach(group.items, id: \.id) { item in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Toggle(item.text, isOn: Binding(
-                                        get: { item.done },
-                                        set: { done in model.setFromForYou(done, item: item.id, in: group.list.id) }
-                                    ))
-                                    .toggleStyle(.checkbox)
-                                    .disabled(group.list.finishedAt != nil)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    if group.list.finishedAt == nil, !item.done, model.handingBack != item.id {
-                                        // The way to say "this did not work" sits on the row, not in a
-                                        // menu behind a right-click.
-                                        Button("Hand back") {
-                                            reason = ""
-                                            model.handingBack = item.id
-                                            focusesReason = true
-                                        }
-                                        .buttonStyle(.link)
-                                        .accessibilityLabel("Hand back \(item.text)")
-                                    }
-                                    if group.list.finishedAt == nil {
-                                        ChecklistRemoveButton(item: item) { model.remove(item: item, from: group.list) }
-                                    }
-                                }
-                                ItemHistoryCaption(item: item, peers: model.peers)
-                                if let notices = model.told[item.id], !notices.isEmpty { TickNoticeCaption(notices: notices) }
-                                if model.handingBack == item.id {
-                                    HStack(spacing: 8) {
-                                        TextField("What did not work?", text: $reason)
-                                            .textFieldStyle(.roundedBorder)
-                                            .focused($focusesReason)
-                                            .onSubmit { handBack(item, in: group.list.id) }
-                                            .accessibilityLabel("Reason for handing back, read by the agents")
-                                        Button("Hand back") { handBack(item, in: group.list.id) }
-                                        Button("Cancel") {
-                                            model.handingBack = nil
-                                            reason = ""
-                                        }
-                                        .keyboardShortcut(.cancelAction)
-                                    }
-                                    .padding(.leading, 22)
-                                }
-                            }
-                            .contextMenu {
-                                Button("Copy") { Clipboard.copy(item.text) }
-                                Button("Hand to agents") {
-                                    model.assign(item: item.id, toHuman: false, in: group.list.id)
-                                }
-                                .disabled(group.list.finishedAt != nil)
-                                Divider()
-                                Button("Remove (move to Downloads)", role: .destructive) {
-                                    model.remove(item: item, from: group.list)
-                                }
-                                .disabled(group.list.finishedAt != nil)
-                            }
-                        }
-                    } header: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Button(group.list.title) { model.selection = .list(group.list.id) }
-                                .buttonStyle(.link)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                                .help("Show this checklist")
-                            if let creator = group.list.creator {
-                                let shown = WorkChecklist.displayCreator(creator, peers: model.peers)
-                                CreatorBadge(creator: creator, shown: shown, prefix: "Created by")
-                            }
-                        }
-                        .padding(.bottom, 2)
-                    }
-                }
-            }
-            .listStyle(.inset)
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

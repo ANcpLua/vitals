@@ -5,47 +5,7 @@ import VitalsKernel
 
 @MainActor
 extension ChecklistPanel {
-    /// What decides the click on "YOU n": the item is there exactly while something waits, and its
-    /// button's own action opens the person's items. The click itself is proven on the installed app.
-    private static func waitingItemSelftest() throws {
-        final class Opened { var count = 0 }
-        let opened = Opened()
-        // A status bar of its own keeps the check out of the menu bar on screen.
-        let waiting = WaitingStatusItem(statusBar: NSStatusBar()) { opened.count += 1 }
-        guard waiting.button == nil else {
-            throw CommandError.failure("The menu bar had a waiting button with nothing waiting.")
-        }
-        waiting.update(waiting: 2)
-        guard let button = waiting.button else {
-            throw CommandError.failure("Two waiting items made no button in the menu bar.")
-        }
-        guard button.image?.isTemplate == true, button.title.isEmpty, button.toolTip == nil,
-              button.accessibilityLabel() == "2 items waiting for you" else {
-            throw CommandError.failure("The waiting button is not a template capsule with its count as the accessibility label and no tooltip.")
-        }
-        guard button.target === waiting, let action = button.action, button.sendAction(action, to: button.target),
-              opened.count == 1 else {
-            throw CommandError.failure("The waiting button's own action did not open the person's items.")
-        }
-        waiting.update(waiting: 1)
-        guard waiting.button === button, button.accessibilityLabel() == "1 item waiting for you" else {
-            throw CommandError.failure("A changed count replaced the waiting button or kept the old label.")
-        }
-        waiting.update(waiting: 0)
-        guard waiting.button == nil else {
-            throw CommandError.failure("The waiting button stayed in the menu bar with nothing waiting.")
-        }
-    }
-
     static func selectionSelftest() throws {
-        guard ChecklistSelection(persisted: nil) == nil,
-              ChecklistSelection(persisted: "") == nil,
-              ChecklistSelection(persisted: "for-you") == .forYou,
-              ChecklistSelection.forYou.persistedValue == "for-you",
-              ChecklistSelection(persisted: "abc-123") == .list("abc-123"),
-              ChecklistSelection.list("abc-123").persistedValue == "abc-123" else {
-            throw CommandError.failure("ChecklistSelection persistence round-trip failed.")
-        }
         try historyColorSelftest()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -70,17 +30,17 @@ extension ChecklistPanel {
 
         model.didEditDraftTitle("")
         let first = try createAndObserve("First agent list")
-        guard !model.creating, model.selection == .list(first),
+        guard !model.creating, model.selection == first,
               case .list(let shownFirst) = model.activePane, shownFirst.id == first else {
             throw CommandError.failure("The empty panel did not select the first agent checklist.")
         }
         model.didEditDraftTitle("Human draft")
         let second = try createAndObserve("Another agent list")
-        guard model.creating, model.selection == .list(first),
+        guard model.creating, model.selection == first,
               case .newChecklist = model.activePane else {
             throw CommandError.failure("An agent update interrupted the new checklist draft.")
         }
-        try forYouSelftest(store: store, model: model, list: first)
+        try forHumanSelftest(store: store, model: model, list: first)
         try removeArchiveSelftest(store: store, model: model, archiveDir: archiveDir, list: second)
         try restartSelftest(store: store, selecting: second)
     }
@@ -200,9 +160,8 @@ extension ChecklistPanel {
             }
         }
         // A click on a banner opens what the banner said it is about, and the menu when it says nothing.
-        guard AppNotifications.target(of: ["target": "waiting"]) == .waiting,
-              AppNotifications.target(of: ["target": "menu"]) == .menu,
-              AppNotifications.target(of: [:]) == .menu, AppNotifications.target(of: ["target": "other"]) == .menu,
+        guard AppNotifications.target(of: ["checklist": "abc"]) == .checklist("abc"),
+              AppNotifications.target(of: [:]) == .menu, AppNotifications.target(of: ["target": "waiting"]) == .menu,
               !AppNotifications.shared.active else {
             throw CommandError.failure("A click on a banner would open the wrong place, or the self-test sends real banners.")
         }
@@ -212,10 +171,10 @@ extension ChecklistPanel {
         }
     }
 
-    /// The block collects the person's open items from every list, keeps an item in view after
-    /// its tick so a slip can be undone, and disappears once nothing waits.
-    private static func forYouSelftest(store: ChecklistStore, model: ChecklistPanelModel, list: String) throws {
+    /// What the person does with an item that waits for them, in its own list: tick, take back, hand back.
+    private static func forHumanSelftest(store: ChecklistStore, model: ChecklistPanelModel, list: String) throws {
         let agent = ChecklistActor(name: "Test agent", human: false)
+        func waiting() -> Int { model.lists.reduce(0) { $0 + $1.waitingForHuman.count } }
         func observe(_ what: String, _ condition: () -> Bool) throws {
             let deadline = Date(timeIntervalSinceNow: 10)
             while !condition(), Date() < deadline { _ = RunLoop.main.run(mode: .default, before: deadline) }
@@ -225,76 +184,40 @@ extension ChecklistPanel {
             guard condition else { throw CommandError.failure(message) }
         }
 
-        try expect(model.waitingCount == 0 && model.forYouGroups.isEmpty && !model.showsForYou,
-                   "The block appeared although nothing waits for the person.")
-        model.selection = .forYou
-        _ = try store.add("Run the build", to: list, actor: agent)
-        try observe("the agent's item") { model.lists.first { $0.id == list }?.items.count == 1 }
-        try expect(model.selection == .list(list), "An empty block stayed selected.")
-
-        let decide = try store.add("Human: choose the release day", to: list, actor: agent).items.last!.id
-        let other = try store.create(title: "Second list for the block", workspace: "", actor: agent)
-        let sign = try store.add("Sign the form", to: other.id, forHuman: true, actor: agent).items.last!.id
-        try observe("both items that wait for the person") { model.waitingCount == 2 }
-        try expect(model.forYouGroups.map(\.list.id).sorted() == [list, other.id].sorted()
-                   && model.forYouGroups.flatMap(\.items).map(\.id).sorted() == [decide, sign].sorted(),
-                   "The block did not collect exactly the person's open items from both lists.")
         let readings = NumberFormatChecks.statusTitle()
-        try expect(readings.hasSuffix("G") && !readings.contains("YOU"),
-                   "The menu bar readings are \"\(readings)\"; the count has an item of its own.")
+        try expect(readings.hasSuffix("G") && !readings.contains("YOU"), "The menu bar readings are \"\(readings)\".")
         try NumberFormatChecks.checkStatusBarDisk()
-        try waitingItemSelftest()
         try alertSelftest()
 
-        model.selection = .forYou
-        model.setFromForYou(true, item: decide, in: list)
-        model.setFromForYou(true, item: sign, in: other.id)
-        try expect(try store.load(list).items.last?.done == true
-                   && store.load(list).audit.last?.actor == .user,
-                   "A tick in the block did not reach the item's own list as the person's edit.")
-        try expect(model.waitingCount == 0 && model.selection == .forYou
-                   && model.forYouGroups.flatMap(\.items).map(\.id).sorted() == [decide, sign].sorted(),
-                   "Ticked items left the block before the person moved on.")
-        model.setFromForYou(false, item: sign, in: other.id)
-        try expect(model.waitingCount == 1, "Taking a tick back in the block did not reopen the item.")
-        model.setFromForYou(true, item: sign, in: other.id)
-
-        model.selection = .list(list)
-        model.select(.forYou)
-        try expect(model.selection == .list(list), "A click on a banner selected the block although nothing waits.")
-        model.setFromForYou(false, item: sign, in: other.id)
+        // A click on a banner shows the list with the item, over a draft too, and a list that is gone changes nothing.
+        let other = try store.create(title: "Second list with an item", workspace: "", actor: agent)
+        let sign = try store.add("Human: sign the form", to: other.id, actor: agent).items.last!.id
+        try observe("the item that waits for the person") { waiting() == 1 }
+        model.selection = list
         model.creating = true
-        model.select(.forYou)
-        try expect(model.selection == .forYou && !model.creating,
-                   "A click on a banner did not show the block.")
-        guard case .forYou = model.activePane else {
-            throw CommandError.failure("activePane did not switch to .forYou after selecting it.")
-        }
-        model.setFromForYou(true, item: sign, in: other.id)
-        model.selection = .list(list)
-        try expect(!model.showsForYou && model.forYouGroups.isEmpty,
-                   "The block stayed although nothing waits and the person moved on.")
-        model.assign(item: decide, toHuman: false, in: list)
-        try expect(try store.load(list).items.last?.forHuman == false
-                   && store.load(list).audit.last?.action == "assigned to agents",
-                   "Handing an item back to agents was not saved.")
+        model.select(other.id)
+        try expect(model.selection == other.id && !model.creating, "A click on a banner did not show the item's list.")
+        model.select("for-you")
+        try expect(model.selection == other.id, "A list that does not exist was selected.")
+        model.save { try $0.set(true, item: sign, in: other.id, actor: .user) }
+        try expect(waiting() == 0 && store.load(other.id).audit.last?.actor == .user, "A tick was not saved as the person's.")
 
         // "Hand back" with a reason: the reason becomes an item for the agents on the same list,
         // and the item stops waiting for the person. Without a reason only the item moves.
         let press = try store.add("Human: press the new button", to: list, actor: agent).items.last!
-        try observe("the item to hand back") { model.waitingCount == 1 }
+        try observe("the item to hand back") { waiting() == 1 }
         model.handBack(item: press, in: list, reason: "  It opened nothing ")
         var after = try store.load(list)
         try expect(after.items.first { $0.id == press.id }?.forHuman == false
                    && after.items.last?.text == "Handed back \"press the new button\": It opened nothing"
-                   && after.items.last?.forHuman == false && after.audit.last?.actor == .user && model.waitingCount == 0,
+                   && after.items.last?.forHuman == false && after.audit.last?.actor == .user && waiting() == 0,
                    "Handing an item back with a reason did not leave the reason on its list for the agents: \(after.items.last?.text ?? "nothing").")
         let quiet = try store.add("Human: look at the colours", to: list, actor: agent).items.last!
-        try observe("the second item to hand back") { model.waitingCount == 1 }
+        try observe("the second item to hand back") { waiting() == 1 }
         let count = try store.load(list).items.count
         model.handBack(item: quiet, in: list, reason: "   ")
         after = try store.load(list)
-        try expect(after.items.count == count && after.items.last?.forHuman == false && model.waitingCount == 0,
+        try expect(after.items.count == count && after.items.last?.forHuman == false && waiting() == 0,
                    "Handing an item back without a reason added an item or left it with the person.")
     }
 
@@ -340,7 +263,7 @@ extension ChecklistPanel {
         func quickest() -> UInt64 {
             (0..<10).map { turn in
                 let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-                panel.model.select(.list(lists[turn % 2]))
+                panel.model.select(lists[turn % 2])
                 panel.contentView?.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.001))
                 return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
@@ -378,7 +301,7 @@ extension ChecklistPanel {
         }
         before.open()
         settle()
-        before.model.selection = .list(id)
+        before.model.selection = id
         // The process ends here in a real restart: no close() runs.
         before.model.stopObserving()
         before.orderOut(nil)
@@ -387,7 +310,7 @@ extension ChecklistPanel {
         after.onVisibilityChange = { visibility.events.append($0) }
         after.restoreIfLeftOpen()
         settle()
-        guard after.isVisible, after.model.selection == .list(id),
+        guard after.isVisible, after.model.selection == id,
               after.contentView is NSHostingView<ChecklistBrowser> else {
             throw CommandError.failure("The panel that was open before the restart did not return with its checklist.")
         }
@@ -409,7 +332,7 @@ extension ChecklistPanel {
         guard !closed.isVisible else { throw CommandError.failure("A panel the human closed returned after a restart.") }
     }
 
-    /// "Waiting for you" and one list from invented lists, each dark and light, drawn without showing
+    /// One list from invented lists, each dark and light, drawn without showing
     /// the window: at rest, and with the reason field of an item open. The light window is wider, so that
     /// the line under an item shows in both its forms. For previews, since the real window holds
     /// Alexander's own lists.
@@ -437,7 +360,7 @@ extension ChecklistPanel {
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         let deadline = Date(timeIntervalSinceNow: 10)
         while panel.model.lists.count < 14, Date() < deadline { settle(0.05) }
-        panel.model.select(.forYou)
+        panel.model.select(first)
         panel.orderFront(nil)
         func shot() throws -> NSBitmapImageRep {
             settle(0.8)
@@ -457,7 +380,7 @@ extension ChecklistPanel {
             return rep
         }
         // What stands under a clicked item: one agent that was woken, one chat that nothing wakes.
-        let waiting = panel.model.forYouGroups.flatMap(\.items).map(\.id)
+        let waiting = panel.model.lists.first { $0.id == first }?.items.map(\.id) ?? []
         var notices: [String: [ChecklistTickNotice]] = [:]
         if let item = waiting.first {
             notices[item] = [ChecklistTickNotice(recipient: "cloud-07", reach: .hostedNextTurn),
@@ -469,11 +392,10 @@ extension ChecklistPanel {
         for (suffix, appearance, width) in [("", NSAppearance.Name.darkAqua, 1120.0), ("-light", .aqua, 1360)] {
             panel.appearance = NSAppearance(named: appearance)
             panel.setContentSize(NSSize(width: width, height: 620))
-            panel.model.select(.forYou)
-            images.append(("waiting-for-you" + suffix, try shot()))
+            panel.model.select(first)
             panel.model.handingBack = pressed
-            images.append(("waiting-for-you-hand-back" + suffix, try shot()))
-            panel.model.select(.list(first))
+            images.append(("checklist-hand-back" + suffix, try shot()))
+            panel.model.handingBack = nil
             // Tall enough for the last block and the finished list.
             panel.setContentSize(NSSize(width: width, height: 900))
             images.append(("checklist" + suffix, try shot()))
