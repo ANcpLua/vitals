@@ -1266,7 +1266,7 @@ final class AgentCardView: NSView {
                 guard let self, self.exiting == key, self.exitKey == key else { return }
                 self.exiting = nil
                 self.exitButton.isEnabled = true
-                self.exitButton.setContent(symbol: nil, title: outcome == .stillRunning ? "Still running" : "Exited")
+                self.exitButton.setContent(symbol: nil, title: outcome.title)
                 self.exitButton.isActive = false
                 self.needsLayout = true
             }

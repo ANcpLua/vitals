@@ -147,7 +147,7 @@ final class AgentsPanelModel: ObservableObject {
             endAgySession(gemini) { [weak self] outcome in
                 guard let self else { return }
                 self.exitingKeys.remove(key)
-                self.exitedMessages[key] = outcome == .stillRunning ? "Still running" : "Exited"
+                self.exitedMessages[key] = outcome.title
             }
         default:
             exitingKeys.remove(key)

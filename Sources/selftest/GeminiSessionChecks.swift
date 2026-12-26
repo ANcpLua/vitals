@@ -108,49 +108,88 @@ private func checkAgyWindows() {
         fail("agy windows, \(name): \(AgyWindow.byConversation(windows))")
     }
 
-    // Two real processes stand in for the windows. This one stands in for the server.
+    // Real processes stand in for the windows and for servers. This one is the server that the file names.
     let home = GeminiHome(root: FileManager.default.temporaryDirectory.appendingPathComponent("vitals-agy-windows-\(UUID().uuidString)", isDirectory: true))
     defer { try? FileManager.default.removeItem(at: home.root) }
+    var running: [Process] = []
+    defer { running.forEach { $0.terminate() } }
     do {
-        for directory in [home.logDirectory, home.daemonDirectory] {
+        for directory in [home.logDirectory, home.daemonDirectory, home.presenceDirectory] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        try Data(#"{"pid":\#(getpid()),"port":50555}"#.utf8).write(to: home.sharedServerURL)
-        func open(_ name: String, _ chat: String) throws -> (process: Process, log: FileHandle) {
-            let url = home.logDirectory.appendingPathComponent(name)
+        func file(_ url: URL) throws -> FileHandle {
             try Data().write(to: url)
-            let process = Process(), log = try FileHandle(forWritingTo: url)
-            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
-            process.arguments = ["60"]
-            process.standardError = log
+            return try FileHandle(forWritingTo: url)
+        }
+        /// The lock of a chat, held for as long as the handle or a process that has it is there.
+        func lock(_ chat: String) throws -> FileHandle {
+            let handle = try file(home.presenceDirectory.appendingPathComponent("\(chat).lock"))
+            guard flock(handle.fileDescriptor, LOCK_EX | LOCK_NB) == 0 else { fail("could not lock \(chat)") }
+            return handle
+        }
+        /// Waits for input that never comes.
+        func start(_ path: String, _ arguments: [String] = [], out: FileHandle = .nullDevice, error: FileHandle = .nullDevice) throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = arguments
+            process.standardInput = Pipe()
+            process.standardOutput = out
+            process.standardError = error
             try process.run()
-            try log.write(contentsOf: Data((started(process.processIdentifier) + shows(chat)).utf8))
-            return (process, log)
+            running.append(process)
+            return process.processIdentifier
         }
-        let first = try open("cli-1.log", a), second = try open("cli-2.log", b)
-        defer { [first, second].forEach { $0.process.terminate() } }
-        let pids = [getpid(), first.process.processIdentifier, second.process.processIdentifier]
-        func windows() -> [String: Int32] { GeminiSessionStore.windowPIDs(home: home, agyPIDs: pids, server: getpid()) }
-        guard windows() == [a: pids[1], b: pids[2]] else { fail("agy windows were not found by their logs: \(windows())") }
+        func chats(_ pids: [Int32]) -> [String: GeminiSession] {
+            Dictionary(uniqueKeysWithValues: GeminiSessionStore.loadAntigravity(home: home, agyPIDs: pids).map { ($0.sessionId, $0) })
+        }
+        func alive(_ pid: Int32) -> Bool { running.contains { $0.processIdentifier == pid && $0.isRunning } }
 
-        func chat(_ id: String, window: Int32?) -> GeminiSession {
-            GeminiSession(environment: .antigravity, sessionId: id, pid: getpid(), status: .idle, isSharedServer: true, windowPID: window)
+        try Data(#"{"pid":\#(getpid()),"port":50555}"#.utf8).write(to: home.sharedServerURL)
+        let held = [try lock(a), try lock(b)]
+        let logs = try ["cli-1.log", "cli-2.log"].map { try file(home.logDirectory.appendingPathComponent($0)) }
+        let first = try start("/bin/cat", error: logs[0]), second = try start("/bin/cat", error: logs[1])
+        try logs[0].write(contentsOf: Data((started(first) + shows(a)).utf8))
+        try logs[1].write(contentsOf: Data((started(second) + shows(b)).utf8))
+        let pids = [getpid(), first, second]
+        let drawn = chats(pids)
+        guard let card = drawn[a], card.pid == getpid(), card.ownPID == first, drawn[b]?.ownPID == second,
+              card.processText == "shared server · window pid \(first)",
+              card.plainLine().contains("shared server pid \(getpid())  ·  window pid \(first)") else {
+            fail("agy windows were not found by their logs: \(drawn.values.map { $0.plainLine() })")
         }
-        guard chat(a, window: nil).processText == "shared server", chat(a, window: getpid()).ownPID == nil,
-              chat(a, window: 11).processText == "shared server · window pid 11",
-              chat(a, window: 11).plainLine().contains("shared server pid \(getpid())  ·  window pid 11  ·") else {
-            fail("a chat on the shared server must not show the server's pid as its own: \(chat(a, window: 11).plainLine())")
+        // The first window goes to another chat after its card was drawn, and comes back.
+        try logs[0].write(contentsOf: Data((stopped + shows(b, at: "08:00:01")).utf8))
+        let moved = AgySessionExit.end(card, home: home, agyPIDs: pids)
+        guard moved == .sharedServer, alive(first), chats(pids)[a]?.processText == "shared server", chats(pids)[a]?.ownPID == nil else {
+            fail("Exit must leave a window alone that shows another chat now: \(moved)")
         }
-        // The first window goes to another chat after its card was drawn.
-        try first.log.write(contentsOf: Data((stopped + shows(b, at: "08:00:01")).utf8))
-        let moved = AgySessionExit.end(chat(a, window: pids[1]), home: home, agyPIDs: pids)
-        try first.log.write(contentsOf: Data((line("08:00:02", "Stopping conversation stream") + shows(a, at: "08:00:03")).utf8))
-        guard moved == .notRunning, first.process.isRunning,
-              AgySessionExit.end(chat(a, window: nil), home: home, agyPIDs: pids) == .sharedServer,
-              AgySessionExit.end(chat(a, window: pids[1]), home: home, agyPIDs: pids) == .exited,
-              !first.process.isRunning, second.process.isRunning else {
-            fail("Exit on a shared-server chat must end its window and no other process: \(moved)")
+        try logs[0].write(contentsOf: Data((line("08:00:02", "Stopping conversation stream") + shows(a, at: "08:00:03")).utf8))
+        let ended = AgySessionExit.end(card, home: home, agyPIDs: pids)
+        guard ended == .exited, !alive(first), alive(second) else {
+            fail("Exit on a shared-server chat must end its window and no other process: \(ended)")
         }
+        withExtendedLifetime(held) {}
+
+        // A server that no file names: one says so in its command, the other has two main chats.
+        try FileManager.default.removeItem(at: home.sharedServerURL)
+        let c = "cccccccc-3333-4333-8333-cccccccccccc", d = "dddddddd-4444-4444-8444-dddddddddddd", e = "eeeeeeee-5555-4555-8555-eeeeeeeeeeee"
+        let f = "ffffffff-6666-4666-8666-ffffffffffff"
+        let named = try start("/bin/sh", ["-c", "read line", "agy", "server", "run"], out: try lock(c))
+        let full = try start("/bin/cat", out: try lock(d), error: try lock(e))
+        let alone = try start("/bin/cat", out: try lock(f))
+        for (chat, server) in [(c, named), (d, full), (e, full)] {
+            // The card was drawn while Vitals took the process for the chat's own.
+            let old = GeminiSession(environment: .antigravity, sessionId: chat, pid: server, status: .idle)
+            guard let now = chats([server])[chat], now.isSharedServer, now.ownPID == nil,
+                  AgySessionExit.end(old, home: home, agyPIDs: [server]) == .sharedServer, alive(server) else {
+                fail("a server without its file must have no Exit: \(chats([server]).values.map { $0.plainLine() })")
+            }
+        }
+        guard let own = chats([alone])[f], own.ownPID == alone, own.processText == "pid \(alone)",
+              AgySessionExit.end(own, home: home, agyPIDs: [alone]) == .exited, !alive(alone), alive(named), alive(full) else {
+            fail("a chat with a process of its own must keep Exit")
+        }
+        GeminiSessionStore.clearCaches()
     } catch {
         fail("agy windows fixture error: \(error)")
     }

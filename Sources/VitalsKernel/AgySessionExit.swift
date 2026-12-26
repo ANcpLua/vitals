@@ -16,6 +16,15 @@ public enum AgySessionExit {
         case notRunning = "not running"
         /// Only the shared local CLI server is known for the conversation; never killed from one row.
         case sharedServer = "shared server"
+
+        /// What the button says afterwards.
+        public var title: String {
+            switch self {
+            case .exited, .notRunning: "Exited"
+            case .stillRunning: "Still running"
+            case .sharedServer: "Not ended"
+            }
+        }
     }
 
     /// One shell line that resumes the Antigravity conversation in its folder.
@@ -30,8 +39,9 @@ public enum AgySessionExit {
         return base
     }
 
-    /// Sends SIGINT up to twice to the standalone `agy` process holding `presence/<id>.lock`, or to the window of a
-    /// chat on the shared server. Whose process it is gets asked again right before.
+    /// Sends SIGINT up to twice to the process that is this chat's alone: the standalone `agy` holding
+    /// `presence/<id>.lock`, or the window of a chat on the shared server. The chats are read again right before, so
+    /// what the card showed does not decide.
     public static func end(
         _ session: GeminiSession,
         home: GeminiHome = GeminiHome(),
@@ -41,17 +51,9 @@ public enum AgySessionExit {
         guard let pid = session.ownPID, pid > 1 else {
             return session.isSharedServer ? .sharedServer : .notRunning
         }
-        let server = GeminiSessionStore.liveSharedServer(home: home, agyPIDs: agyPIDs)
-        guard server?.pid != pid else { return .sharedServer }
-        if session.isSharedServer {
-            let running = agyPIDs ?? GeminiSessionStore.runningAgyPIDs()
-            let windows = server.map { GeminiSessionStore.windowPIDs(home: home, agyPIDs: running, server: $0.pid) }
-            guard windows?[session.sessionId.lowercased()] == pid else { return .notRunning }
-        } else {
-            let lockURL = home.presenceDirectory.appendingPathComponent("\(session.sessionId).lock")
-            let owners = GeminiSessionStore.openLockPIDs(for: [pid], in: home.presenceDirectory)
-            guard owners[GeminiSessionStore.canonicalPath(lockURL)] == pid else { return .notRunning }
-        }
+        let running = agyPIDs ?? GeminiSessionStore.runningAgyPIDs()
+        let now = GeminiSessionStore.loadAntigravity(home: home, agyPIDs: running).first { $0.id == session.id }
+        guard now?.ownPID == pid else { return now?.isSharedServer == true ? .sharedServer : .notRunning }
         for _ in 0..<2 {
             discardLostOutput(pid)
             guard kill(pid, SIGINT) == 0 else { break }
