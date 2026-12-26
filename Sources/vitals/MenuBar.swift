@@ -269,6 +269,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        resetMenuFit()
         menuOpenedAt = .now
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(true)
@@ -281,6 +282,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        resetMenuFit()
         menuOpenedAt = nil
         activeAgentViewOptions = AgentViewOptions()
         refreshSleepTask?.cancel()
@@ -352,7 +354,43 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private var maxMenuWidth: CGFloat {
         let screen = statusItem.button?.window?.screen ?? NSScreen.main
-        return max(Self.menuWidth, (screen?.visibleFrame.width ?? 1_280) - 24)
+        let onScreen = max(Self.menuWidth, (screen?.visibleFrame.width ?? 1_280) - 24)
+        return min(onScreen, fitLimit ?? onScreen)
+    }
+
+    /// The width the open menu may have so that it ends before the screen does (`MenuFit`), once it was seen
+    /// past the edge. Nil again when the menu closes.
+    private var fitLimit: CGFloat?
+    private var fitChecks = 0
+    private var fitCheck: Timer?
+
+    /// Looks where macOS put the open menu, a moment after it was drawn anew, and draws it narrower when it
+    /// ends past the screen's right edge. Three times per opening at most.
+    private func checkMenuFit() {
+        guard menuIsOpen, fitCheck == nil, fitChecks < 3 else { return }
+        let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.fitCheck = nil
+                guard self.menuIsOpen, let window = self.launcherView?.window ?? self.claudeView?.window,
+                      let visible = (window.screen ?? NSScreen.main)?.visibleFrame,
+                      let limit = MenuFit.widthLimit(menuLeft: window.frame.minX, menuRight: window.frame.maxX,
+                                                     screenRight: visible.maxX, least: Self.menuWidth) else { return }
+                self.fitChecks += 1
+                self.fitLimit = CGFloat(limit)
+                self.render()
+            }
+        }
+        fitCheck = timer
+        // The menu tracks the mouse in a run loop mode of its own.
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func resetMenuFit() {
+        fitCheck?.invalidate()
+        fitCheck = nil
+        fitLimit = nil
+        fitChecks = 0
     }
 
     /// The menu holds three things: the launcher, the Claude + Agents block and Quit.
@@ -403,6 +441,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         view.add(to: menu, options: options)
         menu.addItem(.separator())
         menu.addItem(quitItem())
+        checkMenuFit()
     }
 
     static func refreshCaption(_ hint: String) -> String {

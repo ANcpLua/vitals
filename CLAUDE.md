@@ -100,6 +100,22 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   that shows a control is reachable, not that a click works.
 - Full-screen screenshots hide every app that is not approved and leave it hidden, so show those
   apps again when you are done, and do not take the screen while Alexander is working at the Mac.
+  The tool refuses Finder's **Show All** (2026-12-26), so tell Alexander which apps stayed hidden.
+- A full-screen screenshot shows whatever else is on screen. On 2026-12-26 two of them showed a
+  Finder window with the names of private files and the **Progress checklists** window that stood
+  open. With other windows on screen, look at the menu bar with `zoom` on its strip and take a
+  full picture only of the open menu. The menu bar's items change place, and on the built-in
+  display macOS folds some behind an arrow, so take an item's place from a zoom made just before
+  the click. `app_list_windows` gives a window's title and place without a picture; it holds the
+  app's windows until `app_release`, and another session's proof waited for that release.
+- A window that returns after a restart lies behind the app in front, and so can one that was
+  opened earlier. On 2026-12-26 at 07:22 a click and seven typed characters meant for **Message
+  agents** went to a Finder window that covered it. The first character was a space, which opens
+  Quick Look there, the letters moved Finder's selection, and a private document of Alexander's
+  very likely opened as a preview. Before a proof types, it clicks the window's title bar, types
+  one letter and reads at `~/Library/Application Support/Vitals/last-key` that the key reached
+  Vitals. No test text begins with a space. Close each window the proof opened right after its
+  step; one that was open before stays open.
 - The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages**, **Mail queue** and
   **Checklists** show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
   2026-12-10 and, minutes after letting it through once, the one that opens **Transcripts**. Where
