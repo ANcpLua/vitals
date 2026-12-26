@@ -63,11 +63,6 @@ public struct ChecklistLayout: Sendable {
     /// The lists in the order of the window.
     public var lists: [String] { Self.lists(entries) }
 
-    /// The names of the stacks, from top to bottom, without the one that has none.
-    public var projects: [String] {
-        entries.compactMap(Self.name).filter { !$0.isEmpty }
-    }
-
     /// The arrangement after an entry was dropped before the one at `target`, or nil when nothing moves. A list
     /// joins the stack it lands in. A name takes its whole stack along and never lands inside another.
     public func moving(from source: Int, to target: Int) -> ChecklistBlocks? {
@@ -92,7 +87,7 @@ public struct ChecklistLayout: Sendable {
         }
     }
 
-    /// One step up or down, for the keyboard, VoiceOver and the menu of a block.
+    /// One step up or down, for the keyboard and VoiceOver.
     public func moving(_ entry: Entry, up: Bool) -> ChecklistBlocks? {
         guard let source = entries.firstIndex(of: entry) else { return nil }
         if case .project = entry {
@@ -103,22 +98,6 @@ public struct ChecklistLayout: Sendable {
         }
         if up { return source < 2 ? nil : moving(from: source, to: source - 1) }
         return source + 1 == entries.count ? nil : moving(from: source, to: source + 2)
-    }
-
-    /// The list at the end of a project's stack, or with an empty name among those without one.
-    public func moving(_ list: String, toProject name: String) -> ChecklistBlocks? {
-        guard groups[list]?.name ?? "" != name, let source = entries.firstIndex(of: .list(list)) else { return nil }
-        if let stack = entries.firstIndex(of: .project(name)) { return moving(from: source, to: stackEnd(after: stack)) }
-        var rest = entries
-        rest.remove(at: source)
-        rest.append(.list(list))
-        return arranged(rest, moved: list, to: name)
-    }
-
-    /// The list directly before or after another one, in that one's project.
-    public func moving(_ list: String, before: Bool, _ other: String) -> ChecklistBlocks? {
-        guard let source = entries.firstIndex(of: .list(list)), let target = entries.firstIndex(of: .list(other)) else { return nil }
-        return moving(from: source, to: before ? target : target + 1)
     }
 
     private func arranged(_ entries: [Entry], moved: String? = nil, to project: String = "") -> ChecklistBlocks? {

@@ -179,7 +179,6 @@ struct ChecklistBrowser: View {
                             let index = entries.firstIndex(of: entry) ?? 0
                             row(list, isBlock: true, top: index > 0 && isName(entries[index - 1]),
                                 bottom: index + 1 == entries.count || isName(entries[index + 1]))
-                                .contextMenu { moves(of: list) }
                                 .accessibilityAction(named: "Move up") { step(entry, up: true) }
                                 .accessibilityAction(named: "Move down") { step(entry, up: false) }
                         }
@@ -213,25 +212,9 @@ struct ChecklistBrowser: View {
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 2, trailing: 4))
             .selectionDisabled()
             .help("Drag to move the whole stack.")
-            .contextMenu {
-                Button("Move stack up") { step(entry, up: true) }
-                Button("Move stack down") { step(entry, up: false) }
-            }
             .accessibilityAddTraits(.isHeader)
             .accessibilityAction(named: "Move stack up") { step(entry, up: true) }
             .accessibilityAction(named: "Move stack down") { step(entry, up: false) }
-    }
-
-    @ViewBuilder
-    private func moves(of list: WorkChecklist) -> some View {
-        Button("Move up (⌥↑)") { step(.list(list.id), up: true) }
-        Button("Move down (⌥↓)") { step(.list(list.id), up: false) }
-        Menu("Move to project") {
-            ForEach(model.layout.projects, id: \.self) { name in
-                Button(name) { model.arrange(model.layout.moving(list.id, toProject: name)) }
-            }
-            Button("No project") { model.arrange(model.layout.moving(list.id, toProject: "")) }
-        }
     }
 
     @ViewBuilder

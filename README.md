@@ -56,9 +56,9 @@ work. In the open menu the arrow keys move between the buttons and Return presse
 
 Press **Checklists** to open **Progress checklists** and see active and finished work. The open
 lists of a project are blocks of one colour, stacked under its name. Drag a block to put it elsewhere, also into
-another project's stack, which it then belongs to; drag the name to move the whole stack. Without a mouse, ⌥↑ and
-⌥↓ move the selected block, and a right-click offers the projects. Your order stays until you change it, and new
-lists come first in their stack. `vitals checklist move` does the same from the shell. Lists whose items are all ticked stand under **All ticked** until
+another project's stack, which it then belongs to; drag the name to move the whole stack. ⌥↑ and
+⌥↓ move the selected block, and VoiceOver has actions for it. Your order stays until you change it, and new
+lists come first in their stack. Agents read the order and cannot change it. Lists whose items are all ticked stand under **All ticked** until
 somebody finishes them. **Hand 5 open lists of vitals to one agent…** puts the project's open lists into one
 message for one warm agent, so that you need not wake a cold one for each list. Check or uncheck an item, or add a line to steer the
 agent working on that list. Under each item stands when it was added,
