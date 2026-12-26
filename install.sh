@@ -399,7 +399,8 @@ packed=no
 if [[ $mode == install ]] || ! bundle_current; then
     # Before the build and its checks, which take minutes, and again for what was built.
     check_core "$(sealed_core)"
-    pack check "$stage"
+    VITALS_CORE_CHECKED=$(plutil -extract VitalsCoreSeal raw -o - "$app/Contents/Info.plist" 2>/dev/null || true) \
+        pack check "$stage"
     check_core "$(plutil -extract VitalsCoreSeal raw -o - "$stage/Vitals.app/Contents/Info.plist")"
     packed=yes
 fi

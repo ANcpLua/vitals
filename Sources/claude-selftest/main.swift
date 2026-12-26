@@ -723,58 +723,63 @@ do {
     try Data(mainRequest.utf8).write(to: main)
     try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: main.path)
     let child = request("child", at: t0, read: 50, write: 0, sidechain: true)
+    let staleChild = request("stale", at: t0.addingTimeInterval(-3600), read: 50, write: 0, sidechain: true)
     for file in [direct, stale, deep] {
-        try Data(child.utf8).write(to: file)
+        let payload = file == stale ? staleChild : child
+        try Data(payload.utf8).write(to: file)
         let modified = file == stale ? t0.addingTimeInterval(-3600) : t0
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
     }
     let readBefore = SessionTranscriptScanner.bytesRead.withLock { $0 }
-    let everyFileOnce = mainRequest.utf8.count + 3 * child.utf8.count
+    let recentFilesOnce = mainRequest.utf8.count + 2 * child.utf8.count
     func bytesRead() -> Int { SessionTranscriptScanner.bytesRead.withLock { $0 } - readBefore }
     let scanner = SessionTranscriptScanner()
     let first = scanner.scan([session], autoFix: [:], home: home, now: t0)
-    expect(first.burns.first?.counts.calls == 4 && first.burns.first?.lastContext == 12,
-           "burn includes every nested transcript and takes context from the main session")
+    expect(first.burns.first?.counts.calls == 3 && first.burns.first?.lastContext == 12,
+           "burn includes recent nested transcripts and takes context from the main session")
     expect(first.caches[session.pid]?.subagents.map(\.id) == ["direct"]
-           && first.caches[session.pid]?.subagents.first?.label == "Run tests" && bytesRead() == everyFileOnce,
-           "cache lists recent direct subagents and shares each transcript read with burn")
+           && first.caches[session.pid]?.subagents.first?.label == "Run tests"
+           && Set((first.observations[session.pid]?.subagents ?? []).map(\.id)) == ["direct", "stale", "deep"]
+           && bytesRead() == recentFilesOnce,
+           "cache lists recent direct subagents, observation keeps stale subagents, and stale subagents read 0 bytes")
     let settings = Data(#"{"promptCacheTtl":"5m"}"#.utf8)
     try settings.write(to: home.settingsURL)
     let configured = CacheTTLConfig.parse(settings: settings, environment: ProcessInfo.processInfo.environment)
     let reconfigured = scanner.scan([session], autoFix: [:], home: home, now: t0)
     expect(reconfigured.caches[session.pid]?.main?.ttl == configured.main
-           && reconfigured.caches[session.pid]?.main?.ttlSource == .setting && bytesRead() == everyFileOnce,
+           && reconfigured.caches[session.pid]?.main?.ttlSource == .setting && bytesRead() == recentFilesOnce,
            "a changed TTL setting updates quiet sessions without rereading their transcripts")
     let expired = first.burns(at: t0.addingTimeInterval(ClaudeBurn.window + 1))[session.pid]
-    expect(expired?.counts.calls == 0 && expired?.lastContext == 12 && bytesRead() == everyFileOnce,
+    expect(expired?.counts.calls == 0 && expired?.lastContext == 12 && bytesRead() == recentFilesOnce,
            "the clock ages quiet burn counters without reading the filesystem")
-    let aged = scanner.scan([session], autoFix: [:], home: home, now: t0.addingTimeInterval(3600))
-    expect(aged.burns.first?.counts.calls == 0 && aged.burns.first?.lastContext == 12
-           && aged.caches[session.pid]?.subagents.isEmpty == true && bytesRead() == everyFileOnce,
-           "quiet files age out of both windows without another transcript read")
 
     // A rotated file can have the same length and modification time as its predecessor.
     try Data(request("main", at: t0, read: 20, write: 0).utf8).write(to: main, options: .atomic)
     try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: main.path)
     let changed = scanner.scan([session], autoFix: [:], home: home, now: t0)
     expect(changed.burns.first?.lastContext == 22 && changed.caches[session.pid]?.main?.recacheTokens == 22
-           && bytesRead() == everyFileOnce + mainRequest.utf8.count, "rotation refreshes both reports with one read of the changed file")
+           && bytesRead() == recentFilesOnce + mainRequest.utf8.count, "rotation refreshes both reports with one read of the changed file")
     let writer = try FileHandle(forWritingTo: main)
     try writer.seekToEnd()
     try writer.write(contentsOf: Data(("\r\n" + request("main", at: t0, read: 30, write: 0)).utf8))
     try writer.close()
     let appended = scanner.scan([session], autoFix: [:], home: home, now: t0)
-    expect(appended.burns.first?.counts.calls == 4 && appended.burns.first?.lastContext == 32
+    expect(appended.burns.first?.counts.calls == 3 && appended.burns.first?.lastContext == 32
            && appended.caches[session.pid]?.main?.requests == 1 && appended.caches[session.pid]?.main?.recacheTokens == 32
-           && bytesRead() <= everyFileOnce + 4 * mainRequest.utf8.count, "a streamed update after CRLF replaces the usage once in both reports")
+           && bytesRead() <= recentFilesOnce + 4 * mainRequest.utf8.count, "a streamed update after CRLF replaces the usage once in both reports")
+    let readBeforeAging = bytesRead()
+    let aged = scanner.scan([session], autoFix: [:], home: home, now: t0.addingTimeInterval(3600))
+    expect(aged.burns.first?.counts.calls == 0 && aged.burns.first?.lastContext == 32
+           && aged.caches[session.pid]?.subagents.isEmpty == true && bytesRead() == readBeforeAging,
+           "quiet files age out of both windows without another transcript read")
     try FileManager.default.removeItem(at: main)
     let missing = scanner.scan([session], autoFix: [:], home: home, now: t0)
-    expect(missing.burns.first?.counts.calls == 3 && missing.burns.first?.lastContext == nil
-           && missing.caches[session.pid]?.main == nil, "remaining children supply burn when the main transcript disappears")
+    expect(missing.burns.first?.counts.calls == 2 && missing.burns.first?.lastContext == nil
+           && missing.caches[session.pid]?.main == nil, "remaining recent children supply burn when the main transcript disappears")
     _ = scanner.scan([], autoFix: [:], home: home, now: t0)
     let readBeforeReopening = bytesRead()
     _ = scanner.scan([session], autoFix: [:], home: home, now: t0)
-    expect(bytesRead() - readBeforeReopening == 3 * child.utf8.count, "closing a session releases its cached transcripts")
+    expect(bytesRead() - readBeforeReopening == 2 * child.utf8.count, "closing a session releases its cached transcripts and skips stale subagents")
 
     let row = #"{"type":"ai-title","aiTitle":"Résumé"}"#
     try Data(("ignored €\n" + row).utf8).write(to: main)

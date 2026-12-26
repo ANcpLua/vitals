@@ -59,7 +59,7 @@ pack() (
         return 2
     fi
 
-    local stage app products digest
+    local stage app products digest seal
     local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
     if [[ -n $output ]]; then
         mkdir -p "$output"
@@ -94,7 +94,8 @@ pack() (
     cp "$stage/core/vitals-host" "$app/Contents/MacOS/vitals-host"
     adapters/build.sh "$app/Contents/Resources/adapters"
     plutil -insert VitalsSourceDigest -string "$digest" -o "$app/Contents/Info.plist" Info.plist
-    plutil -insert VitalsCoreSeal -string "$("$stage/core/vitals-guard" --seal)" "$app/Contents/Info.plist"
+    seal=$("$stage/core/vitals-guard" --seal)
+    plutil -insert VitalsCoreSeal -string "$seal" "$app/Contents/Info.plist"
     if [[ $(source_digest) != "$digest" ]]; then
         echo 'Vitals build inputs changed during compilation. Run the build again.' >&2
         return 1
@@ -111,33 +112,31 @@ pack() (
             return 1
         fi
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
-        { "$stage/core/check"; } || echo 'PROBE FAIL above'
-        { python3 -I core/test/seal_test.py; } || echo 'PROBE FAIL above'
-        { python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters" examples/adapters; } || echo 'PROBE FAIL above'
-        { python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapters"; } || echo 'PROBE FAIL above'
-        { python3 scripts/test_credential_health.py; } || echo 'PROBE FAIL above'
-        { python3 scripts/test_example_registry.py; } || echo 'PROBE FAIL above'
-        { python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
-        { python3 scripts/test_health_workflows.py; } || echo 'PROBE FAIL above'
-        { python3 scripts/test_checklist.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
-        { python3 scripts/test_dotfiles.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
-        { "$products/selftest"; } || echo 'PROBE FAIL above'
-        { "$products/claude-selftest"; } || echo 'PROBE FAIL above'
-        { "$products/mcp-selftest"; } || echo 'PROBE FAIL above'
-        { "$app/Contents/MacOS/vitals" snapshot >/dev/null; } || echo 'PROBE FAIL above'
-        { "$app/Contents/MacOS/vitals" numbers-selftest; } || echo 'PROBE FAIL above'
-        # The packed app, its host and its adapters together, then an adapter from outside of it.
-        { "$app/Contents/MacOS/vitals" adapters; } || echo 'PROBE FAIL above'
-        { "$app/Contents/MacOS/vitals" adapters examples/adapters; } || echo 'PROBE FAIL above'
-        # The AppKit checks run from the build products: outside a bundle a process stays out of
-        # the Dock, while the packed app shows there for half a second each time it starts.
-        { "$products/vitals" activation-selftest; } || echo 'PROBE FAIL above'
-        { "$products/vitals" keys-menu-selftest; } || echo 'PROBE FAIL above'
-        { "$products/vitals" clipboard-panel-selftest; } || echo 'PROBE FAIL above'
-        { "$products/vitals" checklist-menu-selftest; } || echo 'PROBE FAIL above'
-        { "$products/vitals" agent-mail-panel-selftest; } || echo 'PROBE FAIL above'
-        { "$products/vitals" menu-overflow-selftest; } || echo 'PROBE FAIL above'
-        { "$app/Contents/MacOS/vitals" hosted-agents-selftest; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$stage/core/check"; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 -I core/test/seal_test.py; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters" examples/adapters; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapters"; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_credential_health.py; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_example_registry.py; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_health_workflows.py; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_checklist.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_dotfiles.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$products/selftest"; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$products/claude-selftest"; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$products/mcp-selftest"; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" snapshot >/dev/null; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" numbers-selftest; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" adapters; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" adapters examples/adapters; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" activation-selftest; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" keys-menu-selftest; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" clipboard-panel-selftest; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" checklist-menu-selftest; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" agent-mail-panel-selftest; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" menu-overflow-selftest; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" hosted-agents-selftest; } || echo 'PROBE FAIL above'
+        { date +%T; time /usr/sbin/taskpolicy -b python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25; } || echo 'PROBE FAIL above'
     fi
     if [[ -n $output ]]; then
         publish_bundle "$app" "$output/Vitals.app"

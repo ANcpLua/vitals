@@ -191,16 +191,6 @@ public enum ClaudeTranscripts {
     }
 
     static func date(_ stamp: String) -> Date? {
-        fractional.date(from: stamp) ?? plain.date(from: stamp)
+        GeminiSessionParser.parseTimestamp(stamp)
     }
-
-    // ISO8601DateFormatter is documented thread-safe; the annotation only
-    // tells the compiler so.
-    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
-    nonisolated(unsafe) private static let plain = ISO8601DateFormatter()
 }

@@ -127,10 +127,11 @@ public final class SessionTranscriptScanner: Sendable {
             var caches: [Int32: SessionCache] = [:]
             var observations: [Int32: AgentTranscriptObservation] = [:]
             var fixes = autoFix
+            let subagentCutoff = now.addingTimeInterval(-max(ClaudeBurn.window, PromptCacheScanner.subagentWindow))
             for session in sessions {
                 let extra = earlierSessionIds[session.pid] ?? []
                 let files = current.load(
-                    session, home: home, previous: state, extraSessionIds: extra
+                    session, home: home, previous: state, subagentCutoff: subagentCutoff, extraSessionIds: extra
                 )
                 windows[session.pid] = BurnWindow(files: files, now: now)
                 let burn = files.burn(for: session, now: now, window: ClaudeBurn.window)
@@ -157,7 +158,8 @@ public final class SessionTranscriptScanner: Sendable {
     /// The burn CLI only needs the current window and the main transcript's facts.
     static func burn(for session: ClaudeSession, home: ClaudeHome, now: Date, window: TimeInterval) -> SessionBurn {
         var state = State()
-        return state.load(session, home: home, previous: State(), namesSubagents: false)
+        let subagentCutoff = now.addingTimeInterval(-max(window, PromptCacheScanner.subagentWindow))
+        return state.load(session, home: home, previous: State(), subagentCutoff: subagentCutoff, namesSubagents: false)
             .burn(for: session, now: now, window: window)
     }
 
@@ -216,6 +218,7 @@ public final class SessionTranscriptScanner: Sendable {
             _ session: ClaudeSession,
             home: ClaudeHome,
             previous: State,
+            subagentCutoff: Date,
             extraSessionIds: [String] = [],
             namesSubagents: Bool = true
         ) -> SessionFiles {
@@ -226,13 +229,21 @@ public final class SessionTranscriptScanner: Sendable {
             let nested = project.appendingPathComponent(session.sessionId, isDirectory: true)
             let mainFile = file(at: mainURL, includesFacts: true, previous: previous)
             var children: [SessionFiles.Child] = []
+            var staleChildren: [ChildMetadata] = []
             for (url, level) in Self.transcripts(below: nested) {
-                guard let child = file(at: url, includesFacts: false, previous: previous) else { continue }
+                guard let rev = TranscriptRevision(url) else { continue }
                 let direct = level == 2 && url.deletingLastPathComponent().lastPathComponent == "subagents"
                 let inferredDepth = direct ? 1 : max(1, (level - 1) / 2 + 1)
                 let info: (id: String, label: String, depth: Int?) = namesSubagents ? meta(for: url, previous: previous) : ("", "", nil)
-                children.append(SessionFiles.Child(file: child, directSubagent: direct, id: info.id, label: info.label,
-                                                   depth: info.depth ?? inferredDepth))
+                let depth = info.depth ?? inferredDepth
+                // Subagent files older than both the burn and cache windows cannot contribute
+                // recent calls or warm subagent caches; keep stat metadata for the transcript
+                // list without reading up to 1 MiB of historical JSONL per file.
+                if rev.modified < subagentCutoff {
+                    staleChildren.append(ChildMetadata(url: url, modified: rev.modified, id: info.id, label: info.label, depth: depth))
+                } else if let child = file(at: url, revision: rev, includesFacts: false, previous: previous) {
+                    children.append(SessionFiles.Child(file: child, directSubagent: direct, id: info.id, label: info.label, depth: depth))
+                }
             }
 
             // Walk `derived-from` continuation links (e.g. `fork`), up to depth 8.
@@ -296,6 +307,7 @@ public final class SessionTranscriptScanner: Sendable {
                 mainURL: mainURL,
                 main: mainFile,
                 children: children,
+                staleChildren: staleChildren,
                 ancestors: ancestorLinks,
                 extraSubagents: extraSubagents
             )
@@ -318,9 +330,9 @@ public final class SessionTranscriptScanner: Sendable {
         }
 
         private mutating func file(
-            at url: URL, includesFacts: Bool, previous: State
+            at url: URL, revision knownRevision: TranscriptRevision? = nil, includesFacts: Bool, previous: State
         ) -> TranscriptFile? {
-            guard let revision = TranscriptRevision(url) else { return nil }
+            guard let revision = knownRevision ?? TranscriptRevision(url) else { return nil }
             let existing = tails[url] ?? previous.tails[url]
             if let existing, existing.revision == revision {
                 tails[url] = existing
@@ -445,6 +457,14 @@ private struct CachedPromptCache: Sendable {
     let value: PromptCache?
 }
 
+private struct ChildMetadata: Sendable {
+    let url: URL
+    let modified: Date
+    let id: String
+    let label: String
+    let depth: Int
+}
+
 private struct SessionFiles {
     struct Child {
         let file: TranscriptFile
@@ -458,6 +478,7 @@ private struct SessionFiles {
     let mainURL: URL
     let main: TranscriptFile?
     let children: [Child]
+    let staleChildren: [ChildMetadata]
     let ancestors: [TranscriptLink]
     let extraSubagents: [SubagentTranscript]
 
@@ -511,6 +532,16 @@ private struct SessionFiles {
                 path: entry.file.url.path,
                 depth: entry.depth,
                 modifiedAt: entry.file.revision.modified,
+                exists: true
+            )
+        } + staleChildren.map { entry in
+            SubagentTranscript(
+                id: entry.id,
+                label: entry.label,
+                parentSessionId: session.sessionId,
+                path: entry.url.path,
+                depth: entry.depth,
+                modifiedAt: entry.modified,
                 exists: true
             )
         }

@@ -107,6 +107,8 @@ enum PreviewCommands {
                 entry("mcp", "MCP servers", "MCP", .symbol("server.rack"), .servers(calm ? 5 : 0, tools: 62, probing: false)),
                 entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
                       LauncherStatus(.neutral, "your mailbox, @human")),
+                entry("mail-queue", "Mail queue", "Mail queue", .symbol("tray.full.fill"),
+                      .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2))),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
                       LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips"))
@@ -117,10 +119,13 @@ enum PreviewCommands {
         board.take("disk\t{\"text\": \"81 % of the disk is used\", \"state\": \"look\", \"rows\": [{\"text\": \"Projects\", \"detail\": \"212 GB\"}, {\"text\": \"Library\", \"detail\": \"96 GB\"}]}")
         let said = board.entries["disk"]
         let disk = entry("adapter.disk", "Disk", "Disk", .symbol("internaldrive"), .adapter(said))
-        let launchers = [("launcher-calm", entries(calm: true)), ("launcher-attention", entries(calm: false)),
-                         ("launcher-adapter", entries(calm: true) + [disk])]
-        for (name, buttons) in launchers {
-            let launcher = LauncherView(entries: buttons, width: MenuBarController.menuWidth) {}
+        // The launcher is 388 points wide above a list of agents and 352 beside the quota block.
+        let launchers = [("launcher-calm", entries(calm: true), MenuBarController.menuWidth),
+                         ("launcher-attention", entries(calm: false), MenuBarController.menuWidth),
+                         ("launcher-beside-quota", entries(calm: false), 352),
+                         ("launcher-adapter", entries(calm: true) + [disk], MenuBarController.menuWidth)]
+        for (name, buttons, width) in launchers {
+            let launcher = LauncherView(entries: buttons, width: width) {}
             let container = NSView(frame: launcher.frame)
             container.appearance = NSAppearance(named: .darkAqua)
             container.wantsLayer = true
@@ -136,13 +141,16 @@ enum PreviewCommands {
             guard let png = rep?.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try png.write(to: directory.appendingPathComponent("\(name).png"))
         }
-        try write(SystemWindow().previewImage(MenuInteractionChecks.processSnapshot()), "system-window")
+        try write(SystemWindow().previewImage(MenuInteractionChecks.processSnapshot(), folder: MenuInteractionChecks.sampleFolder, home: "/example"), "system-window")
         try write(MenuInteractionChecks.sampleListPanel().previewImage(), "list-window")
         try write(MenuListPanel(title: "Disk", autosaveName: "VitalsAdapterPreview", height: 240,
                                 source: { AdapterSlices.menu(said) }).previewImage(), "adapter-window")
         let checklists = try ChecklistPanel.previewImages()
         for (name, image) in checklists { try write(image, name) }
+        let mailQueue = try MailQueuePanelChecks.previewImages()
+        for (name, image) in mailQueue { try write(image, name) }
         let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
+            + mailQueue.map(\.name)
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }
 

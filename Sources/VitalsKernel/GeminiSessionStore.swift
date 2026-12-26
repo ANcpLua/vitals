@@ -108,29 +108,14 @@ public enum GeminiSessionStore {
 
     private struct CachedTranscript: Sendable {
         let revision: FileRevision
-        /// The finished lines before `end`, where the next change is read on.
-        let finished: GeminiSessionParser.ParsedAgyTranscript
-        let end: off_t
-        /// The last bytes before `end`, which tell a file that grew from one that was written anew.
-        let mark: Data
-        /// `finished` and a last line that has no line feed yet.
+        /// State folded through all complete lines ending at `completeEnd`.
+        let complete: GeminiSessionParser.ParsedAgyTranscript
+        /// Complete state plus any trailing partial line without a newline.
         let parsed: GeminiSessionParser.ParsedAgyTranscript
-
-        /// `raw` begins at `offset`, right behind what `earlier` holds.
-        init(revision: FileRevision, raw: Data = Data(), offset: off_t = 0,
-             after earlier: GeminiSessionParser.ParsedAgyTranscript = .empty, mark: Data = Data()) {
-            let split = raw.lastIndex(of: 10).map { raw.index(after: $0) } ?? raw.startIndex
-            let lines = raw[..<split], rest = raw[split...]
-            var finished = earlier
-            if !lines.isEmpty { finished.append(String(decoding: lines, as: UTF8.self)) }
-            var parsed = finished
-            if !rest.isEmpty { parsed.append(String(decoding: rest, as: UTF8.self)) }
-            self.revision = revision
-            self.finished = finished
-            self.parsed = parsed
-            self.end = offset + off_t(lines.count)
-            self.mark = lines.isEmpty ? mark : Data(lines.suffix(64))
-        }
+        /// Byte offset of the end of the last complete newline-terminated line.
+        let completeEnd: off_t
+        /// Up to 64 bytes immediately preceding `completeEnd`, proving the file was only appended.
+        let anchor: Data
     }
 
     private struct CachedAnnotation: Sendable {
@@ -165,52 +150,135 @@ public enum GeminiSessionStore {
         if let existing, existing.revision == revision {
             return existing.parsed
         }
-        let entry = existing.flatMap { readOn(url, from: $0) } ?? readTail(url) ?? CachedTranscript(revision: revision)
+        if let existing,
+           existing.revision.dev == revision.dev,
+           existing.revision.ino == revision.ino,
+           revision.size > existing.completeEnd,
+           revision.size - existing.completeEnd <= off_t(maxTranscriptReadBytes),
+           let appended = readAppendedBytes(
+               url,
+               from: existing.completeEnd,
+               expectedAnchor: existing.anchor,
+               maxDeltaBytes: maxTranscriptReadBytes,
+               expected: existing.revision
+           ) {
+            var complete = existing.complete
+            let completeSlice: Data
+            let trailingSlice: Data
+            if let lastNewline = appended.data.lastIndex(of: 10) {
+                completeSlice = appended.data[...lastNewline]
+                trailingSlice = appended.data[appended.data.index(after: lastNewline)...]
+            } else {
+                completeSlice = Data()
+                trailingSlice = appended.data
+            }
+            if !completeSlice.isEmpty {
+                complete.append(String(decoding: completeSlice, as: UTF8.self))
+            }
+            var parsed = complete
+            if !trailingSlice.isEmpty {
+                parsed.append(String(decoding: trailingSlice, as: UTF8.self))
+            }
+            let newCompleteEnd = existing.completeEnd + off_t(completeSlice.count)
+            let newAnchor = completeSlice.isEmpty
+                ? existing.anchor
+                : Data((existing.anchor + completeSlice.suffix(64)).suffix(64))
+            let entry = CachedTranscript(
+                revision: appended.revision,
+                complete: complete,
+                parsed: parsed,
+                completeEnd: newCompleteEnd,
+                anchor: newAnchor
+            )
+            transcriptCache.withLock { $0[path] = entry }
+            incrementalTranscriptReads.withLock { $0 += 1 }
+            return parsed
+        }
+        let snapshot = readTailSnapshot(url, maxBytes: maxTranscriptReadBytes)
+        let data = snapshot?.data ?? Data()
+        let baseOffset = snapshot?.startOffset ?? 0
+        let completeSlice: Data
+        let trailingSlice: Data
+        if let lastNewline = data.lastIndex(of: 10) {
+            completeSlice = data[...lastNewline]
+            trailingSlice = data[data.index(after: lastNewline)...]
+        } else {
+            completeSlice = Data()
+            trailingSlice = data
+        }
+        var complete = GeminiSessionParser.ParsedAgyTranscript.empty
+        if !completeSlice.isEmpty {
+            complete.append(String(decoding: completeSlice, as: UTF8.self))
+        }
+        var parsed = complete
+        if !trailingSlice.isEmpty {
+            parsed.append(String(decoding: trailingSlice, as: UTF8.self))
+        }
+        let entry = CachedTranscript(
+            revision: snapshot?.revision ?? revision,
+            complete: complete,
+            parsed: parsed,
+            completeEnd: baseOffset + off_t(completeSlice.count),
+            anchor: Data(completeSlice.suffix(64))
+        )
         transcriptCache.withLock { $0[path] = entry }
-        return entry.parsed
+        return parsed
     }
 
-    /// Reads only what was written since, however long the file is. Nil when the file is another
-    /// one, was cut or written anew, or grew by more than a first reading takes.
-    private static func readOn(_ url: URL, from cached: CachedTranscript) -> CachedTranscript? {
-        guard let (handle, revision) = openTranscript(url) else { return nil }
-        defer { try? handle.close() }
-        guard revision.dev == cached.revision.dev, revision.ino == cached.revision.ino,
-              revision.size > cached.revision.size, revision.size > cached.end,
-              revision.size - cached.end <= off_t(maxTranscriptReadBytes),
-              let raw = read(handle, from: cached.end - off_t(cached.mark.count), to: revision.size),
-              raw.prefix(cached.mark.count) == cached.mark else { return nil }
-        incrementalTranscriptReads.withLock { $0 += 1 }
-        return CachedTranscript(revision: revision, raw: raw.dropFirst(cached.mark.count), offset: cached.end,
-                                after: cached.finished, mark: cached.mark)
-    }
-
-    /// The first reading: the last 4 MiB, from the first line that begins in them.
-    private static func readTail(_ url: URL) -> CachedTranscript? {
-        guard let (handle, revision) = openTranscript(url) else { return nil }
-        defer { try? handle.close() }
-        let start = max(0, revision.size - off_t(maxTranscriptReadBytes))
-        guard let raw = read(handle, from: start, to: revision.size) else { return nil }
-        let skipped = start == 0 ? 0 : raw.firstIndex(of: 10).map { raw.distance(from: raw.startIndex, to: $0) + 1 } ?? 0
-        return CachedTranscript(revision: revision, raw: raw.dropFirst(skipped), offset: start + off_t(skipped))
-    }
-
-    private static func openTranscript(_ url: URL) -> (FileHandle, FileRevision)? {
+    private static func readAppendedBytes(
+        _ url: URL,
+        from offset: off_t,
+        expectedAnchor: Data,
+        maxDeltaBytes: Int,
+        expected: FileRevision
+    ) -> (data: Data, revision: FileRevision)? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
         var info = stat()
-        guard fstat(handle.fileDescriptor, &info) == 0 else {
-            try? handle.close()
+        guard fstat(handle.fileDescriptor, &info) == 0,
+              info.st_dev == expected.dev,
+              info.st_ino == expected.ino,
+              info.st_size > offset,
+              info.st_size - offset <= off_t(maxDeltaBytes) else { return nil }
+        if !expectedAnchor.isEmpty {
+            let anchorStart = offset - off_t(expectedAnchor.count)
+            guard anchorStart >= 0,
+                  (try? handle.seek(toOffset: UInt64(anchorStart))) != nil,
+                  let actualAnchor = try? handle.read(upToCount: expectedAnchor.count),
+                  actualAnchor == expectedAnchor else { return nil }
+        } else if offset > 0 {
             return nil
         }
-        return (handle, FileRevision(info: info))
+        let delta = Int(info.st_size - offset)
+        guard (try? handle.seek(toOffset: UInt64(offset))) != nil,
+              let data = try? handle.read(upToCount: delta), data.count == delta else { return nil }
+        return (data, FileRevision(info: info))
     }
 
-    private static func read(_ handle: FileHandle, from start: off_t, to end: off_t) -> Data? {
-        let count = Int(end - start)
-        guard count > 0 else { return Data() }
-        guard (try? handle.seek(toOffset: UInt64(start))) != nil,
-              let raw = try? handle.read(upToCount: count), raw.count == count else { return nil }
-        return raw
+    private static func readTailSnapshot(
+        _ url: URL,
+        maxBytes: Int
+    ) -> (data: Data, revision: FileRevision, startOffset: off_t)? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0 else { return nil }
+        let revision = FileRevision(info: info)
+        guard info.st_size > 0 else {
+            return (Data(), revision, 0)
+        }
+        let truncated = info.st_size > off_t(maxBytes)
+        let offset = truncated ? UInt64(info.st_size) - UInt64(maxBytes) : 0
+        guard (try? handle.seek(toOffset: offset)) != nil,
+              let raw = try? handle.read(upToCount: maxBytes), !raw.isEmpty else {
+            return (Data(), revision, off_t(offset))
+        }
+        if truncated, let firstNewline = raw.firstIndex(of: 10) {
+            let nextIndex = raw.index(after: firstNewline)
+            let skipped = raw.distance(from: raw.startIndex, to: nextIndex)
+            return (Data(raw[nextIndex...]), revision, off_t(offset) + off_t(skipped))
+        }
+        return (raw, revision, off_t(offset))
     }
 
     private static func cachedAnnotationTitle(at url: URL) -> String? {
@@ -429,47 +497,78 @@ public enum GeminiSessionStore {
             }
         }
 
-        var detachedIDs: [String] = []
-        var detachedLower = Set<String>()
-        var preloadedSummaries: [String: SummaryRow] = [:]
-        if let server = sharedServer {
-            let cutoff = server.startedAt.addingTimeInterval(-5)
-            let running = readRunningTopLevelSummaries(databaseURL: home.summariesDatabaseURL)
-            for (id, row) in running {
-                let lower = id.lowercased()
-                guard !lockedLower.contains(lower) else { continue }
-                if let modified = row.lastModifiedAt, modified >= cutoff {
-                    if detachedLower.insert(lower).inserted {
-                        detachedIDs.append(id)
-                        preloadedSummaries[id] = row
-                    }
+        // Open conversation_summaries.db at most once per scan instead of three separate opens.
+        let summaryState: (
+            detachedIDs: [String],
+            detachedLower: Set<String>,
+            summaries: [String: SummaryRow],
+            topLevelIDs: [String],
+            childrenByRoot: [String: [DescendantSummary]]
+        ) = {
+            func collectDetachedFromMail(into detachedIDs: inout [String], seen detachedLower: inout Set<String>) {
+                guard sharedServer != nil else { return }
+                for rawID in detachedSharedIDs.sorted() {
+                    let lower = rawID.lowercased()
+                    guard !lower.isEmpty, !lockedLower.contains(lower), !detachedLower.contains(lower) else { continue }
+                    // Only surface detached IDs that actually correspond to a conversation on disk.
+                    let hasArtifact = fm.fileExists(atPath: home.transcriptURL(for: lower).path)
+                        || fm.fileExists(atPath: home.presenceDirectory.appendingPathComponent("\(lower).lock").path)
+                        || fm.fileExists(atPath: home.annotationURL(for: lower).path)
+                    guard hasArtifact else { continue }
+                    detachedLower.insert(lower)
+                    detachedIDs.append(lower)
                 }
             }
-            for rawID in detachedSharedIDs.sorted() {
-                let lower = rawID.lowercased()
-                guard !lower.isEmpty, !lockedLower.contains(lower), !detachedLower.contains(lower) else { continue }
-                // Only surface detached IDs that actually correspond to a conversation on disk.
-                let hasArtifact = fm.fileExists(atPath: home.transcriptURL(for: lower).path)
-                    || fm.fileExists(atPath: home.presenceDirectory.appendingPathComponent("\(lower).lock").path)
-                    || fm.fileExists(atPath: home.annotationURL(for: lower).path)
-                guard hasArtifact else { continue }
-                detachedLower.insert(lower)
-                detachedIDs.append(lower)
+
+            if fm.fileExists(atPath: home.summariesDatabaseURL.path),
+               let opened = openSummariesDB(databaseURL: home.summariesDatabaseURL, { db -> ([String], Set<String>, [String: SummaryRow], [String], [String: [DescendantSummary]])? in
+                var detachedIDs: [String] = []
+                var detachedLower = Set<String>()
+                var preloadedSummaries: [String: SummaryRow] = [:]
+                if let server = sharedServer {
+                    let cutoff = server.startedAt.addingTimeInterval(-5)
+                    guard let running = readRunningTopLevelSummaries(db: db) else { return nil }
+                    for (id, row) in running {
+                        let lower = id.lowercased()
+                        guard !lockedLower.contains(lower) else { continue }
+                        if let modified = row.lastModifiedAt, modified >= cutoff {
+                            if detachedLower.insert(lower).inserted {
+                                detachedIDs.append(id)
+                                preloadedSummaries[id] = row
+                            }
+                        }
+                    }
+                    collectDetachedFromMail(into: &detachedIDs, seen: &detachedLower)
+                }
+                let allIDs = activeIDs + detachedIDs
+                guard !allIDs.isEmpty else { return (detachedIDs, detachedLower, [:], [], [:]) }
+                guard var summaries = readSummaries(db: db, ids: Set(allIDs)) else { return nil }
+                for (id, row) in preloadedSummaries where summaries[id] == nil {
+                    summaries[id] = row
+                }
+                let topLevelIDs = allIDs.filter { id in
+                    guard let summary = summaries[id] else { return true }
+                    return !summary.killed && summary.nestingDepth == 0 && summary.parentId.isEmpty
+                }
+                guard let childrenByRoot = readDescendantSummaries(db: db, rootIDs: topLevelIDs) else { return nil }
+                return (detachedIDs, detachedLower, summaries, topLevelIDs, childrenByRoot)
+            }) {
+                return opened
             }
-        }
 
-        let allIDs = activeIDs + detachedIDs
-        guard !allIDs.isEmpty else { return [] }
+            var detachedIDs: [String] = []
+            var detachedLower = Set<String>()
+            collectDetachedFromMail(into: &detachedIDs, seen: &detachedLower)
+            let allIDs = activeIDs + detachedIDs
+            return (detachedIDs, detachedLower, [:], allIDs, [:])
+        }()
 
-        var summaries = readSummaries(databaseURL: home.summariesDatabaseURL, ids: Set(allIDs))
-        for (id, row) in preloadedSummaries where summaries[id] == nil {
-            summaries[id] = row
-        }
-        let topLevelIDs = allIDs.filter { id in
-            guard let summary = summaries[id] else { return true }
-            return !summary.killed && summary.nestingDepth == 0 && summary.parentId.isEmpty
-        }
-        let childrenByRoot = readDescendantSummaries(databaseURL: home.summariesDatabaseURL, rootIDs: topLevelIDs)
+        let detachedLower = summaryState.detachedLower
+        let summaries = summaryState.summaries
+        let topLevelIDs = summaryState.topLevelIDs
+        let childrenByRoot = summaryState.childrenByRoot
+        guard !topLevelIDs.isEmpty else { return [] }
+
         let settingsModel = (try? Data(contentsOf: home.settingsURL)).flatMap(GeminiSessionParser.parseSettingsModel)
 
         var sessions: [GeminiSession] = []
@@ -496,7 +595,7 @@ public enum GeminiSessionStore {
             // A shared-server process intentionally runs headless in the background without a tty.
             let closed = isShared ? false : (pid.map(lostTerminal) ?? false)
             let cwd = summary.flatMap { GeminiSessionParser.parseWorkspacePath($0.workspaceURIs) }
-                ?? (isShared ? nil : pid.flatMap(processWorkingDirectory))
+                ?? (isShared ? nil : pid.flatMap(Sampler.workingDirectory))
             let transcriptExists = fm.fileExists(atPath: transcriptURL.path)
             let fullExists = fm.fileExists(atPath: fullTranscriptURL.path)
             let subagents: [SubagentTranscript] = (childrenByRoot[id] ?? []).map { child in
@@ -665,19 +764,6 @@ public enum GeminiSessionStore {
         return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec))
     }
 
-    /// Current working directory of a running process via `libproc`, used when SQLite has no row yet.
-    public static func processWorkingDirectory(_ pid: Int32) -> String? {
-        var info = proc_vnodepathinfo()
-        let infoSize = Int32(MemoryLayout<proc_vnodepathinfo>.stride)
-        guard pid > 0, proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, infoSize) == infoSize else {
-            return nil
-        }
-        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) {
-            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-        }
-        return path.isEmpty ? nil : path
-    }
-
     private static func runningProcesses() -> (agy: [Int32], names: Set<String>) {
         let count = proc_listallpids(nil, 0)
         guard count > 0 else { return ([], []) }
@@ -741,27 +827,26 @@ public enum GeminiSessionStore {
         return nil
     }
 
-    private static func readRunningTopLevelSummaries(databaseURL: URL) -> [String: SummaryRow] {
-        guard FileManager.default.fileExists(atPath: databaseURL.path) else { return [:] }
-        return openSummariesDB(databaseURL: databaseURL) { db in
-            let hasNotFullyIdle = tableHasColumn(db: db, table: "conversation_summaries", column: "not_fully_idle") ?? false
-            let runningClause = hasNotFullyIdle
-                ? "(status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle != 0)"
-                : "status = 'CASCADE_RUN_STATUS_RUNNING'"
-            let sql = """
-                SELECT conversation_id, title, status, workspace_uris, last_modified_time,
-                       parent_conversation_id, nesting_depth, killed
-                FROM conversation_summaries
-                WHERE killed = 0 AND nesting_depth = 0
-                  AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
-                  AND \(runningClause)
-                """
-            return querySummaries(db: db, sql: sql, bindings: [])
-        } ?? [:]
+    private static func readRunningTopLevelSummaries(db: OpaquePointer) -> [String: SummaryRow]? {
+        guard let hasNotFullyIdle = tableHasColumn(db: db, table: "conversation_summaries", column: "not_fully_idle") else {
+            return nil
+        }
+        let runningClause = hasNotFullyIdle
+            ? "(status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle != 0)"
+            : "status = 'CASCADE_RUN_STATUS_RUNNING'"
+        let sql = """
+            SELECT conversation_id, title, status, workspace_uris, last_modified_time,
+                   parent_conversation_id, nesting_depth, killed
+            FROM conversation_summaries
+            WHERE killed = 0 AND nesting_depth = 0
+              AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
+              AND \(runningClause)
+            """
+        return querySummaries(db: db, sql: sql, bindings: [])
     }
 
-    private static func readSummaries(databaseURL: URL, ids: Set<String>) -> [String: SummaryRow] {
-        guard !ids.isEmpty, FileManager.default.fileExists(atPath: databaseURL.path) else { return [:] }
+    private static func readSummaries(db: OpaquePointer, ids: Set<String>) -> [String: SummaryRow]? {
+        guard !ids.isEmpty else { return [:] }
         let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
         let sql = """
             SELECT conversation_id, title, status, workspace_uris, last_modified_time,
@@ -769,75 +854,71 @@ public enum GeminiSessionStore {
             FROM conversation_summaries
             WHERE conversation_id IN (\(placeholders))
             """
-        return openSummariesDB(databaseURL: databaseURL) { db in
-            querySummaries(db: db, sql: sql, bindings: Array(ids))
-        } ?? [:]
+        return querySummaries(db: db, sql: sql, bindings: Array(ids))
     }
 
     /// Walks child conversations from `conversation_summaries.parent_conversation_id` (and the
     /// optional `conversation_parents` table when populated), grouping descendants under each root.
     private static func readDescendantSummaries(
-        databaseURL: URL,
+        db: OpaquePointer,
         rootIDs: [String],
         maxDepth: Int = 8
-    ) -> [String: [DescendantSummary]] {
-        guard !rootIDs.isEmpty, FileManager.default.fileExists(atPath: databaseURL.path) else { return [:] }
-        return openSummariesDB(databaseURL: databaseURL) { db in
-            guard let hasAgentName = tableHasColumn(db: db, table: "conversation_summaries", column: "agent_name"),
-                  let hasParentsTable = tableExists(db: db, name: "conversation_parents") else {
+    ) -> [String: [DescendantSummary]]? {
+        guard !rootIDs.isEmpty else { return [:] }
+        guard let hasAgentName = tableHasColumn(db: db, table: "conversation_summaries", column: "agent_name"),
+              let hasParentsTable = tableExists(db: db, name: "conversation_parents") else {
+            return nil
+        }
+        let agentColumn = hasAgentName ? ", agent_name" : ""
+        var rootOf: [String: String] = [:]
+        var frontier: [String] = []
+        for root in rootIDs where rootOf[root] == nil {
+            rootOf[root] = root
+            frontier.append(root)
+        }
+        var grouped: [String: [DescendantSummary]] = [:]
+        var depth = 1
+        while !frontier.isEmpty, depth <= maxDepth {
+            let placeholders = Array(repeating: "?", count: frontier.count).joined(separator: ",")
+            let directSQL = """
+                SELECT conversation_id, title, status, workspace_uris, last_modified_time,
+                       parent_conversation_id, nesting_depth, killed\(agentColumn)
+                FROM conversation_summaries
+                WHERE parent_conversation_id IN (\(placeholders))
+                """
+            guard var rows = querySummaries(db: db, sql: directSQL, bindings: frontier, includesAgentName: hasAgentName) else {
                 return nil
             }
-            let agentColumn = hasAgentName ? ", agent_name" : ""
-            var rootOf: [String: String] = [:]
-            var frontier: [String] = []
-            for root in rootIDs where rootOf[root] == nil {
-                rootOf[root] = root
-                frontier.append(root)
-            }
-            var grouped: [String: [DescendantSummary]] = [:]
-            var depth = 1
-            while !frontier.isEmpty, depth <= maxDepth {
-                let placeholders = Array(repeating: "?", count: frontier.count).joined(separator: ",")
-                let directSQL = """
-                    SELECT conversation_id, title, status, workspace_uris, last_modified_time,
-                           parent_conversation_id, nesting_depth, killed\(agentColumn)
-                    FROM conversation_summaries
-                    WHERE parent_conversation_id IN (\(placeholders))
+            if hasParentsTable {
+                let linkSQL = """
+                    SELECT s.conversation_id, s.title, s.status, s.workspace_uris, s.last_modified_time,
+                           p.parent_id, s.nesting_depth, s.killed\(hasAgentName ? ", s.agent_name" : "")
+                    FROM conversation_parents p
+                    JOIN conversation_summaries s ON s.conversation_id = p.conversation_id
+                    WHERE p.parent_id IN (\(placeholders))
                     """
-                guard var rows = querySummaries(db: db, sql: directSQL, bindings: frontier, includesAgentName: hasAgentName) else {
+                guard let linked = querySummaries(db: db, sql: linkSQL, bindings: frontier, includesAgentName: hasAgentName) else {
                     return nil
                 }
-                if hasParentsTable {
-                    let linkSQL = """
-                        SELECT s.conversation_id, s.title, s.status, s.workspace_uris, s.last_modified_time,
-                               p.parent_id, s.nesting_depth, s.killed\(hasAgentName ? ", s.agent_name" : "")
-                        FROM conversation_parents p
-                        JOIN conversation_summaries s ON s.conversation_id = p.conversation_id
-                        WHERE p.parent_id IN (\(placeholders))
-                        """
-                    guard let linked = querySummaries(db: db, sql: linkSQL, bindings: frontier, includesAgentName: hasAgentName) else {
-                        return nil
-                    }
-                    for (cid, row) in linked where rows[cid] == nil {
-                        rows[cid] = row
-                    }
+                for (cid, row) in linked where rows[cid] == nil {
+                    rows[cid] = row
                 }
-                var nextFrontier: [String] = []
-                for (cid, row) in rows where rootOf[cid] == nil {
-                    guard let root = rootOf[row.parentId] else { continue }
-                    rootOf[cid] = root
-                    grouped[root, default: []].append(DescendantSummary(
-                        id: cid,
-                        depth: max(depth, row.nestingDepth),
-                        row: row
-                    ))
-                    nextFrontier.append(cid)
-                }
-                frontier = nextFrontier
-                depth += 1
             }
-            return grouped
-        } ?? [:]
+            var nextFrontier: [String] = []
+            for (cid, row) in rows where rootOf[cid] == nil {
+                guard let root = rootOf[row.parentId] else { continue }
+                rootOf[cid] = root
+                grouped[root, default: []].append(DescendantSummary(
+                    id: cid,
+                    depth: max(depth, row.nestingDepth),
+                    row: row
+                ))
+                nextFrontier.append(cid)
+            }
+            frontier = nextFrontier
+            depth += 1
+        }
+        return grouped
     }
 
     private static func openSummariesDB<T>(databaseURL: URL, _ body: (OpaquePointer) -> T?) -> T? {

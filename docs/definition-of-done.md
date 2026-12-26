@@ -63,7 +63,7 @@ The limit is CPU time. On a hot Mac the same work runs on the efficiency cores a
 of it, so Vitals throttles earlier there, and the limit stays.
 
 Every agent on this Mac puts itself on the mail list (`vc_sign_in_step`). After one minute it is told to sign
-in as `orchestrator-0` or `worker-0` with the next free number, or to add a `Human:` line if it cannot tell
+in as orchestrator or worker (`localOrchestrator-N`, `localWorker-N`), or to add a `Human:` line if it cannot tell
 which. After three minutes it is told to read its mail, after four it is ended with what it started. Both
 messages need an ack or a nack.
 
@@ -99,7 +99,9 @@ throttled.
 
 ## Checks
 
-`./pack.sh check` runs all of them. `core/build.sh DIRECTORY` builds the core alone, on macOS and Linux.
+`./pack.sh check` runs all of them. `install.sh`, and with it every update, leaves out `enforce.py` and
+`seal_test.py` when the core is the installed one, which passed them on this Mac: they run real processes for four
+minutes. `core/build.sh DIRECTORY` builds the core alone, on macOS and Linux.
 
 - `core/test/check.c`: the rule against idle, bursts, ten busy cores and random load.
 - `core/test/enforce.py`: the real guard and host against processes that run wild, hold 600 MB, hang, come by the
