@@ -19,6 +19,7 @@ enum MenuInteractionChecks {
         try checkAgentRows()
         try checkGeminiAgentRows()
         try checkTranscriptsMenu()
+        try checkReadingMemory()
         try checkRegistryEvents()
         try checkFirstRunBurn()
         try checkServersAndTools()
@@ -1307,6 +1308,25 @@ enum MenuInteractionChecks {
         guard claudeModel.compactContext(claudeRow).text == "100%",
               (rowView.accessibilityValue() as? String)?.contains("last context 1.0M (100%)") == true else {
             throw CommandError.failure("Claude cards must show token usage with 1M-base percentage.")
+        }
+    }
+
+    /// One scan over many logs must not keep the bytes of all of them until it ends.
+    private static func checkReadingMemory() throws {
+        let home = ClaudeHome(root: FileManager.default.temporaryDirectory.appendingPathComponent("vitals-reading-\(UUID().uuidString)", isDirectory: true))
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        let now = Date()
+        let sessions = (1...32).map { ClaudeSession(pid: $0, sessionId: "log-\($0)", name: "log", status: .idle, cwd: "/example", startedAt: now, updatedAt: now, version: nil) }
+        let folder = home.root.appendingPathComponent("projects/\(ClaudeTranscripts.slug("/example"))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let megabyte = Data(String(repeating: #"{"type":"example","text":"\#(String(repeating: "x", count: 990))"}"# + "\n", count: 1_100).utf8)
+        for session in sessions { try megabyte.write(to: folder.appendingPathComponent("\(session.sessionId).jsonl")) }
+        func used() -> Int { Int(Sampler.footprint(getpid()) ?? 0) / 1_048_576 }
+        let before = used()
+        let snapshot = SessionTranscriptScanner().scan(sessions, autoFix: [:], home: home, now: now)
+        let kept = used() - before
+        guard snapshot.burns.count == sessions.count, kept < 16 else {
+            throw CommandError.failure("Reading 32 logs of 1 MB kept \(kept) MB until the scan ended.")
         }
     }
 
