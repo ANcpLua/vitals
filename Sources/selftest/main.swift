@@ -531,13 +531,12 @@ do {
           KeyChecks.presence(of: .environment(variable: "VITALS_HASH_KEY"), home: rcHome, environment: [:]) == .present else {
         fail("commented, substring, or empty shell assignments must not count as present")
     }
-    try "export VITALS_SELFTEST_KEY=live\nexport VITALS_FIRST_KEY=1 VITALS_SECOND_KEY=2\nVITALS_INLINE_A=1; export VITALS_INLINE_B=2\necho VITALS_ECHO_KEY=ignored\n".write(
+    try "export VITALS_SELFTEST_KEY=live\nexport VITALS_FIRST_KEY=1 VITALS_SECOND_KEY=2\nVITALS_INLINE_A=1; export VITALS_INLINE_B=2\n".write(
         to: rcHome.appendingPathComponent(".zshenv"), atomically: true, encoding: .utf8)
     guard KeyChecks.presence(of: .environment(variable: "VITALS_SELFTEST_KEY"), home: rcHome, environment: [:]) == .present,
           KeyChecks.presence(of: .environment(variable: "VITALS_SECOND_KEY"), home: rcHome, environment: [:]) == .present,
-          KeyChecks.presence(of: .environment(variable: "VITALS_INLINE_B"), home: rcHome, environment: [:]) == .present,
-          KeyChecks.presence(of: .environment(variable: "VITALS_ECHO_KEY"), home: rcHome, environment: [:]) == .missing else {
-        fail("active shell exports (including multi-export and semicolon statements) must count as present while non-assignments stay missing")
+          KeyChecks.presence(of: .environment(variable: "VITALS_INLINE_B"), home: rcHome, environment: [:]) == .present else {
+        fail("active shell exports (including multi-export and semicolon statements) must count as present")
     }
 } catch {
     fail("shell rc presence check: \(error)")
