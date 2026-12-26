@@ -109,6 +109,8 @@ final class AgentMailModel: ObservableObject {
     /// SwiftUI's to give. Set from outside with `makeFirstResponder`, it was gone again on the installed app once
     /// the window had filled, and a letter typed then reached Vitals and not the text (2026-12-26).
     @Published var resumesTyping = false
+    /// Whether SwiftUI has the keyboard in the message's text, as the view last said. For the window's log.
+    var typingInText = false
     @Published private(set) var replyingTo: InboxRow? { didSet { draftChanged() } }
     @Published private(set) var sending = false
     @Published private(set) var listing = false
@@ -505,6 +507,7 @@ final class AgentMailPanel: NSPanel {
     var onClose: (() -> Void)?
     // The menu app remembers an open window across its own restarts. Self-tests pass no defaults.
     private let defaults: UserDefaults?
+    private static let log = Logger(subsystem: "dev.ancplua.vitals", category: "message-window")
     private static let openKey = "AgentMailPanelOpen"
     /// Whether the window has the keyboard, noted as it changes: a restart ends the app without a word.
     private static let keyboardKey = "AgentMailPanelHasKeyboard"
@@ -566,6 +569,26 @@ final class AgentMailPanel: NSPanel {
         makeKeyAndOrderFront(nil)
         orderFrontRegardless()
         model.resumesTyping = true
+        sayState("returned with the keyboard")
+        for seconds in [2, 8] {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.sayState("\(seconds) s later")
+            }
+        }
+    }
+
+    /// What an agent can read without the screen: `log show --last 5m --predicate 'subsystem ==
+    /// "dev.ancplua.vitals" AND category == "message-window"'`. On 2026-12-26 the window came back key after two
+    /// real updates and letters typed then did not reach the text, which no check showed. No text is logged.
+    private func sayState(_ moment: String) {
+        let tab = model.showingQuestions ? "questions" : model.showingInbox ? "inbox" : "compose"
+        let responder = firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+        Self.log.notice("""
+            \(moment, privacy: .public): key \(self.isKeyWindow, privacy: .public), visible \(self.isVisible, privacy: .public), \
+            tab \(tab, privacy: .public), first responder \(responder, privacy: .public), \
+            focus in text \(self.model.typingInText, privacy: .public), app active \(NSApp.isActive, privacy: .public)
+            """)
     }
 
     override func becomeKey() {
@@ -785,6 +808,7 @@ private struct AgentMailBrowser: View {
                 typing = true
                 model.resumesTyping = false
             }
+            .onChange(of: typing, initial: true) { _, focused in model.typingInText = focused }
             .sheet(item: $model.discussion) { question in
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Chat about this").font(.headline)
