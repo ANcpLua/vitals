@@ -1,0 +1,5 @@
+#!/bin/sh
+# How full the disk is. One line per question, and nothing in between.
+while read -r _; do
+    df -k / | awk 'NR == 2 { printf "{\"text\": \"%d %% of the disk is used\"}\n", $5 }'
+done

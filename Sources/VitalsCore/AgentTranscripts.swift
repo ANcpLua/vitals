@@ -558,6 +558,18 @@ public struct TranscriptEntityLedger: Codable, Equatable, Sendable {
         )
     }
 
+    /// Whether nothing was added, renamed or dropped since `earlier`: only times, the order of files
+    /// and what a subagent does right now may differ. Files are only ever added to an entity.
+    public func recordsTheSame(as earlier: Self) -> Bool {
+        formatVersion == earlier.formatVersion && entities.count == earlier.entities.count
+            && zip(entities, earlier.entities).allSatisfy { now, before in
+                now.id == before.id && now.processes == before.processes && now.hostSessionIds == before.hostSessionIds
+                    && now.sessionIds == before.sessionIds && now.currentSessionId == before.currentSessionId
+                    && now.currentPath == before.currentPath && now.stickyCustomTitle == before.stickyCustomTitle
+                    && now.files.count == before.files.count && now.subagents.count == before.subagents.count
+            }
+    }
+
     /// Removes retired entities only after `retention` passes AND every tracked `.jsonl` file is gone.
     public mutating func prune(
         now: Date,

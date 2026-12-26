@@ -338,8 +338,10 @@ enum AgentMailPanelChecks {
         if file.exists():
             with sqlite3.connect(file) as conn:
                 if args[0] == "list":
-                    out = [dict(name=n,label=n,harness="app",session=n,live=bool(active and until>time.time()),cwd="/work")
-                           for n, active, until in conn.execute("SELECT name,active,until FROM peers ORDER BY name")]
+                    role = conn.execute("SELECT role FROM names").fetchone()
+                    out = [dict(name=n,label=n,harness=i.split(":")[0],session=i.split(":")[1],cwd="/work",
+                                live=bool(active and until>time.time()),address="local"+role[0]+"-45")
+                           for i, n, active, until in conn.execute("SELECT id,name,active,until FROM peers ORDER BY name")]
                 else:
                     conn.execute("UPDATE peers SET heartbeat=heartbeat+1")
                     for n, sender, body, tag, reply in conn.execute(
@@ -374,7 +376,9 @@ enum AgentMailPanelChecks {
         let schema = """
             CREATE TABLE peers(id TEXT, name TEXT, label TEXT, cwd TEXT, active, until, heartbeat INTEGER);
             CREATE TABLE mail(n INTEGER PRIMARY KEY, recipient TEXT, sender TEXT, body TEXT, tag TEXT, reply_to TEXT, seen, timestamp);
+            CREATE TABLE names(n INTEGER, id TEXT, role TEXT, boss TEXT DEFAULT '', held INTEGER DEFAULT 1);
             INSERT INTO peers VALUES('app:a','original','sample','/work',1,4000000000,0);
+            INSERT INTO names(n,id,role) VALUES(45,'app:a','');
             """
         model.setMenuOpen(true)
         defer { model.setMenuOpen(false); model.setPanelOpen(false); model.setChecklistOpen(false) }
@@ -398,6 +402,24 @@ enum AgentMailPanelChecks {
             throw CommandError.failure("Heartbeat or inbox consumption launched helpers or duplicated pending requests.")
         }
 
+        // Turns change who works with every prompt, and a subagent takes a number of its own: neither starts agent-mail.
+        try execute(db, "UPDATE peers SET active=0")
+        try wait { model.working.isEmpty }
+        try execute(db, "UPDATE peers SET active=1")
+        try wait { model.working.map(\.name) == ["original"] }
+        try execute(db, "INSERT INTO names(n,id,role,boss) VALUES(46,'app:a/agent-1','Worker','app:a')")
+        try settle()
+        guard calls() == baseline else {
+            throw CommandError.failure("A turn or a subagent launched agent-mail \(calls() - baseline) times.")
+        }
+        // A role stands in `names` alone, and only agent-mail knows what the chat is called with it.
+        try execute(db, "UPDATE names SET role='Orchestrator' WHERE n=45")
+        try wait { model.peers.first?.address == "localOrchestrator-45" && !model.listing }
+        guard calls() == baseline + 1, model.peers.first?.live == true else {
+            throw CommandError.failure("A new role launched agent-mail \(calls() - baseline) times, not once.")
+        }
+        let named = calls()
+
         // First shorten the distant lease, then renew it while it is still live.
         // From the renewal through expiry there are no database writes.
         let originalExpiry = Date().addingTimeInterval(1.6)
@@ -406,12 +428,12 @@ enum AgentMailPanelChecks {
         let renewedExpiry = originalExpiry.addingTimeInterval(1.5)
         try execute(db, "UPDATE peers SET until=\(renewedExpiry.timeIntervalSince1970)")
         try wait { Date() >= originalExpiry.addingTimeInterval(0.2) }
-        guard model.working.map(\.name) == ["original"], calls() == baseline else {
+        guard model.working.map(\.name) == ["original"], calls() == named else {
             throw CommandError.failure("Renewal of a live peer caused a helper call or an early disappearance.")
         }
-        try wait { model.working.isEmpty && !model.listing }
-        guard Date() >= renewedExpiry, calls() == baseline + 1, model.peers.first?.live == false else {
-            throw CommandError.failure("Quiet lease expiry did not trigger one passive roster refresh.")
+        try wait { model.working.isEmpty }
+        guard Date() >= renewedExpiry, calls() == named, model.peers.first?.live == false else {
+            throw CommandError.failure("Quiet lease expiry came early or launched agent-mail.")
         }
 
         let replacement = directory.appendingPathComponent("replacement.sqlite")
@@ -475,10 +497,10 @@ enum AgentMailPanelChecks {
         guard calls() - beforeCrowd <= 2 else { throw CommandError.failure("20 names in 2 s ran agent-mail \(calls() - beforeCrowd) times.") }
         // Each of these changes the names and nothing else: a role that only
         // the table `names` knows, an order that gives the agent another orderer, and a sign-out. A number for a
-        // subagent is no name in the mail list.
+        // subagent is no name in the mail list. A missing role hides nothing of the rest.
         try execute(db, "ALTER TABLE peers ADD COLUMN address TEXT NOT NULL DEFAULT ''; ALTER TABLE peers ADD COLUMN signed_out REAL NOT NULL DEFAULT 0")
-        try execute(db, "CREATE TABLE names (n INTEGER, id TEXT, role TEXT, boss TEXT DEFAULT '', held INTEGER DEFAULT 1); INSERT INTO names(n,id,role) SELECT 46,id,'' FROM peers LIMIT 1")
         for (change, counts) in [("UPDATE names SET role='Orchestrator'", true), ("UPDATE names SET boss='claude:other'", true),
+                                 ("UPDATE names SET role=NULL", true), ("UPDATE names SET boss='claude:third'", true),
                                  ("INSERT INTO names(n,id,role) SELECT 47,id || '/sub','Worker' FROM peers LIMIT 1", false), ("UPDATE peers SET signed_out=1", true)] {
             try settle()
             try wait { !paced.listing }
@@ -500,7 +522,7 @@ enum AgentMailPanelChecks {
             let until = Date().addingTimeInterval(0.15)
             try wait { Date() >= until }
         }
-        guard calls() - beforeTurns <= 1 else {
+        guard calls() == beforeTurns else {
             throw CommandError.failure("Eight turns in a second ran agent-mail \(calls() - beforeTurns) times.")
         }
     }
@@ -537,7 +559,7 @@ enum AgentMailPanelChecks {
             includeBridgeChanges: true,
             coalesce: .milliseconds(60)
         ) { roster, bridge in
-            if roster { rosterCalls += 1 }
+            if roster != nil { rosterCalls += 1 }
             if bridge { bridgeCalls += 1 }
         }
         observer.start()
@@ -627,14 +649,17 @@ enum AgentMailPanelChecks {
             """)
 
         var rosterCalls = 0
+        var names = 0
         let observer = AgentMailObservation(
             database: MailDatabase(url: db),
             includeInbox: false,
             includeBridgeChanges: false,
             coalesce: .milliseconds(60)
         ) { roster, _ in
-            if roster { rosterCalls += 1 }
+            if roster != nil { rosterCalls += 1 }
+            if roster == .names { names += 1 }
         }
+        func reachable(_ id: String) -> Bool? { observer.states?.first { $0.id == id }?.reachable }
         observer.start()
         defer { observer.stop() }
         try wait { rosterCalls == 1 }
@@ -658,8 +683,17 @@ enum AgentMailPanelChecks {
         // Waiter arm and release on an idle claude peer must each wake the roster watch.
         try execute("INSERT INTO waiters(id, token, armed) VALUES('claude:idle-c', 'tok-1', \(now))")
         try wait { rosterCalls == 3 }
+        guard names == 2, reachable("claude:idle-c") == true, reachable("agy:idle-1") == false else {
+            throw CommandError.failure("A chat that waits for mail counts as a new name, or does not count as reading mail.")
+        }
         try execute("DELETE FROM waiters WHERE id = 'claude:idle-c'")
         try wait { rosterCalls == 4 }
+        // A waiter whose process is gone reads nothing. No process has the highest number an Int32 holds.
+        try execute("INSERT INTO waiters(id, token, armed, pid) VALUES('claude:idle-c', 'tok-2', \(now), \(Int32.max))")
+        try settle()
+        guard rosterCalls == 4, names == 2, reachable("claude:idle-c") == false else {
+            throw CommandError.failure("A waiter without a process counts as reading mail.")
+        }
 
         // Quiet lease expiry on an idle agy peer (no further writes) must wake the roster watch.
         let expiring = Date().timeIntervalSince1970 + 0.65
@@ -669,8 +703,8 @@ enum AgentMailPanelChecks {
             """)
         try wait { rosterCalls == 5 }
         try wait { rosterCalls == 6 }
-        guard Date().timeIntervalSince1970 >= expiring else {
-            throw CommandError.failure("Quiet idle lease expiry fired before the deadline.")
+        guard Date().timeIntervalSince1970 >= expiring, names == 3, reachable("agy:expiring") == false else {
+            throw CommandError.failure("Quiet idle lease expiry fired before the deadline or counts as a new name.")
         }
     }
 

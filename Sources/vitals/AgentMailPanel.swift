@@ -27,30 +27,29 @@ final class AgentMailModel: ObservableObject {
     private var listAgain = false
     private var readAgain = false
     private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
-        if roster {
-            self?.names.check { changed in
-                guard let self, self.observing else { return }
-                if changed { self.namePace.request() } else { self.rosterPace.request() }
-            }
+        switch roster {
+        case .names: self?.namesPace.request()
+        case .states: self?.statesPace.request()
+        case nil: break
         }
         if inbox { self?.readInbox() }
     }
-    /// Working agents change the roster with every turn, and each reading runs agent-mail once.
-    private lazy var rosterPace = Paced { [weak self] in
-        guard let self else { return ScanPace.window }
-        return menuOpen ? min(ScanPace.menu, rosterPause) : rosterPause
+    /// A new name, role or sign-out: only agent-mail can tell what it is, and asking it starts a program.
+    private lazy var namesPace = Paced { [weak self] in
+        min(ScanPace.names, self?.rosterPause ?? ScanPace.names)
     } action: { [weak self] in
         self?.refreshRoster()
     }
-    /// A changed name does not wait for the roster's pause, and one asking serves both.
-    private lazy var namePace = Paced { ScanPace.names } action: { [weak self] in
-        self?.rosterPace.ran()
-        self?.refreshRoster()
+    /// Working agents change who works with every turn. That comes from the reading that noticed it.
+    private lazy var statesPace = Paced { [weak self] in
+        guard let self else { return ScanPace.window }
+        return menuOpen ? min(ScanPace.menu, rosterPause) : rosterPause
+    } action: { [weak self] in
+        self?.readStates()
     }
     private let rosterPause: Duration
     /// The roster on show is from before the mail store was watched again.
     var onRosterStale: (() -> Void)?
-    private lazy var names = RosterNames(store: database.url)
     private var observing = false
     @Published var mode = ComposeMode.signed { didSet { if mode != oldValue { delivery = nil } } }
     var onRoster: (([AgentMailPeer]) -> Void)?
@@ -157,9 +156,7 @@ final class AgentMailModel: ObservableObject {
         let shown = menuOpen || panelOpen || agentsOpen || checklistOpen
         if shown != observing {
             observing = shown
-            rosterPace.reset()
-            namePace.reset()
-            names.forget()
+            resetPaces()
             if shown {
                 onRosterStale?()
                 observation.start()
@@ -167,10 +164,15 @@ final class AgentMailModel: ObservableObject {
                 observation.stop()
             }
         } else if opening {
-            rosterPace.reset()
+            resetPaces()
             refreshRoster()
             readInbox()
         }
+    }
+
+    private func resetPaces() {
+        namesPace.reset()
+        statesPace.reset()
     }
 
     func openQuestions(for address: String? = nil) {
@@ -242,14 +244,23 @@ final class AgentMailModel: ObservableObject {
                 if listAgain { listAgain = false; refreshRoster() }
             }
             do {
-                let updated = try await client.roster(snapshot: true)
-                peers = updated
-                questions.update(peers: peers)
-                keepSelectionToRecipients()
-                onRoster?(updated)
+                let listed = try await client.roster(snapshot: true)
+                show(observation.states.flatMap(listed.taking) ?? listed)
                 listError = nil
             } catch { listError = error.localizedDescription }
         }
+    }
+
+    private func readStates() {
+        guard let states = observation.states, let updated = peers.taking(states) else { return namesPace.request() }
+        show(updated)
+    }
+
+    private func show(_ updated: [AgentMailPeer]) {
+        if peers != updated { peers = updated }
+        questions.update(peers: updated)
+        keepSelectionToRecipients()
+        onRoster?(updated)
     }
 
     func readInbox() {

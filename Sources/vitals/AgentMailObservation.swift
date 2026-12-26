@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SQLite3
+import VitalsCore
 
 struct MailDatabase: Sendable {
     let url: URL
@@ -24,10 +25,9 @@ struct MailDatabase: Sendable {
     }
 
     struct Signature: Sendable {
-        let roster: [[String]]
+        let roster: MailRosterReading
         let incoming: Set<String>
         let bridge: BridgeSignature
-        let nextExpiry: TimeInterval?
         let dataVersion: Int64
     }
 
@@ -210,13 +210,10 @@ final class MailDatabaseReader: @unchecked Sendable {
                 cancellations: cancellations
             )
         }
-        // Renewing a live or idle peer can move the deadline without changing a displayed row.
-        let nextExpiry = peers.compactMap { $0.last.flatMap { TimeInterval($0) } }.min()
         let signature = MailDatabase.Signature(
-            roster: peers.map { Array($0.dropLast()) },
+            roster: MailRosterReading(peers.map(Self.inbox), now: Date().timeIntervalSince1970, runs: Self.runs),
             incoming: incomingTags,
             bridge: bridge,
-            nextExpiry: nextExpiry,
             dataVersion: dataVersion
         )
         lastDataVersion = dataVersion
@@ -225,6 +222,20 @@ final class MailDatabaseReader: @unchecked Sendable {
         lastSignature = signature
         return .ok(signature)
     }
+
+    /// One row of the query in `prepareQueries`.
+    private static func inbox(_ row: [String]) -> MailInboxRow {
+        func number(_ index: Int) -> Double { Double(row[index]) ?? 0 }
+        return MailInboxRow(
+            id: row[0], name: row[1], address: row[2], naming: Array(row[3...9]),
+            active: number(11) != 0, until: number(12), oneshot: number(13) != 0, lastCall: number(14),
+            unreadCount: Int(number(15)), openRequests: Int(number(16)),
+            waiter: Double(row[17]).flatMap { Int32(exactly: $0) }, holdsUntouchedName: number(10) != 0
+        )
+    }
+
+    /// As agent-mail asks: a process of somebody else is there too.
+    private static func runs(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
 
     private func openUnlocked(identity: FileIdentity) -> Bool {
         var connection: OpaquePointer?
@@ -247,31 +258,29 @@ final class MailDatabaseReader: @unchecked Sendable {
         guard case let .rows(infoRows) = stepRows(pragma) else { return false }
         let columns = Set(infoRows.compactMap { $0.dropFirst().first })
         let tables = existingTables(db: db)
-        let address = columns.contains("address") && columns.contains("ref") ? "address,ref," : ""
-        let oneshot = columns.contains("oneshot") ? "oneshot," : ""
-        let signedOutExpr = columns.contains("signed_out")
-            ? "CASE WHEN signed_out>0 THEN 1 ELSE 0 END AS signed_out," : ""
-        let signedOutCol = columns.contains("signed_out") ? "signed_out," : ""
-        let waiterCol = tables.contains("waiters")
-            ? "EXISTS(SELECT 1 FROM waiters w WHERE w.id=leases.id)," : ""
-        // `local-46` becomes `localOrchestrator-46` or gets another orderer in `names`, and no row of `peers` changes.
-        let numberCol = tables.contains("names")
-            ? "(SELECT group_concat(COALESCE(n,'') || char(31) || COALESCE(role,'') || char(31) || COALESCE(boss,''), char(30) ORDER BY n) FROM names WHERE names.id=leases.id AND held=1)," : ""
-        // Track both `unexpired` (until > now) and `live` (active AND until > now), plus
-        // `signed_out`, `oneshot`, and waiter presence: idle reachable agy/claude peers already
-        // have `live = 0`, so a lazy sign-out, quiet lease expiry, or waiter change must still
-        // perturb the roster signature while steady-state lease renewals do not.
-        let peersSQL = """
-            WITH leases AS (
-                SELECT id,name,label,cwd,\(address)\(oneshot)\(signedOutExpr)until,
-                       until>(julianday('now')-2440587.5)*86400 AS unexpired,
-                       active AND until>(julianday('now')-2440587.5)*86400 AS live
-                FROM peers
-            )
-            SELECT id,name,label,cwd,\(address)\(oneshot)\(signedOutCol)unexpired,live,\(waiterCol)\(numberCol)
-                   CASE WHEN unexpired AND id<>'human:local' AND id NOT LIKE 'cloud:%' THEN until END
-            FROM leases ORDER BY id
-            """
+        let waiterPID = tableColumns(db: db, table: "waiters").contains("pid") ? "pid" : "0"
+        func column(_ name: String, or missing: String) -> String { columns.contains(name) ? name : missing }
+        let named = columns.isSuperset(of: ["address", "ref"])
+        // What the names, the roles and a sign-out come from, then what a chat does (`inbox` reads them in this
+        // order). The numbers and roles stand in `names`, which also keeps those of every chat and subagent there
+        // ever was, so only the rows of the listed inboxes are read, by their index. A NULL would swallow its whole row.
+        let hasNames = tables.contains("names")
+        // Another orderer stands above the chat: agent-mail's `chain` changes with it.
+        let boss = tableColumns(db: db, table: "names").contains("boss") ? "boss" : "''"
+        let given = [
+            "id", "name", named ? "address" : "''", named ? "ref" : "''", "label", "cwd",
+            "ifnull(\(column("via", or: "''")),'')||' '||ifnull(\(column("hosted_address", or: "''")),'')", column("signed_out", or: "0"),
+            tables.contains("aliases")
+                ? "(SELECT group_concat(address,char(10)) FROM aliases WHERE aliases.id=peers.id AND kind='name')" : "''",
+            hasNames ? "(SELECT group_concat(ifnull(n,'')||' '||ifnull(role,'')||' '||ifnull(held,'')||' '||ifnull(\(boss),''),char(10) ORDER BY n) FROM names WHERE names.id=peers.id)" : "''",
+            hasNames ? "EXISTS(SELECT 1 FROM names WHERE names.id=peers.id AND n=0 AND held=1)" : "0",
+        ]
+        let does = [
+            "active", "until", column("oneshot", or: "0"), column("last_call", or: "0"),
+            column("unread_count", or: "0"), column("open_requests", or: "0"),
+            tables.contains("waiters") ? "(SELECT \(waiterPID) FROM waiters WHERE waiters.id=peers.id)" : "NULL",
+        ]
+        let peersSQL = "SELECT " + (given + does).joined(separator: ",") + " FROM peers ORDER BY id"
         guard sqlite3_prepare_v2(db, peersSQL, -1, &peersStmt, nil) == SQLITE_OK else {
             finalizeQueries()
             return false
@@ -335,7 +344,8 @@ final class MailDatabaseReader: @unchecked Sendable {
 
     private func existingTables(db: OpaquePointer) -> Set<String> {
         var stmt: OpaquePointer?
-        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('mail','notices','cancellations','waiters','names')"
+        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+            + "('mail','notices','cancellations','waiters','aliases','names')"
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
         defer { sqlite3_finalize(stmt) }
         guard case let .values(names) = stepFirstColumn(stmt) else { return [] }
@@ -471,7 +481,7 @@ final class AgentMailObservation {
     private let includeInbox: Bool
     private let includeBridgeChanges: Bool
     private let coalesce: Duration
-    private let changed: (Bool, Bool) -> Void
+    private let changed: (MailRosterReading.Change?, Bool) -> Void
     private var watches: [String: DispatchSourceFileSystemObject] = [:]
     private var pending: Task<Void, Never>?
     private var expiryTimer: DispatchSourceTimer?
@@ -481,7 +491,7 @@ final class AgentMailObservation {
     private var running = false
 
     init(database: MailDatabase, includeInbox: Bool = true, includeBridgeChanges: Bool = false,
-         coalesce: Duration = .milliseconds(60), changed: @escaping (Bool, Bool) -> Void) {
+         coalesce: Duration = .milliseconds(60), changed: @escaping (MailRosterReading.Change?, Bool) -> Void) {
         self.database = database
         self.reader = MailDatabaseReader(url: database.url)
         self.includeInbox = includeInbox
@@ -489,6 +499,9 @@ final class AgentMailObservation {
         self.coalesce = coalesce
         self.changed = changed
     }
+
+    /// Who works, who rests and who reads mail as of the latest reading; nil before the first one.
+    var states: [MailInboxState]? { previous?.roster.states }
 
     func start() {
         firstInspection = true
@@ -521,7 +534,7 @@ final class AgentMailObservation {
                 dirty = false
                 reconcileWatches()
                 let now = Date().timeIntervalSince1970
-                let expiryDue = previous?.nextExpiry.map { now >= $0 } ?? false
+                let expiryDue = previous?.roster.nextExpiry.map { now >= $0 } ?? false
                 let allowCached = !firstInspection && previous != nil && !expiryDue
                 let snapshot = await Task.detached(priority: .utility) {
                     [reader = self.reader, includeInbox = self.includeInbox, includeBridge = self.includeBridgeChanges] in
@@ -533,21 +546,22 @@ final class AgentMailObservation {
                     return
                 }
                 if let snapshot {
-                    let roster = snapshot.roster != previous?.roster
+                    let roster = snapshot.roster.change(since: previous?.roster)
                     let inbox = includeInbox && (previous == nil || !snapshot.incoming.isSubset(of: previous?.incoming ?? []))
                     // Only wake the relay bridge when outbound rows, unsynced notices, or cancellations
                     // actually appear or change — ignore peers.until lease heartbeats and unrelated writes.
                     let bridgeChanged = includeBridgeChanges && !snapshot.bridge.isEmpty
                         && (previous == nil || snapshot.bridge != previous?.bridge)
-                    if snapshot.nextExpiry != previous?.nextExpiry || (expiryTimer == nil && snapshot.nextExpiry != nil) {
-                        scheduleExpiry(snapshot.nextExpiry)
+                    let expiry = snapshot.roster.nextExpiry
+                    if expiry != previous?.roster.nextExpiry || (expiryTimer == nil && expiry != nil) {
+                        scheduleExpiry(expiry)
                     }
                     previous = snapshot
-                    if roster || inbox || bridgeChanged { changed(roster, inbox || bridgeChanged) }
+                    if roster != nil || inbox || bridgeChanged { changed(roster, inbox || bridgeChanged) }
                 } else if firstInspection || (previous != nil && !Self.pathExists(database.url.path)) {
                     cancelExpiry()
                     previous = nil
-                    changed(true, includeInbox)
+                    changed(.names, includeInbox)
                 }
                 firstInspection = false
             } while dirty
@@ -566,7 +580,7 @@ final class AgentMailObservation {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.running, self.previous?.nextExpiry == expiry else { return }
+                guard let self, self.running, self.previous?.roster.nextExpiry == expiry else { return }
                 self.cancelExpiry()
                 self.schedule()
             }

@@ -1,0 +1,6 @@
+~/.local/state/agent-mail/mail.sqlite
+~/.local/state/agent-mail/mail.sqlite-wal
+~/.local/state/agent-mail/orchestrator.json
+~/.claude/sessions
+~/.gemini/antigravity-cli/conversation_summaries.db
+~/.gemini/antigravity-cli/conversation_summaries.db-wal

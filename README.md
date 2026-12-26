@@ -9,6 +9,10 @@ you can edit while an agent works.
 Follow the [installation procedure](docs/agent-setup.md#install-on-a-new-mac) for a direct
 installation or a Mac managed by the dotfiles. Run `vitals snapshot` for a terminal view.
 
+To add a feature, write an [adapter](adapters/README.md): two small files. Whatever is added, a
+guard holds Vitals to 5 % of one CPU core and 500 MB ([Definition of Done](docs/definition-of-done.md)). It has to be
+installed once with your password, `sudo core/install-guard.sh`; until then nothing holds Vitals from outside.
+
 Vitals lives in the menu bar and has no Dock icon. The Dock shows it for about half a second
 when it starts: the bundle does not declare itself an agent app, so that Claude's computer use
 can list it and an agent operates the same menu and windows as you
@@ -387,7 +391,7 @@ remotes surface a non-fatal inline warning without failing the local clip.
 | Dotfiles | The button shows **In sync** or how many checks failed. The window lists deployed files, Brewfile dependencies and the checkout's upstream status. Results are reused for five minutes. **Check Again** refreshes them immediately. |
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
-`vitals checklist list` or `vitals dotfiles` for the corresponding terminal
+`vitals adapters`, `vitals checklist list` or `vitals dotfiles` for the corresponding terminal
 view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
 Anthropic agent key. The shared credential skill resolves its file on demand for
 Claude Code API work. See [credential setup](docs/agent-setup.md#restore-local-credentials).

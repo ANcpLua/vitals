@@ -37,6 +37,27 @@ else:
 PY
 }
 
+# The guard was installed with Alexander's password and carries the seal of the core they installed. A
+# bundle built from another core is not installed, and the Vitals that is running stays.
+guard=/Library/PrivilegedHelperTools/dev.ancplua.vitals-guard
+sealed_core() {
+    local seal
+    seal=$(sed -n 's/^#define VITALS_SEAL 0x\([0-9a-f]*\)ull$/0000000000000000\1/p' core/rule/SEAL.h)
+    echo "${seal: -16}"
+}
+check_core() {  # SEAL
+    [[ -x $guard ]] || return 0
+    local installed built=$1
+    installed=$("$guard" --seal)
+    [[ $built == "$installed" ]] && return 0
+    echo "THE VITALS CORE IS SEALED. This build has the core $built, Alexander installed $installed." >&2
+    echo 'It is not installed; the Vitals on this Mac keeps running.' >&2
+    echo 'Undo the change with: git restore --source=origin/main --staged --worktree -- core/' >&2
+    echo 'Add features as adapters: adapters/README.md' >&2
+    echo 'Human: only if you changed the core on purpose: sudo core/install-guard.sh' >&2
+    return 1
+}
+
 bundle_current() {
     [[ -x "$binary" ]] &&
         [[ $(plutil -extract VitalsSourceDigest raw -o - "$app/Contents/Info.plist" 2>/dev/null) == "$wanted_digest" ]] &&
@@ -258,6 +279,7 @@ PY
         echo "LaunchAgent $label is registered (not currently running)."
     fi
     echo "Verified  $bundle_count Vitals.app bundle(s) in Applications; $ls_count LaunchServices entry(ies) for $label."
+    [[ -x $guard ]] || echo 'Not held  No guard holds Vitals to 5 % and 500 MB yet. Human: once, with your password: sudo core/install-guard.sh'
 }
 
 installed_bundle_id() {
@@ -282,6 +304,18 @@ check_published_main() {
     [[ $advertised == "$published_commit" ]] || defer_publication 'Published main changed during installation.'
     current_bundle=$(installed_bundle_id) && [[ $current_bundle == "$initial_bundle" ]] ||
         defer_publication 'The installed bundle changed during installation.'
+}
+
+# A new core has to have held real processes for four minutes. The updater leaves that to CI, which does it for every
+# commit on macOS 27: it is a throttled job itself, on a Mac without a fan. There the checks measured how
+# busy the Mac was (2026-12-26), and a failure would start them again every 15 minutes.
+core_held_in_ci() {
+    [[ $published_remote =~ ^https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)\.git$ ]] || return 1
+    local runs
+    runs=$(/usr/bin/curl -fsS --max-time 20 \
+        "https://api.github.com/repos/${BASH_REMATCH[1]}/commits/$published_commit/check-runs?check_name=macos") || return 1
+    python3 -c 'import json, sys
+sys.exit(not any(run["conclusion"] == "success" for run in json.load(sys.stdin)["check_runs"]))' <<<"$runs"
 }
 
 usage='usage: install.sh [--if-needed | --status | --published-main REMOTE COMMIT]'
@@ -375,7 +409,15 @@ fi
 stage=$(mktemp -d "$apps/.vitals-install.XXXXXXXX")
 packed=no
 if [[ $mode == install ]] || ! bundle_current; then
-    pack check "$stage"
+    # Before the build and its checks, which take minutes, and again for what was built.
+    check_core "$(sealed_core)"
+    core_checked=
+    if [[ -n $published_commit && $(plutil -extract VitalsCoreSeal raw -o - "$app/Contents/Info.plist" 2>/dev/null) != "$(sealed_core)" ]]; then
+        core_held_in_ci || defer_publication 'CI has not passed this new core on macOS 27 yet.'
+        core_checked=$(sealed_core)
+    fi
+    VITALS_CORE_CHECKED=$core_checked pack check "$stage"
+    check_core "$(plutil -extract VitalsCoreSeal raw -o - "$stage/Vitals.app/Contents/Info.plist")"
     packed=yes
 fi
 # The install lock covers this check, the unload, atomic swap and launchd bootstrap.

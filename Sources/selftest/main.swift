@@ -55,6 +55,28 @@ guard lightweight.processes.count > 100,
       second.processes.contains(where: { $0.footprintBytes != nil }) else {
     fail("includeProcessFootprint flag did not toggle proc_pid_rusage footprint reads")
 }
+// A process that turns into another program is known by its new name: `exec agy` in a shell that has run for
+// a while is an agy session (GeminiSessionStore asks only those).
+do {
+    let shell = Process(), input = Pipe()
+    shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+    shell.arguments = ["-c", "read -r _; exec /bin/sleep 60"]
+    shell.standardInput = input
+    do { try shell.run() } catch { fail("a shell did not start: \(error)") }
+    defer { shell.terminate() }
+    func name() -> String? {
+        guard case let .success(frame) = Sampler.capture(refreshPurgeableDisk: false, includeProcessFootprint: false) else { return nil }
+        return frame.processes.first { $0.pid == shell.processIdentifier }?.name
+    }
+    guard let before = name(), before != "sleep" else { fail("the shell is not in the sample") }
+    input.fileHandleForWriting.write(Data("go\n".utf8))
+    let end = Date().addingTimeInterval(20)
+    while name() != "sleep" {
+        guard Date() < end else { fail("a shell that became sleep is still called \(name() ?? "nothing")") }
+        usleep(50_000)
+    }
+    print("ok    a process that turned into another program has its new name")
+}
 print("ok    lightweight capture omits process footprint while keeping process CPU samples")
 print(
     "ok    disk: \(second.disk.freeBytes) bytes free now, "
@@ -638,11 +660,13 @@ do {
     print("ok    placement: reference, grades, best window, tone and upload rate")
 }
 
+runSealedCoreChecks()
 runNumberChecks()
 runChecklistChecks()
 runLauncherChecks()
 runProcessTitleChecks()
 runScanPaceChecks()
+runMailRosterChecks()
 runAgentPlaceChecks()
 runHandoffChecks()
 runChecklistStoreCacheChecks()
@@ -659,6 +683,7 @@ runTranscriptLedgerChecks()
 runMailQueueChecks()
 
 do {
+    await runAdapterChecks()
     try await runAgentMailChecks()
     await runHumanSignatureChecks()
     try await runXClipChecks()

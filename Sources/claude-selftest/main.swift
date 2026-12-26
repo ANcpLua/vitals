@@ -1018,6 +1018,15 @@ do {
     let subLabels = Set((obs?.subagents ?? []).map(\.label))
     expect(subLabels == ["Old worker", "Nested workflow"],
            "subagents across current nested dir and ancestor session missing: \(subLabels)")
+    // The names are remembered between two scans, but not when a file changed. A tool's saved result is no transcript.
+    let results = altProject.appendingPathComponent("cur-sess/tool-results", isDirectory: true)
+    try fm.createDirectory(at: results, withIntermediateDirectories: true)
+    try Data("{}\n".utf8).write(to: results.appendingPathComponent("export.jsonl"))
+    try Data("{\"description\":\"Old worker, renamed\"}\n".utf8).write(to: oldSubDir.appendingPathComponent("agent-old.meta.json"))
+    let again = scanner.scan([session], autoFix: [:], home: home, now: Date(timeIntervalSince1970: 1_796_400_015)).observations[4242]
+    expect(Set((again?.subagents ?? []).map(\.label)) == ["Old worker, renamed", "Nested workflow"]
+           && again?.subagents.first { $0.label == "Nested workflow" }?.depth == 2,
+           "a second scan names the subagents wrongly: \(String(describing: again?.subagents))")
     let stickyBurn = snap.burns(at: Date(timeIntervalSince1970: 1_796_400_010), stickyCustomTitles: [4242: "Kept Title"])[4242]
     expect(stickyBurn?.customTitle == "Kept Title",
            "stickyCustomTitle did not project onto SessionBurn when tail lacked custom-title")

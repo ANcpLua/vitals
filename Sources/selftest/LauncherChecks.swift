@@ -88,6 +88,10 @@ func runScanPaceChecks() {
     expect(.seconds(4), menuOpen: false, since: .seconds(1), "a window reads again too soon or too late")
     expect(.seconds(1), menuOpen: true, since: .seconds(1), "the open menu reads again too soon or too late")
     expect(.milliseconds(200), menuOpen: false, since: .milliseconds(4_900), "a burst at the end of the pause is split")
+    guard ScanPace.delay(pause: ScanPace.window, sinceLast: .seconds(1), slowed: true) == .seconds(14),
+          ScanPace.delay(pause: ScanPace.window, sinceLast: nil, slowed: true) == .milliseconds(200) else {
+        fail("scan pace: a slowed Vitals does not keep three times the distance, or lets the first change wait")
+    }
     guard ScanPace.hurried(sinceLast: nil) == .zero, ScanPace.hurried(sinceLast: .seconds(9)) == .zero,
           ScanPace.hurried(sinceLast: .milliseconds(500)) == .milliseconds(1_500) else {
         fail("scan pace: an agent that signed in waits for more than 2 s, or not at all right after a reading")

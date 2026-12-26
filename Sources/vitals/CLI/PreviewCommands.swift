@@ -114,11 +114,18 @@ enum PreviewCommands {
                       LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips"))
             ]
         }
+        // One adapter beside the built-in features, as adapters/README.md describes it.
+        var board = AdapterBoard()
+        board.take("disk\t{\"text\": \"81 % of the disk is used\", \"state\": \"look\", \"rows\": [{\"text\": \"Projects\", \"detail\": \"212 GB\"}, {\"text\": \"Library\", \"detail\": \"96 GB\"}]}")
+        let said = board.entries["disk"]
+        let disk = entry("adapter.disk", "Disk", "Disk", .symbol("internaldrive"), .adapter(said))
         // The launcher is 388 points wide above a list of agents and 352 beside the quota block.
-        for (name, calm, width) in [("launcher-calm", true, MenuBarController.menuWidth),
-                                    ("launcher-attention", false, MenuBarController.menuWidth),
-                                    ("launcher-beside-quota", false, 352)] {
-            let launcher = LauncherView(entries: entries(calm: calm), width: width) {}
+        let launchers = [("launcher-calm", entries(calm: true), MenuBarController.menuWidth),
+                         ("launcher-attention", entries(calm: false), MenuBarController.menuWidth),
+                         ("launcher-beside-quota", entries(calm: false), 352),
+                         ("launcher-adapter", entries(calm: true) + [disk], MenuBarController.menuWidth)]
+        for (name, buttons, width) in launchers {
+            let launcher = LauncherView(entries: buttons, width: width) {}
             let container = NSView(frame: launcher.frame)
             container.appearance = NSAppearance(named: .darkAqua)
             container.wantsLayer = true
@@ -136,13 +143,14 @@ enum PreviewCommands {
         }
         try write(SystemWindow().previewImage(MenuInteractionChecks.processSnapshot(), folder: MenuInteractionChecks.sampleFolder, home: "/example"), "system-window")
         try write(MenuInteractionChecks.sampleListPanel().previewImage(), "list-window")
+        try write(MenuListPanel(title: "Disk", autosaveName: "VitalsAdapterPreview", height: 240,
+                                source: { AdapterSlices.menu(said) }).previewImage(), "adapter-window")
         let checklists = try ChecklistPanel.previewImages()
         for (name, image) in checklists { try write(image, name) }
         let mailQueue = try MailQueuePanelChecks.previewImages()
         for (name, image) in mailQueue { try write(image, name) }
         let messages = try MainActor.assumeIsolated { try AgentMailPanelChecks.writePreviews(to: directory) }
-        let names = ["launcher-calm", "launcher-attention", "launcher-beside-quota", "system-window", "list-window"]
-            + checklists.map(\.name)
+        let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
             + mailQueue.map(\.name)
             + messages
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
