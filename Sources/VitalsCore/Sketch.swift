@@ -177,6 +177,8 @@ public enum SketchPill {
     /// a number never comes up where the pointer just was (Alexander, 2026-12-26).
     public static let clearance = 8.0
     public static let clearanceToEnd = 24.0
+    /// Points that never leave the start by more than this are a dot and no line.
+    static let dot = 3.0
 
     /// A dot has its number beside it, a little above. A stroke has it at the first of a short, fixed list
     /// of places that is clear of the stroke's line and of its end: beside the start, around the start, then
@@ -190,7 +192,7 @@ public enum SketchPill {
         }
         guard let start = points.first, let end = points.last else { return placed(0, 0) }
         let beside = placed(start.x + 8 + width / 2, start.y - 6 - height / 2)
-        guard points.contains(where: { hypot($0.x - start.x, $0.y - start.y) > SketchStroke.tremor }) else { return beside }
+        guard points.contains(where: { hypot($0.x - start.x, $0.y - start.y) > dot }) else { return beside }
 
         // From the pill's middle: half its diagonal and the room, so that no corner comes closer.
         let reach = hypot(width, height) / 2 + clearance
