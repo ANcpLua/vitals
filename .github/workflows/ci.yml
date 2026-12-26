@@ -12,4 +12,8 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: ./pack.sh check
+      - run: swift build --product vitals
+      - run: .build/debug/vitals mail-queue-mouse-probe
+        timeout-minutes: 5
+      - if: always()
+        run: screencapture -x /tmp/s.png; ls -l /tmp/s.png

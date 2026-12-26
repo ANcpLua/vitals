@@ -531,6 +531,179 @@ enum MailQueuePanelChecks {
 
     /// Taking a mail back in the window. A stand-in answers as agent-mail does and changes the
     /// invented store as agent-mail would; no relay and no real mailbox is involved.
+    static func mouseProbe() throws {
+        func wait(_ what: String, until done: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(8)
+            while !done(), Date() < deadline {
+                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
+            }
+            if !done() { throw CommandError.failure("The mail removal check timed out: \(what).") }
+        }
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitals-mail-removal-panel-\(getpid())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try MailQueueFixture.write(to: root)
+        let helper = root.appendingPathComponent("agent-mail")
+        let calls = root.appendingPathComponent("calls")
+        let delivered = root.appendingPathComponent("delivered")
+        // With these files the stand-in answers as an agent-mail from before 2026-12-26, which
+        // kept no copy of a removed mail, and as one whose time for Undo is over.
+        let keepsNoCopy = root.appendingPathComponent("keeps-no-copy")
+        let undoIsOver = root.appendingPathComponent("undo-is-over")
+        // And with this one as an agent-mail that knows a mail by its ID alone, not by its row.
+        let knowsNoRows = root.appendingPathComponent("knows-no-rows")
+        let script = """
+        #!/bin/sh
+        here="$(dirname "$0")"
+        echo "$*" >> "$here/calls"
+        store="$AGENT_MAIL_STATE/mail.sqlite"
+        mail="msg_id='$2' AND recipient='$3'"
+        case "$2" in n[0-9]*)
+            if [ -e "$here/knows-no-rows" ]; then
+                echo "ValueError: badly formed hexadecimal UUID string" >&2
+                exit 1
+            fi
+            mail="n=${2#n} AND msg_id='' AND recipient='$3'"
+        esac
+        if [ "$1" = "_queue-restore" ]; then
+            if [ -e "$here/undo-is-over" ]; then
+                printf '{"id":"%s","state":"gone"}' "$2"
+            else
+                /usr/bin/sqlite3 "$store" "UPDATE mail SET state=removed_from,removed_at=0,removed_from='' WHERE $mail AND state='removed'"
+                printf '{"id":"%s","state":"restored","recipient":"%s"}' "$2" "$3"
+            fi
+            exit 0
+        fi
+        [ "$1" = "_queue-drop" ] || exit 2
+        if [ "$3" = "--relay-removed" ]; then
+            printf '{"key":"%s","status":"%s","found":true}' "$2" "$4"
+        elif [ -e "$here/delivered" ]; then
+            printf '{"id":"%s","state":"delivered"}' "$2"
+        elif [ "${3#cloud:}" != "$3" ]; then
+            /usr/bin/sqlite3 "$store" "UPDATE mail SET state='retracting' WHERE $mail AND state<>'forwarded'"
+            printf '{"id":"%s","state":"atRelay","chat":"%s","key":"%s"}' "$2" "${3#cloud:}" "$2"
+        elif [ -e "$here/keeps-no-copy" ]; then
+            /usr/bin/sqlite3 "$store" "DELETE FROM mail WHERE $mail"
+            printf '{"id":"%s","state":"removed"}' "$2"
+        else
+            /usr/bin/sqlite3 "$store" "UPDATE mail SET removed_from=state,state='removed',removed_at=CAST(strftime('%s','now') AS REAL) WHERE $mail"
+            printf '{"id":"%s","state":"removed","undoUntil":"2099-01-01T00:00:00Z"}' "$2"
+        fi
+        """
+        try Data(script.utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        func called() -> [String] {
+            ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        func change(_ sql: String) throws {
+            var writer: OpaquePointer?
+            defer { sqlite3_close_v2(writer) }
+            guard sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+                  sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else {
+                throw CommandError.failure("The invented mail store could not be changed: \(sql)")
+            }
+        }
+
+        @MainActor final class Record {
+            var woke = 0
+            var failed: MailRemoval.Outcome?
+            var told: [String] = []
+        }
+        let record = Record()
+        let waiting = MailRetractionStore(url: root.appendingPathComponent("mail-retractions.json"))
+        let center = MailRetractCenter(store: waiting)
+        center.wakeLink = { record.woke += 1 }
+        let remover = MailRemover(mail: AgentMailClient(executable: helper, state: root), center: center)
+        // The roster knows a living chat under the name the chat that ended had. The archive must
+        // not ask it: the mail was for the one that is gone.
+        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, remover: remover,
+                                   currentName: { $0 == "tester" ? "living-chat" : nil }, pause: .milliseconds(40))
+        let panel = MailQueuePanel(model: model, autosave: false)
+        model.isInView = { true }
+        panel.open(activating: true)
+        defer { panel.close() }
+        try wait("the first read") { model.loaded }
+
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+        func all() -> [NSView] { panel.contentView.map(views(in:)) ?? [] }
+        func pump(_ seconds: TimeInterval) {
+            let end = Date(timeIntervalSinceNow: seconds)
+            while Date() < end {
+                if let event = NSApp.nextEvent(matching: .any, until: Date(timeIntervalSinceNow: 0.02), inMode: .default, dequeue: true) {
+                    NSApp.sendEvent(event)
+                }
+            }
+        }
+        func say(_ line: String) { print("PROBE " + line) }
+        var number = 0
+        func click(_ point: NSPoint, hardware: Bool) {
+            number += 1
+            if hardware {
+                let screen = panel.convertPoint(toScreen: point)
+                let top = NSScreen.screens[0].frame.maxY
+                let at = CGPoint(x: screen.x, y: top - screen.y)
+                for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+                    pump(0.08)
+                }
+            } else {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: panel.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 1) {
+                        NSApp.postEvent(event, atStart: false)
+                    }
+                }
+            }
+            pump(0.5)
+        }
+        func rows(_ label: String) {
+            guard let table = all().first(where: { $0 is NSTableView }) as? NSTableView else { say("\(label): no table"); return }
+            for hardware in [false, true] {
+                var results: [String] = []
+                let visible = table.rows(in: table.visibleRect)
+                for row in visible.location..<(visible.location + visible.length) where results.count < 6 {
+                    let rect = table.rect(ofRow: row)
+                    guard rect.height > 40, table.visibleRect.contains(rect) else { continue }
+                    let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+                    let hit = panel.contentView?.superview?.hitTest(point)
+                    let before = model.selection
+                    click(point, hardware: hardware)
+                    results.append("row \(row) \(model.selection != before ? "SELECTED" : "same") tableRow=\(table.selectedRow) hit=\(hit.map { String(describing: type(of: $0)) } ?? "nil") inTable=\(hit?.isDescendant(of: table) == true)")
+                }
+                say("\(label) \(hardware ? "hardware" : "posted") key=\(panel.isKeyWindow) active=\(NSApp.isActive) level=\(panel.level.rawValue) responder=\(panel.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")\n   " + results.joined(separator: "\n   "))
+            }
+        }
+        func press(_ title: String, hardware: Bool) {
+            guard let button = all().compactMap({ $0 as? MailQueueKeyButton }).first(where: { $0.title == title }) else { say("no button \(title)"); return }
+            click(button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil), hardware: hardware)
+            say("pressed \(title) hardware=\(hardware) calls=\(called())")
+        }
+        center.linkSaid(retract: true)
+        pump(1)
+        rows("fresh")
+        model.toggleLock(); pump(0.3); rows("locked")
+        model.toggleLock(); pump(0.3); rows("unlocked")
+        for hardware in [false, true] {
+            guard let local = model.shown.mails(in: .unread).first(where: { !$0.isHosted && model.removalOffer(for: $0) == .offered }) else { say("no local mail"); break }
+            model.selection = local.id; pump(0.5)
+            press("Remove…", hardware: hardware); rows("asked")
+            model.selection = local.id; pump(0.5)
+            press("Remove…", hardware: hardware)
+            press("Remove", hardware: hardware); pump(2)
+            say("place after remove: \(String(describing: model.opened?.place))")
+            rows("after remove")
+            model.selection = local.id; pump(0.5)
+            press("Undo", hardware: hardware); pump(2)
+            say("place after undo: \(String(describing: model.opened?.place))")
+            rows("after undo")
+            model.toggleLock(); pump(0.3); rows("after undo, locked")
+            model.toggleLock(); pump(0.3)
+        }
+        model.showArchive(true); pump(1); rows("archive")
+        model.showArchive(false); pump(1); rows("back in queue")
+        NSApp.deactivate(); pump(1); rows("deactivated")
+    }
+
     private static func runRemoval() throws {
         func wait(_ what: String, until done: () -> Bool) throws {
             let deadline = Date().addingTimeInterval(8)
