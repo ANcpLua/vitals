@@ -56,7 +56,26 @@ func runMailRemovalChecks() async {
                    "\(outcome) does not say that nothing was removed: \(sentence)")
         }
         expect(!sentence.lowercased().contains("never"), "\(outcome) claims that a mail never arrived: \(sentence)")
+        // Only a mail that was removed is said to be still readable, and to have been removed.
+        expect((outcome.stillShown != nil) == outcome.took, "\(outcome) says wrongly that the removed mail can still be read")
+        let departure = MailRemoval.departure(after: outcome)
+        expect((departure.word == "removed") == outcome.took && departure.sentence.contains("you removed it") == outcome.took,
+               "\(outcome) names a mail that left the queue wrongly: \(departure.word)")
     }
+    expect(MailRemoval.Outcome.removed.stillShown?.hasPrefix("Removed.") == true
+           && MailRemoval.Outcome.removed.stillShown?.contains("until you select another mail or close the window") == true,
+           "a removed mail that is still open does not say that it can be read, and until when")
+    let unknown = MailRemoval.departure(after: nil)
+    expect(unknown.word == "left the queue" && unknown.symbol != MailRemoval.departure(after: .removed).symbol
+           && unknown.sentence.hasSuffix("This is the text as Vitals last saw it."),
+           "a mail that left the queue without a removal is not told apart from a removed one")
+    // The lock of a window: both states differ in symbol and words, and a press turns one into the other.
+    let unlocked = WindowLock(isLocked: false), locked = WindowLock(isLocked: true)
+    expect(unlocked.symbol != locked.symbol && unlocked.value != locked.value && unlocked.value.hasPrefix("unlocked")
+           && locked.value.hasPrefix("locked") && unlocked.toggled == locked && locked.toggled == unlocked,
+           "a window's lock does not tell its two states apart by symbol and words")
+    expect(WindowLock.toolTip.contains("⌘L") && WindowLock.help.contains("Command-L") && !WindowLock.label.isEmpty,
+           "a window's lock does not name its key")
     expect(MailRemoval.failure("usage: agent-mail …\nagent-mail: error: argument command: invalid choice: '_queue-drop' (choose from …)")
            == .failed("agent-mail on this Mac cannot take mail back yet."), "an agent-mail without the command is not named")
     expect(MailRemoval.failure("Traceback\nValueError: this message is held: use _held-drop or _stopped-dismiss")

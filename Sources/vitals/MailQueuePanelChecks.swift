@@ -160,23 +160,107 @@ enum MailQueuePanelChecks {
                     stops.append("text")
                 } else if let button = responder as? MailQueueKeyButton {
                     stops.append(button.title)
+                } else if responder is MailQueueLockControl {
+                    stops.append("lock")
                 }
             }
             throw CommandError.failure("Tab does not come back to the mail list: \(stops).")
         }
         let forward = try walk { panel.selectNextKeyView(nil) }
         let backward = try walk { panel.selectPreviousKeyView(nil) }
+        // The lock in the window's head is one stop, wherever the walk comes by it.
         let expected = ["text"] + titles
-        guard inOrder ? forward == expected : forward.sorted() == expected.sorted(),
+        let below = forward.filter { $0 != "lock" }
+        guard forward.count == below.count + 1, inOrder ? below == expected : below.sorted() == expected.sorted(),
               backward == Array(forward.reversed()) else {
             let setting = NSApp.isFullKeyboardAccessEnabled ? "on" : "off"
-            throw CommandError.failure("Tab does not go from the mail list through the mail's text and every button: forward \(forward), backward \(backward), with the macOS setting Keyboard navigation \(setting).")
+            throw CommandError.failure("Tab does not go from the mail list through the mail's text, every button and the lock: forward \(forward), backward \(backward), with the macOS setting Keyboard navigation \(setting).")
         }
         guard MailQueuePanel.keyboardPlace(isKey: true, responder: table) == .list,
               MailQueuePanel.keyboardPlace(isKey: true, responder: text) == .text,
               MailQueuePanel.keyboardPlace(isKey: true, responder: buttons.first) == .elsewhere,
               MailQueuePanel.keyboardPlace(isKey: false, responder: table) == .elsewhere else {
             throw CommandError.failure("The mail queue window does not know where the keyboard is.")
+        }
+    }
+
+    /// The lock keeps the window in front: the window's level follows it, the button says its state
+    /// in symbol and words, and the choice is remembered across windows. The press here is
+    /// `performClick`, which holds the wiring and not the click; the click and Command-L are proven
+    /// on the Mac.
+    static func checkLock() throws {
+        guard let scratch = ScratchDefaults() else {
+            throw CommandError.failure("Could not create throwaway preferences.")
+        }
+        defer { scratch.remove() }
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitals-mail-queue-lock-\(getpid())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try MailQueueFixture.write(to: root)
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+        func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        func open() -> MailQueuePanel {
+            let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true,
+                                       pause: .milliseconds(40), remembering: scratch.defaults)
+            let panel = MailQueuePanel(model: model, autosave: false)
+            panel.alphaValue = 0
+            model.isInView = { true }
+            panel.open(activating: false)
+            settle(0.3)
+            return panel
+        }
+        func lockButton(of panel: MailQueuePanel) throws -> MailQueueLockControl {
+            guard let button = (panel.contentView.map(views(in:)) ?? []).compactMap({ $0 as? MailQueueLockControl }).first else {
+                throw CommandError.failure("The mail queue window has no lock button.")
+            }
+            return button
+        }
+        let unlocked = WindowLock(isLocked: false), locked = WindowLock(isLocked: true)
+
+        let panel = open()
+        defer { panel.close() }
+        let button = try lockButton(of: panel)
+        guard !panel.model.lock.isLocked, panel.level == .normal, button.state == .off, button.canBecomeKeyView,
+              button.accessibilityRole() == .checkBox, button.accessibilityLabel() == WindowLock.label,
+              button.accessibilityValueDescription() == unlocked.value, button.toolTip == WindowLock.toolTip else {
+            throw CommandError.failure("The mail queue window must start unlocked among the other windows, with a labelled lock button that Tab reaches.")
+        }
+        button.performClick(nil)
+        settle(0.2)
+        guard panel.model.lock.isLocked, panel.level == .floating, panel.isVisible, button.state == .on,
+              scratch.defaults.bool(forKey: MailQueueModel.lockedKey),
+              button.accessibilityValueDescription() == locked.value, button.contentTintColor == .white else {
+            throw CommandError.failure("The lock button must keep the mail queue window in front, say so and remember it.")
+        }
+        // The closed lock is white on a red of its own: at least 4.5 to 1, whatever the appearance.
+        func luminance(_ color: NSColor) -> Double {
+            func linear(_ component: CGFloat) -> Double {
+                let value = Double(max(0, min(1, component)))
+                return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
+        }
+        let whiteOnRed = 1.05 / (luminance(MailQueueLockButton.lockedGround) + 0.05)
+        guard whiteOnRed >= 4.5 else {
+            throw CommandError.failure("The white lock on its red ground is \(String(format: "%.2f", whiteOnRed)) to 1; it needs 4.5 to 1.")
+        }
+
+        // Closing keeps the lock, and the next window opens in front again.
+        panel.close()
+        let again = open()
+        defer { again.close() }
+        let second = try lockButton(of: again)
+        guard again.model.lock.isLocked, again.level == .floating, second.state == .on,
+              second.accessibilityValueDescription() == locked.value else {
+            throw CommandError.failure("A locked mail queue window must open locked again.")
+        }
+        // What Command-L calls: the window goes back among the others and stays open.
+        again.model.toggleLock()
+        settle(0.2)
+        guard !again.model.lock.isLocked, again.level == .normal, again.isVisible, second.state == .off,
+              !scratch.defaults.bool(forKey: MailQueueModel.lockedKey),
+              second.accessibilityValueDescription() == unlocked.value else {
+            throw CommandError.failure("Unlocking must put the mail queue window back among the other windows and leave it open.")
         }
     }
 
@@ -207,6 +291,7 @@ enum MailQueuePanelChecks {
     static func run() throws {
         try checkTags()
         try checkHeading()
+        try checkLock()
         func wait(_ what: String, until done: () -> Bool) throws {
             let deadline = Date().addingTimeInterval(6)
             while !done(), Date() < deadline {
@@ -511,6 +596,11 @@ enum MailQueuePanelChecks {
               !model.queue.mails.contains(where: { $0.id == local.id }) else {
             throw CommandError.failure("Removing unread local mail did not call agent-mail once, or the mail is still listed: \(called()).")
         }
+        // The removed mail is still open to be read, and the window says that it was removed.
+        guard model.opened?.text == local.text, model.removalOutcome(for: local)?.stillShown != nil,
+              MailRemoval.departure(after: model.removalOutcome(for: local)).word == "removed" else {
+            throw CommandError.failure("A mail that was just removed is not kept open as a removed one.")
+        }
 
         // Mail its chat was shown offers nothing, and a press does nothing.
         let shown = try mail(.shown)
@@ -608,8 +698,11 @@ enum MailQueuePanelChecks {
         center.linkSaid(retract: true)
         let remover = MailRemover(mail: AgentMailClient(executable: root.appendingPathComponent("absent"), state: root),
                                   center: center)
+        // Preferences of its own: the picture of a locked window must not lock Alexander's.
+        guard let scratch = ScratchDefaults() else { throw CocoaError(.fileWriteUnknown) }
+        defer { scratch.remove() }
         let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, remover: remover,
-                                   pause: .milliseconds(200), writePasteboard: { _ in })
+                                   pause: .milliseconds(200), remembering: scratch.defaults, writePasteboard: { _ in })
         let panel = MailQueuePanel(model: model, autosave: false)
         panel.alphaValue = 0
         defer { panel.close() }
@@ -655,6 +748,18 @@ enum MailQueuePanelChecks {
             model.keepMail()
             center.note(id: first.id, recipient: first.recipient, outcome: .delivered)
             try draw("mail-queue-too-late", .aqua)
+            // A mail that was just removed and is still open, in a window that is locked in front.
+            center.note(id: first.id, recipient: first.recipient, outcome: .removed)
+            var writer: OpaquePointer?
+            if sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK {
+                sqlite3_exec(writer, "DELETE FROM mail WHERE msg_id='\(first.messageID)'", nil, nil, nil)
+            }
+            sqlite3_close_v2(writer)
+            let left = Date(timeIntervalSinceNow: 5)
+            while !model.openedLeft, Date() < left { settle(0.05) }
+            model.toggleLock()
+            try draw("mail-queue-removed", .darkAqua)
+            try draw("mail-queue-removed-light", .aqua)
         }
         return images
     }
