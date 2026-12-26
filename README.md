@@ -463,10 +463,10 @@ Sketch 7 · 2026-12-26 06:45 · Display 1 (1470×956 points, image 2940×1912 px
 Numbers are points from the top left corner of the display.
 1 · stroke from (10, 21) to (60, 5), box (10, 5, 100, 35)
 2 · stroke from (300, 410) to (520, 430), box (300, 404, 220, 26)
-Image: ~/Library/Application Support/Vitals/sketches/sketch-0007/display-1.png
+Image: /Users/you/Library/Application Support/Vitals/sketches/sketch-0007/display-1.png
 ```
 
-The image path is printed in full. `vitals sketch` lists the kept sketches, and
+`vitals sketch` lists the kept sketches, and
 `vitals sketch show [N]` prints that text for sketch N or for the newest one.
 
 The photo of the screen under the strokes comes from `lootpov still`, because lootpov has the
