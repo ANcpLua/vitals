@@ -179,7 +179,7 @@ with a restart points the installed app at it. The button's state and the window
 compare the window with it. On an installed build up to `02eac07` call it by the bundle's path
 (`~/Applications/Vitals.app/Contents/MacOS/vitals`): through `~/.local/bin/vitals` it read the real
 queue while the window showed the test queue.
-On a test queue **Remove…** runs the deployed `agent-mail` against that folder (`AGENT_MAIL_STATE`),
+On a test queue **Remove** runs the deployed `agent-mail` against that folder (`AGENT_MAIL_STATE`),
 so the removal there is agent-mail's own; mail to a web chat is refused, because no relay holds it.
 The test queue has an archive of five invented mails behind **Show the archive**. The real archive is
 mail that no agent reads (agent-mail lists it only for Vitals and Alexander's own terminal), so a proof

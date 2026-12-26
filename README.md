@@ -45,7 +45,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save Manually |
-| Sketch | sketch mode: draw on the screen, no window | nothing; it has no state while closed |
+| Sketch | nothing: it switches Sketch on, straight into drawing, and off again | whether Sketch is on |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -206,18 +206,17 @@ windows, so a click elsewhere no longer covers it. Unlocked, it lies among them 
 window, and **Mail queue** in the menu brings it back as you left it. The button shows a closed
 white lock on red while locked, and the lock is remembered across closes and restarts.
 
-**Remove…** takes the selected mail back, for the case that its sender has changed its mind
-and you are faster than the recipient. The button turns into **Remove**, which does it, and
-**Undo** then stands over the mail's text for 10 minutes. Before the second press, Esc or
-another mail in the list leaves the mail where it is.
+**Remove** takes the selected mail back, for the case that its sender has changed its mind
+and you are faster than the recipient. One press removes it, and for 10 minutes **Undo** stands
+where **Remove** was. The second click of a double-click and a held key do not press **Undo**.
 agent-mail decides in one step whether the mail was still unread, so the answer is true even
 when the chat reads at that moment:
 
 - **Removed**: the mail is out of its inbox unread, and nobody is told. agent-mail keeps it for
   10 minutes (since 2026-12-26). So long it stands under **Removed, can be put back** and stays
   open for you: it reads **removed**, a frame stands around its text, and the strip on top of
-  the frame names the time until which **Undo**, on that strip, puts it back where it was. Mail
-  to a web chat goes out again under a new ID. When the time is over, the mail leaves the list,
+  the frame names the time until which **Undo** puts it back where it was. Mail to a web
+  chat goes out again under a new ID. When the time is over, the mail leaves the list,
   and a sender that asked for an answer is told, if its chat is still there. The text you have
   open stays to be read until you select another mail or close the window.
 - **Already delivered**: the chat has it. Nothing was removed.
@@ -236,10 +235,10 @@ With the keyboard, the arrow keys move through the list, and Tab goes from the l
 mail's text, to each button and back to the list; Shift-Tab goes the other way and Space
 presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
 or off. A frame shows where the keyboard is; in the list the selected row's colour does. When a
-press with Space replaces the button, the keyboard goes on to what follows: from **Remove…** to
-**Remove**, with Esc back to **Remove…**, from **Show the whole long message** to the text, and
-from **Undo** to the list. The window writes out only what did not work; VoiceOver is also told
-that a mail was removed or put back.
+press with Space takes the button away, the keyboard goes on to what follows, as from **Show the
+whole long message** to the text. On **Remove** it stays, because the same button is **Undo**
+then; for mail to a web chat it goes to the list, while the relay is asked. The window writes
+out only what did not work; VoiceOver is also told that a mail was removed or put back.
 
 **Show the archive** in the window's head turns the window to your archive, and **Show the
 queue** turns it back. A day after a chat ended, agent-mail moves the mail it had not read into
@@ -254,7 +253,7 @@ The archive has three lists, each with the mail archived last first:
 - **Automatic notes**: agent-mail's own records, and notes that wake nobody, such as a start
   note. Each says `never read` or `maybe read` as well.
 
-**Remove…** works there as in the queue, also on a record agent-mail wrote: the mail stands
+**Remove** works there as in the queue, also on a record agent-mail wrote: the mail stands
 under **Removed, can be put back** for 10 minutes, **Undo** puts it back into the archive, and
 nobody is told. An old mail without an ID is named to agent-mail by its row number (`n123`). An
 agent-mail that does not know that form yet refuses before it opens its store, and the window
@@ -290,7 +289,7 @@ keeps nothing between two menus. The open window asks the store every two second
 anything was written and reads again only then; a covered or closed window does not ask.
 
 To try the window without the agents' mail, point Vitals at a test queue and restart it. The
-button's state and the window's title say **test queue** while it is set. **Remove…** and
+button's state and the window's title say **test queue** while it is set. **Remove** and
 **Undo** then run agent-mail on that folder alone, and mail to a web chat cannot be taken back
 there, because the test queue has no relay. Its archive holds five invented mails of a chat
 that ended.
@@ -500,10 +499,17 @@ Press **Sketch** in the menu to show an agent what you mean on the screen. Every
 transparent panel, above windows and menus, and a bar above the Dock that shows the mode. The app
 in front stays in front. There is no system-wide hot key.
 
+Sketch stays on between pictures. The button in the menu switches it on, straight into drawing, and
+off again, and it is marked while Sketch is on. **Done** and **Cancel** end one picture and leave
+Sketch on: a small bar above the Dock says what **Done** did and has **Draw** for the next picture
+and **Off**. While only that bar stands there, the screen is yours. The bar can be dragged, takes
+no keyboard from the app in front and is never in a photo. The pen keeps its colour until Sketch is
+switched off, and after a restart of Vitals Sketch is off.
+
 Mouse down, drag and up is a stroke, and each stroke gets a number in a white pill near its start,
 clear of the stroke's own line and of its end. A click on a free spot is a dot with a number, and a
-click on a number is nothing. **Undo** takes the last stroke away. **Cancel** or Escape closes the
-mode: nothing is kept and the clipboard stays as it is. **Done** without a stroke does the same. Tab
+click on a number is nothing. **Undo** takes the last stroke away. **Cancel** or Escape throws the
+picture away: nothing is kept and the clipboard stays as it is. **Done** without a stroke does the same. Tab
 moves between the buttons, with Keyboard navigation off too.
 
 There is one pen, and it is pink, which reads best on the dark ground of a picture without a photo.
@@ -537,8 +543,8 @@ right to record the screen. Vitals is signed ad hoc, would lose such a right wit
 and never records by itself. The sentence above the buttons says before the first stroke whether a
 photo will come. Where none comes (lootpov is off, macOS does not let it record, it does not know
 `still` yet, or it does not answer in two seconds), the picture shows the strokes and their numbers
-on a dark ground, and the text and the line after **Done** say so. Nothing of the mode runs while
-it is closed.
+on a dark ground, and the text and the small bar after **Done** say so. Nothing of Sketch runs while it is
+off, and in no state does it have a timer.
 
 ## X Clips
 
