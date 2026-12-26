@@ -63,8 +63,6 @@ final class MailQueueModel: ObservableObject {
     @Published private(set) var missingFullTexts: Set<String> = []
     @Published private(set) var notice: String?
     @Published private(set) var now = Date()
-    /// The mail whose **Remove…** was pressed once. The second press removes it.
-    @Published private(set) var removalArmed: QueuedMail.ID?
     /// The mail agent-mail is asked about right now, to remove it or to put it back.
     @Published private(set) var removalBusy: QueuedMail.ID?
     /// agent-mail's store keeps a removed mail for a while, so a removal can be undone.
@@ -182,7 +180,6 @@ final class MailQueueModel: ObservableObject {
         watch?.cancel()
         watch = nil
         removerWatch = nil
-        removalArmed = nil
         readAgain = false
         selection = nil
         keepsRemoved = false
@@ -224,6 +221,13 @@ final class MailQueueModel: ObservableObject {
             readAgain = false
             await readOnce(onlyIfChanged: false)
         }
+    }
+
+    /// Reads, and returns once the store as it is now is on screen, also when a reading that began
+    /// earlier was still running.
+    private func reloadToTheEnd() async {
+        await reload()
+        while reading, isOpen { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
     private func readOnce(onlyIfChanged: Bool) async {
@@ -281,7 +285,6 @@ final class MailQueueModel: ObservableObject {
 
     private func openSelection() {
         notice = nil
-        removalArmed = nil
         openedLeft = false
         opened = selection.flatMap { id in listed.first { $0.id == id } }
     }
@@ -308,18 +311,13 @@ final class MailQueueModel: ObservableObject {
 
     /// Whether the mail can be taken back now, or nil for a window that only reads.
     func removalOffer(for mail: QueuedMail) -> MailRemoval.Offer? {
-        remover?.offer(for: mail)
+        let offer = remover?.offer(for: mail)
+        return offer == .offered && !keepsRemoved ? .refused(MailRemoval.noCopy) : offer
     }
 
     /// What became of the last attempt to take this mail back.
     func removalOutcome(for mail: QueuedMail) -> MailRemoval.Outcome? {
         remover?.center.record(for: mail.id)?.outcome
-    }
-
-    /// The first press asks. Nothing is removed yet.
-    func armRemoval(of mail: QueuedMail) {
-        guard removalBusy == nil, removalOffer(for: mail) == .offered else { return }
-        removalArmed = mail.id
     }
 
     /// Tells VoiceOver what became of a press, which the window shows and does not write out.
@@ -330,28 +328,17 @@ final class MailQueueModel: ObservableObject {
         ])
     }
 
-    /// The window shows the question after the first press, so Esc takes that back and does not close.
-    var asksRemoval: Bool {
-        guard let opened, !openedLeft, removalBusy == nil, removalArmed == opened.id else { return false }
-        return opened.place != .removed && removalOffer(for: opened) == .offered
-    }
-
-    /// Second thoughts before the second press: Esc, or another mail (`openSelection`).
-    func keepMail() {
-        removalArmed = nil
-    }
-
-    /// The second press. agent-mail says whether the mail was still unread.
+    /// One press removes, and agent-mail says whether the mail was still unread. Undo follows.
     func remove(_ mail: QueuedMail) {
-        guard let remover, removalBusy == nil, removalArmed == mail.id else { return }
-        removalArmed = nil
+        guard let remover, removalBusy == nil, removalOffer(for: mail) == .offered else { return }
         removalBusy = mail.id
         Task { [weak self] in
             let outcome = await remover.remove(mail)
             guard let self else { return }
-            self.removalBusy = nil
             self.announce(MailRemoval.sentence(of: outcome, for: mail))
-            await self.reload()
+            // Busy until the list knows it, so that the button never offers the same thing twice.
+            await self.reloadToTheEnd()
+            self.removalBusy = nil
         }
     }
 
@@ -369,9 +356,9 @@ final class MailQueueModel: ObservableObject {
         Task { [weak self] in
             let restored = await remover.restore(mail)
             guard let self else { return }
-            self.removalBusy = nil
             self.announce(MailRemoval.sentence(of: restored.outcome, for: mail))
-            await self.reload()
+            await self.reloadToTheEnd()
+            self.removalBusy = nil
             // Mail to a web chat is back under a new ID: the selection follows it there.
             if let back = restored.back, back != mail.id, self.selection == mail.id,
                self.stored.contains(where: { $0.id == back }) {
@@ -588,7 +575,7 @@ final class MailQueuePanel: NSPanel {
     }
 
     /// Where the keyboard goes when a button is pressed while it has the keyboard and then leaves
-    /// the window. macOS leaves the keyboard with no view then: after Space on **Remove…** no
+    /// the window. macOS leaves the keyboard with no view then: after Space on **Remove** no
     /// frame was to be seen on the Mac, and Tab began at the list again (2026-12-26).
     enum KeyboardHeir: Equatable {
         /// The button with this title, once it is in the window.
@@ -691,13 +678,6 @@ final class MailQueuePanel: NSPanel {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        guard !model.asksRemoval else {
-            if (firstResponder as? MailQueueKeyButton)?.title == MailQueueView.removeTitle {
-                keyboardFollows(.button(MailQueueView.askTitle))
-            }
-            model.keepMail()
-            return
-        }
         close()
     }
 
@@ -727,9 +707,8 @@ final class MailQueuePanel: NSPanel {
 }
 
 struct MailQueueView: View {
-    /// The first press, which asks, and the second, which removes.
-    static let askTitle = "Remove…"
     static let removeTitle = "Remove"
+    static let undoTitle = "Undo"
 
     @ObservedObject var model: MailQueueModel
 
@@ -1174,7 +1153,7 @@ private struct MailQueueDetailView: View {
             let undoUntil: String? = !left && MailRemoval.canUndo(mail, now: model.now)
                 ? mail.undoUntil?.formatted(date: .omitted, time: .shortened) : nil
             // The text of a removed mail is still here, which few expect: a frame with a strip on
-            // top says so where the text is, and the strip carries Undo.
+            // top says so where the text is, also while the pointer covers Undo.
             let stillShown: String? = removed && (left || mail.place == .removed)
                 ? MailRemoval.strip(undoUntil: undoUntil) : nil
             HStack(spacing: 6) {
@@ -1187,7 +1166,8 @@ private struct MailQueueDetailView: View {
                 if mail.longText != nil { MailQueueChip("long") }
             }
             .accessibilityElement(children: .combine)
-            Text(left ? departure.sentence : mail.sentence)
+            // The strip says that it was removed and until when Undo works; this says the rest.
+            Text(left ? departure.sentence : mail.place == .removed ? MailRemoval.told(of: mail) : mail.sentence)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1200,13 +1180,7 @@ private struct MailQueueDetailView: View {
             Divider()
             VStack(alignment: .leading, spacing: 0) {
                 if let stillShown {
-                    if undoUntil != nil, model.undoOffered(for: mail) {
-                        MailQueueRemovedStrip(words: stillShown, busy: model.removalBusy == mail.id) {
-                            model.undoRemoval(of: mail)
-                        }
-                    } else {
-                        MailQueueRemovedStrip(words: stillShown)
-                    }
+                    MailQueueRemovedStrip(words: stillShown)
                 }
                 MailQueueTextView(text: model.text(of: mail))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1230,7 +1204,7 @@ private struct MailQueueDetailView: View {
                     MailQueueButton("Show the whole long message", keyboardGoesTo: .text) { model.loadFullText(of: mail) }
                 }
             }
-            removal
+            removal(keepsRow: removed)
             HStack(spacing: 8) {
                 MailQueueButton("Copy text") { model.copyText(of: mail) }
                 if let notice = model.notice {
@@ -1252,76 +1226,70 @@ private struct MailQueueDetailView: View {
         .padding(12)
     }
 
-    /// Taking the mail back: what went wrong with the last attempt, then the button, the one for
-    /// the second press, or the sentence that says why there is no button.
+    /// Taking the mail back: what went wrong with the last attempt, why there is no button, and
+    /// the row with the button. **Remove** and **Undo** are one button that changes its title, so
+    /// the keyboard stays on it, and nothing around it moves.
+    /// - Parameter keepsRow: The mail was removed: its row stays when Undo is over.
     @ViewBuilder
-    private var removal: some View {
+    private func removal(keepsRow: Bool) -> some View {
         if let outcome = model.removalOutcome(for: mail), outcome.needsWords {
             Label(MailRemoval.sentence(of: outcome, for: mail),
                   systemImage: outcome.isFinal ? "exclamationmark.circle" : "hourglass")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        // A removed mail has its Undo on the strip over its text.
-        if !left, mail.place != .removed, let offer = model.removalOffer(for: mail) {
-            switch offer {
-            case .offered where model.removalBusy == mail.id:
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel("Asking agent-mail to remove this mail")
-            case .offered where model.removalArmed == mail.id:
-                HStack(spacing: 8) {
-                    let question = MailRemoval.question(for: mail, keepsRemoved: model.keepsRemoved)
-                    // Undo follows, so the button alone asks and VoiceOver hears the rest from it.
-                    // Without Undo the window says so before the press.
-                    if !model.keepsRemoved {
-                        Text(question)
-                            .font(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
+        let offer = left || mail.place == .removed ? nil : model.removalOffer(for: mail)
+        let undoes = !left && model.undoOffered(for: mail)
+        if case .refused(let reason)? = offer {
+            Text("Cannot be taken back: \(reason)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if offer == .offered, mail.place == .removing, model.removalOutcome(for: mail) == nil {
+            Text("agent-mail holds this mail back, and Vitals has no question to the relay on record for it. Remove asks the relay again.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if undoes || offer == .offered || offer == .underway || keepsRow {
+            HStack(spacing: 8) {
+                if undoes || offer == .offered {
+                    MailQueueButton(undoes ? MailQueueView.undoTitle : MailQueueView.removeTitle,
+                                    sizedFor: [MailQueueView.removeTitle, MailQueueView.undoTitle],
+                                    destructive: !undoes,
+                                    help: undoes ? "Puts the mail back where it was before you removed it."
+                                        : "You can undo it for \(MailRemoval.undoMinutes) minutes. " + MailRemoval.told(of: mail),
+                                    // Mail to a web chat waits for the relay without a button here,
+                                    // and comes back as another mail.
+                                    keyboardGoesTo: mail.isHosted ? .list : nil) {
+                        if undoes { model.undoRemoval(of: mail) } else { model.remove(mail) }
                     }
-                    MailQueueButton(MailQueueView.removeTitle, destructive: true, help: question + " Esc keeps the mail.",
-                                    keyboardGoesTo: .list) { model.remove(mail) }
                 }
-            case .offered:
-                if mail.place == .removing, model.removalOutcome(for: mail) == nil {
-                    Text("agent-mail holds this mail back, and Vitals has no question to the relay on record for it. Remove asks the relay again.")
+                if model.removalBusy == mail.id {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Asking agent-mail")
+                } else if offer == .underway {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
+                    Text("Waiting for the relay")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                MailQueueButton(MailQueueView.askTitle,
-                                help: mail.isArchived ? "Asks first. The mail then leaves your archive."
-                                    : "Asks first. The mail is removed only if \(mail.recipient) has not read it.",
-                                // Undo follows the second press. Where agent-mail keeps no copy, a
-                                // held Space must not remove for good.
-                                keyboardGoesTo: model.keepsRemoved ? .button(MailQueueView.removeTitle) : .list) {
-                    model.armRemoval(of: mail)
-                }
-            case .underway:
-                if model.removalOutcome(for: mail) == nil {
-                    Label(MailRemoval.Outcome.underway.sentence(recipient: mail.recipient), systemImage: "hourglass")
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            case .refused(let reason):
-                Text("Cannot be taken back: \(reason)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(height: MailQueueButton.height)
         }
     }
 }
 
 /// The strip on top of the text of a removed mail that is still open. With the frame around the
 /// text it shows where the removed mail still stands, so that nobody has to gather it from a
-/// sentence at the window's foot. While agent-mail keeps the mail, the strip carries Undo.
+/// sentence at the window's foot. It names the time until which Undo, in the row under the text,
+/// puts the mail back.
 struct MailQueueRemovedStrip: View {
     let words: String
-    /// agent-mail is being asked to put the mail back.
-    var busy = false
-    /// Puts the mail back, or nil where that is not possible any more.
-    var undo: (@MainActor () -> Void)?
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -1331,15 +1299,6 @@ struct MailQueueRemovedStrip: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-            if busy {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel("Asking agent-mail to put this mail back")
-            } else if let undo {
-                // The strip leaves with the mail's return, and the keyboard goes back to the list.
-                MailQueueButton(Self.undoTitle, help: "Puts the mail back where it was before you removed it.",
-                                keyboardGoesTo: .list, action: undo)
-            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -1349,8 +1308,6 @@ struct MailQueueRemovedStrip: View {
                 .fill(Color(nsColor: .labelColor).opacity(Self.ground))
         }
     }
-
-    static let undoTitle = "Undo"
 
     static let corner: CGFloat = 7
     /// Between the frame and the text, wider than the keyboard's frame around the text reaches.
@@ -1461,6 +1418,8 @@ final class MailQueueLockControl: NSButton {
 /// 2026-12-25, Tab went from the list to the mail's text and back and never reached a button.
 struct MailQueueButton: View {
     let title: String
+    /// Every title the button can have: it is as wide as the widest of them, whichever it shows.
+    let titles: [String]
     /// The button removes something: macOS draws its title in the colour for that.
     let destructive: Bool
     /// What VoiceOver says after the title, where the title alone does not say what a press does.
@@ -1469,9 +1428,10 @@ struct MailQueueButton: View {
     let heir: MailQueuePanel.KeyboardHeir?
     let action: @MainActor () -> Void
 
-    init(_ title: String, destructive: Bool = false, help: String? = nil,
+    init(_ title: String, sizedFor titles: [String] = [], destructive: Bool = false, help: String? = nil,
          keyboardGoesTo heir: MailQueuePanel.KeyboardHeir? = nil, action: @escaping @MainActor () -> Void) {
         self.title = title
+        self.titles = titles
         self.destructive = destructive
         self.help = help
         self.heir = heir
@@ -1480,7 +1440,32 @@ struct MailQueueButton: View {
 
     var body: some View {
         KeyButton(title: title, destructive: destructive, help: help, heir: heir, action: action)
-            .fixedSize()
+            .fixedSize(horizontal: titles.isEmpty, vertical: true)
+            .frame(width: titles.map { Self.size($0).width }.max())
+    }
+
+    static let height = size(MailQueueView.removeTitle).height
+
+    private static func size(_ title: String) -> NSSize { Self.button(title).fittingSize }
+
+    private static func button(_ title: String) -> MailQueueKeyButton {
+        let button = MailQueueKeyButton(title: title, target: nil, action: nil)
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        return button
+    }
+
+    /// A press that belongs to the one before it: the second click of a double-click, or a key
+    /// that is held. The first press may have put another button under it, as **Undo** for
+    /// **Remove**, and that one must not take it. A press through accessibility brings no event of
+    /// its own: the last one is then an old one, which says nothing about this press.
+    static func isRepeat(_ event: NSEvent?, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard let event, now - event.timestamp < 1 else { return false }
+        return switch event.type {
+        case .leftMouseDown, .leftMouseUp: event.clickCount > 1
+        case .keyDown: event.isARepeat
+        default: false
+        }
     }
 
     private struct KeyButton: NSViewRepresentable {
@@ -1493,10 +1478,9 @@ struct MailQueueButton: View {
         func makeCoordinator() -> Coordinator { Coordinator(action: action) }
 
         func makeNSView(context: Context) -> MailQueueKeyButton {
-            let button = MailQueueKeyButton(title: title, target: context.coordinator,
-                                            action: #selector(Coordinator.press(_:)))
-            button.controlSize = .small
-            button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+            let button = MailQueueButton.button(title)
+            button.target = context.coordinator
+            button.action = #selector(Coordinator.press(_:))
             button.hasDestructiveAction = destructive
             button.setAccessibilityHelp(help)
             button.heir = heir
@@ -1512,7 +1496,7 @@ struct MailQueueButton: View {
         }
 
         func sizeThatFits(_ proposal: ProposedViewSize, nsView: MailQueueKeyButton, context: Context) -> CGSize? {
-            nsView.fittingSize
+            CGSize(width: proposal.width ?? nsView.fittingSize.width, height: nsView.fittingSize.height)
         }
 
         @MainActor
@@ -1524,6 +1508,7 @@ struct MailQueueButton: View {
             }
 
             @objc func press(_ sender: NSButton) {
+                guard !MailQueueButton.isRepeat(NSApp.currentEvent) else { return }
                 // A press with Space finds the keyboard on the button. Say where it goes before the
                 // action takes the button out of the window.
                 if let button = sender as? MailQueueKeyButton, let heir = button.heir,

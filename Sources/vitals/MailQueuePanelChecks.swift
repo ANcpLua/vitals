@@ -287,36 +287,23 @@ enum MailQueuePanelChecks {
         }
     }
 
-    /// A button that is pressed while it has the keyboard and then leaves the window hands the
-    /// keyboard on: **Remove…** to **Remove**. Esc takes the question back, leaves the window open and
-    /// the keyboard on **Remove…**. The press here is `performClick` and Esc is `cancelOperation`,
-    /// which hold the hand-over and not the key; the keys are proven on the Mac.
-    static func checkKeyboardFollows(_ panel: MailQueuePanel) throws {
-        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
-        func keyboardButton() -> String? { (panel.firstResponder as? MailQueueKeyButton)?.title }
-        func arrives(at heir: String, after what: String) throws {
-            let deadline = Date().addingTimeInterval(3)
-            while keyboardButton() != heir, Date() < deadline {
-                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
-            }
-            guard keyboardButton() == heir else {
-                throw CommandError.failure("After \(what) the keyboard did not go to \(heir): it is on \(keyboardButton() ?? "no button").")
-            }
+    /// **Remove** and **Undo** are one button at one place. The second click of a double-click and
+    /// a held key do not press it again. The clicks and keys themselves are proven on the Mac.
+    static func checkRepeats() throws {
+        func click(_ count: Int) -> NSEvent? {
+            NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                               context: nil, eventNumber: 0, clickCount: count, pressure: 0)
         }
-        func press(_ title: String, expecting heir: String) throws {
-            let buttons = (panel.contentView.map(views(in:)) ?? []).compactMap { $0 as? MailQueueKeyButton }
-            guard let pressed = buttons.first(where: { $0.title == title }), panel.makeFirstResponder(pressed) else {
-                throw CommandError.failure("The mail queue window has no button \(title) that takes the keyboard: \(buttons.map(\.title)).")
-            }
-            pressed.performClick(nil)
-            try arrives(at: heir, after: title)
+        func space(held: Bool) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                             characters: " ", charactersIgnoringModifiers: " ", isARepeat: held, keyCode: 49)
         }
-        try press(MailQueueView.askTitle, expecting: MailQueueView.removeTitle)
-        panel.cancelOperation(nil)
-        guard panel.isVisible, panel.model.removalArmed == nil else {
-            throw CommandError.failure("Esc at the question before a removal closed the window or left the question.")
+        guard click(1) != nil, space(held: false) != nil, !MailQueueButton.isRepeat(nil, now: 0),
+              !MailQueueButton.isRepeat(click(1), now: 0), MailQueueButton.isRepeat(click(2), now: 0),
+              !MailQueueButton.isRepeat(space(held: false), now: 0), MailQueueButton.isRepeat(space(held: true), now: 0),
+              !MailQueueButton.isRepeat(click(2), now: 5) else {
+            throw CommandError.failure("A double-click or a held key presses the button that took the place of the first one, or an old one stops a press through accessibility.")
         }
-        try arrives(at: MailQueueView.askTitle, after: "Esc")
     }
 
     static func run() throws {
@@ -631,40 +618,35 @@ enum MailQueuePanelChecks {
             return found
         }
 
-        // Unread local mail: the first press asks, Keep leaves it, the second press removes it.
+        // Unread local mail: one press removes it, and Undo stands where Remove was.
         let local = try mail(.waiting)
         model.selection = local.id
         guard model.removalOffer(for: local) == .offered, model.removalOutcome(for: local) == nil else {
             throw CommandError.failure("Unread local mail does not offer Remove.")
         }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-        try checkKeyboard(panel, buttons: ["Copy text", "Remove…"], inOrder: false)
-        try checkKeyboardFollows(panel)
-        guard model.removalArmed == nil, called().isEmpty else {
-            throw CommandError.failure("Pressing Remove… and then Esc armed or removed a mail.")
+        try checkKeyboard(panel, buttons: ["Copy text", MailQueueView.removeTitle], inOrder: false)
+        try checkRepeats()
+        func button(_ title: String) throws -> MailQueueKeyButton {
+            func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+            let all = (panel.contentView.map(views(in:)) ?? []).compactMap { $0 as? MailQueueKeyButton }
+            guard let found = all.first(where: { $0.title == title }) else {
+                throw CommandError.failure("The mail queue window has no button \(title): \(all.map(\.title)).")
+            }
+            return found
         }
-        model.remove(local)
-        guard model.removalBusy == nil, called().isEmpty else {
-            throw CommandError.failure("A mail was removed without the question before it.")
+        func place(_ title: String) throws -> NSRect {
+            let found = try button(title)
+            return found.convert(found.bounds, to: nil)
         }
-        model.armRemoval(of: local)
-        guard model.removalArmed == local.id else { throw CommandError.failure("Remove did not ask first.") }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-        try checkKeyboard(panel, buttons: ["Copy text", "Remove"], inOrder: false)
-        model.keepMail()
-        model.remove(local)
-        guard model.removalArmed == nil, model.removalBusy == nil, called().isEmpty else {
-            throw CommandError.failure("Taking the question back did not leave the mail where it was.")
-        }
-        guard model.keepsRemoved,
-              MailRemoval.question(for: local, keepsRemoved: model.keepsRemoved).contains("You can undo it for 10 minutes.") else {
-            throw CommandError.failure("The question before a removal does not say that it can be undone, on a store that keeps removed mail.")
-        }
-        model.armRemoval(of: local)
-        model.remove(local)
+        let removePlace = try place(MailQueueView.removeTitle), copyPlace = try place("Copy text")
+        let pressed = try button(MailQueueView.removeTitle)
+        guard panel.makeFirstResponder(pressed) else { throw CommandError.failure("Remove does not take the keyboard.") }
+        // One press removes.
+        pressed.performClick(nil)
         try wait("agent-mail's answer for local mail") { model.removalOutcome(for: local) == .removed && model.removalBusy == nil }
         // agent-mail keeps the removed mail for ten minutes. So long it stays open and listed, in
-        // the list of removed mail, and the strip over its text carries Undo.
+        // the list of removed mail, and Undo stands where Remove was.
         try wait("the removed mail in the list of removed mail") { model.opened?.place == .removed }
         guard called() == ["_queue-drop \(local.messageID) \(local.recipientID)"], !model.openedLeft,
               model.shown.mails(in: .removed).map(\.id) == [local.id],
@@ -673,12 +655,16 @@ enum MailQueuePanelChecks {
               MailRemoval.wasRemoved(kept, after: model.removalOutcome(for: kept)) else {
             throw CommandError.failure("A removed mail that agent-mail keeps is not listed as removed, with Undo: \(called()).")
         }
-        model.armRemoval(of: kept)
-        guard model.removalArmed == nil else {
-            throw CommandError.failure("A removed mail can be armed for removal again.")
+        model.remove(kept)
+        guard model.removalBusy == nil, called().count == 1 else {
+            throw CommandError.failure("A removed mail can be removed again.")
         }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-        try checkKeyboard(panel, buttons: ["Copy text", MailQueueRemovedStrip.undoTitle], inOrder: false)
+        try checkKeyboard(panel, buttons: ["Copy text", MailQueueView.undoTitle], inOrder: false)
+        guard try place(MailQueueView.undoTitle) == removePlace, try place("Copy text") == copyPlace,
+              (panel.firstResponder as? MailQueueKeyButton)?.title == MailQueueView.undoTitle else {
+            throw CommandError.failure("Undo is not where Remove was, moved what is beside it, or lost the keyboard: \(try place(MailQueueView.undoTitle)) for \(removePlace), \(try place("Copy text")) for \(copyPlace), \(String(describing: panel.firstResponder)).")
+        }
 
         // When the ten minutes are over the mail leaves the list and stays open to be read, with
         // no Undo. agent-mail's sweep deletes the row later; the store here still has it.
@@ -694,6 +680,9 @@ enum MailQueuePanelChecks {
         }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         try checkKeyboard(panel, buttons: ["Copy text"], inOrder: false)
+        guard try place("Copy text") == copyPlace else {
+            throw CommandError.failure("The end of the time for Undo moved the button below it.")
+        }
         try change("UPDATE mail SET removed_at=removed_at+660 WHERE msg_id='\(local.messageID)'")
         try wait("the removed mail back in its time for Undo") { !model.openedLeft && model.opened?.place == .removed }
 
@@ -719,7 +708,6 @@ enum MailQueuePanelChecks {
         // An agent-mail from before 2026-12-26 keeps no copy: the mail leaves the queue at once,
         // stays open to be read, and the window says that it was removed. Nothing offers Undo.
         try Data().write(to: keepsNoCopy)
-        model.armRemoval(of: local)
         model.remove(local)
         try wait("the answer of an agent-mail that keeps no copy") { model.removalOutcome(for: local) == .removed && model.removalBusy == nil }
         try wait("the removed mail leaving the list") { model.openedLeft }
@@ -737,16 +725,15 @@ enum MailQueuePanelChecks {
         // Mail its chat was shown offers nothing, and a press does nothing.
         let shown = try mail(.shown)
         model.selection = shown.id
-        model.armRemoval(of: shown)
-        guard case .refused = model.removalOffer(for: shown), model.removalArmed == nil else {
-            throw CommandError.failure("Mail its chat was shown can be armed for removal.")
+        model.remove(shown)
+        guard case .refused = model.removalOffer(for: shown), model.removalBusy == nil else {
+            throw CommandError.failure("Mail its chat was shown can be removed.")
         }
 
         // agent-mail says the chat was faster: nothing is removed, and the window says so.
         let late = try mail(.parked)
         try Data().write(to: delivered)
         model.selection = late.id
-        model.armRemoval(of: late)
         model.remove(late)
         try wait("agent-mail's answer for delivered mail") { model.removalOutcome(for: late) == .delivered && model.removalBusy == nil }
         try FileManager.default.removeItem(at: delivered)
@@ -759,15 +746,14 @@ enum MailQueuePanelChecks {
         // question is kept in a file and the link is woken; the relay's answer ends it.
         let hosted = try mail(.atRelay, hosted: true)
         model.selection = hosted.id
-        model.armRemoval(of: hosted)
-        guard case .refused = model.removalOffer(for: hosted), model.removalArmed == nil else {
+        model.remove(hosted)
+        guard case .refused = model.removalOffer(for: hosted), model.removalBusy == nil else {
             throw CommandError.failure("Mail to a web chat offers Remove without a relay that takes it back.")
         }
         center.linkSaid(retract: true)
         guard model.removalOffer(for: hosted) == .offered else {
             throw CommandError.failure("Mail to a web chat does not offer Remove while the relay takes it back.")
         }
-        model.armRemoval(of: hosted)
         model.remove(hosted)
         try wait("agent-mail's answer for mail to a web chat") { model.removalOutcome(for: hosted) == .underway && model.removalBusy == nil }
         try wait("the mail showing as being removed") { model.queue.mails.first(where: { $0.id == hosted.id })?.place == .removing }
@@ -839,8 +825,7 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("A mail in the archive did not open, or cannot be removed there.")
         }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-        try checkKeyboard(panel, buttons: ["Copy text", "Remove…"], inOrder: false)
-        model.armRemoval(of: never)
+        try checkKeyboard(panel, buttons: ["Copy text", MailQueueView.removeTitle], inOrder: false)
         model.remove(never)
         try wait("agent-mail's answer for archived mail") { model.removalOutcome(for: never) == .removed && model.removalBusy == nil }
         try wait("the removed mail among the archive's removed mail") { model.opened?.place == .removed }
@@ -851,21 +836,13 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("A mail removed from the archive is not listed there as removed, with Undo: \(called()).")
         }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-        try checkKeyboard(panel, buttons: ["Copy text", MailQueueRemovedStrip.undoTitle], inOrder: false)
+        try checkKeyboard(panel, buttons: ["Copy text", MailQueueView.undoTitle], inOrder: false)
         model.undoRemoval(of: out)
         try wait("the mail back in the archive") { model.opened?.place == .neverRead && model.removalBusy == nil }
         guard model.removalOutcome(for: never) == .restored, model.archiveCount?.total == MailQueueFixture.archived,
               model.shownArchive.mails(in: .removed).isEmpty, model.selection == never.id,
               record.told == ["Removed from your archive.", "Put back into your archive."] else {
             throw CommandError.failure("Undo did not put the mail back into the archive, or VoiceOver was not told: \(called()), \(record.told).")
-        }
-        // Another mail takes the question back.
-        model.armRemoval(of: never)
-        guard model.asksRemoval else { throw CommandError.failure("A mail that was put back cannot be removed again.") }
-        model.selection = ownRecord.id
-        model.selection = never.id
-        guard !model.asksRemoval, model.removalArmed == nil else {
-            throw CommandError.failure("Selecting another mail left the question before a removal.")
         }
 
         // An old mail without an ID: agent-mail is told its row. One that knows no rows refuses,
@@ -879,7 +856,6 @@ enum MailQueuePanelChecks {
         }
         model.selection = nameless.id
         try Data().write(to: knowsNoRows)
-        model.armRemoval(of: nameless)
         model.remove(nameless)
         try wait("the refusal of an agent-mail that knows no rows") { model.removalOutcome(for: nameless) != nil && model.removalBusy == nil }
         guard model.removalOutcome(for: nameless) == .failed("agent-mail on this Mac cannot remove a mail without an ID yet."),
@@ -887,7 +863,6 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("An agent-mail that knows no rows is not named: \(String(describing: model.removalOutcome(for: nameless))).")
         }
         try FileManager.default.removeItem(at: knowsNoRows)
-        model.armRemoval(of: nameless)
         model.remove(nameless)
         try wait("the mail without an ID among the archive's removed mail") { model.opened?.place == .removed && model.removalBusy == nil }
         guard called().last == "_queue-drop \(nameless.key) \(nameless.recipientID)", let gone = model.opened,
@@ -915,11 +890,8 @@ enum MailQueuePanelChecks {
         model.show(only: nil)
         try wait("the reads after the archive") { !model.reading }
 
-        model.armRemoval(of: local)
         panel.close()
-        guard model.removalArmed == nil, model.queue.isEmpty else {
-            throw CommandError.failure("The closed mail queue window kept a question about removing a mail.")
-        }
+        guard model.queue.isEmpty else { throw CommandError.failure("The closed mail queue window kept its mail.") }
     }
 
     /// The window on the invented queue, dark and light, with a request open.
@@ -977,17 +949,14 @@ enum MailQueuePanelChecks {
             try draw("mail-queue-scrolled-light", .aqua)
             table.scroll(.zero)
         }
-        // The question after the first press of Remove, and the words when the chat was faster.
+        // The words when the chat was faster.
         if let first = model.opened {
-            model.armRemoval(of: first)
-            try draw("mail-queue-remove-asks", .darkAqua)
-            model.keepMail()
             center.note(id: first.id, recipient: first.recipient, outcome: .delivered)
             try draw("mail-queue-too-late", .aqua)
             // A mail that was just removed, in a window that is locked in front. agent-mail keeps
             // it for ten minutes: it stands in the list of removed mail, and the strip over its
-            // text names the time and carries Undo. A window that cannot be seen reads nothing,
-            // and this one is transparent: let it read what the store says.
+            // text names the time. A window that cannot be seen reads nothing, and this one is
+            // transparent: let it read what the store says.
             model.isInView = { true }
             center.note(id: first.id, recipient: first.recipient, outcome: .removed)
             func change(_ sql: String) {

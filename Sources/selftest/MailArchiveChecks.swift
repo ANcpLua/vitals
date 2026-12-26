@@ -86,10 +86,7 @@ func runMailArchiveChecks() {
     expect(MailRemoval.offer(for: never[1], relayTakesRetract: false) == .offered
            && MailRemoval.offer(for: deadLetter, relayTakesRetract: false) == .offered,
            "a mail in the archive, or a record agent-mail wrote, cannot be removed there")
-    expect(MailRemoval.question(for: never[1], keepsRemoved: true)
-            == "Remove it from your archive? You can undo it for 10 minutes. Nobody is told."
-           && MailRemoval.question(for: never[1], keepsRemoved: false) == "Remove it from your archive? This cannot be undone.",
-           "the question before a removal in the archive is: \(MailRemoval.question(for: never[1], keepsRemoved: true))")
+    expect(MailRemoval.told(of: never[1]) == "Nobody is told.", "a removal from the archive tells somebody")
     let removed = archive.mails(in: .removed)[1]
     expect(removed.isArchived && MailRemoval.canUndo(removed, now: now) && removed.sentence.hasPrefix("You removed it from your archive.")
            && never[0].sentence == QueuedMail.Place.neverRead.sentence(recipient: "@tester"),

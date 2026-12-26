@@ -206,18 +206,17 @@ windows, so a click elsewhere no longer covers it. Unlocked, it lies among them 
 window, and **Mail queue** in the menu brings it back as you left it. The button shows a closed
 white lock on red while locked, and the lock is remembered across closes and restarts.
 
-**Remove…** takes the selected mail back, for the case that its sender has changed its mind
-and you are faster than the recipient. The button turns into **Remove**, which does it, and
-**Undo** then stands over the mail's text for 10 minutes. Before the second press, Esc or
-another mail in the list leaves the mail where it is.
+**Remove** takes the selected mail back, for the case that its sender has changed its mind
+and you are faster than the recipient. One press removes it, and for 10 minutes **Undo** stands
+where **Remove** was. The second click of a double-click and a held key do not press **Undo**.
 agent-mail decides in one step whether the mail was still unread, so the answer is true even
 when the chat reads at that moment:
 
 - **Removed**: the mail is out of its inbox unread, and nobody is told. agent-mail keeps it for
   10 minutes (since 2026-12-26). So long it stands under **Removed, can be put back** and stays
   open for you: it reads **removed**, a frame stands around its text, and the strip on top of
-  the frame names the time until which **Undo**, on that strip, puts it back where it was. Mail
-  to a web chat goes out again under a new ID. When the time is over, the mail leaves the list,
+  the frame names the time until which **Undo** puts it back where it was. Mail to a web
+  chat goes out again under a new ID. When the time is over, the mail leaves the list,
   and a sender that asked for an answer is told, if its chat is still there. The text you have
   open stays to be read until you select another mail or close the window.
 - **Already delivered**: the chat has it. Nothing was removed.
@@ -236,10 +235,10 @@ With the keyboard, the arrow keys move through the list, and Tab goes from the l
 mail's text, to each button and back to the list; Shift-Tab goes the other way and Space
 presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
 or off. A frame shows where the keyboard is; in the list the selected row's colour does. When a
-press with Space replaces the button, the keyboard goes on to what follows: from **Remove…** to
-**Remove**, with Esc back to **Remove…**, from **Show the whole long message** to the text, and
-from **Undo** to the list. The window writes out only what did not work; VoiceOver is also told
-that a mail was removed or put back.
+press with Space takes the button away, the keyboard goes on to what follows, as from **Show the
+whole long message** to the text. On **Remove** it stays, because the same button is **Undo**
+then; for mail to a web chat it goes to the list, while the relay is asked. The window writes
+out only what did not work; VoiceOver is also told that a mail was removed or put back.
 
 **Show the archive** in the window's head turns the window to your archive, and **Show the
 queue** turns it back. A day after a chat ended, agent-mail moves the mail it had not read into
@@ -254,7 +253,7 @@ The archive has three lists, each with the mail archived last first:
 - **Automatic notes**: agent-mail's own records, and notes that wake nobody, such as a start
   note. Each says `never read` or `maybe read` as well.
 
-**Remove…** works there as in the queue, also on a record agent-mail wrote: the mail stands
+**Remove** works there as in the queue, also on a record agent-mail wrote: the mail stands
 under **Removed, can be put back** for 10 minutes, **Undo** puts it back into the archive, and
 nobody is told. An old mail without an ID is named to agent-mail by its row number (`n123`). An
 agent-mail that does not know that form yet refuses before it opens its store, and the window
@@ -290,7 +289,7 @@ keeps nothing between two menus. The open window asks the store every two second
 anything was written and reads again only then; a covered or closed window does not ask.
 
 To try the window without the agents' mail, point Vitals at a test queue and restart it. The
-button's state and the window's title say **test queue** while it is set. **Remove…** and
+button's state and the window's title say **test queue** while it is set. **Remove** and
 **Undo** then run agent-mail on that folder alone, and mail to a web chat cannot be taken back
 there, because the test queue has no relay. Its archive holds five invented mails of a chat
 that ended.
