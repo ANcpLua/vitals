@@ -36,7 +36,8 @@ final class ClaudeMonitor {
     private var agyPIDs: Set<Int32> = []
     private var presentSessions: Set<Int32> = []
     var isVisible: () -> Bool = { false }
-    var isMenuOpen: () -> Bool = { false }
+    /// How far apart the readings are, by what is open.
+    var readingPause: () -> Duration = { ScanPace.window }
     var onChange: (() -> Void)?
     var onAuthentication: ((ClaudeTelemetrySnapshot) -> Void)?
 
@@ -302,7 +303,7 @@ final class ClaudeMonitor {
         registryDirty = registryDirty || discovery
         detailsDirty = true
         guard isVisible(), registryEvent == nil else { return }
-        let delay = ScanPace.delay(pause: isMenuOpen() ? ScanPace.menu : ScanPace.window,
+        let delay = ScanPace.delay(pause: readingPause(),
                                    sinceLast: lastScanStarted.map { $0.duration(to: .now) }, slowed: isSlowed)
         registryEvent = Task { [weak self] in
             do { try await Task.sleep(for: delay, tolerance: delay / 10) } catch { return }

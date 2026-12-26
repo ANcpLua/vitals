@@ -96,6 +96,10 @@ func runScanPaceChecks() {
           ScanPace.hurried(sinceLast: .milliseconds(500)) == .milliseconds(1_500) else {
         fail("scan pace: an agent that signed in waits for more than 2 s, or not at all right after a reading")
     }
+    guard ScanPace.pause(menuOpenFor: nil) == ScanPace.window, ScanPace.pause(menuOpenFor: .seconds(19)) == ScanPace.menu,
+          ScanPace.pause(menuOpenFor: .seconds(20)) == ScanPace.window else {
+        fail("scan pace: a menu that is looked at reads as seldom as a window, or one left open as often as at first")
+    }
     // A change every 100 ms for a minute.
     var last: Duration?
     var next: Duration?
