@@ -375,24 +375,56 @@ enum AgentMailPanelChecks {
             throw CommandError.failure("Deleting the text left the draft in its file.")
         }
 
-        // The window that was open returns after a restart, without taking the keyboard, and a closed one stays closed.
+        // The window that was open returns after a restart, and a closed one stays closed. It takes the keyboard
+        // back only where it had it and text stood in it: then the next keys go on in the text, at its end.
         guard let scratch = ScratchDefaults() else { throw CommandError.failure("The self-test could not create its settings.") }
         defer { scratch.remove() }
+        func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3)) }
         let shown = AgentMailPanel(model: orphan, remembering: scratch.defaults)
         shown.restoreIfLeftOpen()
         guard !shown.isVisible else { throw CommandError.failure("Message agents appeared on start though it was never opened.") }
         shown.open()
-        // The process ends here in a real restart: no close() runs.
-        shown.orderOut(nil)
-        let back = AgentMailPanel(model: orphan, remembering: scratch.defaults)
-        back.restoreIfLeftOpen()
-        guard back.isVisible, !back.isKeyWindow, back.contentView != nil else {
-            throw CommandError.failure("Message agents did not return after a restart, or took the keyboard.")
+        settle()
+        guard shown.isKeyWindow else { throw CommandError.failure("Message agents did not get the keyboard when it was opened.") }
+        // The process ends here in a real restart: no close() runs, and nothing takes the keyboard from the window.
+        // It had the keyboard, but no text stood in it.
+        let empty = AgentMailPanel(model: orphan, remembering: scratch.defaults)
+        empty.restoreIfLeftOpen()
+        settle()
+        guard empty.isVisible, !empty.isKeyWindow, shown.isKeyWindow, empty.contentView != nil else {
+            throw CommandError.failure("Message agents did not return after a restart, or took the keyboard though no text was begun in it.")
         }
-        back.close()
-        let closed = AgentMailPanel(model: orphan, remembering: scratch.defaults)
+        empty.orderOut(nil)
+        // Text stands in it, and it has the keyboard.
+        try store.save(ComposeDraft(text: "Test body"))
+        let typing = start()
+        let typed = AgentMailPanel(model: typing, remembering: scratch.defaults)
+        typed.restoreIfLeftOpen()
+        settle()
+        guard typed.isKeyWindow, let editor = typed.firstResponder as? NSTextView, editor.string == "Test body",
+              editor.selectedRange() == NSRange(location: 9, length: 0) else {
+            throw CommandError.failure("A window somebody was typing in did not take the keyboard back into its text, at the end: \(String(describing: typed.firstResponder))")
+        }
+        shown.orderOut(nil)
+        // Text stands in it, but another window had the keyboard when Vitals ended.
+        let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        other.makeKeyAndOrderFront(nil)
+        settle()
+        guard !typed.isKeyWindow else { throw CommandError.failure("Another window did not take the keyboard in the self-test.") }
+        typed.orderOut(nil)
+        let behind = AgentMailPanel(model: typing, remembering: scratch.defaults)
+        behind.restoreIfLeftOpen()
+        settle()
+        guard behind.isVisible, !behind.isKeyWindow, other.isKeyWindow else {
+            throw CommandError.failure("A window with text that had no keyboard before the restart took it after.")
+        }
+        other.close()
+        behind.close()
+        let closed = AgentMailPanel(model: typing, remembering: scratch.defaults)
         closed.restoreIfLeftOpen()
         guard !closed.isVisible else { throw CommandError.failure("A Message agents window that was closed returned after a restart.") }
+        typing.draft = ""
 
         // The mark of the last key moves every two seconds at most.
         let mark = TypingMark(url: directory.appendingPathComponent("draft/last-key"))

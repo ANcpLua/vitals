@@ -52,7 +52,11 @@ func runMailQueueChecks() {
         (row(13, to: "claude:b", state: "active", seen: true, wantsReply: true), .unanswered),
         (row(14, to: "human:local", state: "active"), nil),
         (row(15, to: "claude:b", state: "a state of a later agent-mail"), nil),
-        (row(16, to: "cloud:web", state: "retracting"), .removing)
+        (row(16, to: "cloud:web", state: "retracting"), .removing),
+        // A removed row without the moment of its removal is none agent-mail wrote.
+        (row(17, to: "claude:b", state: "removed"), nil),
+        (MailQueueRow(number: 18, messageID: "m18", recipientID: "claude:b", sender: "builder", body: "text", sentAt: now,
+                      state: "removed", removedAt: 1_799_999_900), .removed)
     ]
     for (stored, expected) in places {
         expect(QueuedMail.place(of: stored) == expected,
@@ -65,8 +69,9 @@ func runMailQueueChecks() {
     expect(QueuedMail.Place.allCases.filter { $0.group == .unread }
             == [.waiting, .parked, .shown, .leaving, .atRelay, .removing]
            && QueuedMail.Place.unanswered.group == .unanswered
-           && QueuedMail.Place.held.group == .yours && QueuedMail.Place.stopped.group == .yours,
-           "the places do not fall into the three lists")
+           && QueuedMail.Place.held.group == .yours && QueuedMail.Place.stopped.group == .yours
+           && QueuedMail.Place.removed.group == .removed,
+           "the places do not fall into the three lists and the one of removed mail")
 
     // 2. Names, kinds and the row's line.
     let peers = [MailQueuePeer(id: "claude:a", name: "builder"), MailQueuePeer(id: "claude:b", name: "reviewer"),
@@ -202,8 +207,10 @@ func runMailQueueChecks() {
            "the counts or their words changed: \(both.summary.text)")
     expect(both.mails(in: .unread).count == 2 && both.mails(in: .unanswered).count == 1
            && both.mails(in: .yours).count == 1
-           && QueuedMail.Group.allCases.map(\.title) == ["Not read yet", "Read, no answer yet", "Waiting for you"],
-           "the three lists do not hold the mail by its place")
+           && both.mails(in: .removed).isEmpty
+           && QueuedMail.Group.allCases.map(\.title)
+               == ["Not read yet", "Read, no answer yet", "Waiting for you", "Removed, can be put back"],
+           "the lists do not hold the mail by its place")
     let button = LauncherStatus.mailQueue(both.summary)
     expect(button.tone == .neutral && button.badge == "3" && button.text == both.summary.text,
            "mail on its way is counted on the button without a warning tone: \(button)")
@@ -226,6 +233,7 @@ func runMailQueueChecks() {
         guard case let .success(snapshot)? = store.read() else { fail("mail queue: the invented store was not read") }
         expect(!snapshot.rows.contains { $0.recipientID == "human:local" },
                "Alexander's own mailbox was read; Messages shows it")
+        expect(snapshot.keepsRemoved, "a store with agent-mail's column for a removal is not known to keep removed mail")
         let queue = MailQueue(rows: snapshot.rows, peers: snapshot.peers)
         // A group lists its newest mail first, by the time its row shows; `mails` keeps the store's order.
         let unread = queue.mails(in: .unread)
@@ -275,6 +283,37 @@ func runMailQueueChecks() {
         store.close()
         guard case .success? = store.read() else { fail("mail queue: the store was not read again after close()") }
 
+        // agent-mail keeps a removed mail in the store with the moment of the removal. The reader
+        // takes it with that moment, and the list for agents names the time until which Undo puts
+        // it back, as the window does. It is in no count.
+        var remover: OpaquePointer?
+        let removedAt = now.timeIntervalSince1970 - 60
+        guard sqlite3_open_v2(url.path, &remover, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+              sqlite3_exec(remover, "UPDATE mail SET state='removed',removed_at=\(removedAt),removed_from='parked' WHERE n=2",
+                           nil, nil, nil) == SQLITE_OK else {
+            fail("mail queue: no mail of the invented store could be marked as removed")
+        }
+        sqlite3_close_v2(remover)
+        guard case let .success(withRemoved)? = store.read() else { fail("mail queue: the store with a removed mail was not read") }
+        let removedQueue = MailQueue(rows: withRemoved.rows, peers: withRemoved.peers)
+        let removedMail = removedQueue.mails(in: .removed)
+        expect(removedMail.count == 1 && removedMail.first?.recipient == "@neon-docs"
+               && removedMail.first?.undoUntil == Date(timeIntervalSince1970: removedAt + 600)
+               && removedQueue.summary.unread == afterQueue.summary.unread - 1,
+               "a mail agent-mail keeps as removed is not read with its time: \(removedMail.map(\.spoken))")
+        let removedReport = MailQueueReport(removedQueue, testQueue: true, now: now) { _, _ in "7m" }
+        expect(removedReport.groups.map(\.id) == ["unread", "unanswered", "yours", "removed"]
+               && removedReport.groups.last?.title == "Removed, can be put back"
+               && removedReport.groups.last?.mails.map(\.undoUntil) == [Date(timeIntervalSince1970: removedAt + 600)]
+               && removedReport.groups.last?.mails.first?.tags == ["removed"]
+               && removedReport.groups[0].mails.allSatisfy { $0.undoUntil == nil }
+               && removedReport.unread == removedQueue.summary.unread,
+               "an agent does not read the removed mail and its time as the window lists it: \(removedReport.groups.map(\.id))")
+        // Ten minutes after the removal the list no longer names it, whether or not its row is gone.
+        let afterUndo = MailQueueReport(removedQueue, testQueue: true, now: now.addingTimeInterval(540)) { _, _ in "7m" }
+        expect(afterUndo.groups.map(\.id) == ["unread", "unanswered", "yours"],
+               "the list for agents names a removed mail after its time for Undo: \(afterUndo.groups.map(\.id))")
+
         // A store that numbers its chats: the reader spells the number as agent-mail does, takes the
         // row that is still held, and leaves a chat without a number its name. Thirty more notes
         // make a list of 37 unread mails, the oldest last.
@@ -290,9 +329,11 @@ func runMailQueueChecks() {
         }
         let chats = [MailQueueFixture.builder, MailQueueFixture.reviewer, MailQueueFixture.docs,
                      MailQueueFixture.webChat, "human:local"].map(called)
+        // The docs chat holds row 0 of `names` beside its number 9: it is the chat that no rule
+        // touches, under a name that is not `cordinator`, and is called by that name.
         expect(chats == ["localWorker-12 (builder)", "localOrchestrator-07 (reviewer)", "neon-docs",
                          "cloud-07 (sample-web-7k2p)", "human"],
-               "the store's chats are not named by their numbers: \(chats)")
+               "the store's chats are not named by their numbers, or the chat in row 0 is: \(chats)")
         let numberedQueue = MailQueue(rows: numberedShot.rows, peers: numberedShot.peers)
         let manyUnread = numberedQueue.mails(in: .unread)
         expect(manyUnread.count == 37 && manyUnread.first?.place == .leaving
@@ -334,6 +375,48 @@ func runMailQueueChecks() {
                && !printed.contains("Invented note") && !printed.contains("launcher spacing")
                && !printed.contains("cleanup script") && !printed.contains("second sample"),
                "what an agent reads lacks a name or a tag, or carries mail text")
+        // What goes to the relay for a web chat is the same list with fewer fields: no note, no
+        // inbox and no path, and each time as text.
+        let relayed = MailQueueRelayReport(report)
+        let relayedText = String(decoding: (try? relayed.json()) ?? Data(), as: UTF8.self)
+        let relayedObject = (try? JSONSerialization.jsonObject(with: Data(relayedText.utf8))) as? [String: Any]
+        let relayedMails = (relayedObject?["groups"] as? [[String: Any]])?.flatMap { $0["mails"] as? [[String: Any]] ?? [] } ?? []
+        expect(MailQueueRelayReport.groupIDs == ["unread", "unanswered", "yours"]
+               && relayed.groups.map(\.id) == MailQueueRelayReport.groupIDs
+               && relayed.groups.map(\.count) == report.groups.prefix(3).map(\.count)
+               && relayed.groups.map(\.mails.count) == [20, 0, 0]
+               && relayed.groups[0].mails.map(\.id) == report.groups[0].mails.suffix(20).reversed().map(\.id)
+               && relayed.summary == report.summary && relayed.unread == report.unread && relayed.testQueue
+               && relayed.atRelayOnly.map(\.count) == report.atRelayOnly.map(\.count),
+               "the list for the relay is not the list an agent reads on the Mac")
+        expect(Set(relayedObject?.keys.map { $0 } ?? [])
+               == ["testQueue", "summary", "unread", "unanswered", "heldForYou", "olderMailLeftOut", "groups", "atRelayOnly"]
+               && relayedMails.count == MailQueueRelayReport.mailLimit
+               && relayedMails.allSatisfy { Set($0.keys) == ["id", "from", "to", "sentAt", "age", "tags", "state"] }
+               && relayedMails.allSatisfy { ($0["sentAt"] as? String)?.hasSuffix("Z") == true }
+               && relayedMails.allSatisfy { mail in
+                   ["from", "to"].allSatisfy { Set((mail[$0] as? [String: Any] ?? [:]).keys).isSubset(of: ["address", "also"]) }
+               },
+               "the list for the relay has other fields than the relay passes on, or a time that is no text")
+        expect(relayedText.contains("\"also\":\"builder\"") && !relayedText.contains("\"note\"") && !relayedText.contains("\"inbox\"")
+               && !relayedText.contains("mailText") && !relayedText.contains(MailQueueFixture.builder) && !relayedText.contains("Invented note")
+               && !relayedText.contains("launcher spacing") && !relayedText.contains("second sample"),
+               "the list for the relay carries a note, an inbox or mail text")
+        // Under the limit every mail is named, and over it the longest waiting of all groups are.
+        func relayedMail(_ rows: [MailQueueRow]) -> [[String]] {
+            MailQueueRelayReport(MailQueueReport(MailQueue(rows: rows, peers: []), testQueue: true, now: now) { _, _ in "7m" })
+                .groups.map { $0.mails.map(\.id) }
+        }
+        func waiting(_ number: Int64, minutes: Double, state: String = "active") -> MailQueueRow {
+            MailQueueRow(number: number, messageID: "m\(number)", recipientID: "claude:b", addressed: "reviewer", sender: "builder",
+                         senderID: "claude:a", body: "x", sentAt: now.addingTimeInterval(-60 * minutes), state: state)
+        }
+        let waitingLong = (1...21).map { waiting(Int64($0), minutes: Double(100 - $0)) }
+        expect(relayedMail(waitingLong) == [(1...20).map { "m\($0)" }], "the relay does not get the 20 longest waiting, oldest first")
+        expect(relayedMail(Array(waitingLong.prefix(20))) == [(1...20).map { "m\($0)" }], "20 mails do not all go to the relay")
+        expect(relayedMail(waitingLong + [waiting(22, minutes: 200, state: "held"), waiting(23, minutes: 1, state: "held")])
+               == [(1...19).map { "m\($0)" }, ["m22"]],
+               "the limit does not count the groups together")
         // A dead letter's reason can be what a chat wrote with `agent-mail close --reason`. The
         // window shows it; the list for agents names only the reasons agent-mail writes itself.
         let closed = MailQueue(rows: [
@@ -368,6 +451,7 @@ func runMailQueueChecks() {
             fail("mail queue: a store without the newer columns was not read")
         }
         let oldQueue = MailQueue(rows: old.rows, peers: old.peers)
+        expect(!old.keepsRemoved, "a store from before agent-mail kept removed mail is said to keep it")
         expect(oldQueue.elsewhere.isEmpty && oldQueue.mails.allSatisfy { $0.longText == nil && $0.place != .shown }
                && oldQueue.mails.filter { $0.place == .atRelay }.count == 3,
                "a store without the relay's counts was reconciled anyway: \(oldQueue.mails.map(\.place))")

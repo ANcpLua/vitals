@@ -142,7 +142,9 @@ What you begin in **Compose** is kept. Half a second after a change, while there
 text, the agents you ticked, **All agents**, **Request a reply**, the two filters and **Send as** are in a file on this
 Mac that only you can read (`~/Library/Application Support/Vitals/message-draft.json`). Closing the
 window keeps them, and so does a restart of Vitals: a window that was open comes back where it
-was, behind the app you are working in, with the text in it. A tick comes back when its agent
+was, with the text in it. If it had the keyboard and text stood in it, it comes to the front with
+the keyboard at the end of your text, so the next keys go on there. Otherwise it stays behind the
+app you are working in. A tick comes back when its agent
 stands under **Can be reached** again, which can take a moment right after a restart. A reply comes
 back as a reply while its request is still open in the inbox; otherwise its text stands in
 **Compose** with nobody chosen. The file is removed when the message has gone out or you delete its
@@ -170,8 +172,9 @@ Incoming messages appear in **Inbox**. **Keep on top** pins the window above oth
 
 **Mail queue** shows what the agents wrote to each other and what nobody has read or answered
 yet, and lets you take a mail back while it is unread. Your own mailbox is not in it. The window
-reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists, each with
-its newest mail first, under a heading that stays at the top as a bar while its rows scroll:
+reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists of mail
+that is on its way and a fourth of mail you removed, each with its newest mail first, under a
+heading that stays at the top as a bar while its rows scroll:
 
 - **Not read yet**: mail in a local agent's inbox (`waits`, or `waits quietly` when it does not
   wake the chat), mail a hook has shown while the chat's log has not confirmed that it arrived
@@ -181,6 +184,8 @@ its newest mail first, under a heading that stays at the top as a bar while its 
 - **Read, no answer yet**: a request its recipient has read and not answered.
 - **Waiting for you**: held and stopped mail. It is listed to be read; you release, drop,
   continue or dismiss it in **Waiting for you** of the checklist window, as before.
+- **Removed, can be put back**: mail you removed, for the 10 minutes in which **Undo** puts it
+  back (`removed`). No count includes it.
 
 A row calls a chat by the name agents write to, which is its number on this Mac
 (`@localWorker-35`) or a web chat's `@cloud-17`, as agent-mail's own list does. The opened mail
@@ -200,14 +205,18 @@ window, and **Mail queue** in the menu brings it back as you left it. The button
 white lock on red while locked, and the lock is remembered across closes and restarts.
 
 **Remove…** takes the selected mail back, for the case that its sender has changed its mind
-and you are faster than the recipient. The first press asks, **Remove** then does it and
-**Keep** leaves the mail. agent-mail decides in one step whether the mail was still unread, so
-the answer is true even when the chat reads at that moment:
+and you are faster than the recipient. The first press asks and says that you can undo it for
+10 minutes and who is told after that; **Remove** then does it and **Keep** leaves the mail.
+agent-mail decides in one step whether the mail was still unread, so the answer is true even
+when the chat reads at that moment:
 
-- **Removed**: the mail is deleted unread. agent-mail tells its sender that you removed it, and
-  a request in it is closed. The mail leaves the list, and its text stays open for you: it reads
-  **removed**, and a frame with a strip on top stands around the text until you select another
-  mail or close the window. It cannot be put back.
+- **Removed**: the mail is out of its inbox unread, and nobody is told. agent-mail keeps it for
+  10 minutes (since 2026-12-26). So long it stands under **Removed, can be put back** and stays
+  open for you: it reads **removed**, a frame stands around its text, and the strip on top of
+  the frame names the time until which **Undo**, on that strip, puts it back where it was. Mail
+  to a web chat goes out again under a new ID. When the time is over, the mail leaves the list,
+  and a sender that asked for an answer is told, if its chat is still there. The text you have
+  open stays to be read until you select another mail or close the window.
 - **Already delivered**: the chat has it. Nothing was removed.
 - **No longer there**: the mail was read, answered, expired or removed meanwhile.
 
@@ -225,23 +234,51 @@ mail's text, to each button and back to the list; Shift-Tab goes the other way a
 presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
 or off. A frame shows where the keyboard is; in the list the selected row's colour does. When a
 press with Space replaces the button, the keyboard goes on to what follows: from **Remove…** to
-**Keep**, so that a second Space removes nothing, from **Keep** back to **Remove…**, and from
-**Show the whole long message** to the text.
+**Keep**, so that a second Space removes nothing, from **Keep** back to **Remove…**, from
+**Show the whole long message** to the text, and from **Undo** to the list.
 
-An agent reads the same list with `vitals mail-queue`: the three lists in the window's order,
-both names of each chat, the words on each row and the sentence that says where the mail is,
-as JSON. It prints no mail text; a chat reads its own mail with agent-mail. A dead letter's
-reason is printed where agent-mail wrote it; one a chat wrote itself is mail text and stays in
-the window.
+**Show the archive** in the window's head turns the window to your archive, and **Show the
+queue** turns it back. A day after a chat ended, agent-mail moves the mail it had not read into
+the archive (since 2026-12-26). No chat reads it there, and nothing but you removes it. The line
+beside the button says how many mails the archive holds and how many of them were never read.
+The archive has three lists, each with the mail archived last first:
+
+- **Never read**: messages that were never put before their chat. The row says `never read`
+  beside a closed envelope with a dot.
+- **Shown, maybe read**: messages that were put before their chat at least once, while the
+  chat's log shows no trace of them. The row says `maybe read` beside an eye.
+- **Automatic notes**: agent-mail's own records, and notes that wake nobody, such as a start
+  note. Each says `never read` or `maybe read` as well.
+
+**Remove…** works there as in the queue, and on every mail, also on a record agent-mail wrote:
+the mail stands under **Removed, can be put back** for 10 minutes, **Undo** puts it back into
+the archive, and nobody is told. The window reads the archive's mail only while it shows the
+archive, and at most the 500 mails archived last; the count beside the button is of all of
+them. Nothing of the archive is in `vitals mail-queue` or reaches the relay, so no agent and no
+web chat can list it. `agent-mail _archive` in your own terminal prints the same mail.
+
+An agent reads the same list with `vitals mail-queue`: the lists in the window's order, both
+names of each chat, the words on each row and the sentence that says where the mail is, as
+JSON. A mail you removed is in the group `removed` with `undoUntil`, the time until which Undo
+puts it back. It prints no mail text; a chat reads its own mail with agent-mail. A dead
+letter's reason is printed where agent-mail wrote it; one a chat wrote itself is mail text and
+stays in the window.
+
+A web chat reads that list through the relay's tool `mail_queue`, once its relay offers it. Vitals
+tells the relay in its snapshot that it takes the call (`mail_queue`), reads the store once for
+each call and answers with the same groups, names, times, tags and sentences. It names at most 20
+mails, the longest waiting of all groups first, and each group's count says how many it holds. A mail's note, an
+inbox's ID, the store's path and every mail text stay on the Mac; the relay would drop them too.
 
 The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
 keeps nothing between two menus. The open window asks the store every two seconds whether
 anything was written and reads again only then; a covered or closed window does not ask.
 
 To try the window without the agents' mail, point Vitals at a test queue and restart it. The
-button's state and the window's title say **test queue** while it is set. **Remove…** then runs
-agent-mail on that folder alone, and mail to a web chat cannot be taken back there, because the
-test queue has no relay.
+button's state and the window's title say **test queue** while it is set. **Remove…** and
+**Undo** then run agent-mail on that folder alone, and mail to a web chat cannot be taken back
+there, because the test queue has no relay. Its archive holds five invented mails of a chat
+that ended.
 
 ```sh
 swift run selftest mail-queue-fixture /absolute/folder      # add a number for so many more unread notes

@@ -10,6 +10,12 @@ enum MailQueuePanelChecks {
     /// How far the word of a drawn tag stands out from the tag's ground, as a contrast ratio: 1
     /// when the two cannot be told apart. The caller's word is a row of full blocks, so that its
     /// colour fills whole pixels and the measure does not depend on how thin letters are smoothed.
+    ///
+    /// The picture is drawn in sRGB and its numbers are read as they stand, so the result is the same
+    /// on every Mac. Before 2026-12-26 the window had the colour space of its display, and each pixel
+    /// went through `usingColorSpace(.sRGB)`: on the built-in display that made every mid-tone
+    /// lighter (a grey of 0.5 came back as 0.574, also from a window that was sRGB already), a tag
+    /// that has 3.5 to 1 measured 2.80, and the gate failed whenever the lid was open.
     static func tagContrast<Tag: View>(_ tag: Tag, on ground: NSColor, appearance: NSAppearance) throws -> Double {
         let margin: CGFloat = 6
         let view = NSHostingView(rootView: tag.padding(margin).background(Color(nsColor: ground)))
@@ -20,6 +26,7 @@ enum MailQueuePanelChecks {
         window.isReleasedWhenClosed = false
         window.appearance = appearance
         window.alphaValue = 0
+        window.colorSpace = .sRGB
         window.contentView = view
         window.orderFrontRegardless()
         defer { window.close() }
@@ -44,7 +51,9 @@ enum MailQueuePanelChecks {
         var all: [Double] = []
         for y in insetY..<max(insetY, rep.pixelsHigh - insetY) {
             for x in insetX..<max(insetX, rep.pixelsWide - insetX) {
-                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                // The numbers as they were drawn. A picture that is not RGB is converted, as before.
+                guard let pixel = rep.colorAt(x: x, y: y),
+                      let color = pixel.colorSpace.colorSpaceModel == .rgb ? pixel : pixel.usingColorSpace(.sRGB) else { continue }
                 let value = luminance(color)
                 all.append(value)
                 counts[Int((value * 1000).rounded()), default: 0] += 1
@@ -62,6 +71,16 @@ enum MailQueuePanelChecks {
     static func checkTags() throws {
         // Gaps between the blocks, so that the ground shows inside the capsule too.
         let blocks = "\u{2588} \u{2588} \u{2588}"
+        // The measure itself reads back what was drawn: white on a grey of 0.5 is 3.95 to 1 in eight bits.
+        if let appearance = NSAppearance(named: .darkAqua) {
+            let grey = Color(.sRGB, red: 0.5, green: 0.5, blue: 0.5, opacity: 1)
+            let known = Text(blocks).font(.caption2.weight(.medium)).foregroundStyle(Color.white)
+                .padding(.horizontal, 6).padding(.vertical, 1.5).background(Capsule().fill(grey))
+            let read = try tagContrast(known, on: .white, appearance: appearance)
+            guard abs(read - 3.95) < 0.1 else {
+                throw CommandError.failure("The contrast measure does not read back what was drawn: white on a grey of 0.5 is 3.95 to 1, and it measured \(String(format: "%.2f", read)).")
+            }
+        }
         let appearances: [(NSAppearance.Name, ColorScheme)] = [
             (.darkAqua, .dark), (.aqua, .light),
             (.accessibilityHighContrastDarkAqua, .dark), (.accessibilityHighContrastAqua, .light),
@@ -143,8 +162,12 @@ enum MailQueuePanelChecks {
               let text = all.first(where: { $0.identifier == MailQueuePanel.textIdentifier }) else {
             throw CommandError.failure("The mail queue window has no list or no mail text for the keyboard.")
         }
+        // The way to the archive, or back from it, stands in the window's head like the lock: it is
+        // one stop, wherever the walk comes by it.
+        let head = panel.model.showsArchive ? [MailQueueView.showQueueTitle]
+            : panel.model.archiveCount != nil ? [MailQueueView.showArchiveTitle] : []
         let buttons = all.compactMap { $0 as? MailQueueKeyButton }
-        guard buttons.map(\.title).sorted() == titles.sorted(), buttons.allSatisfy(\.canBecomeKeyView) else {
+        guard buttons.map(\.title).sorted() == (titles + head).sorted(), buttons.allSatisfy(\.canBecomeKeyView) else {
             throw CommandError.failure("The mail queue window's buttons are not the stops for Tab that it should have: \(buttons.map(\.title)).")
         }
         func walk(_ step: () -> Void) throws -> [String] {
@@ -152,7 +175,7 @@ enum MailQueuePanelChecks {
                 throw CommandError.failure("The mail list does not take the keyboard.")
             }
             var stops: [String] = []
-            for _ in 0..<(titles.count + 8) {
+            for _ in 0..<(titles.count + head.count + 8) {
                 step()
                 let responder = panel.firstResponder
                 if responder === table { return stops }
@@ -170,8 +193,8 @@ enum MailQueuePanelChecks {
         let backward = try walk { panel.selectPreviousKeyView(nil) }
         // The lock in the window's head is one stop, wherever the walk comes by it.
         let expected = ["text"] + titles
-        let below = forward.filter { $0 != "lock" }
-        guard forward.count == below.count + 1, inOrder ? below == expected : below.sorted() == expected.sorted(),
+        let below = forward.filter { $0 != "lock" && !head.contains($0) }
+        guard forward.count == below.count + 1 + head.count, inOrder ? below == expected : below.sorted() == expected.sorted(),
               backward == Array(forward.reversed()) else {
             let setting = NSApp.isFullKeyboardAccessEnabled ? "on" : "off"
             throw CommandError.failure("Tab does not go from the mail list through the mail's text, every button and the lock: forward \(forward), backward \(backward), with the macOS setting Keyboard navigation \(setting).")
@@ -515,11 +538,24 @@ enum MailQueuePanelChecks {
         let helper = root.appendingPathComponent("agent-mail")
         let calls = root.appendingPathComponent("calls")
         let delivered = root.appendingPathComponent("delivered")
+        // With these files the stand-in answers as an agent-mail from before 2026-12-26, which
+        // kept no copy of a removed mail, and as one whose time for Undo is over.
+        let keepsNoCopy = root.appendingPathComponent("keeps-no-copy")
+        let undoIsOver = root.appendingPathComponent("undo-is-over")
         let script = """
         #!/bin/sh
         here="$(dirname "$0")"
         echo "$*" >> "$here/calls"
         store="$AGENT_MAIL_STATE/mail.sqlite"
+        if [ "$1" = "_queue-restore" ]; then
+            if [ -e "$here/undo-is-over" ]; then
+                printf '{"id":"%s","state":"gone"}' "$2"
+            else
+                /usr/bin/sqlite3 "$store" "UPDATE mail SET state=removed_from,removed_at=0,removed_from='' WHERE msg_id='$2' AND recipient='$3' AND state='removed'"
+                printf '{"id":"%s","state":"restored","recipient":"%s"}' "$2" "$3"
+            fi
+            exit 0
+        fi
         [ "$1" = "_queue-drop" ] || exit 2
         if [ "$3" = "--relay-removed" ]; then
             printf '{"key":"%s","status":"%s","found":true}' "$2" "$4"
@@ -528,15 +564,26 @@ enum MailQueuePanelChecks {
         elif [ "${3#cloud:}" != "$3" ]; then
             /usr/bin/sqlite3 "$store" "UPDATE mail SET state='retracting' WHERE msg_id='$2' AND recipient='$3' AND state<>'forwarded'"
             printf '{"id":"%s","state":"atRelay","chat":"%s","key":"%s"}' "$2" "${3#cloud:}" "$2"
-        else
+        elif [ -e "$here/keeps-no-copy" ]; then
             /usr/bin/sqlite3 "$store" "DELETE FROM mail WHERE msg_id='$2' AND recipient='$3'"
             printf '{"id":"%s","state":"removed"}' "$2"
+        else
+            /usr/bin/sqlite3 "$store" "UPDATE mail SET removed_from=state,state='removed',removed_at=CAST(strftime('%s','now') AS REAL) WHERE msg_id='$2' AND recipient='$3'"
+            printf '{"id":"%s","state":"removed","undoUntil":"2099-01-01T00:00:00Z"}' "$2"
         fi
         """
         try Data(script.utf8).write(to: helper)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         func called() -> [String] {
             ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        func change(_ sql: String) throws {
+            var writer: OpaquePointer?
+            defer { sqlite3_close_v2(writer) }
+            guard sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+                  sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else {
+                throw CommandError.failure("The invented mail store could not be changed: \(sql)")
+            }
         }
 
         @MainActor final class Record {
@@ -588,13 +635,77 @@ enum MailQueuePanelChecks {
         guard model.removalArmed == nil, model.removalBusy == nil, called().isEmpty else {
             throw CommandError.failure("Keep did not leave the mail where it was.")
         }
+        guard model.keepsRemoved,
+              MailRemoval.question(for: local, keepsRemoved: model.keepsRemoved).contains("You can undo it for 10 minutes.") else {
+            throw CommandError.failure("The question before a removal does not say that it can be undone, on a store that keeps removed mail.")
+        }
         model.armRemoval(of: local)
         model.remove(local)
         try wait("agent-mail's answer for local mail") { model.removalOutcome(for: local) == .removed && model.removalBusy == nil }
+        // agent-mail keeps the removed mail for ten minutes. So long it stays open and listed, in
+        // the list of removed mail, and the strip over its text carries Undo.
+        try wait("the removed mail in the list of removed mail") { model.opened?.place == .removed }
+        guard called() == ["_queue-drop \(local.messageID) \(local.recipientID)"], !model.openedLeft,
+              model.shown.mails(in: .removed).map(\.id) == [local.id],
+              !model.shown.mails(in: .unread).contains(where: { $0.id == local.id }),
+              let kept = model.opened, kept.text == local.text, model.undoOffered(for: kept),
+              MailRemoval.wasRemoved(kept, after: model.removalOutcome(for: kept)) else {
+            throw CommandError.failure("A removed mail that agent-mail keeps is not listed as removed, with Undo: \(called()).")
+        }
+        model.armRemoval(of: kept)
+        guard model.removalArmed == nil else {
+            throw CommandError.failure("A removed mail can be armed for removal again.")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", MailQueueRemovedStrip.undoTitle], inOrder: false)
+
+        // When the ten minutes are over the mail leaves the list and stays open to be read, with
+        // no Undo. agent-mail's sweep deletes the row later; the store here still has it.
+        try change("UPDATE mail SET removed_at=removed_at-660 WHERE msg_id='\(local.messageID)'")
+        try wait("the end of the time for Undo") { model.openedLeft }
+        guard model.shown.mails(in: .removed).isEmpty, model.opened?.id == local.id, !model.undoOffered(for: kept),
+              MailRemoval.departure(removed: MailRemoval.wasRemoved(kept, after: model.removalOutcome(for: kept))).word == "removed" else {
+            throw CommandError.failure("A removed mail whose time for Undo is over is still listed, or is not kept open as a removed one.")
+        }
+        model.undoRemoval(of: kept)
+        guard model.removalBusy == nil, called().count == 1 else {
+            throw CommandError.failure("Undo asked agent-mail after its time was over.")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text"], inOrder: false)
+        try change("UPDATE mail SET removed_at=removed_at+660 WHERE msg_id='\(local.messageID)'")
+        try wait("the removed mail back in its time for Undo") { !model.openedLeft && model.opened?.place == .removed }
+
+        // agent-mail says the time is over although the window still offered Undo: nothing comes
+        // back, and the window says so.
+        try Data().write(to: undoIsOver)
+        model.undoRemoval(of: kept)
+        try wait("agent-mail's answer to an Undo that came too late") { model.removalOutcome(for: local) == .undoOver && model.removalBusy == nil }
+        try FileManager.default.removeItem(at: undoIsOver)
+        guard model.opened?.place == .removed, called().last == "_queue-restore \(local.messageID) \(local.recipientID)" else {
+            throw CommandError.failure("An Undo that came too late changed the mail, or agent-mail was not asked: \(called()).")
+        }
+
+        // Undo puts the mail back where it was, and the window stays on it.
+        model.undoRemoval(of: kept)
+        try wait("agent-mail's answer to Undo") { model.removalOutcome(for: local) == .restored && model.removalBusy == nil }
+        try wait("the mail back in the list it was in") { model.opened?.place == .waiting }
+        guard called().count == 3, model.selection == local.id, !model.openedLeft, model.shown.mails(in: .removed).isEmpty,
+              model.shown.mails(in: .unread).contains(where: { $0.id == local.id }), model.removalOffer(for: local) == .offered else {
+            throw CommandError.failure("Undo did not put the removed mail back where it was: \(called()).")
+        }
+
+        // An agent-mail from before 2026-12-26 keeps no copy: the mail leaves the queue at once,
+        // stays open to be read, and the window says that it was removed. Nothing offers Undo.
+        try Data().write(to: keepsNoCopy)
+        model.armRemoval(of: local)
+        model.remove(local)
+        try wait("the answer of an agent-mail that keeps no copy") { model.removalOutcome(for: local) == .removed && model.removalBusy == nil }
         try wait("the removed mail leaving the list") { model.openedLeft }
-        guard called() == ["_queue-drop \(local.messageID) \(local.recipientID)"], model.opened?.id == local.id,
-              !model.queue.mails.contains(where: { $0.id == local.id }) else {
-            throw CommandError.failure("Removing unread local mail did not call agent-mail once, or the mail is still listed: \(called()).")
+        try FileManager.default.removeItem(at: keepsNoCopy)
+        guard model.opened?.id == local.id, !model.queue.mails.contains(where: { $0.id == local.id }),
+              let gone = model.opened, !model.undoOffered(for: gone) else {
+            throw CommandError.failure("Removing mail that agent-mail does not keep left it listed, or offers Undo: \(called()).")
         }
         // The removed mail is still open to be read, and the window says that it was removed.
         guard model.opened?.text == local.text, model.removalOutcome(for: local)?.stillShown != nil,
@@ -679,6 +790,61 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("An agent-mail that cannot be run counts as a removal: \(String(describing: record.failed)).")
         }
 
+        // The archive: what a chat that ended left unread. The button in the window's head turns to
+        // it and back, its mail is read only while it is shown, and a removal there can be undone.
+        let asked = called().count
+        guard model.archiveCount == MailArchive.Count(total: MailQueueFixture.archived, neverRead: MailQueueFixture.archivedNeverRead),
+              !model.showsArchive, model.archive.isEmpty, !model.queue.mails.contains(where: \.isArchived) else {
+            throw CommandError.failure("The queue does not know how much the archive holds, or lists its mail: \(String(describing: model.archiveCount)).")
+        }
+        model.showArchive(true)
+        try wait("the archive's mail") { model.showsArchive && model.shownArchive.mails.count == MailQueueFixture.archived }
+        guard model.selection == nil, model.opened == nil,
+              model.shownArchive.mails(in: .neverRead).count == MailQueueFixture.archivedNeverRead,
+              model.shownArchive.mails(in: .maybeRead).count == 1, model.shownArchive.mails(in: .automatic).count == 2 else {
+            throw CommandError.failure("The archive does not list what was never read apart from the rest: \(MailArchive.List.allCases.map { model.shownArchive.mails(in: $0).count }).")
+        }
+        let never = model.shownArchive.mails(in: .neverRead)[0]
+        model.selection = never.id
+        guard model.opened == never, model.removalOffer(for: never) == .offered,
+              let ownRecord = model.shownArchive.mails(in: .automatic).first(where: { !$0.kind.isPeerMail }),
+              model.removalOffer(for: ownRecord) == .offered else {
+            throw CommandError.failure("A mail in the archive did not open, or cannot be removed there.")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", "Remove…"], inOrder: false)
+        model.armRemoval(of: never)
+        model.remove(never)
+        try wait("agent-mail's answer for archived mail") { model.removalOutcome(for: never) == .removed && model.removalBusy == nil }
+        try wait("the removed mail among the archive's removed mail") { model.opened?.place == .removed }
+        guard called().count == asked + 1, called().last == "_queue-drop \(never.messageID) \(never.recipientID)",
+              model.shownArchive.mails(in: .removed).map(\.id) == [never.id], let out = model.opened, out.isArchived,
+              model.archiveCount?.total == MailQueueFixture.archived - 1, model.undoOffered(for: out),
+              !model.queue.mails.contains(where: { $0.id == never.id }) else {
+            throw CommandError.failure("A mail removed from the archive is not listed there as removed, with Undo: \(called()).")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", MailQueueRemovedStrip.undoTitle], inOrder: false)
+        model.undoRemoval(of: out)
+        try wait("the mail back in the archive") { model.opened?.place == .neverRead && model.removalBusy == nil }
+        guard model.removalOutcome(for: never) == .restored, model.archiveCount?.total == MailQueueFixture.archived,
+              model.shownArchive.mails(in: .removed).isEmpty, model.selection == never.id else {
+            throw CommandError.failure("Undo did not put the mail back into the archive: \(called()).")
+        }
+        // Back in the queue the archive's mail is let go, and one chat's mail is asked for there.
+        model.showArchive(false)
+        try wait("the queue again") { !model.showsArchive && !model.reading }
+        guard model.archive.isEmpty, model.selection == nil, model.opened == nil else {
+            throw CommandError.failure("The window kept the archive's mail after it turned back to the queue.")
+        }
+        model.showArchive(true)
+        model.show(only: MailQueueModel.Focus(inboxID: MailQueueFixture.docs, name: "@neon-docs"))
+        guard !model.showsArchive, model.focus?.inboxID == MailQueueFixture.docs else {
+            throw CommandError.failure("One chat's mail was asked for, and the window stayed in the archive.")
+        }
+        model.show(only: nil)
+        try wait("the reads after the archive") { !model.reading }
+
         model.armRemoval(of: local)
         panel.close()
         guard model.removalArmed == nil, model.queue.isEmpty else {
@@ -748,25 +914,49 @@ enum MailQueuePanelChecks {
             model.keepMail()
             center.note(id: first.id, recipient: first.recipient, outcome: .delivered)
             try draw("mail-queue-too-late", .aqua)
-            // A mail that was just removed and is still open, in a window that is locked in front.
-            // A window that cannot be seen reads nothing, and this one is transparent: let it read
-            // that the mail is gone.
+            // A mail that was just removed, in a window that is locked in front. agent-mail keeps
+            // it for ten minutes: it stands in the list of removed mail, and the strip over its
+            // text names the time and carries Undo. A window that cannot be seen reads nothing,
+            // and this one is transparent: let it read what the store says.
             model.isInView = { true }
             center.note(id: first.id, recipient: first.recipient, outcome: .removed)
-            var writer: OpaquePointer?
-            if sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK {
-                sqlite3_exec(writer, "DELETE FROM mail WHERE msg_id='\(first.messageID)'", nil, nil, nil)
+            func change(_ sql: String) {
+                var writer: OpaquePointer?
+                if sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK {
+                    sqlite3_exec(writer, sql, nil, nil, nil)
+                }
+                sqlite3_close_v2(writer)
             }
-            sqlite3_close_v2(writer)
+            change("UPDATE mail SET removed_from=state,state='removed',removed_at=\(Date().timeIntervalSince1970) "
+                + "WHERE msg_id='\(first.messageID)'")
+            let kept = Date(timeIntervalSinceNow: 5)
+            while model.opened?.place != .removed, Date() < kept { settle(0.05) }
+            guard model.opened?.place == .removed else {
+                throw CommandError.failure("The preview's removed mail is not listed as removed.")
+            }
+            model.toggleLock()
+            try draw("mail-queue-removed", .darkAqua)
+            try draw("mail-queue-removed-light", .aqua)
+            // The same mail once agent-mail no longer keeps it: out of the list, and still open.
+            change("DELETE FROM mail WHERE msg_id='\(first.messageID)'")
             let left = Date(timeIntervalSinceNow: 5)
             while !model.openedLeft, Date() < left { settle(0.05) }
             guard model.openedLeft else {
                 throw CommandError.failure("The preview's removed mail did not leave the invented queue.")
             }
-            model.toggleLock()
-            try draw("mail-queue-removed", .darkAqua)
-            try draw("mail-queue-removed-light", .aqua)
+            try draw("mail-queue-removed-over", .darkAqua)
         }
+        // The archive: what the chat that ended left unread, with a mail open that was never read.
+        model.isInView = { true }
+        model.showArchive(true)
+        let read = Date(timeIntervalSinceNow: 5)
+        while model.shownArchive.isEmpty, Date() < read { settle(0.05) }
+        guard let unread = model.shownArchive.mails(in: .neverRead).first else {
+            throw CommandError.failure("The preview's archive has no mail that was never read.")
+        }
+        model.selection = unread.id
+        try draw("mail-queue-archive", .darkAqua)
+        try draw("mail-queue-archive-light", .aqua)
         return images
     }
 }

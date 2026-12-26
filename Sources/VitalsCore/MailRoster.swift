@@ -23,12 +23,14 @@ public struct MailInboxRow: Equatable, Sendable {
     public var openRequests: Int
     /// The process that waits for this chat's mail: nil without one, 0 when agent-mail did not note which it is.
     public var waiter: Int32?
-    /// Whether agent-mail keeps this chat under the name that no rule touches (row 0 of its table `names`).
-    public var holdsUntouchedName: Bool
+    /// Whether this is the chat that no rule of agent-mail touches: the held row 0 of its table `names`. That
+    /// row names a session, so the chat stays the one when Alexander renames it. Until 2026-12-26 the name
+    /// `cordinator` was asked for as well, and the chat lost its place here with a new name.
+    public var isUntouched: Bool
 
     public init(id: String, name: String, address: String = "", naming: [String] = [], active: Bool = false,
                 until: Double = 0, oneshot: Bool = false, lastCall: Double = 0, unreadCount: Int = 0,
-                openRequests: Int = 0, waiter: Int32? = nil, holdsUntouchedName: Bool = false) {
+                openRequests: Int = 0, waiter: Int32? = nil, isUntouched: Bool = false) {
         self.id = id
         self.name = name
         self.address = address
@@ -40,7 +42,7 @@ public struct MailInboxRow: Equatable, Sendable {
         self.unreadCount = unreadCount
         self.openRequests = openRequests
         self.waiter = waiter
-        self.holdsUntouchedName = holdsUntouchedName
+        self.isUntouched = isUntouched
     }
 
     var harness: AgentHarness { AgentHarness(rawValue: String(id.prefix { $0 != ":" })) }
@@ -59,7 +61,7 @@ public struct MailInboxState: Equatable, Sendable {
     public let active: Bool
     public let live: Bool
     public let reachable: Bool
-    /// `@cordinator` is always on the relay's list.
+    /// The chat that no rule touches is always on the relay's list, under whatever name it has.
     public let untouched: Bool
     public let lastCall: Double
     public let unreadCount: Int
@@ -77,7 +79,7 @@ public struct MailInboxState: Equatable, Sendable {
         let read = row.active || row.harness == .agy
             || (row.harness == .claude && row.waiter.map { $0 <= 0 || runs($0) } == true)
         reachable = registered && !row.oneshot && !hosted && read
-        untouched = row.holdsUntouchedName && row.address.lowercased() == "cordinator"
+        untouched = row.isUntouched
         lastCall = row.lastCall
         unreadCount = row.unreadCount
         openRequests = row.openRequests
@@ -108,7 +110,7 @@ public struct MailRosterReading: Equatable, Sendable {
     public init(_ rows: [MailInboxRow], now: Double, runs: (Int32) -> Bool) {
         states = rows.map { MailInboxState($0, now: now, runs: runs) }
         nextExpiry = rows.compactMap { MailInboxState.end(of: $0, now: now) }.min()
-        naming = rows.map { [$0.id, $0.name, $0.address, $0.oneshot ? "1" : "0", $0.holdsUntouchedName ? "1" : "0"] + $0.naming }
+        naming = rows.map { [$0.id, $0.name, $0.address, $0.oneshot ? "1" : "0", $0.isUntouched ? "1" : "0"] + $0.naming }
     }
 
     /// What is different from the reading before, nil when nothing is. A renewed registration is no change.

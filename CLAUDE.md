@@ -100,6 +100,22 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   that shows a control is reachable, not that a click works.
 - Full-screen screenshots hide every app that is not approved and leave it hidden, so show those
   apps again when you are done, and do not take the screen while Alexander is working at the Mac.
+  The tool refuses Finder's **Show All** (2026-12-26), so tell Alexander which apps stayed hidden.
+- A full-screen screenshot shows whatever else is on screen. On 2026-12-26 two of them showed a
+  Finder window with the names of private files and the **Progress checklists** window that stood
+  open. With other windows on screen, look at the menu bar with `zoom` on its strip and take a
+  full picture only of the open menu. The menu bar's items change place, and on the built-in
+  display macOS folds some behind an arrow, so take an item's place from a zoom made just before
+  the click. `app_list_windows` gives a window's title and place without a picture; it holds the
+  app's windows until `app_release`, and another session's proof waited for that release.
+- A window that returns after a restart lies behind the app in front, and so can one that was
+  opened earlier. On 2026-12-26 at 07:22 a click and seven typed characters meant for **Message
+  agents** went to a Finder window that covered it. The first character was a space, which opens
+  Quick Look there, the letters moved Finder's selection, and a private document of Alexander's
+  very likely opened as a preview. Before a proof types, it clicks the window's title bar, types
+  one letter and reads at `~/Library/Application Support/Vitals/last-key` that the key reached
+  Vitals. No test text begins with a space. Close each window the proof opened right after its
+  step; one that was open before stays open.
 - The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages**, **Mail queue** and
   **Checklists** show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
   2026-12-10 and, minutes after letting it through once, the one that opens **Transcripts**. Where
@@ -156,6 +172,9 @@ compare the window with it. On an installed build up to `02eac07` call it by the
 queue while the window showed the test queue.
 On a test queue **Remove…** runs the deployed `agent-mail` against that folder (`AGENT_MAIL_STATE`),
 so the removal there is agent-mail's own; mail to a web chat is refused, because no relay holds it.
+The test queue has an archive of five invented mails behind **Show the archive**. The real archive is
+mail that no agent reads (agent-mail lists it only for Vitals and Alexander's own terminal), so a proof
+opens the archive on the test queue alone.
 Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours;
 **Progress checklists** and **Message agents** come back, the latter with the text begun in it. Before
 it swaps a running app, `./install.sh` waits until no key has gone to a window of Vitals for 30

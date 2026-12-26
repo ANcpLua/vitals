@@ -38,6 +38,30 @@ func runMailRemovalChecks() async {
            && MailRemoval.outcome(of: RelayRetractStatus.gone) == .goneAtRelay, "a relay status became another outcome")
     expect(Set(RelayRetractStatus.allCases.map(\.rawValue)) == ["removed", "read", "gone"],
            "the relay's statuses are not removed, read and gone")
+    // Since 2026-12-26 a removal's answer names the time until which it can be undone. It is
+    // still a removal; the window takes that time from the store.
+    expect(answer(#"{"id":"m1","state":"removed","undoUntil":"2027-01-15T08:10:00Z"}"#) == .removed,
+           "a removal that can be undone is not read as a removal")
+    // agent-mail's answer to Undo.
+    func restored(_ json: String) -> QueueRestoreAnswer? { QueueRestoreAnswer(json: Data(json.utf8)) }
+    expect(restored(#"{"id":"m2","state":"restored","recipient":"cloud:web"}"#) == .restored(id: "m2", recipientID: "cloud:web"),
+           "restored lost the ID or the inbox the mail has now")
+    expect(restored(#"{"id":"m1","state":"gone"}"#) == .gone && restored(#"{"id":"m1","state":"atRelay"}"#) == .atRelay
+           && restored(#"{"id":"m1","state":"notRemoved"}"#) == .notRemoved, "an answer to Undo is not read")
+    for junk in [#"{"id":"m1","state":"restored"}"#, #"{"id":"","state":"restored","recipient":"claude:b"}"#,
+                 #"{"id":"m1","state":"removed"}"#, #"{"id":"m1"}"#, "no json"] {
+        expect(restored(junk) == nil, "an answer to Undo that Vitals does not know counted as one: \(junk)")
+    }
+    expect(MailRemoval.outcome(of: QueueRestoreAnswer.restored(id: "m2", recipientID: "cloud:web")) == .restored
+           && MailRemoval.outcome(of: QueueRestoreAnswer.gone) == .undoOver,
+           "an answer to Undo became another outcome")
+    for unsettled in [QueueRestoreAnswer.atRelay, .notRemoved] {
+        if case .undoFailed(let why) = MailRemoval.outcome(of: unsettled) {
+            expect(why.hasSuffix("."), "\(unsettled) gives no full reason: \(why)")
+        } else {
+            fail("mail removal: \(unsettled) is not told as an Undo that did not happen")
+        }
+    }
 
     // 2. The words: only `removed` says that the mail is out, and nothing claims a mail never arrived.
     let unrecorded = MailRemoval.Outcome.unrecorded(.removed, "agent-mail exited with status 1.")
@@ -65,6 +89,26 @@ func runMailRemovalChecks() async {
     expect(MailRemoval.Outcome.removed.stillShown?.hasPrefix("Removed.") == true
            && MailRemoval.Outcome.removed.stillShown?.contains("until you select another mail or close the window") == true,
            "a removed mail that is still open does not say that it can be read, and until when")
+    // A removal says only what is true of every mail and every agent-mail: who is told, and
+    // when, the opened mail says while Undo can put it back.
+    expect(MailRemoval.Outcome.removed.sentence(recipient: "@reviewer") == "Removed before @reviewer read it.",
+           "a removal claims more than that the mail is out: \(MailRemoval.Outcome.removed.sentence(recipient: "@reviewer"))")
+    // Undo: none of its outcomes says that the mail is out, and each is the last word.
+    for outcome in [MailRemoval.Outcome.restored, .undoOver, .undoFailed("agent-mail does not hold it as removed.")] {
+        let sentence = outcome.sentence(recipient: "@reviewer")
+        expect(!outcome.word.isEmpty && sentence.hasSuffix("."), "\(outcome) has no word or no full sentence")
+        expect(!outcome.took && outcome.isFinal && outcome.stillShown == nil
+               && MailRemoval.departure(after: outcome).word == "left the queue",
+               "\(outcome) counts as a removal")
+    }
+    expect(MailRemoval.Outcome.restored.word == "put back"
+           && MailRemoval.Outcome.restored.sentence(recipient: "@reviewer").hasPrefix("Put back:")
+           && MailRemoval.Outcome.undoOver.sentence(recipient: "@reviewer").hasPrefix("Too late to undo:")
+           && MailRemoval.Outcome.undoFailed("sample.").sentence(recipient: "@reviewer") == "Not put back: sample.",
+           "Undo's outcomes are not told in their own words")
+    // An agent-mail from before 2026-12-26 knows the removal and not its Undo, and names both.
+    expect(MailRemoval.undoFailure("usage: agent-mail …\nagent-mail: error: argument command: invalid choice: '_queue-restore' (choose from '_held-drop', '_queue-drop')")
+           == .undoFailed("agent-mail on this Mac cannot put mail back yet."), "an agent-mail without Undo is not named")
     let unknown = MailRemoval.departure(after: nil)
     expect(unknown.word == "left the queue" && unknown.symbol != MailRemoval.departure(after: .removed).symbol
            && unknown.sentence.hasSuffix("This is the text as Vitals last saw it."),
@@ -157,6 +201,62 @@ func runMailRemovalChecks() async {
     expect(heldBack(unread: 3).elsewhere.map(\.count) == [2] && heldBack(unread: 3).summary.unread == 3,
            "mail at the relay beyond the held-back one is not named: \(heldBack(unread: 3).elsewhere)")
 
+    // 3b. A removed mail. agent-mail keeps it for ten minutes: so long it stands in a list of its
+    // own, no count includes it, and Undo is offered.
+    expect(MailRemoval.undoWindow == 600 && MailRemoval.undoMinutes == 10,
+           "the time for Undo is not agent-mail's ten minutes: \(MailRemoval.undoWindow)")
+    let removedAt = now.timeIntervalSince1970 - 120
+    func removedRow(_ number: Int64, to recipient: String, at: Double) -> MailQueueRow {
+        MailQueueRow(number: number, messageID: "r\(number)", recipientID: recipient, addressed: "reviewer", sender: "builder",
+                     senderID: "claude:a", body: "text \(number)", sentAt: now.addingTimeInterval(-900), state: "removed",
+                     removedAt: at)
+    }
+    let plainPeers = [MailQueuePeer(id: "claude:b", name: "reviewer"), MailQueuePeer(id: "cloud:web", name: "cloud-07")]
+    let kept = MailQueue(rows: [row(1, to: "claude:b", state: "active"), removedRow(2, to: "claude:b", at: removedAt),
+                                removedRow(3, to: "cloud:web", at: removedAt - 600), removedRow(4, to: "claude:b", at: 0)],
+                         peers: plainPeers)
+    expect(kept.mails.map(\.messageID) == ["m1", "r2", "r3"] && kept.mails.map(\.place) == [.waiting, .removed, .removed],
+           "a removed mail is not listed while agent-mail keeps it, or one without a time is: \(kept.mails.map(\.place))")
+    let waits = kept.mails[0], undoable = kept.mails[1]
+    expect(undoable.undoUntil == Date(timeIntervalSince1970: removedAt + 600) && waits.undoUntil == nil
+           && MailRemoval.canUndo(undoable, now: now) && !MailRemoval.canUndo(undoable, now: now.addingTimeInterval(480))
+           && MailRemoval.canUndo(undoable, now: now.addingTimeInterval(479)) && !MailRemoval.canUndo(waits, now: now),
+           "Undo is not offered for ten minutes after the removal, or for a mail that was not removed")
+    expect(QueuedMail.Place.removed.group == .removed && kept.mails(in: .removed).map(\.messageID) == ["r3", "r2"]
+           && kept.mails(in: .unread).map(\.messageID) == ["m1"]
+           && kept.summary == MailQueueSummary(unread: 1, unanswered: 0, yours: 0),
+           "a removed mail is counted as mail on its way: \(kept.summary.text)")
+    expect(undoable.tags == ["removed"] && undoable.place.sentence(recipient: "@reviewer").contains("Undo puts it back for 10 minutes")
+           && undoable.id == QueuedMail.id(messageID: "r2", recipientID: "claude:b"),
+           "a removed mail does not say that Undo puts it back: \(undoable.place.sentence(recipient: "@reviewer"))")
+    // When the time is over the mail leaves the list, also before agent-mail's sweep deletes its row.
+    expect(kept.current(at: now).mails.map(\.messageID) == ["m1", "r2"]
+           && kept.current(at: now.addingTimeInterval(480)).mails.map(\.messageID) == ["m1"]
+           && kept.current(at: now.addingTimeInterval(-3_600)) == kept,
+           "a removed mail stays listed after its time for Undo, or leaves before: \(kept.current(at: now).mails.map(\.messageID))")
+    expect(refused(MailRemoval.offer(for: undoable, relayTakesRetract: true), naming: "Undo"),
+           "a removed mail offers Remove again")
+    expect(MailRemoval.wasRemoved(undoable, after: nil) && MailRemoval.wasRemoved(waits, after: .removed)
+           && !MailRemoval.wasRemoved(waits, after: nil) && !MailRemoval.wasRemoved(waits, after: .restored)
+           && !MailRemoval.wasRemoved(waits, after: .delivered),
+           "the window does not know a removed mail by the store or by its own removal")
+    expect(MailRemoval.strip(undoUntil: "08:10") == "Removed. Undo puts it back until 08:10."
+           && MailRemoval.strip(undoUntil: nil) == MailRemoval.Outcome.removed.stillShown,
+           "the strip over a removed mail does not say until when Undo puts it back")
+    // The question before a removal says whether it can be undone, and who is told.
+    let ownRequest = MailQueue(rows: [MailQueueRow(number: 1, messageID: "h1", recipientID: "claude:b", sender: "human",
+                                                   senderID: "human:local", body: "text", sentAt: now, state: "active",
+                                                   wantsReply: true)], peers: plainPeers).mails[0]
+    expect(MailRemoval.question(for: waits, keepsRemoved: false) == "Remove it before @reviewer reads it? This cannot be undone."
+           && MailRemoval.question(for: waits, keepsRemoved: true)
+               == "Remove it before @reviewer reads it? You can undo it for 10 minutes. Nobody is told."
+           && MailRemoval.question(for: ownRequest, keepsRemoved: true).hasSuffix("Nobody is told."),
+           "the question before a removal does not say whether it can be undone: \(MailRemoval.question(for: waits, keepsRemoved: true))")
+    let asking = MailRemoval.question(for: mail(4), keepsRemoved: true)
+    expect(mail(4).kind == .request && asking.contains("You can undo it for 10 minutes.")
+           && asking.contains("@builder, which asked for an answer, is told if its chat is still there"),
+           "the question before removing a request does not name who is told: \(asking)")
+
     // 4. What waits for the relay survives in an owner-only file, without any mail text.
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mail-removal-\(getpid())")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -179,7 +279,7 @@ func runMailRemovalChecks() async {
         fail("mail removal: the retraction file could not be written: \(error)")
     }
 
-    // 5. The two commands as agent-mail takes them, and a test mailbox of its own.
+    // 5. The three commands as agent-mail takes them, and a test mailbox of its own.
     let helper = folder.appendingPathComponent("agent-mail")
     let script = """
     #!/bin/sh
@@ -195,6 +295,9 @@ func runMailRemovalChecks() async {
         let recorded = QueueDropAnswer(json: try await client.queueRelayRemoved(key: "m1", status: "read"))
         expect(recorded == .atRelay(chat: folder.path, key: "_queue-drop m1 --relay-removed read"),
                "queueRelayRemoved does not call _queue-drop KEY --relay-removed STATUS: \(String(describing: recorded))")
+        let putBack = QueueDropAnswer(json: try await client.queueRestore(messageID: "m1", recipientID: "claude:b"))
+        expect(putBack == .atRelay(chat: folder.path, key: "_queue-restore m1 claude:b"),
+               "queueRestore does not call _queue-restore MSG_ID RECIPIENT_ID in the test mailbox: \(String(describing: putBack))")
         let plain = QueueDropAnswer(json: try await AgentMailClient(executable: helper).queueDrop(messageID: "m1", recipientID: "claude:b"))
         if ProcessInfo.processInfo.environment["AGENT_MAIL_STATE"] == nil {
             expect(plain == .atRelay(chat: "none", key: "_queue-drop m1 claude:b"),
@@ -203,5 +306,5 @@ func runMailRemovalChecks() async {
     } catch {
         fail("mail removal: the stand-in for agent-mail could not be run: \(error)")
     }
-    print("ok    mail removal: agent-mail's and the relay's answers, the words, when Remove is offered, the kept question and the two commands")
+    print("ok    mail removal: agent-mail's and the relay's answers, the words, when Remove and Undo are offered, the kept question and the three commands")
 }

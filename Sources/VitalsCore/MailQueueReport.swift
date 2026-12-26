@@ -33,10 +33,13 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
         public let state: String
         /// What one of agent-mail's own records tells its recipient, left out for a chat's mail.
         public let note: String?
+        /// Until when Undo in the window, or `agent-mail _queue-restore`, puts a mail back that
+        /// Alexander removed. Left out for every other mail.
+        public let undoUntil: Date?
     }
 
     public struct Group: Encodable, Equatable, Sendable {
-        /// `unread`, `unanswered` or `yours`.
+        /// `unread`, `unanswered`, `yours` or `removed`.
         public let id: String
         /// The heading in the window, without its count.
         public let title: String
@@ -68,7 +71,9 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
     public let mailText: String
 
     /// - Parameter age: The age of a time as a row shows it, without `ago`.
-    public init(_ queue: MailQueue, testQueue: Bool, now: Date, age: (Date, Date) -> String) {
+    public init(_ stored: MailQueue, testQueue: Bool, now: Date, age: (Date, Date) -> String) {
+        // As the window lists it: without the removed mail whose time for Undo is over.
+        let queue = stored.current(at: now)
         func chat(_ address: String, also: String?, inbox: String) -> Chat {
             Chat(address: address, also: also, inbox: inbox.contains(":") ? inbox : "")
         }
@@ -89,7 +94,7 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
                             to: chat(mail.recipient, also: mail.recipientAlso, inbox: mail.recipientID),
                             sentAt: mail.sentAt, age: since == "just now" ? since : "\(since) ago",
                             tags: mail.tags, state: mail.place.sentence(recipient: mail.recipient),
-                            note: mail.noteWithoutChatText)
+                            note: mail.noteWithoutChatText, undoUntil: mail.undoUntil)
             })
         }
         atRelayOnly = queue.elsewhere.map { rest in
@@ -97,5 +102,95 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
                       count: rest.count, state: rest.sentence)
         }
         mailText = "Not printed. The Mail queue window shows it to Alexander, and a chat reads its own mail with agent-mail."
+    }
+}
+
+/// The report as it leaves the Mac for a web chat, in answer to the relay's call `mail_queue`: the
+/// fields the relay passes on, and no others. The relay drops the rest itself (`note`, because a
+/// chat can write a reason into it, `inbox`, a session's ID, and `mailText`); what does not leave
+/// the Mac cannot be passed on by a relay that forgot to.
+///
+/// It names at most `mailLimit` mails, the ones that have waited longest, over all groups together.
+/// The groups keep the window's order and every group its full `count`, so the rest is a number.
+public struct MailQueueRelayReport: Encodable, Equatable, Sendable {
+    /// Alexander's limit of 2026-12-26.
+    public static let mailLimit = 20
+    /// The groups a web chat reads: mail that is on its way. A group the window gets later, such as
+    /// the mail Alexander removed, stays on the Mac until it is named here.
+    public static let groupIDs = ["unread", "unanswered", "yours"]
+
+    public struct Chat: Encodable, Equatable, Sendable {
+        public let address: String
+        public let also: String?
+
+        init(_ chat: MailQueueReport.Chat) {
+            address = chat.address
+            also = chat.also
+        }
+    }
+
+    public struct Mail: Encodable, Equatable, Sendable {
+        public let id: String
+        public let from: Chat
+        public let to: Chat
+        public let sentAt: Date
+        public let age: String
+        public let tags: [String]
+        public let state: String
+    }
+
+    public struct Group: Encodable, Equatable, Sendable {
+        public let id: String
+        public let title: String
+        /// All mail of the group, also what `mails` leaves out.
+        public let count: Int
+        /// The longest waiting first, the other way round than in the window.
+        public let mails: [Mail]
+    }
+
+    public struct Elsewhere: Encodable, Equatable, Sendable {
+        public let to: Chat
+        public let count: Int
+        public let state: String
+    }
+
+    public let testQueue: Bool
+    public let summary: String
+    public let unread: Int
+    public let unanswered: Int
+    public let heldForYou: Int
+    public let olderMailLeftOut: Bool
+    public let groups: [Group]
+    public let atRelayOnly: [Elsewhere]
+
+    public init(_ report: MailQueueReport) {
+        testQueue = report.testQueue
+        summary = report.summary
+        unread = report.unread
+        unanswered = report.unanswered
+        heldForYou = report.heldForYou
+        olderMailLeftOut = report.olderMailLeftOut
+        let passed = report.groups.filter { Self.groupIDs.contains($0.id) }
+        let longestWaiting = passed.enumerated()
+            .flatMap { index, group in group.mails.map { (group: index, sentAt: $0.sentAt) } }
+            .sorted { ($0.sentAt, $0.group) < ($1.sentAt, $1.group) }
+            .prefix(Self.mailLimit)
+        groups = passed.enumerated().map { index, group in
+            // A group lists its newest mail first, so its longest waiting are its last.
+            let named = group.mails.suffix(longestWaiting.count(where: { $0.group == index })).reversed()
+            return Group(id: group.id, title: group.title, count: group.count, mails: named.map { mail in
+                Mail(id: mail.id, from: Chat(mail.from), to: Chat(mail.to), sentAt: mail.sentAt, age: mail.age,
+                     tags: mail.tags, state: mail.state)
+            })
+        }
+        atRelayOnly = report.atRelayOnly.map { Elsewhere(to: Chat($0.to), count: $0.count, state: $0.state) }
+    }
+
+    /// The JSON the relay gets: times as ISO 8601 text, which is what it reads `sentAt` as.
+    public func json() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(self)
     }
 }

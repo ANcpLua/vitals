@@ -80,8 +80,8 @@ final class MailRetractCenter: ObservableObject {
     }
 }
 
-/// Takes one mail back through agent-mail. agent-mail decides whether the mail was still unread;
-/// for mail to a web chat it holds the mail back and the relay decides.
+/// Takes one mail back through agent-mail, and puts it back again. agent-mail decides whether the
+/// mail was still unread; for mail to a web chat it holds the mail back and the relay decides.
 @MainActor
 final class MailRemover {
     private let mail: AgentMailClient
@@ -113,5 +113,32 @@ final class MailRemover {
         }
         center.note(id: queued.id, recipient: queued.recipient, outcome: outcome)
         return outcome
+    }
+
+    /// Undo: asks agent-mail to put a removed mail back, which it does while it keeps the mail.
+    /// - Returns: What became of it, and the mail as the queue lists it from now on when it is
+    ///   back. That is another one for mail to a web chat, which goes out under a new message ID.
+    func restore(_ queued: QueuedMail) async -> (outcome: MailRemoval.Outcome, back: QueuedMail.ID?) {
+        let outcome: MailRemoval.Outcome
+        var back: QueuedMail.ID?
+        do {
+            let data = try await mail.queueRestore(messageID: queued.messageID, recipientID: queued.recipientID)
+            if let answer = QueueRestoreAnswer(json: data) {
+                if case .restored(let id, let recipientID) = answer {
+                    back = QueuedMail.id(messageID: id, recipientID: recipientID)
+                }
+                outcome = MailRemoval.outcome(of: answer)
+            } else {
+                outcome = .undoFailed("agent-mail's answer could not be read.")
+            }
+        } catch {
+            outcome = MailRemoval.undoFailure(error.localizedDescription)
+        }
+        // The removal's outcome gives way to this one, under the old ID and under the new one.
+        center.note(id: queued.id, recipient: queued.recipient, outcome: outcome)
+        if let back, back != queued.id {
+            center.note(id: back, recipient: queued.recipient, outcome: outcome)
+        }
+        return (outcome, back)
     }
 }

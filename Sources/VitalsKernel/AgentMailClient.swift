@@ -218,6 +218,13 @@ public struct AgentMailClient: Sendable {
         try await bridge(["_queue-drop", messageID, recipientID])
     }
 
+    /// Puts a mail back that `queueDrop` removed, while agent-mail keeps it (10 minutes; agent-mail
+    /// since 2026-12-26). The answer's `state` is `restored` with the `id` and the `recipient` the
+    /// mail has from now on, `gone`, `atRelay` or `notRemoved`.
+    public func queueRestore(messageID: String, recipientID: String) async throws -> Data {
+        try await bridge(["_queue-restore", messageID, recipientID])
+    }
+
     /// Records what the relay's `retract_ack` said: `removed`, `read` or `gone`. It can be repeated.
     public func queueRelayRemoved(key: String, status: String) async throws -> Data {
         try await bridge(["_queue-drop", key, "--relay-removed", status])
