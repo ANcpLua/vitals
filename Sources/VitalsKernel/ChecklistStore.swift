@@ -147,6 +147,27 @@ public struct ChecklistStore: Sendable {
         return source
     }
 
+    /// The arrangement lies beside the lists, so that whoever observes them sees a move. Its name has no
+    /// extension, because every `.json` here is a list.
+    private static let blocksFile = "blocks"
+
+    /// How the open lists are arranged. A file that is missing or can't be read arranges nothing.
+    public func blocks() throws -> ChecklistBlocks {
+        try withLock(O_SHLOCK) { folder in
+            let fd = openat(folder, Self.blocksFile, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard fd >= 0 else { return ChecklistBlocks() }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            return (try? JSONDecoder().decode(ChecklistBlocks.self, from: file.readToEnd() ?? Data())) ?? ChecklistBlocks()
+        }
+    }
+
+    public func save(_ blocks: ChecklistBlocks) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(blocks)
+        try withLock(O_EXLOCK) { try write(data, as: Self.blocksFile, to: $0) }
+    }
+
     private func update(_ id: String, mutation: (inout WorkChecklist) throws -> Void) throws -> WorkChecklist {
         try withLock(O_EXLOCK) { folder in
             var list = try read(id, from: folder)
@@ -243,8 +264,10 @@ public struct ChecklistStore: Sendable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(list)
+        try write(encoder.encode(list), as: list.id + ".json", to: folder)
+    }
 
+    private func write(_ data: Data, as name: String, to folder: Int32) throws {
         // The exclusive lock permits one fixed staging name. A process killed
         // mid-write leaves at most one file, which the next writer reclaims.
         let staging = ".pending"
@@ -256,7 +279,7 @@ public struct ChecklistStore: Sendable {
         try file.write(contentsOf: data)
         try file.synchronize()
         try file.close()
-        guard renameat(folder, staging, folder, list.id + ".json") == 0 else { throw Self.systemError() }
+        guard renameat(folder, staging, folder, name) == 0 else { throw Self.systemError() }
     }
 
     private static func systemError() -> NSError {

@@ -271,6 +271,11 @@ public struct ChecklistSummary: Encodable, Sendable {
     public let createdBy: ChecklistActor?
     /// The project whose colour an open list has in the window. Left out for a list without one.
     public var group: String?
+    /// Its place among the blocks in the window, from 1. Left out for a finished list and one that is all ticked.
+    public var place: Int?
+
+    /// Every item is ticked, and nobody has finished the list yet.
+    public var allTicked: Bool { finishedAt == nil && itemCount > 0 && completedCount == itemCount }
 
     public init(_ list: WorkChecklist) {
         id = list.id
