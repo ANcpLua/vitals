@@ -12,14 +12,17 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Throwaway branch: draws the Mail queue previews and prints two of them into the log.
-      - run: |
+      # Throwaway branch: the five open pull requests together (23, 26, 25, 24, 20), to see that
+      # they pass the gate as one before they are merged, and four Mail queue previews in the log.
+      - run: ./pack.sh check
+      - if: always()
+        run: |
           swift build -c release --product vitals
           bin=$(swift build -c release --show-bin-path)
           out="$RUNNER_TEMP/previews"
           "$bin/vitals" launcher-preview "$out"
           ls -l "$out" | grep mail-queue
-          for name in mail-queue mail-queue-removed mail-queue-removed-light; do
+          for name in mail-queue mail-queue-removed mail-queue-archive mail-queue-archive-light; do
             sips -Z 1000 "$out/$name.png" --out "$out/$name-small.png" >/dev/null
             echo "BEGIN-PNG $name"
             base64 -i "$out/$name-small.png" | fold -w 20000
