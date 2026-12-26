@@ -66,6 +66,7 @@ enum MenuInteractionChecks {
         try checkBoardOrder(now: now, telemetry: telemetry)
         try checkTitles(now: now, telemetry: telemetry)
         try checkNarrowButton()
+        try checkInvisibleWindows()
         // Copy all always prints every agent, including hidden detached workers and cold sessions.
         let copyAll = model.copyAllText()
         guard copyAll.contains("Background skill check"),
@@ -174,6 +175,15 @@ enum MenuInteractionChecks {
                 if let title = titles[name], !shown.contains(where: { $0.hasPrefix(title) && !$0.hasPrefix(name) }) {
                     throw CommandError.failure("\(name) does not say what it is about: \(shown).")
                 }
+                // A reading that changes nothing about a closed card leaves its layers alone.
+                if !expanded {
+                    let before = card.drawings
+                    card.update(row, model: model, expanded: false, attached: attached.contains(row.stableID))
+                    guard card.drawings == before else { throw CommandError.failure("\(name) is drawn again although nothing changed.") }
+                    card.update(row, model: model, expanded: false, attached: !attached.contains(row.stableID))
+                    guard card.drawings == before + 1 else { throw CommandError.failure("\(name) looks as before although it changed.") }
+                    card.update(row, model: model, expanded: false, attached: attached.contains(row.stableID))
+                }
                 // The command that opens the conversation again carries the ID of the running session.
                 if let session = row.session {
                     var copied: String?
@@ -241,6 +251,21 @@ enum MenuInteractionChecks {
         }
         guard model.resumeCommand(row(1)) == "claude --resume \(id)", model.resumeCommand(row(2)) == nil, model.resumeCommand(row(3)) == nil else {
             throw CommandError.failure("Something else than a session ID goes into a command.")
+        }
+    }
+
+    /// The windows of the checks are on the screen, but nobody sees them.
+    private static func checkInvisibleWindows() throws {
+        let ways: [(NSWindow) -> Void] = [{ $0.orderFront(nil) }, { $0.makeKeyAndOrderFront(nil) }, { $0.orderFrontRegardless() },
+                                          { $0.orderFront(nil); $0.makeKey() }]
+        for show in ways {
+            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            show(window)
+            guard window.isVisible, window.alphaValue == 0, window.ignoresMouseEvents, !window.isKeyWindow else {
+                throw CommandError.failure("The window of a check is \(window.isVisible ? "seen on the screen, in the way of the mouse or has the keyboard" : "not opened").")
+            }
         }
     }
 

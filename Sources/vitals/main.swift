@@ -96,23 +96,25 @@ do {
         try AccessoryApplication.selftest()
         Printer.out("PASS  activation: accessory policy at start and again after it changed")
     case "keys-menu-selftest":
-        AccessoryApplication.shared()
+        AccessoryApplication.sharedForChecks()
         try CredentialMenu.keysLoadingSelftest()
         Printer.out("PASS  existing registry stays visible while credential checks run")
     case "clipboard-panel-selftest":
-        AccessoryApplication.shared()
+        AccessoryApplication.sharedForChecks(takesKeyboard: true)
         try ClipboardPanelChecks.run()
+        Printer.out("ok    \(AccessoryApplication.keyboardReport)")
         Printer.out("PASS  clipboard panel: removal, retry and image pruning; lock, close, limit, export and clear")
     case "checklist-menu-selftest":
-        AccessoryApplication.shared()
+        AccessoryApplication.sharedForChecks()
         try ChecklistPanel.selectionSelftest()
         Printer.out("PASS  checklist selection follows new lists, preserves drafts, collects the person's items and returns after a restart")
     case "agent-mail-panel-selftest":
-        AccessoryApplication.shared()
+        AccessoryApplication.sharedForChecks(takesKeyboard: true)
         try AgentMailPanelChecks.run()
+        Printer.out("ok    \(AccessoryApplication.keyboardReport)")
         Printer.out("PASS  agent messages: selected recipients, broadcast, inbox and tracked replies")
     case "menu-overflow-selftest":
-        AccessoryApplication.shared()
+        AccessoryApplication.sharedForChecks()
         try MenuInteractionChecks.run()
         Printer.out("PASS  menu overflow actions, Placement and X Clips")
     case "hosted-agents-selftest":
