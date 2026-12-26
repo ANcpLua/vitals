@@ -57,6 +57,10 @@ installed app. For docs-only changes, verify the paths, commands and examples ag
 
 A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.
 
+Build a feature for an agent first (since 2026-12-26). An agent can operate it and check its result, through the CLI or through accessibility, and has used it on Alexander's path before Alexander is asked to try it. That morning Alexander found the menu cut off at the screen's edge and **YOU n** folded out of the menu bar on the built-in display, where no agent had looked. What an agent cannot check is named as open in the handover, and that feature is not built further until an agent can check it.
+
+Less code is less to maintain. Build what somebody needs now, and guard against a rare case once it has happened (since 2026-12-26).
+
 Before an agent takes the screen for that proof, it adds one line to its checklist and goes on
 with other work: `Human: Wir brauchen 5 min Full Control zum E2E-Testen: <window or button>`. The
 tick means that the five minutes begin: Alexander is ready and then tells all agents that computer
@@ -103,19 +107,24 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   The tool refuses Finder's **Show All** (2026-12-26), so tell Alexander which apps stayed hidden.
 - A full-screen screenshot shows whatever else is on screen. On 2026-12-26 two of them showed a
   Finder window with the names of private files and the **Progress checklists** window that stood
-  open. With other windows on screen, look at the menu bar with `zoom` on its strip and take a
-  full picture only of the open menu. The menu bar's items change place, and on the built-in
-  display macOS folds some behind an arrow, so take an item's place from a zoom made just before
-  the click. `app_list_windows` gives a window's title and place without a picture; it holds the
+  open. With other windows on screen, look at the menu bar with `zoom` on its strip. A picture
+  of the open menu is a full-screen one and shows those windows too, so give Finder a window on a
+  folder made for the proof before it (not tried yet) and say in the report what else the picture
+  showed. The menu bar's items change place, and on the built-in display macOS folds some behind
+  an arrow, so take an item's place from a zoom made just before the click. `app_list_windows` gives a window's title and place without a picture; it holds the
   app's windows until `app_release`, and another session's proof waited for that release.
-- A window that returns after a restart lies behind the app in front, and so can one that was
-  opened earlier. On 2026-12-26 at 07:22 a click and seven typed characters meant for **Message
-  agents** went to a Finder window that covered it. The first character was a space, which opens
-  Quick Look there, the letters moved Finder's selection, and a private document of Alexander's
-  very likely opened as a preview. Before a proof types, it clicks the window's title bar, types
-  one letter and reads at `~/Library/Application Support/Vitals/last-key` that the key reached
-  Vitals. No test text begins with a space. Close each window the proof opened right after its
-  step; one that was open before stays open.
+- A window that returns after a restart can lie behind the app in front, and so can one that was
+  opened earlier. **Progress checklists** returns behind it. **Message agents** does too, unless
+  text was begun in it and it had the keyboard: then it comes to the front (since 2026-12-26, not
+  yet shown on the installed app). On 2026-12-26 at 07:22 a click and seven typed characters meant
+  for **Message agents** went to a Finder window that covered it. The first character was a space,
+  which opens Quick Look there, the letters moved Finder's selection, and a private document of
+  Alexander's very likely opened as a preview. Before a proof types, it clicks the window's title
+  bar and types one letter, and the date of `~/Library/Application Support/Vitals/last-key` has to
+  move, so note that date first; the file is missing before the first key. It is empty: Vitals
+  sets its date when a key reaches one of its windows, every two seconds at most, so leave two
+  seconds after an earlier key in Vitals. No test text begins with a space.
+  Close each window the proof opened right after its step; one that was open before stays open.
 - The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages**, **Mail queue** and
   **Checklists** show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
   2026-12-10 and, minutes after letting it through once, the one that opens **Transcripts**. Where
@@ -176,7 +185,8 @@ The test queue has an archive of five invented mails behind **Show the archive**
 mail that no agent reads (agent-mail lists it only for Vitals and Alexander's own terminal), so a proof
 opens the archive on the test queue alone.
 Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours;
-**Progress checklists** and **Message agents** come back, the latter with the text begun in it. Before
+**Progress checklists** and **Message agents** come back, the latter with the text begun in it,
+and in front with the keyboard if it had it and text stood in it. Before
 it swaps a running app, `./install.sh` waits until no key has gone to a window of Vitals for 30
 seconds, five minutes at most, so an install right after a proof that typed there sits for up to
 30 seconds (since 2026-12-26, `vitals typing-pause`). In

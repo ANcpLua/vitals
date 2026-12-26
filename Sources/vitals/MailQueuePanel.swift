@@ -250,9 +250,11 @@ final class MailQueueModel: ObservableObject {
             if archiveCount != count { archiveCount = count }
             // The read may have begun in the other view: then the next one brings what is shown now.
             if showsArchive, wantsArchive {
-                let kept = MailArchive(rows: snapshot.archive?.rows ?? [], peers: snapshot.peers,
+                // No roster here: a living chat can have the name of one that ended.
+                let kept = MailArchive(rows: snapshot.archive?.rows ?? [],
+                                       peers: snapshot.peers + (snapshot.archive?.ended ?? []),
                                        count: count ?? MailArchive.Count(total: 0, neverRead: 0),
-                                       truncated: snapshot.archive?.truncated ?? false) { names($0) }
+                                       truncated: snapshot.archive?.truncated ?? false)
                 if kept != archive { archive = kept }
             }
             if problem != nil { problem = nil }
@@ -320,6 +322,21 @@ final class MailQueueModel: ObservableObject {
         removalArmed = mail.id
     }
 
+    /// Tells VoiceOver what became of a press, which the window shows and does not write out.
+    var announce: @MainActor (String) -> Void = { words in
+        guard let app = NSApp else { return }
+        NSAccessibility.post(element: app, notification: .announcementRequested, userInfo: [
+            .announcement: words, .priority: NSAccessibilityPriorityLevel.high.rawValue
+        ])
+    }
+
+    /// The window shows the question after the first press, so Esc takes that back and does not close.
+    var asksRemoval: Bool {
+        guard let opened, !openedLeft, removalBusy == nil, removalArmed == opened.id else { return false }
+        return opened.place != .removed && removalOffer(for: opened) == .offered
+    }
+
+    /// Second thoughts before the second press: Esc, or another mail (`openSelection`).
     func keepMail() {
         removalArmed = nil
     }
@@ -330,9 +347,10 @@ final class MailQueueModel: ObservableObject {
         removalArmed = nil
         removalBusy = mail.id
         Task { [weak self] in
-            _ = await remover.remove(mail)
+            let outcome = await remover.remove(mail)
             guard let self else { return }
             self.removalBusy = nil
+            self.announce(MailRemoval.sentence(of: outcome, for: mail))
             await self.reload()
         }
     }
@@ -352,6 +370,7 @@ final class MailQueueModel: ObservableObject {
             let restored = await remover.restore(mail)
             guard let self else { return }
             self.removalBusy = nil
+            self.announce(MailRemoval.sentence(of: restored.outcome, for: mail))
             await self.reload()
             // Mail to a web chat is back under a new ID: the selection follows it there.
             if let back = restored.back, back != mail.id, self.selection == mail.id,
@@ -672,6 +691,13 @@ final class MailQueuePanel: NSPanel {
     }
 
     override func cancelOperation(_ sender: Any?) {
+        guard !model.asksRemoval else {
+            if (firstResponder as? MailQueueKeyButton)?.title == MailQueueView.removeTitle {
+                keyboardFollows(.button(MailQueueView.askTitle))
+            }
+            model.keepMail()
+            return
+        }
         close()
     }
 
@@ -701,6 +727,10 @@ final class MailQueuePanel: NSPanel {
 }
 
 struct MailQueueView: View {
+    /// The first press, which asks, and the second, which removes.
+    static let askTitle = "Remove…"
+    static let removeTitle = "Remove"
+
     @ObservedObject var model: MailQueueModel
 
     var body: some View {
@@ -745,7 +775,7 @@ struct MailQueueView: View {
     }
 
     static let queueFoot = "Mail between two web chats, and mail the relay still holds for this Mac, is not in agent-mail's store on this Mac and is not listed."
-    static let archiveFoot = "The archive is in agent-mail's store on this Mac. No agent and no web chat can list it; `agent-mail _archive` in your own terminal prints the same."
+    static let archiveFoot = "The archive is in agent-mail's store on this Mac. agent-mail lists it for no chat, and nothing of it reaches the relay; `agent-mail _archive` in your own terminal prints the same."
     static let queueTitle = "Mail between agents that is on its way"
     static let archiveTitle = "Archive: mail that ended chats left unread"
     static let showArchiveTitle = "Show the archive"
@@ -1138,7 +1168,8 @@ private struct MailQueueDetailView: View {
             }
             // Why it left is known only where Alexander's removal took it out.
             let removed = MailRemoval.wasRemoved(mail, after: model.removalOutcome(for: mail))
-            let departure = MailRemoval.departure(removed: removed, archived: mail.isArchived)
+            let departure = MailRemoval.departure(removed: removed, archived: mail.isArchived,
+                                                  archives: model.archiveCount != nil)
             // While agent-mail keeps a removed mail, Undo puts it back, until this time of day.
             let undoUntil: String? = !left && MailRemoval.canUndo(mail, now: model.now)
                 ? mail.undoUntil?.formatted(date: .omitted, time: .shortened) : nil
@@ -1221,14 +1252,13 @@ private struct MailQueueDetailView: View {
         .padding(12)
     }
 
-    /// Taking the mail back: the outcome of the last attempt in words, then the button, the
-    /// question after its first press, or the sentence that says why there is no button.
+    /// Taking the mail back: what went wrong with the last attempt, then the button, the one for
+    /// the second press, or the sentence that says why there is no button.
     @ViewBuilder
     private var removal: some View {
-        if let outcome = model.removalOutcome(for: mail) {
+        if let outcome = model.removalOutcome(for: mail), outcome.needsWords {
             Label(MailRemoval.sentence(of: outcome, for: mail),
-                  systemImage: outcome.took ? "trash" : outcome == .restored ? "arrow.uturn.backward"
-                      : outcome.isFinal ? "exclamationmark.circle" : "hourglass")
+                  systemImage: outcome.isFinal ? "exclamationmark.circle" : "hourglass")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1241,12 +1271,16 @@ private struct MailQueueDetailView: View {
                     .accessibilityLabel("Asking agent-mail to remove this mail")
             case .offered where model.removalArmed == mail.id:
                 HStack(spacing: 8) {
-                    Text(MailRemoval.question(for: mail, keepsRemoved: model.keepsRemoved))
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                    // The keyboard arrives on Keep, so that a second Space removes nothing.
-                    MailQueueButton("Remove", destructive: true, keyboardGoesTo: .list) { model.remove(mail) }
-                    MailQueueButton("Keep", keyboardGoesTo: .button("Remove…")) { model.keepMail() }
+                    let question = MailRemoval.question(for: mail, keepsRemoved: model.keepsRemoved)
+                    // Undo follows, so the button alone asks and VoiceOver hears the rest from it.
+                    // Without Undo the window says so before the press.
+                    if !model.keepsRemoved {
+                        Text(question)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    MailQueueButton(MailQueueView.removeTitle, destructive: true, help: question + " Esc keeps the mail.",
+                                    keyboardGoesTo: .list) { model.remove(mail) }
                 }
             case .offered:
                 if mail.place == .removing, model.removalOutcome(for: mail) == nil {
@@ -1255,10 +1289,12 @@ private struct MailQueueDetailView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                MailQueueButton("Remove…",
+                MailQueueButton(MailQueueView.askTitle,
                                 help: mail.isArchived ? "Asks first. The mail then leaves your archive."
                                     : "Asks first. The mail is removed only if \(mail.recipient) has not read it.",
-                                keyboardGoesTo: .button("Keep")) {
+                                // Undo follows the second press. Where agent-mail keeps no copy, a
+                                // held Space must not remove for good.
+                                keyboardGoesTo: model.keepsRemoved ? .button(MailQueueView.removeTitle) : .list) {
                     model.armRemoval(of: mail)
                 }
             case .underway:

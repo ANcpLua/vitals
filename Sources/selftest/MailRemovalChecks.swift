@@ -109,6 +109,10 @@ func runMailRemovalChecks() async {
     // An agent-mail from before 2026-12-26 knows the removal and not its Undo, and names both.
     expect(MailRemoval.undoFailure("usage: agent-mail …\nagent-mail: error: argument command: invalid choice: '_queue-restore' (choose from '_held-drop', '_queue-drop')")
            == .undoFailed("agent-mail on this Mac cannot put mail back yet."), "an agent-mail without Undo is not named")
+    let quiet: [MailRemoval.Outcome] = [.removed, .restored]
+    let spoken: [MailRemoval.Outcome] = [.delivered, .gone, .underway, .readAtRelay, .goneAtRelay, .failed("x"), .undoOver, .undoFailed("x")]
+    expect(quiet.allSatisfy { !$0.needsWords } && spoken.allSatisfy(\.needsWords),
+           "the window writes out what worked, or is silent about what did not")
     let unknown = MailRemoval.departure(after: nil)
     expect(unknown.word == "left the queue" && unknown.symbol != MailRemoval.departure(after: .removed).symbol
            && unknown.sentence.hasSuffix("This is the text as Vitals last saw it."),
@@ -125,6 +129,13 @@ func runMailRemovalChecks() async {
     expect(MailRemoval.failure("Traceback\nValueError: this message is held: use _held-drop or _stopped-dismiss")
            == .failed("ValueError: this message is held: use _held-drop or _stopped-dismiss"), "agent-mail's reason is lost")
     expect(MailRemoval.failure("  \n") == .failed("agent-mail gave no reason."), "an empty reason is shown empty")
+    // An agent-mail from before 2026-12-26 takes a row number for a broken message ID.
+    let noRows = "Traceback (most recent call last):\n  File \"mail_bridge.py\"\nValueError: badly formed hexadecimal UUID string"
+    expect(MailRemoval.failure(noRows, byRow: true) == .failed("agent-mail on this Mac cannot remove a mail without an ID yet.")
+           && MailRemoval.undoFailure(noRows, byRow: true) == .undoFailed("agent-mail on this Mac cannot put back a mail without an ID yet.")
+           && MailRemoval.failure(noRows) == .failed("ValueError: badly formed hexadecimal UUID string")
+           && MailRemoval.undoFailure(noRows) == .undoFailed("ValueError: badly formed hexadecimal UUID string"),
+           "an agent-mail that does not know a mail by its row is not named, or a broken ID is told as that")
     expect(unrecorded.sentence(recipient: "@cloud-07")
            == "The relay answered \"removed\" for @cloud-07, and agent-mail could not record it: "
             + "agent-mail exited with status 1. Vitals asks again when the relay link connects anew.",
@@ -143,7 +154,8 @@ func runMailRemovalChecks() async {
         row(9, to: "cloud:web", state: "retracting"),
         row(10, to: "cloud:web", state: "forwarded", id: "asked"),
         row(11, to: "claude:b", state: "active", kind: "dead_letter"),
-        row(12, to: "claude:b", state: "active", id: "")
+        row(12, to: "claude:b", state: "active", id: ""),
+        row(13, to: "cloud:web", state: "outbound", id: "")
     ]
     let peers = [MailQueuePeer(id: "claude:b", name: "reviewer"), MailQueuePeer(id: "cloud:web", name: "cloud-07", unreadAtRelay: 2)]
     let queue = MailQueue(rows: rows, peers: peers, removing: ["asked"])
@@ -180,7 +192,12 @@ func runMailRemovalChecks() async {
     expect(offer(9) == .offered && refused(offer(9, relay: false), naming: "relay"),
            "a mail agent-mail holds back without a question on record cannot be asked for again")
     expect(refused(offer(11), naming: "record"), "agent-mail's own record offers removal")
-    expect(refused(offer(12), naming: "ID"), "a mail without an ID offers removal")
+    // An old mail without an ID is named by its row, which agent-mail takes for an inbox on this
+    // Mac. The relay knows a mail by its ID alone.
+    expect(offer(12) == .offered && mail(12).key == "n12" && mail(12).id == "n12|claude:b" && mail(1).key == "m1",
+           "a mail without an ID in an inbox on this Mac is not named by its row: \(offer(12)), \(mail(12).key)")
+    expect(refused(offer(13), naming: "ID") && refused(offer(13, relay: false), naming: "ID"),
+           "a mail to a web chat without an ID offers removal")
     // The relay counts one unread mail: the older of the two this Mac handed over was read, so
     // only the newer is at the relay, and taking the read one back is not offered.
     let read = MailQueue(rows: [row(1, to: "cloud:web", state: "forwarded", wantsReply: true, id: "old"),

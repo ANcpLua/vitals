@@ -288,27 +288,35 @@ enum MailQueuePanelChecks {
     }
 
     /// A button that is pressed while it has the keyboard and then leaves the window hands the
-    /// keyboard on: **Remove…** to **Keep**, and **Keep** back to **Remove…**. The press here is
-    /// `performClick`, which holds the hand-over and not the key; Space is proven on the Mac.
+    /// keyboard on: **Remove…** to **Remove**. Esc takes the question back, leaves the window open and
+    /// the keyboard on **Remove…**. The press here is `performClick` and Esc is `cancelOperation`,
+    /// which hold the hand-over and not the key; the keys are proven on the Mac.
     static func checkKeyboardFollows(_ panel: MailQueuePanel) throws {
         func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
         func keyboardButton() -> String? { (panel.firstResponder as? MailQueueKeyButton)?.title }
+        func arrives(at heir: String, after what: String) throws {
+            let deadline = Date().addingTimeInterval(3)
+            while keyboardButton() != heir, Date() < deadline {
+                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
+            }
+            guard keyboardButton() == heir else {
+                throw CommandError.failure("After \(what) the keyboard did not go to \(heir): it is on \(keyboardButton() ?? "no button").")
+            }
+        }
         func press(_ title: String, expecting heir: String) throws {
             let buttons = (panel.contentView.map(views(in:)) ?? []).compactMap { $0 as? MailQueueKeyButton }
             guard let pressed = buttons.first(where: { $0.title == title }), panel.makeFirstResponder(pressed) else {
                 throw CommandError.failure("The mail queue window has no button \(title) that takes the keyboard: \(buttons.map(\.title)).")
             }
             pressed.performClick(nil)
-            let deadline = Date().addingTimeInterval(3)
-            while keyboardButton() != heir, Date() < deadline {
-                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
-            }
-            guard keyboardButton() == heir else {
-                throw CommandError.failure("\(title) was pressed with the keyboard on it, and the keyboard did not go to \(heir): it is on \(keyboardButton() ?? "no button").")
-            }
+            try arrives(at: heir, after: title)
         }
-        try press("Remove…", expecting: "Keep")
-        try press("Keep", expecting: "Remove…")
+        try press(MailQueueView.askTitle, expecting: MailQueueView.removeTitle)
+        panel.cancelOperation(nil)
+        guard panel.isVisible, panel.model.removalArmed == nil else {
+            throw CommandError.failure("Esc at the question before a removal closed the window or left the question.")
+        }
+        try arrives(at: MailQueueView.askTitle, after: "Esc")
     }
 
     static func run() throws {
@@ -542,16 +550,26 @@ enum MailQueuePanelChecks {
         // kept no copy of a removed mail, and as one whose time for Undo is over.
         let keepsNoCopy = root.appendingPathComponent("keeps-no-copy")
         let undoIsOver = root.appendingPathComponent("undo-is-over")
+        // And with this one as an agent-mail that knows a mail by its ID alone, not by its row.
+        let knowsNoRows = root.appendingPathComponent("knows-no-rows")
         let script = """
         #!/bin/sh
         here="$(dirname "$0")"
         echo "$*" >> "$here/calls"
         store="$AGENT_MAIL_STATE/mail.sqlite"
+        mail="msg_id='$2' AND recipient='$3'"
+        case "$2" in n[0-9]*)
+            if [ -e "$here/knows-no-rows" ]; then
+                echo "ValueError: badly formed hexadecimal UUID string" >&2
+                exit 1
+            fi
+            mail="n=${2#n} AND msg_id='' AND recipient='$3'"
+        esac
         if [ "$1" = "_queue-restore" ]; then
             if [ -e "$here/undo-is-over" ]; then
                 printf '{"id":"%s","state":"gone"}' "$2"
             else
-                /usr/bin/sqlite3 "$store" "UPDATE mail SET state=removed_from,removed_at=0,removed_from='' WHERE msg_id='$2' AND recipient='$3' AND state='removed'"
+                /usr/bin/sqlite3 "$store" "UPDATE mail SET state=removed_from,removed_at=0,removed_from='' WHERE $mail AND state='removed'"
                 printf '{"id":"%s","state":"restored","recipient":"%s"}' "$2" "$3"
             fi
             exit 0
@@ -562,13 +580,13 @@ enum MailQueuePanelChecks {
         elif [ -e "$here/delivered" ]; then
             printf '{"id":"%s","state":"delivered"}' "$2"
         elif [ "${3#cloud:}" != "$3" ]; then
-            /usr/bin/sqlite3 "$store" "UPDATE mail SET state='retracting' WHERE msg_id='$2' AND recipient='$3' AND state<>'forwarded'"
+            /usr/bin/sqlite3 "$store" "UPDATE mail SET state='retracting' WHERE $mail AND state<>'forwarded'"
             printf '{"id":"%s","state":"atRelay","chat":"%s","key":"%s"}' "$2" "${3#cloud:}" "$2"
         elif [ -e "$here/keeps-no-copy" ]; then
-            /usr/bin/sqlite3 "$store" "DELETE FROM mail WHERE msg_id='$2' AND recipient='$3'"
+            /usr/bin/sqlite3 "$store" "DELETE FROM mail WHERE $mail"
             printf '{"id":"%s","state":"removed"}' "$2"
         else
-            /usr/bin/sqlite3 "$store" "UPDATE mail SET removed_from=state,state='removed',removed_at=CAST(strftime('%s','now') AS REAL) WHERE msg_id='$2' AND recipient='$3'"
+            /usr/bin/sqlite3 "$store" "UPDATE mail SET removed_from=state,state='removed',removed_at=CAST(strftime('%s','now') AS REAL) WHERE $mail"
             printf '{"id":"%s","state":"removed","undoUntil":"2099-01-01T00:00:00Z"}' "$2"
         fi
         """
@@ -589,14 +607,17 @@ enum MailQueuePanelChecks {
         @MainActor final class Record {
             var woke = 0
             var failed: MailRemoval.Outcome?
+            var told: [String] = []
         }
         let record = Record()
         let waiting = MailRetractionStore(url: root.appendingPathComponent("mail-retractions.json"))
         let center = MailRetractCenter(store: waiting)
         center.wakeLink = { record.woke += 1 }
         let remover = MailRemover(mail: AgentMailClient(executable: helper, state: root), center: center)
+        // The roster knows a living chat under the name the chat that ended had. The archive must
+        // not ask it: the mail was for the one that is gone.
         let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, remover: remover,
-                                   pause: .milliseconds(40))
+                                   currentName: { $0 == "tester" ? "living-chat" : nil }, pause: .milliseconds(40))
         let panel = MailQueuePanel(model: model, autosave: false)
         panel.alphaValue = 0
         model.isInView = { true }
@@ -620,7 +641,7 @@ enum MailQueuePanelChecks {
         try checkKeyboard(panel, buttons: ["Copy text", "Remove…"], inOrder: false)
         try checkKeyboardFollows(panel)
         guard model.removalArmed == nil, called().isEmpty else {
-            throw CommandError.failure("Pressing Remove… and then Keep armed or removed a mail.")
+            throw CommandError.failure("Pressing Remove… and then Esc armed or removed a mail.")
         }
         model.remove(local)
         guard model.removalBusy == nil, called().isEmpty else {
@@ -629,11 +650,11 @@ enum MailQueuePanelChecks {
         model.armRemoval(of: local)
         guard model.removalArmed == local.id else { throw CommandError.failure("Remove did not ask first.") }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-        try checkKeyboard(panel, buttons: ["Copy text", "Remove", "Keep"], inOrder: false)
+        try checkKeyboard(panel, buttons: ["Copy text", "Remove"], inOrder: false)
         model.keepMail()
         model.remove(local)
         guard model.removalArmed == nil, model.removalBusy == nil, called().isEmpty else {
-            throw CommandError.failure("Keep did not leave the mail where it was.")
+            throw CommandError.failure("Taking the question back did not leave the mail where it was.")
         }
         guard model.keepsRemoved,
               MailRemoval.question(for: local, keepsRemoved: model.keepsRemoved).contains("You can undo it for 10 minutes.") else {
@@ -804,7 +825,13 @@ enum MailQueuePanelChecks {
               model.shownArchive.mails(in: .maybeRead).count == 1, model.shownArchive.mails(in: .automatic).count == 2 else {
             throw CommandError.failure("The archive does not list what was never read apart from the rest: \(MailArchive.List.allCases.map { model.shownArchive.mails(in: $0).count }).")
         }
+        guard model.shownArchive.mails.filter({ $0.kind.isPeerMail }).allSatisfy({ $0.recipient == "@tester" }) else {
+            throw CommandError.failure("The archive names a chat that ended as the roster's living chat of that name: \(Set(model.shownArchive.mails.map(\.recipient))).")
+        }
         let never = model.shownArchive.mails(in: .neverRead)[0]
+        // What the window does not write out, VoiceOver is told.
+        record.told = []
+        model.announce = { record.told.append($0) }
         model.selection = never.id
         guard model.opened == never, model.removalOffer(for: never) == .offered,
               let ownRecord = model.shownArchive.mails(in: .automatic).first(where: { !$0.kind.isPeerMail }),
@@ -828,9 +855,52 @@ enum MailQueuePanelChecks {
         model.undoRemoval(of: out)
         try wait("the mail back in the archive") { model.opened?.place == .neverRead && model.removalBusy == nil }
         guard model.removalOutcome(for: never) == .restored, model.archiveCount?.total == MailQueueFixture.archived,
-              model.shownArchive.mails(in: .removed).isEmpty, model.selection == never.id else {
-            throw CommandError.failure("Undo did not put the mail back into the archive: \(called()).")
+              model.shownArchive.mails(in: .removed).isEmpty, model.selection == never.id,
+              record.told == ["Removed from your archive.", "Put back into your archive."] else {
+            throw CommandError.failure("Undo did not put the mail back into the archive, or VoiceOver was not told: \(called()), \(record.told).")
         }
+        // Another mail takes the question back.
+        model.armRemoval(of: never)
+        guard model.asksRemoval else { throw CommandError.failure("A mail that was put back cannot be removed again.") }
+        model.selection = ownRecord.id
+        model.selection = never.id
+        guard !model.asksRemoval, model.removalArmed == nil else {
+            throw CommandError.failure("Selecting another mail left the question before a removal.")
+        }
+
+        // An old mail without an ID: agent-mail is told its row. One that knows no rows refuses,
+        // which the window says in a sentence of its own, and the mail stays where it is.
+        let aged = model.shownArchive.mails(in: .neverRead)[1]
+        try change("UPDATE mail SET msg_id='' WHERE msg_id='\(aged.messageID)'")
+        try wait("the archived mail without an ID") { model.shownArchive.mails.contains(where: \.messageID.isEmpty) }
+        guard let nameless = model.shownArchive.mails(in: .neverRead).first(where: \.messageID.isEmpty),
+              nameless.text == aged.text, nameless.key.hasPrefix("n"), model.removalOffer(for: nameless) == .offered else {
+            throw CommandError.failure("An archived mail without an ID cannot be removed.")
+        }
+        model.selection = nameless.id
+        try Data().write(to: knowsNoRows)
+        model.armRemoval(of: nameless)
+        model.remove(nameless)
+        try wait("the refusal of an agent-mail that knows no rows") { model.removalOutcome(for: nameless) != nil && model.removalBusy == nil }
+        guard model.removalOutcome(for: nameless) == .failed("agent-mail on this Mac cannot remove a mail without an ID yet."),
+              model.opened?.place == .neverRead, model.archiveCount?.total == MailQueueFixture.archived else {
+            throw CommandError.failure("An agent-mail that knows no rows is not named: \(String(describing: model.removalOutcome(for: nameless))).")
+        }
+        try FileManager.default.removeItem(at: knowsNoRows)
+        model.armRemoval(of: nameless)
+        model.remove(nameless)
+        try wait("the mail without an ID among the archive's removed mail") { model.opened?.place == .removed && model.removalBusy == nil }
+        guard called().last == "_queue-drop \(nameless.key) \(nameless.recipientID)", let gone = model.opened,
+              gone.id == nameless.id, model.removalOutcome(for: gone) == .removed, model.undoOffered(for: gone) else {
+            throw CommandError.failure("A mail without an ID was not removed by its row: \(called()).")
+        }
+        model.undoRemoval(of: gone)
+        try wait("the mail without an ID back in the archive") { model.opened?.place == .neverRead && model.removalBusy == nil }
+        guard called().last == "_queue-restore \(nameless.key) \(nameless.recipientID)", model.selection == nameless.id,
+              model.removalOutcome(for: nameless) == .restored, model.archiveCount?.total == MailQueueFixture.archived else {
+            throw CommandError.failure("Undo did not put back a mail without an ID: \(called()).")
+        }
+
         // Back in the queue the archive's mail is let go, and one chat's mail is asked for there.
         model.showArchive(false)
         try wait("the queue again") { !model.showsArchive && !model.reading }

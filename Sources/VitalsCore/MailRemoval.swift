@@ -108,19 +108,19 @@ public enum MailRemoval {
     ///   - underway: The keys of mail to web chats whose answer from the relay is out.
     public static func offer(for mail: QueuedMail, relayTakesRetract: Bool, underway: Set<String> = []) -> Offer {
         if mail.isHosted && underway.contains(mail.messageID) { return .underway }
+        // An old mail without an ID is named by its row (`QueuedMail.key`), which agent-mail takes
+        // for an inbox on this Mac. The relay knows a mail by its ID alone.
+        let nameless = mail.messageID.isEmpty && mail.isHosted
+        let noID = "This mail to a web chat has no ID, so the relay cannot be told which one to remove."
         // The archive is Alexander's to clear: every mail in it can go, also a record that
         // agent-mail wrote itself (`queue_drop` in its `mail_bridge.py`, dotfiles c0f8e29).
         if mail.place == .neverRead || mail.place == .maybeRead {
-            return mail.messageID.isEmpty
-                ? .refused("This mail has no ID, so agent-mail cannot be told which one to remove.")
-                : .offered
+            return nameless ? .refused(noID) : .offered
         }
         guard mail.kind.isPeerMail else {
             return .refused("agent-mail wrote this record itself. Only a chat's own mail can be taken back.")
         }
-        guard !mail.messageID.isEmpty else {
-            return .refused("This mail has no ID, so agent-mail cannot be told which one to remove.")
-        }
+        guard !nameless else { return .refused(noID) }
         switch mail.place {
         case .removing:
             // agent-mail holds the mail back and no question to the relay is on record: the file
@@ -214,6 +214,9 @@ public enum MailRemoval {
             }
         }
 
+        /// Whether the window writes the sentence out. A removal or an Undo that worked shows in
+        /// the list and in the frame around the text, so only VoiceOver is told in words.
+        public var needsWords: Bool { self != .removed && self != .restored }
         /// Whether the mail is out of every inbox because of this attempt.
         public var took: Bool { self == .removed }
         /// Whether nothing more will come for this attempt.
@@ -278,7 +281,10 @@ public enum MailRemoval {
     /// - Parameters:
     ///   - removed: `wasRemoved` of that mail.
     ///   - archived: The mail was in the archive, which no chat reads and only Alexander clears.
-    public static func departure(removed: Bool, archived: Bool = false) -> (word: String, symbol: String, sentence: String) {
+    ///   - archives: agent-mail on this Mac keeps an archive. A mail then also leaves the queue
+    ///     when its chat ended a day ago without reading it: unread, and not taken back.
+    public static func departure(removed: Bool, archived: Bool = false, archives: Bool = false)
+        -> (word: String, symbol: String, sentence: String) {
         if archived {
             return removed
                 ? ("removed", "trash", "No longer in your archive: you removed it.")
@@ -288,8 +294,9 @@ public enum MailRemoval {
         return removed
             ? ("removed", "trash", "No longer in the queue: you removed it.")
             : ("left the queue", "checkmark.circle",
-               "No longer in the queue: its chat has read it, or it was answered or taken back. "
-                   + "This is the text as Vitals last saw it.")
+               "No longer in the queue: its chat has read it, or it was answered or taken back"
+                   + (archives ? ", or its chat ended and the mail is in your archive" : "")
+                   + ". This is the text as Vitals last saw it.")
     }
 
     /// What the window says after an attempt on this mail. Mail in the archive has no chat that
@@ -334,15 +341,26 @@ public enum MailRemoval {
         }
     }
 
+    /// What an agent-mail from before 2026-12-26 writes when a mail is named by its row number: it
+    /// takes `n123` for a broken message ID and says so in Python's words, before it opens its
+    /// store (`uuid_text` at the top of `queue_drop` and `queue_restore`, dotfiles 85aec5c).
+    static let rowUnknown = "badly formed hexadecimal UUID string"
+
     /// What to say when agent-mail refused the Undo or could not be run.
-    public static func undoFailure(_ detail: String) -> Outcome {
-        .undoFailed(reason(detail))
+    /// - Parameter byRow: The mail has no ID and was named by its row number.
+    public static func undoFailure(_ detail: String, byRow: Bool = false) -> Outcome {
+        byRow && detail.contains(rowUnknown)
+            ? .undoFailed("agent-mail on this Mac cannot put back a mail without an ID yet.")
+            : .undoFailed(reason(detail))
     }
 
     /// What to say when agent-mail refused or could not be run. An agent-mail from before
     /// 2026-12-24 does not know the command and names it as an invalid choice.
-    public static func failure(_ detail: String) -> Outcome {
-        .failed(reason(detail))
+    /// - Parameter byRow: The mail has no ID and was named by its row number.
+    public static func failure(_ detail: String, byRow: Bool = false) -> Outcome {
+        byRow && detail.contains(rowUnknown)
+            ? .failed("agent-mail on this Mac cannot remove a mail without an ID yet.")
+            : .failed(reason(detail))
     }
 
     /// agent-mail's reason in one sentence: the last line of what it wrote.

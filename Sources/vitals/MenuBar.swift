@@ -81,7 +81,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var checklistWatch: DispatchSourceFileSystemObject?
     private var checklistReloadTask: Task<Void, Never>?
     private var checklistReloadDirty = false
-    private lazy var waitingItem = WaitingStatusItem { [weak self] in self?.checklistPanel.openForYou() }
+    private lazy var waitingItem: WaitingStatusItem = {
+        let item = WaitingStatusItem { [weak self] in self?.checklistPanel.openForYou() }
+        item.readings = { [weak self] in
+            guard let window = self?.statusItem.button?.window, let screen = window.screen ?? NSScreen.main else { return nil }
+            return (Double(screen.frame.maxX - window.frame.minX), window.occlusionState.contains(.visible))
+        }
+        return item
+    }()
     private var waitingWatch = WaitingWatch(
         known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
     private let humanEventDispatcher = ChecklistHumanEventDispatcher()
