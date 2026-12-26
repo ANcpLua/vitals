@@ -51,8 +51,8 @@ Vitals needs macOS 27.0 (since 2026-12-09), so the code uses its API without ava
 checks. The [public CI workflow](.github/workflows/ci.yml) runs `./pack.sh check` on
 GitHub's `xcode-27` runner (macOS 27 on arm64) for each pushed revision. Use that command
 for a local release check. For a runtime or installer change, `./install.sh` runs the same
-full gate before installing the signed bundle, without the core's four minutes of real processes when
-the core is the installed one. Exercise the changed surface through the
+full gate before installing the signed bundle. Both leave out the core's four minutes of real processes
+when the core is the installed one. Exercise the changed surface through the
 installed app. For docs-only changes, verify the paths, commands and examples against source.
 
 A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.

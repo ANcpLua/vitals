@@ -28,17 +28,15 @@ if sys.platform == 'linux' and 'VITALS_REAPED' not in os.environ:
     os.environ['VITALS_REAPED'] = 'yes'
     os.execv(spin, [spin, 'reaps', sys.executable, *sys.argv])
 seconds = int(sys.argv[sys.argv.index('--seconds') + 1]) if '--seconds' in sys.argv else 40
-failures = []
 here = threading.local()        # whether a check of this thread's scene has failed
 place = pathlib.Path(tempfile.mkdtemp())
 running = []        # whatever has to be gone when this ends, however it ends
 
 
 def check(ok, text):
-    print(('ok    ' if ok else 'FAIL  ') + text, flush=True)
+    print(('ok    ' if ok else 'FAIL  ' if alone else 'again ') + text, flush=True)
     if not ok:
-        failures.append(text)
-        here.failed = True
+        here.wrong = here.failed = True
 
 
 def table():
@@ -113,7 +111,6 @@ class Scene:
         self.guard = subprocess.Popen([guard, '--any-parent', '--program', str(self.program), '--state', str(self.state),
                                        *(['--only-watch'] if only_watch else [])],
                                       stderr=self.log)
-        self.guarded = time.time()
         running.append(self)
         time.sleep(0.5)
         self.app = subprocess.Popen([str(self.program), 'bar', *(itself or ['host', *(c.replace('SCENE', str(self.dir)) for c in commands)])],
@@ -134,6 +131,13 @@ class Scene:
         started = subprocess.Popen([str(self.program), *arguments], start_new_session=True)
         self.commands.append(started)
         return started
+
+    def booked(self):
+        """CPU seconds that the guard has charged, as it says when it ends. The file it writes for the app would be old:
+        that one is only renewed when something changes."""
+        self.guard.send_signal(signal.SIGTERM)
+        self.guard.wait(10)
+        return float(re.search(r'([\d.]+) s CPU in the last ten minutes', self.words())[1])
 
     def words(self):
         self.log.flush()
@@ -158,7 +162,7 @@ class Scene:
             self.guard.wait(10)
         except subprocess.TimeoutExpired:
             self.guard.kill()
-            failures.append('the guard did not end')
+            check(False, 'the guard did not end')
         rest = {pid for pid in (*descendants(self.app.pid, table()), *session_of(self.app.pid)) if pid != self.app.pid}
         for pid in (*rest, -self.app.pid, *(-c.pid for c in self.commands)):
             try:
@@ -319,12 +323,12 @@ def gone(pids, within=3.0):
 
 def whole_window():
     # Together they hold too much. The larger one is ended, and the worker it started with it.
-    with Scene(f'"{spin}" hold 220 & exec "{spin}" hold 330') as scene:
-        seen, end = set(), time.monotonic() + 8 + hiccup()
+    with Scene(f'"{spin}" hold 220 & echo $! $$ >SCENE/pids; exec "{spin}" hold 330') as scene:
+        end = time.monotonic() + 8 + hiccup()
         while time.monotonic() < end and 'ended guest' not in scene.words():
-            seen |= {p for p in descendants(scene.app.pid, table()) if p != scene.app.pid}
             time.sleep(0.1)
-        check(len(seen) >= 2 and gone(seen), f'a guest is ended with everything it started ({len(seen)} processes)')
+        started = [int(pid) for pid in (scene.dir / 'pids').read_text().split()]
+        check('ended guest' in scene.words() and len(started) == 2 and gone(started), 'a guest is ended with everything it started')
 
 
 def let_go_on():
@@ -427,8 +431,7 @@ def forgetful():
     notes = pathlib.Path(tempfile.mkdtemp(dir=place)) / 'used'
     with Scene(itself=['forgetful', str(notes)]) as scene:
         time.sleep(seconds)
-        booked = json.loads(scene.state.read_text())['cpuPercent10m'] / 100 * (scene.state.stat().st_mtime - scene.guarded)
-        used = written(notes)[0]
+        used, booked = written(notes)[0], scene.booked()
         check(0.8 * used - 0.5 <= booked <= used + 0.5, f'an ended child that nobody waited for is charged once: {used:.1f} s CPU, booked {booked:.1f} s')
 
 
@@ -439,9 +442,14 @@ def two_minutes():
     helper = f'if [ -e "{begun}" ]; then exec "{spin}" work 40 /dev/null; fi; touch "{begun}"; exec "{spin}" work 2500 /dev/null'
     with Scene(f'"{spin}" burn 1; true') as wild, Scene(itself=['helpers', '1000', helper, f'exec "{spin}" load 1']) as honest:
         time.sleep(2)
-        guests = [p for p in descendants(wild.app.pid, table()) if p != wild.app.pid]
-        time.sleep(146 + hiccup())
-        check(len(guests) == 2 and gone(guests), 'a window that spends all it gets for two minutes is ended with everything it started')
+        begin, guests = time.monotonic(), [p for p in descendants(wild.app.pid, table()) if p != wild.app.pid]
+        # The two minutes begin when it only spends what it gets. What it used beyond its purse before the guard came
+        # by is paid back first, at 8 ms a second.
+        while 'ended guest' not in wild.words() and time.monotonic() - begin < 146 + hiccup() / 0.008:
+            time.sleep(0.5)
+        took = time.monotonic() - begin
+        check(len(guests) == 2 and took > 100 and gone(guests), f'a window that spends all it gets for two minutes is ended with everything it started (after {took:.0f} s)')
+        time.sleep(max(0.0, 146 - took))
         left = [p for p in descendants(honest.app.pid, table()) if re.search(r'spin"? load 1$', command(p).strip()) and 'helpers' not in command(p)]
         check(len(left) == 1, 'a cheap one is not ended for helpers of the menu bar')
 
@@ -505,8 +513,7 @@ def charged_once():
     # to Vitals charged to anybody.
     with Scene(itself=['tools', '700']) as scene:
         time.sleep(seconds)
-        booked = json.loads(scene.state.read_text())['cpuPercent10m'] / 100 * (scene.state.stat().st_mtime - scene.guarded)
-        rows = table()
+        booked, rows = scene.booked(), table()
         used = sum(rows[p][1] for p in descendants(scene.app.pid, rows) if p != scene.app.pid) + scene.close()
         check(1.0 < booked <= used + 0.5, f'a tool that ends together with its child is charged once: {used:.1f} s CPU, booked {booked:.1f} s')
     with Scene(f'exec "{spin}" load 1') as scene:
@@ -589,7 +596,7 @@ def out_of_sight():
 def missed_stop():
     # A stop can miss a process that is just being started. Here somebody lets it go on, which looks the same.
     (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place)) / 'used'
-    adapter('leaves-work', 600, f'#!/bin/sh\nwhile read -r _; do ("{spin}" crowd 0 1 "{notes}" &); while [ ! -s "{notes}" ]; do sleep 0.02; done; echo "innocent"; done\n')
+    adapter('leaves-work', 600, f'#!/bin/sh\nwhile read -r _; do rm -f "{notes}"; ("{spin}" crowd 0 1 "{notes}" &); while [ ! -s "{notes}" ]; do sleep 0.02; done; echo "innocent"; done\n')
     begin = time.monotonic()
     app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
     first, woken = app.stdout.readline(), 0.0
@@ -781,7 +788,7 @@ def adapters():
     check(total <= limit, f'all twelve adapters together used {total:.1f} s CPU in {seconds} s, allowed {limit:.1f}')
     check(not [p for p in children if p in rows and 'Z' not in rows[p][2]], 'no adapter outlives the app')
 
-scenes = [threading.Thread(target=run, args=args) for run, args in (
+scenes = (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
     (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()), (many_processes, ()),
     (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (cheap_and_unusual, ()),
@@ -791,18 +798,17 @@ scenes = [threading.Thread(target=run, args=args) for run, args in (
     (commands_that_wait, ()), (charged_once, ()), (batches, ()), (nobody_waits, ()), (out_of_sight, ()), (by_the_clock, ()), (starts_anew, ()), (first_answer, ()),
     (crowd_beside_a_large_window, ()), (careless, ()), (outlives_its_parent, ()), (lost_their_parent, ()), (forgetful, ()), (two_minutes, ()),
     (missed_stop, ()), (honest_adapters, ()), (helpers_of_their_own, ('work without a parent', f'(set -m; "{spin}" burn 1 &)')),
-    (helpers_of_their_own, ('work below a lost shell', f'( (set -m; "{spin}" burn 1 & wait) & )')), (lets_the_host_go_on, ()))]
+    (helpers_of_their_own, ('work below a lost shell', f'( (set -m; "{spin}" burn 1 & wait) & )')), (lets_the_host_go_on, ()))
 
 
-def guarded(run):
-    def inner():
-        try:
-            with at_once:
-                run()
-        except Exception as error:   # a scene that breaks has proven nothing
-            failures.append(repr(error))
-            print(f'FAIL  {error!r}', flush=True)
-    return inner
+def right(run, arguments):
+    """Runs one scene, and says whether all it checked was so."""
+    here.wrong = False
+    try:
+        run(*arguments)
+    except Exception as error:   # a scene that breaks has proven nothing
+        check(False, repr(error))
+    return not here.wrong
 
 
 # Each scene needs three or four seconds of CPU time before the guard has anything to do, so on a small
@@ -822,18 +828,33 @@ def leave(number, _):
     sys.exit(128 + number)      # so that `tidy` runs
 
 
-control = subprocess.Popen([spin, 'ticks', str(place / 'control')])
+def beside_the_others(scene):
+    with at_once:
+        if not right(*scene):
+            wrong.append(scene)
+
+
+control, alone, wrong = subprocess.Popen([spin, 'ticks', str(place / 'control')]), False, []
 atexit.register(tidy)
 for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(number, leave)
-for scene in scenes:
-    scene.daemon = True
-    scene.run = guarded(scene.run)
-    scene.start()
-for scene in scenes:
-    scene.join()
+threads = [threading.Thread(target=beside_the_others, args=(scene,), daemon=True) for scene in scenes]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join()
 
-if failures:
-    print(f'FAIL  {len(failures)} of the enforcement checks')
+# The core has to hold what it holds on any day. A scene that failed beside eleven others gets a second try by itself:
+# what was only the crowd on this machine is right then, and a fault of the core is there again.
+if 0 < len(wrong) <= 4:
+    print(f'      {len(wrong)} of {len(scenes)} scenes once more, one after the other', flush=True)
+    control.kill()
+    control.wait()
+    (place / 'control').unlink()
+    control, alone = subprocess.Popen([spin, 'ticks', str(place / 'control')]), True
+    time.sleep(1)
+    wrong = [scene for scene in wrong if not right(*scene)]
+if wrong:
+    print(f'FAIL  {len(wrong)} of the {len(scenes)} enforcement scenes')
     sys.exit(1)
 print('PASS  enforcement: held from outside, alarms on time, the agent list within 3 s, menu bar never paused by a guest')

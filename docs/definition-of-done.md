@@ -99,10 +99,11 @@ throttled.
 
 ## Checks
 
-`./pack.sh check` runs all of them. `install.sh` leaves out `enforce.py` and `seal_test.py`, which run real
-processes for four minutes, when the core is the installed one. An update to a new core leaves them to CI and waits
-until they have passed there: the updater is a throttled job on a Mac without a fan. `core/build.sh DIRECTORY`
-builds the core alone, on macOS and Linux.
+CI runs all of them for each push. `./pack.sh check` and `install.sh` leave out `enforce.py` and `seal_test.py`,
+which run real processes for four minutes, when the core is the installed one. An update to a new core leaves them
+to CI and waits until they have passed there: the updater is a throttled job on a Mac without a fan.
+`core/build.sh DIRECTORY` builds the core alone, on macOS and Linux. A scene of `enforce.py` that fails beside the
+others gets a second try by itself.
 
 - `core/test/check.c`: the rule against idle, bursts, ten busy cores and random load.
 - `core/test/enforce.py`: the real guard and host against processes that run wild, hold 600 MB, hang, come by the

@@ -59,7 +59,7 @@ pack() (
         return 2
     fi
 
-    local stage app products digest seal
+    local stage app products digest seal installed
     local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
     if [[ -n $output ]]; then
         mkdir -p "$output"
@@ -113,9 +113,10 @@ pack() (
         fi
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
         "$stage/core/check"
-        # These two run real processes for four minutes. install.sh names a core that has passed them already, so an
-        # update does not repeat them: main moves several times a day, and the Mac has no fan.
-        if [[ ${VITALS_CORE_CHECKED:-} == "$seal" ]]; then
+        # These two run real processes for four minutes, on a Mac without a fan. A core that is installed has passed
+        # them, and install.sh names one that CI has passed. CI itself always runs them.
+        installed=$(plutil -extract VitalsCoreSeal raw -o - "$HOME/Applications/Vitals.app/Contents/Info.plist" 2>/dev/null || true)
+        if [[ -z ${CI:-} && ( $seal == "$installed" || $seal == "${VITALS_CORE_CHECKED:-}" ) ]]; then
             echo "ok    the core $seal has passed the seal and enforcement checks before: it is installed, or CI ran them"
         else
             python3 -I core/test/seal_test.py

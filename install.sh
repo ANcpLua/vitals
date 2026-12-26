@@ -411,8 +411,8 @@ packed=no
 if [[ $mode == install ]] || ! bundle_current; then
     # Before the build and its checks, which take minutes, and again for what was built.
     check_core "$(sealed_core)"
-    core_checked=$(plutil -extract VitalsCoreSeal raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)
-    if [[ -n $published_commit && $core_checked != "$(sealed_core)" ]]; then
+    core_checked=
+    if [[ -n $published_commit && $(plutil -extract VitalsCoreSeal raw -o - "$app/Contents/Info.plist" 2>/dev/null) != "$(sealed_core)" ]]; then
         core_held_in_ci || defer_publication 'CI has not passed this new core on macOS 27 yet.'
         core_checked=$(sealed_core)
     fi
