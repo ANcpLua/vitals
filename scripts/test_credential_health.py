@@ -135,6 +135,24 @@ class HealthTests(unittest.TestCase):
         self.assertNotIn('MCP_URL', env, 'a routing option the entry does not set must not come from the env file')
         self.assertEqual(env['UNRELATED'], 'kept')
 
+    def test_write_keychain_hex_encodes_secret_and_rejects_control_chars(self):
+        captured = []
+        secret = "tok'en \"with\" \\slash\nand spaces"
+        def fake_command(arguments, input_text=None):
+            captured.append((arguments, input_text))
+            return 0, ''
+        with patch.object(h, 'command', side_effect=fake_command), patch.object(h, 'keychain', return_value=secret):
+            h.write_keychain('svc "a"\\b', 'acct name', secret)
+        self.assertEqual(len(captured), 1)
+        args, line = captured[0]
+        self.assertEqual(args, ['/usr/bin/security', '-i'])
+        self.assertIn('-s "svc \\"a\\"\\\\b"', line)
+        self.assertIn('-a "acct name"', line)
+        self.assertIn('-X ' + secret.encode('utf-8').hex() + '\n', line)
+        self.assertNotIn("'", line)
+        with self.assertRaises(h.ProbeError):
+            h.write_keychain('svc\nbad', 'acct', 'secret')
+
 
 class RegistryHealthTests(unittest.TestCase):
     def setUp(self):

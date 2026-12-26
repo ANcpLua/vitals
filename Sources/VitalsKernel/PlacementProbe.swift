@@ -89,7 +89,7 @@ public final class PlacementProbe: @unchecked Sendable {
         state.withLock { s in
             let pending = s.socket >= 0 ? Self.unacked(s.socket) : 0
             let reading = Reading(
-                ackedBytes: s.written - Int64(pending),
+                ackedBytes: max(0, s.written - Int64(pending)),
                 pingMs: s.pingMs,
                 lostPing: s.lostSinceRead,
                 uploading: s.uploading,
@@ -137,7 +137,7 @@ public final class PlacementProbe: @unchecked Sendable {
         state.withLock { $0.socket = fd }
         defer {
             state.withLock { s in
-                s.written -= Int64(Self.unacked(fd))
+                s.written = max(0, s.written - Int64(Self.unacked(fd)))
                 s.socket = -1
             }
             close(fd)

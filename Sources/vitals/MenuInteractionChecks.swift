@@ -64,6 +64,7 @@ enum MenuInteractionChecks {
         }
         try checkBoardOrder(now: now, telemetry: telemetry)
         try checkTitles(now: now, telemetry: telemetry)
+        try checkNarrowButton()
         // Copy all always prints every agent, including hidden detached workers and cold sessions.
         let copyAll = model.copyAllText()
         guard copyAll.contains("Background skill check"),
@@ -197,7 +198,7 @@ enum MenuInteractionChecks {
                     // It opens like any other card, by click and by VoiceOver.
                     var toggled = 0
                     card.onToggleExpand = { _ in toggled += 1 }
-                    _ = card.perform(Selector(("cardClicked")))
+                    card.cardClicked()
                     guard card.accessibilityPerformPress(), toggled == 2 else {
                         throw CommandError.failure("An agent without a mail address cannot be expanded (\(toggled) of 2).")
                     }
@@ -239,6 +240,16 @@ enum MenuInteractionChecks {
         }
         guard model.resumeCommand(row(1)) == "claude --resume \(id)", model.resumeCommand(row(2)) == nil, model.resumeCommand(row(3)) == nil else {
             throw CommandError.failure("Something else than a session ID goes into a command.")
+        }
+    }
+
+    /// AppKit turns a negative width round, and the title of a button narrower than its margin stood out on the left.
+    private static func checkNarrowButton() throws {
+        let button = PillButton(symbol: nil, title: "claude --resume", accessibility: "Copy")
+        button.frame = NSRect(x: 0, y: 0, width: 2, height: 22)
+        button.layout()
+        guard let title = button.subviews.first(where: { $0 is NSTextField }), title.frame.minX >= 0 else {
+            throw CommandError.failure("The title of a narrow button stands out on the left.")
         }
     }
 
