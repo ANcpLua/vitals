@@ -468,7 +468,7 @@ extension ChecklistPanel {
         try first.edit(item: pressed, text: "Human: press the new button and say whether its window opens",
                        actor: lead, date: ago(hours: 1))
 
-        var second = try WorkChecklist(title: "Example: tidy the notes", workspace: "~/Projects/notes", actor: lead,
+        var second = try WorkChecklist(title: "Example: tidy the notes", workspace: "~/Projects/example", actor: lead,
                                        date: ago(days: 380))
         try second.add("Human: choose the release day", actor: helper, date: ago(days: 379))
 

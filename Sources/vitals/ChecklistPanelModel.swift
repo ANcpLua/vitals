@@ -33,6 +33,8 @@ enum ChecklistPane {
 @MainActor
 final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var lists: [WorkChecklist] = []
+    /// The project each open list belongs to, by the list's ID.
+    @Published private(set) var groups: [String: ChecklistGroups.Group] = [:]
     @Published private(set) var peers: [AgentMailPeer] = []
     @Published private(set) var loadError: String?
     @Published var editError: String?
@@ -186,6 +188,7 @@ final class ChecklistPanelModel: ObservableObject {
     private func reload() {
         do {
             lists = try store.lists()
+            groups = ChecklistGroups.of(lists.map(ChecklistSummary.init))
             let valid: Bool
             switch selection {
             case .forYou: valid = showsForYou
