@@ -340,7 +340,9 @@ func runMailQueueChecks() {
         let relayedText = String(decoding: (try? relayed.json()) ?? Data(), as: UTF8.self)
         let relayedObject = (try? JSONSerialization.jsonObject(with: Data(relayedText.utf8))) as? [String: Any]
         let relayedMails = (relayedObject?["groups"] as? [[String: Any]])?.flatMap { $0["mails"] as? [[String: Any]] ?? [] } ?? []
-        expect(relayed.groups.map(\.id) == report.groups.map(\.id) && relayed.groups.map(\.count) == report.groups.map(\.count)
+        expect(MailQueueRelayReport.groupIDs == ["unread", "unanswered", "yours"]
+               && relayed.groups.map(\.id) == MailQueueRelayReport.groupIDs
+               && relayed.groups.map(\.count) == report.groups.prefix(3).map(\.count)
                && relayed.groups.map(\.mails.count) == [20, 0, 0]
                && relayed.groups[0].mails.map(\.id) == report.groups[0].mails.suffix(20).reversed().map(\.id)
                && relayed.summary == report.summary && relayed.unread == report.unread && relayed.testQueue

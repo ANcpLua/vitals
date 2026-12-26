@@ -110,6 +110,9 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
 public struct MailQueueRelayReport: Encodable, Equatable, Sendable {
     /// Alexander's limit of 2026-12-26.
     public static let mailLimit = 20
+    /// The groups a web chat reads: mail that is on its way. A group the window gets later, such as
+    /// the mail Alexander removed, stays on the Mac until it is named here.
+    public static let groupIDs = ["unread", "unanswered", "yours"]
 
     public struct Chat: Encodable, Equatable, Sendable {
         public let address: String
@@ -162,11 +165,12 @@ public struct MailQueueRelayReport: Encodable, Equatable, Sendable {
         unanswered = report.unanswered
         heldForYou = report.heldForYou
         olderMailLeftOut = report.olderMailLeftOut
-        let longestWaiting = report.groups.enumerated()
+        let passed = report.groups.filter { Self.groupIDs.contains($0.id) }
+        let longestWaiting = passed.enumerated()
             .flatMap { index, group in group.mails.map { (group: index, sentAt: $0.sentAt) } }
             .sorted { ($0.sentAt, $0.group) < ($1.sentAt, $1.group) }
             .prefix(Self.mailLimit)
-        groups = report.groups.enumerated().map { index, group in
+        groups = passed.enumerated().map { index, group in
             // A group lists its newest mail first, so its longest waiting are its last.
             let named = group.mails.suffix(longestWaiting.count(where: { $0.group == index })).reversed()
             return Group(id: group.id, title: group.title, count: group.count, mails: named.map { mail in
