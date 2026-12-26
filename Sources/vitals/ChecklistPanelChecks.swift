@@ -466,7 +466,7 @@ extension ChecklistPanel {
         if waiting.count > 1 { notices[waiting[1]] = [ChecklistTickNotice(recipient: "helper-agent", reach: .unreachable)] }
         panel.model.noteTold(notices)
         var images: [(name: String, image: NSBitmapImageRep)] = []
-        for (suffix, appearance, width) in [("", NSAppearance.Name.darkAqua, 720.0), ("-light", .aqua, 900)] {
+        for (suffix, appearance, width) in [("", NSAppearance.Name.darkAqua, 1120.0), ("-light", .aqua, 1360)] {
             panel.appearance = NSAppearance(named: appearance)
             panel.setContentSize(NSSize(width: width, height: 620))
             panel.model.select(.forYou)
@@ -501,7 +501,7 @@ extension ChecklistPanel {
                     }
                 }
             }
-            .padding(12).frame(width: 520).background(ground)
+            .padding(12).frame(width: 800).background(ground)
         }
         let renderer = ImageRenderer(content: HStack(spacing: 0) { column(Color(white: 0.15)); column(Color(white: 0.95)) })
         renderer.scale = 2

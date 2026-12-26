@@ -59,7 +59,8 @@ lists of a project are blocks of one colour, stacked under its name. Drag a bloc
 another project's stack, which it then belongs to; drag the name to move the whole stack. ⌥↑ and
 ⌥↓ move the selected block, and VoiceOver has actions for it. Your order stays until you change it, and new
 lists come first in their stack. Agents read the order and cannot change it. A block says what is left, such as `4 left`, and whose list it is: the
-agent's address, below it the title of its chat and the names it had before, which the opened list shows in full. Lists whose items are all ticked stand under **All ticked** until
+agent's address, below it the title of its chat and the names it had before. Drag the edge
+beside the blocks to make them wider or narrower. Lists whose items are all ticked stand under **All ticked** until
 somebody finishes them. **Hand 5 open lists of vitals to one agent…** puts the project's open lists into one
 message for one warm agent, so that you need not wake a cold one for each list. Check or uncheck an item, or add a line to steer the
 agent working on that list. Under each item stands when it was added,

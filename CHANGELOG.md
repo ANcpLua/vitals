@@ -2,6 +2,11 @@
 
 ## 2026-12-26
 
+- **Checklists: the blocks are twice as wide, with larger words.** Alexander asked for the left side twice as large; at 290 points at most it cut titles and names off.
+  - **520 points** in place of 190 to 290, titles in 20 points in place of 13, badges and names in 15 in place of 10. A title has up to three lines and the names two.
+  - **The window** opens with 1120 x 720 points in place of 720 x 470. A window kept from before grows to that once, as far as the screen has room.
+  - **The edge** beside the blocks can be dragged, moved with the arrow keys and with VoiceOver, and the width stays after closing and after a restart.
+  - **Not proven yet:** dragging the edge on the installed app.
 - **Checklists: what counts on a block stands out.** On the coloured blocks everything was small and white, and the blocks of one stack ran into one area.
   - **Counter colours.** Each block colour has one opposite to it. What is left and the agent stand in badges of that colour, with a contrast of at least 4.5.
   - **What is left** in place of what is done: `4 left` for `9/13`, and `done`.

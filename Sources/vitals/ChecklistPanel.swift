@@ -10,6 +10,8 @@ final class ChecklistPanel: NSPanel {
     private let defaults: UserDefaults?
     private static let openKey = "ChecklistPanelOpen"
     private static let selectionKey = "ChecklistPanelSelection"
+    private static let sidebarKey = "ChecklistPanelSidebarWidth"
+    private static let size = NSSize(width: 1120, height: 720)
 
     static func wasLeftOpen(in defaults: UserDefaults) -> Bool {
         defaults.bool(forKey: openKey)
@@ -32,8 +34,10 @@ final class ChecklistPanel: NSPanel {
         model.selectionChanged = { [defaults] selection in
             defaults?.set(selection?.persistedValue, forKey: Self.selectionKey)
         }
+        model.sidebarWidth = defaults?.object(forKey: Self.sidebarKey) as? Double
+        model.keepSidebarWidth = { [defaults] in defaults?.set($0, forKey: Self.sidebarKey) }
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 470),
+            contentRect: NSRect(origin: .zero, size: Self.size),
             styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -42,10 +46,28 @@ final class ChecklistPanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        contentMinSize = NSSize(width: 560, height: 360)
+        contentMinSize = NSSize(width: 600, height: 360)
         center()
         // In the menu app the panel keeps its place and size across restarts.
-        if defaults != nil { setFrameAutosaveName("ChecklistPanel") }
+        if defaults != nil {
+            if !setFrameUsingName("ChecklistPanelWide") {
+                // The place kept until 2026-12-26 is from a window with a narrow column. It grows once.
+                setFrameUsingName("ChecklistPanel")
+                growToStandardSize()
+            }
+            setFrameAutosaveName("ChecklistPanelWide")
+        }
+    }
+
+    private func growToStandardSize() {
+        guard let room = (screen ?? NSScreen.main)?.visibleFrame else { return }
+        var grown = frame
+        grown.size.width = min(max(frame.width, Self.size.width), room.width)
+        grown.size.height = min(max(frame.height, Self.size.height), room.height)
+        grown.origin.x = min(max(frame.minX, room.minX), room.maxX - grown.width)
+        // The title bar stays where it was, as far as there is room below it.
+        grown.origin.y = min(max(frame.maxY - grown.height, room.minY), room.maxY - grown.height)
+        setFrame(grown, display: false)
     }
 
     func attachContentIfNeeded() {
