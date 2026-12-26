@@ -164,6 +164,23 @@ public enum MailRemoval {
             default: true
             }
         }
+
+        /// The words on the strip over the text of a mail that this attempt took out and that is
+        /// still open. Few expect to read once more what they just removed, so the window puts a
+        /// frame around that text and says until when it stays.
+        public var stillShown: String? {
+            took ? "Removed. Still here to read until you select another mail or close the window." : nil
+        }
+    }
+
+    /// What the window says of an opened mail that is no longer in the queue. Vitals knows why
+    /// only where its own removal took the mail out.
+    public static func departure(after outcome: Outcome?) -> (word: String, symbol: String, sentence: String) {
+        outcome?.took == true
+            ? ("removed", "trash", "No longer in the queue: you removed it.")
+            : ("left the queue", "checkmark.circle",
+               "No longer in the queue: its chat has read it, or it was answered or taken back. "
+                   + "This is the text as Vitals last saw it.")
     }
 
     public static func outcome(of answer: QueueDropAnswer) -> Outcome {

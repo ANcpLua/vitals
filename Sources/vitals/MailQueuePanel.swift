@@ -69,6 +69,13 @@ final class MailQueueModel: ObservableObject {
         case elsewhere, list, text
     }
 
+    /// Whether the window stays in front of other windows. Remembered across closes and restarts.
+    @Published private(set) var lock: WindowLock
+    /// The window follows the lock.
+    var lockChanged: @MainActor (WindowLock) -> Void = { _ in }
+    private let defaults: UserDefaults
+    static let lockedKey = "mailQueuePanelLocked"
+
     private var isOpen = false
     private var watch: Task<Void, Never>?
     /// True while a read of the store is under way.
@@ -76,9 +83,10 @@ final class MailQueueModel: ObservableObject {
     private var readAgain = false
 
     /// - Parameter currentName: The roster's present name for a stored one, or nil to keep it.
+    /// - Parameter defaults: Where the lock is remembered.
     init(store: MailQueueStore, isTestQueue: Bool = false, remover: MailRemover? = nil,
          currentName: @escaping @MainActor (String) -> String? = { _ in nil },
-         pause: Duration = .seconds(2),
+         pause: Duration = .seconds(2), remembering defaults: UserDefaults = .standard,
          writePasteboard: @escaping @MainActor (String) -> Void = { text in
              NSPasteboard.general.clearContents()
              NSPasteboard.general.setString(text, forType: .string)
@@ -89,6 +97,15 @@ final class MailQueueModel: ObservableObject {
         self.currentName = currentName
         self.pause = pause
         self.writePasteboard = writePasteboard
+        self.defaults = defaults
+        _lock = Published(initialValue: WindowLock(isLocked: defaults.bool(forKey: MailQueueModel.lockedKey)))
+    }
+
+    /// The lock button and Command-L. Nothing but the window's level changes.
+    func toggleLock() {
+        lock = lock.toggled
+        defaults.set(lock.isLocked, forKey: Self.lockedKey)
+        lockChanged(lock)
     }
 
     /// What the window lists: everything, or one chat's mail.
@@ -433,6 +450,14 @@ final class MailQueuePanel: NSPanel {
         center()
         if autosave { setFrameAutosaveName("MailQueuePanel") }
         model.isInView = { [weak self] in self?.isInView == true }
+        level = MailQueuePanel.level(for: model.lock)
+        model.lockChanged = { [weak self] lock in self?.level = MailQueuePanel.level(for: lock) }
+    }
+
+    /// Unlocked, the window lies among the other applications' windows, and a click in one of them
+    /// covers it. Locked, it floats above them as the clipboard panel does, until it is closed.
+    static func level(for lock: WindowLock) -> NSWindow.Level {
+        lock.isLocked ? .floating : .normal
     }
 
     override var canBecomeKey: Bool { true }
@@ -544,8 +569,8 @@ final class MailQueuePanel: NSPanel {
             return
         }
         makeKeyAndOrderFront(nil)
-        // A choice in the status menu can leave the other application active, and this panel sits
-        // at the normal level. Raise it once above that application's windows.
+        // A choice in the status menu can leave the other application active, and an unlocked
+        // panel sits at the normal level. Raise it once above that application's windows.
         orderFrontRegardless()
     }
 
@@ -571,6 +596,10 @@ final class MailQueuePanel: NSPanel {
             let key = event.charactersIgnoringModifiers
             if key == "w" {
                 close()
+                return true
+            }
+            if key == "l" {
+                model.toggleLock()
                 return true
             }
             if let text = firstResponder as? NSTextView {
@@ -630,19 +659,22 @@ struct MailQueueView: View {
 
     private func header(_ shown: MailQueue) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Mail between agents that is on its way")
-                        .font(.headline)
-                    Text("Your own mailbox is in Messages, and held mail is decided in Waiting for you.")
-                        .font(.caption)
+            HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Mail between agents that is on its way")
+                            .font(.headline)
+                        Text("Your own mailbox is in Messages, and held mail is decided in Waiting for you.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(shown.summary.text)
+                        .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .accessibilityLabel("In this list: \(shown.summary.text)")
                 }
-                Spacer()
-                Text(shown.summary.text)
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("In this list: \(shown.summary.text)")
+                MailQueueLockButton(lock: model.lock) { model.toggleLock() }
             }
             if model.isTestQueue {
                 Label("Test queue: invented mail from the folder that \(MailQueueStore.directoryKey) names.",
@@ -709,17 +741,19 @@ struct MailQueueView: View {
                 ForEach(QueuedMail.Group.allCases, id: \.self) { group in
                     let mails = shown.mails(in: group)
                     if !mails.isEmpty {
-                        Section("\(group.title) · \(mails.count)") {
+                        Section {
                             ForEach(mails) { mail in
                                 MailQueueRowView(mail: mail, now: model.now)
                                     .tag(mail.id)
                             }
+                        } header: {
+                            MailQueueHeading("\(group.title) · \(mails.count)")
                         }
                     }
                 }
                 if !shown.elsewhere.isEmpty {
                     // With its count, the sections add up to the number in the header.
-                    Section("At the relay only · \(shown.elsewhere.reduce(0) { $0 + $1.count })") {
+                    Section {
                         ForEach(shown.elsewhere) { rest in
                             Label(rest.sentence, systemImage: "cloud")
                                 .font(.callout)
@@ -727,6 +761,8 @@ struct MailQueueView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .selectionDisabled()
                         }
+                    } header: {
+                        MailQueueHeading("At the relay only · \(shown.elsewhere.reduce(0) { $0 + $1.count })")
                     }
                 }
             }
@@ -755,6 +791,49 @@ struct MailQueueView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
+
+/// The heading of one list. It stays at the top while its rows scroll under it, so it is a bar
+/// with a ground of its own. With the list's ground and only a hairline below it, a tag that was
+/// cut at the heading looked as if it ran into the heading: Alexander's picture of 2026-12-26,
+/// seen again that day on the installed app with Increase contrast and Reduce transparency on.
+struct MailQueueHeading: View {
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Color(nsColor: .labelColor))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, Self.inset)
+            // The list keeps its own space around a heading. The bar reaches past it to both
+            // edges, and what is too much of it the list cuts off.
+            .background { MailQueueHeadingGround().padding(.horizontal, -Self.reach).padding(.vertical, -Self.overhang) }
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    static let inset: CGFloat = 5
+    static let reach: CGFloat = 40
+    static let overhang: CGFloat = 2
+}
+
+/// The bar under a heading: the list's ground with the label's colour laid over it, and a line
+/// below. A colour of its own with a fixed share of opacity and no system style, so that it is a
+/// step away from the list in dark and light and with Increase contrast (`MailQueueChip`).
+struct MailQueueHeadingGround: View {
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color(nsColor: .textBackgroundColor)
+            Color(nsColor: .labelColor).opacity(Self.step)
+            Color(nsColor: .separatorColor).frame(height: 1)
+        }
+    }
+
+    /// The label colour's share: enough to tell the bar from the list, and less than a tag's
+    /// ground, so that a tag still shows as a tag where the bar cuts it.
+    static let step = 0.12
 }
 
 /// A word in a capsule: where a mail is, what kind it is.
@@ -904,8 +983,13 @@ private struct MailQueueDetailView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // Why it left is known only where this window's own removal took it out.
+            let departure = MailRemoval.departure(after: model.removalOutcome(for: mail))
+            // The text of a mail that was just removed is still here, which few expect: a frame
+            // with a strip on top says so where the text is.
+            let stillShown = left ? model.removalOutcome(for: mail)?.stillShown : nil
             HStack(spacing: 6) {
-                Label(left ? "left the queue" : mail.place.word, systemImage: left ? "checkmark.circle" : mail.place.symbol)
+                Label(left ? departure.word : mail.place.word, systemImage: left ? departure.symbol : mail.place.symbol)
                     .font(.callout.weight(.medium))
                     .foregroundStyle(left ? Color(nsColor: .secondaryLabelColor) : mail.place.tint)
                 MailQueueChip(mail.kind.word)
@@ -913,9 +997,7 @@ private struct MailQueueDetailView: View {
                 if mail.longText != nil { MailQueueChip("long") }
             }
             .accessibilityElement(children: .combine)
-            Text(left
-                 ? "No longer in the queue: its chat has read it, or it was answered or taken back. This is the text as Vitals last saw it."
-                 : mail.place.sentence(recipient: mail.recipient))
+            Text(left ? departure.sentence : mail.place.sentence(recipient: mail.recipient))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -926,9 +1008,22 @@ private struct MailQueueDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Divider()
-            MailQueueTextView(text: model.text(of: mail))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .text, inset: -5))
+            VStack(alignment: .leading, spacing: 0) {
+                if let stillShown { MailQueueRemovedStrip(words: stillShown) }
+                MailQueueTextView(text: model.text(of: mail))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .text, inset: -5))
+                    // Room for the keyboard's frame inside the frame of a removed mail.
+                    .padding(stillShown == nil ? 0 : MailQueueRemovedStrip.room)
+            }
+            .overlay {
+                if stillShown != nil {
+                    RoundedRectangle(cornerRadius: MailQueueRemovedStrip.corner, style: .continuous)
+                        .strokeBorder(Color(nsColor: .labelColor).opacity(MailQueueRemovedStrip.edge), lineWidth: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             if let sha = mail.longText, model.fullTexts[sha] == nil {
                 if model.missingFullTexts.contains(sha) {
                     Label("agent-mail no longer keeps the full text of this long message.", systemImage: "exclamationmark.triangle")
@@ -1008,6 +1103,132 @@ private struct MailQueueDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// The strip on top of the text of a mail that was just removed and is still open. With the frame
+/// around the text it shows where the removed mail still stands, so that nobody has to gather it
+/// from a sentence at the window's foot.
+struct MailQueueRemovedStrip: View {
+    let words: String
+
+    var body: some View {
+        Label(words, systemImage: "trash")
+            .font(.callout.weight(.medium))
+            .foregroundStyle(Color(nsColor: .labelColor))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background {
+                UnevenRoundedRectangle(topLeadingRadius: Self.corner, bottomLeadingRadius: 0,
+                                       bottomTrailingRadius: 0, topTrailingRadius: Self.corner, style: .continuous)
+                    .fill(Color(nsColor: .labelColor).opacity(Self.ground))
+            }
+            .accessibilityElement(children: .combine)
+    }
+
+    static let corner: CGFloat = 7
+    /// Between the frame and the text, wider than the keyboard's frame around the text reaches.
+    static let room: CGFloat = 8
+    /// The strip's ground and the frame's line, as shares of the label colour over the window:
+    /// system fills are too faint to see as a frame with Increase Contrast off.
+    static let ground = 0.14
+    static let edge = 0.5
+}
+
+/// The lock at the window's top right, as the clipboard panel has it: an open lock, or a closed
+/// white one on red. Symbol, colour and filled shape change together, and the value says the state.
+struct MailQueueLockButton: View {
+    let lock: WindowLock
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        Representable(lock: lock, action: action)
+            .frame(width: Self.size.width, height: Self.size.height)
+            .background {
+                RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
+                    .fill(lock.isLocked ? Color(nsColor: Self.lockedGround) : Color.clear)
+            }
+    }
+
+    static let size = CGSize(width: 30, height: 24)
+    static let corner: CGFloat = 7
+    /// A red of its own under the white lock: white on the system red was about 2.8 to 1 in the
+    /// dark appearance with Increase Contrast, by that colour's published values (2026-12-26).
+    static let lockedGround = NSColor(srgbRed: 0.78, green: 0.12, blue: 0.12, alpha: 1)
+
+    private struct Representable: NSViewRepresentable {
+        let lock: WindowLock
+        let action: @MainActor () -> Void
+
+        func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+        func makeNSView(context: Context) -> MailQueueLockControl {
+            let button = MailQueueLockControl()
+            button.setButtonType(.pushOnPushOff)
+            button.title = ""
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            (button.cell as? NSButtonCell)?.showsStateBy = []
+            (button.cell as? NSButtonCell)?.highlightsBy = .contentsCellMask
+            button.target = context.coordinator
+            button.action = #selector(Coordinator.press(_:))
+            button.toolTip = WindowLock.toolTip
+            button.setAccessibilityRole(.checkBox)
+            button.setAccessibilitySubrole(.toggle)
+            button.setAccessibilityLabel(WindowLock.label)
+            button.setAccessibilityHelp(WindowLock.help)
+            button.setAccessibilityIdentifier("mailQueue.lock")
+            show(lock, on: button)
+            return button
+        }
+
+        func updateNSView(_ button: MailQueueLockControl, context: Context) {
+            context.coordinator.action = action
+            if button.lock != lock { show(lock, on: button) }
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: MailQueueLockControl, context: Context) -> CGSize? {
+            MailQueueLockButton.size
+        }
+
+        private func show(_ lock: WindowLock, on button: MailQueueLockControl) {
+            button.lock = lock
+            button.image = NSImage(systemSymbolName: lock.symbol, accessibilityDescription: nil)
+            button.state = lock.isLocked ? .on : .off
+            button.contentTintColor = lock.isLocked ? .white : .secondaryLabelColor
+            button.setAccessibilityValue(NSNumber(value: lock.isLocked))
+            button.setAccessibilityValueDescription(lock.value)
+        }
+
+        @MainActor
+        final class Coordinator: NSObject {
+            var action: @MainActor () -> Void
+
+            init(action: @escaping @MainActor () -> Void) {
+                self.action = action
+            }
+
+            @objc func press(_ sender: NSButton) {
+                action()
+            }
+        }
+    }
+}
+
+/// The lock itself: a stop for Tab also while macOS leaves buttons out of the Tab order, with the
+/// keyboard's ring around the whole button and not only around the lock's outline.
+final class MailQueueLockControl: NSButton {
+    /// What the button shows now.
+    var lock = WindowLock(isLocked: false)
+
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: MailQueueLockButton.corner, yRadius: MailQueueLockButton.corner).fill()
     }
 }
 
