@@ -420,6 +420,20 @@ if [[ $mode == install ]] || ! bundle_current; then
     check_core "$(plutil -extract VitalsCoreSeal raw -o - "$stage/Vitals.app/Contents/Info.plist")"
     packed=yes
 fi
+# The restart closes every window of Vitals, and keys typed after it land in whichever app is in front. So a
+# running Vitals is replaced in a pause of the typing in it (`vitals typing-pause`). On 2026-12-26 the updater
+# restarted it while Alexander was typing a message. When no pause comes within five minutes, the updater leaves
+# it to its next run, and an installation asked for by hand goes on: what is begun in Message agents is in its file.
+if agent_loaded; then
+    typing_tool=$binary
+    [[ $packed == no ]] || typing_tool="$stage/Vitals.app/Contents/MacOS/vitals"
+    typing=0
+    "$typing_tool" typing-pause || typing=$?
+    if [[ $typing == 75 ]]; then
+        [[ -z $published_commit ]] || defer_publication 'Somebody is typing in Vitals.'
+        echo 'Installing although somebody is typing in Vitals.' >&2
+    fi
+fi
 # The install lock covers this check, the unload, atomic swap and launchd bootstrap.
 if [[ -n $published_commit ]]; then check_published_main; fi
 if agent_loaded; then

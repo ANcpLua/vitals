@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import SwiftUI
 import VitalsClaude
 import VitalsCore
@@ -15,6 +16,7 @@ final class AgentMailModel: ObservableObject {
     /// "Me" goes out with a signature that only Touch ID or the login password releases, and agent-mail tells
     /// the agent that it is Alexander's word. "Peer mail" is what any local tool can send.
     enum ComposeMode { case signed, mail }
+    private static let log = Logger(subsystem: "dev.ancplua.vitals", category: "message-draft")
     typealias Sign = @Sendable (_ text: String, _ recipients: [String]) async throws -> String
 
     private let client: AgentMailClient
@@ -51,14 +53,29 @@ final class AgentMailModel: ObservableObject {
     /// The roster on show is from before the mail store was watched again.
     var onRosterStale: (() -> Void)?
     private var observing = false
-    @Published var mode = ComposeMode.signed { didSet { if mode != oldValue { delivery = nil } } }
+    @Published var mode = ComposeMode.signed {
+        didSet {
+            if mode != oldValue { delivery = nil }
+            draftChanged()
+        }
+    }
+    /// Keeps what is begun in Compose across a restart. Nil in checks and previews, which must not touch
+    /// Alexander's own draft.
+    private let drafts: ComposeDraftStore?
+    /// What the draft file holds, nil for no file.
+    private var kept: ComposeDraft?
+    private var keeping: Task<Void, Never>?
+    /// Ticks of a draft from before a restart whose agents the list does not offer yet (`ComposeDraft.settle`).
+    private var awaited: Set<String> = []
+    /// The request that a draft from before a restart answers, until the inbox has been read.
+    private var awaitedReply: String?
     var onRoster: (([AgentMailPeer]) -> Void)?
     @Published private(set) var rowStatuses: [String: AgentRowStatus] = [:]
     /// Activity and subagents by session, for the filters of "All agents".
     @Published private(set) var activity = AgentMailActivity()
     /// "Ignore subagents" and "Ignore agents on this Mac without a response for 60 min or more"; both start on.
-    @Published var skipSubagents = true { didSet { keepSelectionToRecipients() } }
-    @Published var skipQuiet = true { didSet { keepSelectionToRecipients() } }
+    @Published var skipSubagents = true { didSet { keepSelectionToRecipients(); draftChanged() } }
+    @Published var skipQuiet = true { didSet { keepSelectionToRecipients(); draftChanged() } }
     let questions: AgentQuestionsModel
     @Published var showingQuestions = false
     @Published var questionAddress: String?
@@ -72,12 +89,23 @@ final class AgentMailModel: ObservableObject {
         peers.first { $0.answers(to: from) }?.messagingName ?? from
     }
     @Published private(set) var inbox: [InboxRow] = []
-    @Published var selection: Set<String> = []
-    @Published var toAll = false
-    @Published var requestReply = false
-    @Published var draft = ""
+    @Published var selection: Set<String> = [] { didSet { draftChanged() } }
+    @Published var toAll = false { didSet { draftChanged() } }
+    @Published var requestReply = false { didSet { draftChanged() } }
+    @Published var draft = "" {
+        didSet {
+            // A text that is sent or deleted leaves the file at once, and its ticks stop waiting for their agents.
+            if ComposeDraft(text: draft).isEmpty {
+                awaited = []
+                awaitedReply = nil
+                keepDraft()
+            } else {
+                draftChanged()
+            }
+        }
+    }
     @Published var showingInbox = false
-    @Published private(set) var replyingTo: InboxRow?
+    @Published private(set) var replyingTo: InboxRow? { didSet { draftChanged() } }
     @Published private(set) var sending = false
     @Published private(set) var listing = false
     @Published private(set) var reading = false
@@ -87,12 +115,60 @@ final class AgentMailModel: ObservableObject {
 
     init(client: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
          questions: AgentQuestionsModel? = nil, rosterPause: Duration = ScanPace.window,
-         sign: @escaping Sign = AgentMailModel.signWithEnclave) {
+         drafts: ComposeDraftStore? = nil, sign: @escaping Sign = AgentMailModel.signWithEnclave) {
         self.rosterPause = rosterPause
         self.client = client
         self.questions = questions ?? AgentQuestionsModel(client: client)
         self.database = database
+        self.drafts = drafts
         self.sign = sign
+        if let found = drafts?.load() {
+            kept = found
+            let begun = found.restored
+            draft = begun.text
+            toAll = begun.toAll
+            requestReply = begun.requestReply
+            skipSubagents = begun.skipSubagents
+            skipQuiet = begun.skipQuiet
+            mode = begun.signed ? .signed : .mail
+            awaited = Set(begun.recipients)
+            awaitedReply = begun.replyID
+        }
+    }
+
+    /// Compose as the file keeps it. A reply is kept for its request alone (`ComposeDraft.replyOnly`).
+    var composed: ComposeDraft {
+        let whole = ComposeDraft(text: draft, recipients: selection.union(awaited).sorted(), toAll: toAll,
+                                 requestReply: requestReply, skipSubagents: skipSubagents, skipQuiet: skipQuiet,
+                                 signed: mode == .signed, replyID: replyingTo?.message.replyID ?? awaitedReply)
+        return replyingTo != nil || awaitedReply != nil ? whole.replyOnly : whole
+    }
+
+    /// Half a second after the first change the file has the text as it stands then, so typing writes it twice
+    /// a second at most and a crash loses no more than that.
+    private func draftChanged() {
+        guard drafts != nil, keeping == nil else { return }
+        keeping = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            self?.keepDraft()
+        }
+    }
+
+    /// Writes the draft now: when the text is gone, and when the window closes.
+    func keepDraft() {
+        keeping?.cancel()
+        keeping = nil
+        guard let drafts else { return }
+        let current = composed
+        let wanted = current.isEmpty ? nil : current
+        guard wanted != kept else { return }
+        do {
+            try drafts.save(current)
+            kept = wanted
+        } catch {
+            // The window goes on without the file; the next change tries again.
+            Self.log.error("draft not kept: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// The prompt names how many agents get it and how it begins, so one that Alexander didn't start stands out.
@@ -128,12 +204,15 @@ final class AgentMailModel: ObservableObject {
     }
 
     private func keepSelectionToRecipients() {
-        selection.formIntersection(recipients.map(\.name))
+        let settled = ComposeDraft.settle(ticked: selection, awaited: awaited, offered: Set(recipients.map(\.name)))
+        if settled.awaited != awaited { awaited = settled.awaited }
+        if settled.ticked != selection { selection = settled.ticked }
     }
 
     func setPanelOpen(_ open: Bool) {
         guard open != panelOpen else { return }
         panelOpen = open
+        if !open { keepDraft() }
         updateObservation(opening: open)
     }
 
@@ -299,14 +378,29 @@ final class AgentMailModel: ObservableObject {
         }
         if !fresh.isEmpty { inbox.append(contentsOf: fresh) }
         for message in batch { questions.onReply(message) }
+        // A reply begun before a restart finds its request again. The inbox lists every open request each time
+        // it is read, so one that is missing now has been answered or closed, and the text stays in Compose
+        // with nobody chosen.
+        if let wanted = awaitedReply {
+            awaitedReply = nil
+            if replyingTo == nil, let row = inbox.first(where: { $0.message.replyID == wanted && !$0.answered }) {
+                replyingTo = row
+            } else {
+                draftChanged()
+            }
+        }
     }
 
     func beginReply(_ row: InboxRow) {
+        awaitedReply = nil
         replyingTo = row
         delivery = nil
     }
 
-    func cancelReply() { replyingTo = nil }
+    func cancelReply() {
+        awaitedReply = nil
+        replyingTo = nil
+    }
 
     func send() {
         guard canSend else { return }
@@ -318,10 +412,12 @@ final class AgentMailModel: ObservableObject {
         let reachable = audience.members.map(\.peer.name)
         // A tick can be older than the list: an agent that went quiet or out of reach since gets nothing, and the
         // receipt names it. Until 2026-12-26 it got the mail while the window showed it under "Left out".
-        let chosen = selection.sorted()
+        // So can a tick from before a restart whose agent the list has not offered since.
+        let chosen = selection.union(awaited).sorted()
         let lapsed = reply == nil && !all ? chosen.filter { !reachable.contains($0) } : []
         let targets = reply.map { [$0.message.from] } ?? (all ? reachable : chosen.filter(reachable.contains))
         selection.subtract(lapsed)
+        awaited.subtract(lapsed)
         let signed = mode == .signed
         // The receipt names each inbox as the list does, by its number, and not by the address the mail went to.
         let roster = peers
@@ -401,8 +497,17 @@ final class AgentMailModel: ObservableObject {
 final class AgentMailPanel: NSPanel {
     private let model: AgentMailModel
     var onClose: (() -> Void)?
-    init(model: AgentMailModel) {
+    // The menu app remembers an open window across its own restarts. Self-tests pass no defaults.
+    private let defaults: UserDefaults?
+    private static let openKey = "AgentMailPanelOpen"
+
+    static func wasLeftOpen(in defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: openKey)
+    }
+
+    init(model: AgentMailModel, remembering defaults: UserDefaults? = nil) {
         self.model = model
+        self.defaults = defaults
         super.init(contentRect: NSRect(x: 0, y: 0, width: 810, height: 510),
                    styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "Message agents"
@@ -412,6 +517,8 @@ final class AgentMailPanel: NSPanel {
         contentMinSize = NSSize(width: 660, height: 410)
         contentView = makeContentView()
         center()
+        // In the menu app the window keeps its place and size across restarts.
+        if defaults != nil { setFrameAutosaveName("AgentMailPanel") }
     }
 
     private func makeContentView() -> NSView {
@@ -430,13 +537,24 @@ final class AgentMailPanel: NSPanel {
     func open() {
         if !(contentView is NSHostingView<AgentMailBrowser>) { contentView = makeContentView() }
         model.setPanelOpen(true)
+        defaults?.set(true, forKey: Self.openKey)
         makeKeyAndOrderFront(nil)
         // A status-menu selection can leave the other application active.
         // Raise the composer once at its current level; pinning remains independent.
         orderFrontRegardless()
     }
 
+    /// An update restarts Vitals, which closes every window. Show this one again where it was, with the text
+    /// begun in it, behind the application the human is working in: it takes no key that was meant for that one.
+    func restoreIfLeftOpen() {
+        guard defaults?.bool(forKey: Self.openKey) == true, !isVisible else { return }
+        if !(contentView is NSHostingView<AgentMailBrowser>) { contentView = makeContentView() }
+        model.setPanelOpen(true)
+        orderFront(nil)
+    }
+
     override func close() {
+        defaults?.set(false, forKey: Self.openKey)
         model.setPanelOpen(false)
         super.close()
         onClose?()

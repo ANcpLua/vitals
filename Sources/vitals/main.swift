@@ -61,6 +61,7 @@ do {
     case "keys": try KeysCommand.run(arguments)
     case "checklist": exit(ChecklistCommand.run(arguments))
     case "mail-queue": try MailQueueCommand.run(arguments)
+    case "typing-pause": exit(try TypingPauseCommand.run(arguments))
     case "human-key":
         do { Printer.out(try HumanKey().publicKey()) }
         catch { throw CommandError.failure(error.localizedDescription) }
@@ -133,7 +134,7 @@ do {
         controller.start()
         withExtendedLifetime(controller) { application.run() }
     default:
-        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | mail-queue | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | adapters [DIRECTORY] | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
+        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | mail-queue | typing-pause | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | adapters [DIRECTORY] | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
     }
 } catch let CommandError.usage(syntax) {
     Printer.err("usage: vitals \(syntax)")
