@@ -368,10 +368,10 @@ func runMailQueueChecks() {
             MailQueueRow(number: number, messageID: "m\(number)", recipientID: "claude:b", addressed: "reviewer", sender: "builder",
                          senderID: "claude:a", body: "x", sentAt: now.addingTimeInterval(-60 * minutes), state: state)
         }
-        let many = (1...21).map { waiting(Int64($0), minutes: Double(100 - $0)) }
-        expect(relayedMail(many) == [(1...20).map { "m\($0)" }], "the relay does not get the 20 longest waiting, oldest first")
-        expect(relayedMail(Array(many.prefix(20))) == [(1...20).map { "m\($0)" }], "20 mails do not all go to the relay")
-        expect(relayedMail(many + [waiting(22, minutes: 200, state: "held"), waiting(23, minutes: 1, state: "held")])
+        let waitingLong = (1...21).map { waiting(Int64($0), minutes: Double(100 - $0)) }
+        expect(relayedMail(waitingLong) == [(1...20).map { "m\($0)" }], "the relay does not get the 20 longest waiting, oldest first")
+        expect(relayedMail(Array(waitingLong.prefix(20))) == [(1...20).map { "m\($0)" }], "20 mails do not all go to the relay")
+        expect(relayedMail(waitingLong + [waiting(22, minutes: 200, state: "held"), waiting(23, minutes: 1, state: "held")])
                == [(1...19).map { "m\($0)" }, ["m22"]],
                "the limit does not count the groups together")
         // A dead letter's reason can be what a chat wrote with `agent-mail close --reason`. The
