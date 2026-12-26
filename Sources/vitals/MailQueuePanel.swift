@@ -250,9 +250,11 @@ final class MailQueueModel: ObservableObject {
             if archiveCount != count { archiveCount = count }
             // The read may have begun in the other view: then the next one brings what is shown now.
             if showsArchive, wantsArchive {
-                let kept = MailArchive(rows: snapshot.archive?.rows ?? [], peers: snapshot.peers,
+                // No roster here: a living chat can have the name of one that ended.
+                let kept = MailArchive(rows: snapshot.archive?.rows ?? [],
+                                       peers: snapshot.peers + (snapshot.archive?.ended ?? []),
                                        count: count ?? MailArchive.Count(total: 0, neverRead: 0),
-                                       truncated: snapshot.archive?.truncated ?? false) { names($0) }
+                                       truncated: snapshot.archive?.truncated ?? false)
                 if kept != archive { archive = kept }
             }
             if problem != nil { problem = nil }
@@ -745,7 +747,7 @@ struct MailQueueView: View {
     }
 
     static let queueFoot = "Mail between two web chats, and mail the relay still holds for this Mac, is not in agent-mail's store on this Mac and is not listed."
-    static let archiveFoot = "The archive is in agent-mail's store on this Mac. No agent and no web chat can list it; `agent-mail _archive` in your own terminal prints the same."
+    static let archiveFoot = "The archive is in agent-mail's store on this Mac. agent-mail lists it for no chat, and nothing of it reaches the relay; `agent-mail _archive` in your own terminal prints the same."
     static let queueTitle = "Mail between agents that is on its way"
     static let archiveTitle = "Archive: mail that ended chats left unread"
     static let showArchiveTitle = "Show the archive"
@@ -1138,7 +1140,8 @@ private struct MailQueueDetailView: View {
             }
             // Why it left is known only where Alexander's removal took it out.
             let removed = MailRemoval.wasRemoved(mail, after: model.removalOutcome(for: mail))
-            let departure = MailRemoval.departure(removed: removed, archived: mail.isArchived)
+            let departure = MailRemoval.departure(removed: removed, archived: mail.isArchived,
+                                                  archives: model.archiveCount != nil)
             // While agent-mail keeps a removed mail, Undo puts it back, until this time of day.
             let undoUntil: String? = !left && MailRemoval.canUndo(mail, now: model.now)
                 ? mail.undoUntil?.formatted(date: .omitted, time: .shortened) : nil

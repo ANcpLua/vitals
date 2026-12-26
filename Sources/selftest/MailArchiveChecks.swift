@@ -102,6 +102,14 @@ func runMailArchiveChecks() {
            && MailRemoval.departure(removed: false, archived: true).word == "not listed now"
            && MailRemoval.departure(removed: false).word == "left the queue",
            "a mail that left the archive is said to have left the queue")
+    // A mail that is open while agent-mail archives it leaves the queue unread: the sentence says
+    // so where an archive is kept, and only there.
+    let leftQueue = MailRemoval.departure(removed: false, archives: true).sentence
+    expect(leftQueue == "No longer in the queue: its chat has read it, or it was answered or taken back, "
+            + "or its chat ended and the mail is in your archive. This is the text as Vitals last saw it."
+           && !MailRemoval.departure(removed: false).sentence.contains("archive")
+           && !MailRemoval.departure(removed: true, archives: true).sentence.contains("archive"),
+           "a mail that left the queue for the archive is said to have been read: \(leftQueue)")
 
     // 6. The reader on an invented store in agent-mail's layout.
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mail-archive-\(UUID().uuidString)")
@@ -121,8 +129,29 @@ func runMailArchiveChecks() {
         let kept = MailArchive(rows: full.archive?.rows ?? [], peers: full.peers,
                                count: MailArchive.Count(total: full.archive?.total ?? 0, neverRead: full.archive?.neverRead ?? 0))
         expect(kept.mails(in: .neverRead).count == MailQueueFixture.archivedNeverRead && kept.mails(in: .maybeRead).count == 1
-               && kept.mails(in: .automatic).map(\.kind) == [.deadLetter, .message] && kept.mails.allSatisfy { $0.recipient == "@tester" },
-               "the invented archive lists \(MailArchive.List.allCases.map { kept.mails(in: $0).count }) for \(Set(kept.mails.map(\.recipient)))")
+               && kept.mails(in: .automatic).map(\.kind) == [.deadLetter, .message],
+               "the invented archive lists \(MailArchive.List.allCases.map { kept.mails(in: $0).count })")
+        // The chat that ended has no inbox in the store, as in agent-mail's own a day after a
+        // chat's end. A mail to it is named as its sender wrote it, and a record agent-mail wrote,
+        // which carries no such name, by the inbox's ID where the store has no number for it.
+        expect(!full.peers.contains { $0.id == MailQueueFixture.ended } && full.archive?.ended.isEmpty == true
+               && plain.archive?.ended.isEmpty == true
+               && kept.mails.filter { $0.kind.isPeerMail }.allSatisfy { $0.recipient == "@tester" }
+               && kept.mails.filter { !$0.kind.isPeerMail }.map(\.recipient) == ["@" + MailQueueFixture.ended],
+               "the archive names the chat that ended as \(Set(kept.mails.map(\.recipient)))")
+        // In a store with agent-mail's numbers the chat keeps the one it had, also after its end.
+        let numberedURL = try MailQueueFixture.write(to: root.appendingPathComponent("numbered"), now: now, numbered: true)
+        guard case let .success(counted)? = MailQueueStore(url: numberedURL).read(archive: true),
+              case let .success(countedQueue)? = MailQueueStore(url: numberedURL).read() else {
+            fail("mail archive: the numbered store was not read")
+        }
+        let gone = "localWorker-\(MailQueueFixture.endedNumber)"
+        let named = MailArchive(rows: counted.archive?.rows ?? [], peers: counted.peers + (counted.archive?.ended ?? []),
+                                count: MailArchive.Count(total: counted.archive?.total ?? 0, neverRead: counted.archive?.neverRead ?? 0))
+        expect(counted.archive?.ended == [MailQueuePeer(id: MailQueueFixture.ended, name: gone)]
+               && countedQueue.archive?.ended.isEmpty == true && !counted.peers.contains { $0.id == MailQueueFixture.ended }
+               && named.mails.count == MailQueueFixture.archived && named.mails.allSatisfy { $0.recipient == "@" + gone },
+               "a chat that ended is not named by the number it had: \(Set(named.mails.map(\.recipient)))")
         expect(kept.mails(in: .neverRead).first?.kind == .message && kept.mails(in: .neverRead).last?.kind == .request,
                "the archive's newest mail of one moment does not stand first")
 

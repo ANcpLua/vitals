@@ -191,9 +191,11 @@ A row calls a chat by the name agents write to, which is its number on this Mac
 adds the chat's other name below: its session's name, or the web chat's own.
 
 Select a mail to read it. The right half names sender, recipient and time, says in a sentence
-where the mail is, and shows the text, which you can select or take with **Copy text**. A long
+where the mail is, and shows the text, which you can select or take with **Copy text**. That is
+a copy like any other, so the text is in the **Clipboard** history afterwards. A long
 message shows its first line until you press **Show the whole long message**. A mail that its
-chat reads while you look at it stays there with **left the queue**. For a web chat the relay
+chat reads while you look at it stays there with **left the queue**, and so does one that goes
+into your archive meanwhile. For a web chat the relay
 counts unread mail that never passed through this Mac, such as mail from another web chat;
 **At the relay only** says how many, and Vitals cannot show their text. Mail between two web
 chats and mail the relay still holds for this Mac are not listed, and the window says so.
@@ -249,12 +251,23 @@ The archive has three lists, each with the mail archived last first:
 - **Automatic notes**: agent-mail's own records, and notes that wake nobody, such as a start
   note. Each says `never read` or `maybe read` as well.
 
-**Remove…** works there as in the queue, and on every mail, also on a record agent-mail wrote:
-the mail stands under **Removed, can be put back** for 10 minutes, **Undo** puts it back into
-the archive, and nobody is told. The window reads the archive's mail only while it shows the
-archive, and at most the 500 mails archived last; the count beside the button is of all of
-them. Nothing of the archive is in `vitals mail-queue` or reaches the relay, so no agent and no
-web chat can list it. `agent-mail _archive` in your own terminal prints the same mail.
+**Remove…** works there as in the queue, and on every mail that has an ID, also on a record
+agent-mail wrote: the mail stands under **Removed, can be put back** for 10 minutes, **Undo**
+puts it back into the archive, and nobody is told. An old mail without an ID is refused, because
+agent-mail is told by the ID which mail to remove; its removal by row number was written and not
+deployed on 2026-12-26, and Vitals does not use it yet. The window reads the archive's mail only
+while it shows the archive, and at most the 500 mails archived last; the count beside the button
+is of all of them.
+
+The chat of an archived mail has no inbox any more, so the window names it from agent-mail's
+store alone: by the number agent-mail keeps for a chat that is gone (`localWorker-31`), else by
+the name the sender wrote on the mail. It does not ask the agents' present list, where a chat
+that lives now can have taken that name.
+
+Nothing of the archive is in `vitals mail-queue` or reaches the relay, and `agent-mail _archive`
+answers no chat, so it is in no list that an agent or a web chat reads. That is no lock: a
+process with a shell of yours can read agent-mail's store file. `agent-mail _archive` in your
+own terminal prints the same mail.
 
 An agent reads the same list with `vitals mail-queue`: the lists in the window's order, both
 names of each chat, the words on each row and the sentence that says where the mail is, as

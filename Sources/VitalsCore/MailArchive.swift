@@ -54,15 +54,18 @@ public struct MailArchive: Equatable, Sendable {
         self.truncated = truncated
     }
 
+    /// The roster is not asked for a name here, as the queue asks it. The chat of an archived mail
+    /// ended, agent-mail dropped its inbox a day later (`mail_sweep.py`, dotfiles 85aec5c,
+    /// 2026-12-26), and a chat that lives now can have taken the name: the roster would show that
+    /// one. So a name is the store's: the inbox's, else the number agent-mail keeps for a chat
+    /// that is gone, else what the sender wrote on the mail.
     /// - Parameters:
     ///   - rows: The archived rows, and those Alexander removed from the archive while agent-mail
     ///     keeps them. Any other row is left out.
-    ///   - currentName: The name the roster shows now for a name the store has no inbox for, or
-    ///     nil to keep it.
-    public init(rows: [MailQueueRow], peers: [MailQueuePeer], count: Count, truncated: Bool = false,
-                currentName: (String) -> String? = { _ in nil }) {
+    ///   - peers: The store's inboxes, and the chats that are gone under the number they had.
+    public init(rows: [MailQueueRow], peers: [MailQueuePeer], count: Count, truncated: Bool = false) {
         let peerByID = Dictionary(peers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        mails = QueuedMail.listed(rows.filter { $0.archivedAt > 0 }, peers: peerByID, currentName: currentName)
+        mails = QueuedMail.listed(rows.filter { $0.archivedAt > 0 }, peers: peerByID, currentName: { _ in nil })
             .filter { $0.place == .neverRead || $0.place == .maybeRead || $0.place == .removed }
         self.count = count
         self.truncated = truncated

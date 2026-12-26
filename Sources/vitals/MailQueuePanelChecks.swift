@@ -595,8 +595,10 @@ enum MailQueuePanelChecks {
         let center = MailRetractCenter(store: waiting)
         center.wakeLink = { record.woke += 1 }
         let remover = MailRemover(mail: AgentMailClient(executable: helper, state: root), center: center)
+        // The roster knows a living chat under the name the chat that ended had. The archive must
+        // not ask it: the mail was for the one that is gone.
         let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, remover: remover,
-                                   pause: .milliseconds(40))
+                                   currentName: { $0 == "tester" ? "living-chat" : nil }, pause: .milliseconds(40))
         let panel = MailQueuePanel(model: model, autosave: false)
         panel.alphaValue = 0
         model.isInView = { true }
@@ -803,6 +805,9 @@ enum MailQueuePanelChecks {
               model.shownArchive.mails(in: .neverRead).count == MailQueueFixture.archivedNeverRead,
               model.shownArchive.mails(in: .maybeRead).count == 1, model.shownArchive.mails(in: .automatic).count == 2 else {
             throw CommandError.failure("The archive does not list what was never read apart from the rest: \(MailArchive.List.allCases.map { model.shownArchive.mails(in: $0).count }).")
+        }
+        guard model.shownArchive.mails.filter({ $0.kind.isPeerMail }).allSatisfy({ $0.recipient == "@tester" }) else {
+            throw CommandError.failure("The archive names a chat that ended as the roster's living chat of that name: \(Set(model.shownArchive.mails.map(\.recipient))).")
         }
         let never = model.shownArchive.mails(in: .neverRead)[0]
         model.selection = never.id

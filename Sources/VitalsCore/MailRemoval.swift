@@ -278,7 +278,10 @@ public enum MailRemoval {
     /// - Parameters:
     ///   - removed: `wasRemoved` of that mail.
     ///   - archived: The mail was in the archive, which no chat reads and only Alexander clears.
-    public static func departure(removed: Bool, archived: Bool = false) -> (word: String, symbol: String, sentence: String) {
+    ///   - archives: agent-mail on this Mac keeps an archive. A mail then also leaves the queue
+    ///     when its chat ended a day ago without reading it: unread, and not taken back.
+    public static func departure(removed: Bool, archived: Bool = false, archives: Bool = false)
+        -> (word: String, symbol: String, sentence: String) {
         if archived {
             return removed
                 ? ("removed", "trash", "No longer in your archive: you removed it.")
@@ -288,8 +291,9 @@ public enum MailRemoval {
         return removed
             ? ("removed", "trash", "No longer in the queue: you removed it.")
             : ("left the queue", "checkmark.circle",
-               "No longer in the queue: its chat has read it, or it was answered or taken back. "
-                   + "This is the text as Vitals last saw it.")
+               "No longer in the queue: its chat has read it, or it was answered or taken back"
+                   + (archives ? ", or its chat ended and the mail is in your archive" : "")
+                   + ". This is the text as Vitals last saw it.")
     }
 
     /// What the window says after an attempt on this mail. Mail in the archive has no chat that
