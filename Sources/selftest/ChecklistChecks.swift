@@ -189,6 +189,13 @@ func runChecklistTextChecks() {
         if shown.label != "@release-lead" || shown.detail != "created as Test agent" || !shown.isLive {
             fail("checklist creator roster lookup failed: \(shown)")
         }
+        let titled = WorkChecklist.otherNames(of: agent, peers: [renamedPeer], titles: ["claude-orig-1234": "px-example"])
+        let labelled = WorkChecklist.otherNames(of: agent, peers: [renamedPeer])
+        let unknown = WorkChecklist.otherNames(of: agent, peers: [])
+        if titled.title != "px-example" || titled.former != ["Test agent"] || labelled.title != "orig"
+            || unknown.title != nil || !unknown.former.isEmpty {
+            fail("an agent's other names: \(titled), \(labelled), \(unknown)")
+        }
         // The archive folder's name strips the Human: prefix, ends in the item's short ID and tells a second one apart.
         let sampleItem = list.items.first!
         let fixed = Date(timeIntervalSince1970: 1_796_342_400) // 2026-12-04T00:00:00Z

@@ -69,6 +69,10 @@ final class ChecklistPanel: NSPanel {
         model.updatePeers(peers)
     }
 
+    func updateTitles(_ titles: [String: String]) {
+        model.updateTitles(titles)
+    }
+
     override var canBecomeKey: Bool { true }
 
     func open() {

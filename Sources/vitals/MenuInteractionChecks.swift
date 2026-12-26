@@ -156,7 +156,8 @@ enum MenuInteractionChecks {
                         + view.subviews.filter { !$0.isHidden }.flatMap(texts)) + [view.accessibilityLabel() ?? ""]
                 }
                 let shown = texts(card)
-                if let name = foreign.first(where: { name in shown.contains { $0.contains(name) } }) {
+                // The details of an open card may name what it was called before.
+                if let name = foreign.first(where: { name in shown.contains { $0.contains(name) && !(expanded && $0.hasPrefix("formerly ")) } }) {
                     throw CommandError.failure("The board shows \(name) beside the mail address of \(model.boardName(row)): \(shown).")
                 }
                 let name = model.boardName(row)
@@ -901,7 +902,8 @@ enum MenuInteractionChecks {
             burns: sample.burns, caches: sample.caches, peers: [renamed])
         let labeled = named.rows.first.map { named.detailLines($0, width: 320).map(\.plain) } ?? []
         guard let row = named.rows.first, row.primary(title: named.title(row)) == "@Onboarding-guide",
-              !labeled.contains(where: { $0.contains("Track prompt") || $0.contains("0123456789") || $0.contains("example-6b") }),
+              !labeled.contains(where: { $0.contains("Track prompt") || $0.contains("0123456789") }),
+              labeled.contains("formerly example-6b"),
               row.record(title: named.title(row)).hasPrefix("@Onboarding-guide") else {
             throw CommandError.failure("A renamed session does not lead with its mail address, or shows another name: \(labeled).")
         }

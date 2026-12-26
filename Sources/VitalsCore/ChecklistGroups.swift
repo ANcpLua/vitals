@@ -106,4 +106,10 @@ public enum ChecklistGroups {
 extension WorkChecklist {
     /// Every item is ticked, and nobody has finished the list yet.
     public var allTicked: Bool { finishedAt == nil && !items.isEmpty && items.allSatisfy(\.done) }
+
+    /// What is left to do, which is what a block says: `4 left`, `done`, or nothing for a list without items.
+    public var leftText: String? {
+        let left = items.lazy.filter { !$0.done }.count
+        return items.isEmpty ? nil : left == 0 ? "done" : "\(left) left"
+    }
 }

@@ -49,7 +49,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let panel = ChecklistPanel(remembering: .standard)
         panel.updatePeers(agentMail.peers)
         panel.onVisibilityChange = { [weak self] open in
-            self?.agentMail.setChecklistOpen(open)
+            guard let self else { return }
+            agentMail.setChecklistOpen(open)
+            if open { checklistPanel.updateTitles(claude.model().titlesByPeerName) }
         }
         panel.model.handOver = { [weak self] handover in self?.handOver(handover) }
         return panel
@@ -191,6 +193,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let current = claude.model()
             agentMail.setSection(current)
             transcripts.refreshWindow()
+            if checklistPanelLoaded, checklistPanel.isVisible { checklistPanel.updateTitles(current.titlesByPeerName) }
             if self.agentsPanel?.isInView == true {
                 self.agentsPanel?.update(current)
             }

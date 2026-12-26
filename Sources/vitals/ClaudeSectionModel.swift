@@ -401,6 +401,12 @@ struct ClaudeSectionModel: Equatable {
         return names.compactMap { $0 }.first { !$0.isEmpty && $0.lowercased() != shown && "cloud-" + $0.lowercased() != shown }
     }
 
+    /// The title of every chat that has an inbox.
+    var titlesByPeerName: [String: String] {
+        Dictionary(rows.compactMap { row in row.peer.flatMap { peer in chatTitle(row).map { (peer.name, $0) } } },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
     /// Claude Code calls a session without a name after its folder, `vitals-08`, which says nothing about it.
     private static func isDerived(_ session: ClaudeSession) -> Bool {
         guard let name = session.registryName else { return true }
@@ -764,6 +770,9 @@ struct ClaudeSectionModel: Equatable {
         }
         if let compact = transcriptGroup(for: row)?.compactLine {
             lines.append(SessionLine(compact, Palette.detail))
+        }
+        if !row.earlierNames.isEmpty {
+            lines.append(SessionLine("formerly " + row.earlierNames.joined(separator: ", "), Palette.detail))
         }
         for index in lines.indices {
             let textWidth = (lines[index].plain as NSString).size(withAttributes: [.font: Self.detailFont]).width

@@ -2,6 +2,12 @@
 
 ## 2026-12-26
 
+- **Checklists: what counts on a block stands out.** On the coloured blocks everything was small and white, and the blocks of one stack ran into one area.
+  - **Counter colours.** Each block colour has one opposite to it. What is left and the agent stand in badges of that colour, with a contrast of at least 4.5.
+  - **What is left** in place of what is done: `4 left` for `9/13`, and `done`.
+  - **Every name of the agent.** Its address now, below it the title of its chat and `formerly ...` with the name the list was made under and the earlier ones agent-mail keeps. An open agent card says `formerly ...` too.
+  - **Room between the blocks** and a clearer edge.
+  - **Checks.** `selftest` holds the contrast of all nine colours, the names and what is left. **Not proven yet:** the look on the installed app.
 - **agy chats: the percentage counts to the compaction, as in agy.** Alexander saw 22, 32 and 55 % in agy where Vitals showed 11, 16 and 29.
   - **Why.** Vitals divided by 1M tokens. agy divides by the size at which it compacts (its changelog, 1.5.30). agy names no number; the last answer before 141 compactions of Neon chats on the Mac had read 508k in the median and 513k at most, so Vitals takes 512k for Neon. It can go over 100 % shortly before a compaction.
   - **After a compaction** the size before it stood until the next answer, 36 to 99 seconds in the last 20 cases and longer in a chat that stopped there. Now it says **compacted** until then.
