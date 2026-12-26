@@ -15,6 +15,7 @@ final class HotKey {
     }
 
     static let keyV = UInt32(kVK_ANSI_V)
+    static let keyH = UInt32(kVK_ANSI_H)
 
     private static var handlers: [UInt32: @MainActor () -> Void] = [:]
     private static var installed = false

@@ -17,6 +17,8 @@ struct LauncherEntry {
     let caption: String
     let face: Face
     let status: LauncherStatus
+    /// A press leaves the menu open.
+    var keepsMenuOpen = false
     let open: @MainActor () -> Void
 }
 
@@ -189,9 +191,9 @@ final class LauncherButton: NSView {
         needsDisplay = true
     }
 
-    /// The same as a click: closes the menu and opens the feature.
+    /// The same as a click: closes the menu, unless the feature wants it open, and opens the feature.
     func press() {
-        action()
+        if !entry.keepsMenuOpen { action() }
         entry.open()
     }
 

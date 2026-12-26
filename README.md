@@ -45,7 +45,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save Manually |
-| Sketch | nothing: it switches Sketch on, straight into drawing, and off again | whether Sketch is on |
+| Sketch | nothing: it switches Sketch on and off, and the menu stays open | whether Sketch is on |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -516,36 +516,36 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 
 ## Sketch
 
-Press **Sketch** in the menu to show an agent what you mean on the screen. Every display gets a
-transparent panel, above windows and menus, and a bar above the Dock that shows the mode. The app
-in front stays in front. There is no system-wide hot key.
+Press **Sketch** in the menu, or Control+Option+H anywhere, to show an agent what you mean on the
+screen. While Sketch is on, dragging with the **right mouse button** draws, over every app, over the
+Vitals windows and over the open Vitals menu. Everything else is as it was: left clicks, scrolling and
+the keyboard go to the apps, and a short right click opens their menus. The same press switches Sketch
+off again and throws away what was not finished with **Done**. After a restart of Vitals it is off.
 
-Sketch stays on between pictures. The button in the menu switches it on, straight into drawing, and
-off again, and it is marked while Sketch is on. **Done** and **Cancel** end one picture and leave
-Sketch on: a small bar above the Dock says what **Done** did and has **Draw** for the next picture
-and **Off**. While only that bar stands there, the screen is yours. The bar can be dragged, takes
-no keyboard from the app in front and is never in a photo. The pen keeps its colour until Sketch is
-switched off, and after a restart of Vitals Sketch is off.
+Each stroke gets a number in a white pill near its start, clear of the stroke's own line and of its
+end. One bar above the Dock says what the keys do, counts the marks and has **Undo**, **Clear**,
+**Done** and **Off**. It can be dragged, takes no keyboard from the app in front and is never in a photo.
 
-Mouse down, drag and up is a stroke, and each stroke gets a number in a white pill near its start,
-clear of the stroke's own line and of its end. A click on a free spot is a dot with a number, and a
-click on a number is nothing. **Undo** takes the last stroke away. **Cancel** or Escape throws the
-picture away: nothing is kept and the clipboard stays as it is. **Done** without a stroke does the same. Tab
-moves between the buttons, with Keyboard navigation off too.
+You type in other apps meanwhile, so every key of Sketch is held with Control and Option:
 
-There is one pen, and it is pink, which reads best on the dark ground of a picture without a photo.
-While the mode is open, Shift+R is pink, Shift+R twice is red and Shift+B is blue. The button in the
-bar shows the colour as a dot and a word and goes to the next one on a click. A stroke keeps the
-colour it began with, and every sketch starts with pink. A colour has no meaning of its own: the
-text names it as a word.
+| Key | What it does |
+| --- | --- |
+| Control+Option+H | Sketch on and off |
+| Control+Option+Return | **Done** |
+| Control+Option+Z | **Undo** |
+| Control+Option+R | pink, and twice in a row red |
+| Control+Option+B | blue |
 
-Once Sketch is on, a picture needs no button. While it is drawn, Return is **Done**, Escape is
-**Cancel**, Command+Z is **Undo**, and Control+Option+H hides the bar on every display and shows it
-again. A hidden bar stays hidden for the next pictures, its buttons are gone for Tab and for
-VoiceOver, and the keys go on as before. The sentence in the bar names the key, and while the bar is
-hidden the small bar between pictures says that Control+Option+H brings it back. **Off** and a
-restart of Vitals bring it back by themselves. These are keys in Sketch's own panels, not
-system-wide hot keys.
+A click on a button of the bar closes an open menu, as every click beside a menu does. The keys leave
+it open, so a picture of a menu is finished with Control+Option+Return. The pen starts with pink, which
+reads best on the dark ground of a picture without a photo, and a stroke keeps the colour it began with.
+A colour has no meaning of its own: the text names it as a word.
+
+macOS lets Vitals take the right mouse button only with the Accessibility right (System Settings,
+Privacy & Security, Accessibility). The first press on **Sketch** asks for it. Vitals uses it only
+while Sketch is on. It then sees the key presses too, takes the four above and keeps none. The right
+is tied to the app's signature. Where the dotfiles' `codesign-local` is installed, `pack.sh` signs
+Vitals with it, so the right survives an update; an ad-hoc signature loses it with every build.
 
 **Done** keeps the sketch in a folder of its own under
 `~/Library/Application Support/Vitals/sketches` (`sketch.json` and a PNG for each display with
@@ -568,12 +568,10 @@ sketch and no picture: they stay in that folder until you delete them, and a num
 so an old text in a chat cannot point at a newer picture.
 
 The photo of the screen under the strokes comes from `lootpov still`, because lootpov has the
-right to record the screen. Vitals is signed ad hoc, would lose such a right with every install,
-and never records by itself. The sentence above the buttons says before the first stroke whether a
-photo will come. Where none comes (lootpov is off, macOS does not let it record, it does not know
-`still` yet, or it does not answer in two seconds), the picture shows the strokes and their numbers
-on a dark ground, and the text and the small bar after **Done** say so. Nothing of Sketch runs while it is
-off, and in no state does it have a timer.
+right to record the screen and Vitals has not. Where none comes (lootpov is off, macOS does not let it
+record, or it does not answer in two seconds), the picture shows the strokes and their numbers on a
+dark ground, and the text and the bar say so. Nothing of Sketch runs while it is off, apart from the hot
+key, and in no state does it have a timer.
 
 ## X Clips
 

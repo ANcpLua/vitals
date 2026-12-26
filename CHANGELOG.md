@@ -2,6 +2,13 @@
 
 ## 2026-12-26
 
+- **Sketch: the right mouse button draws, and Vitals stays usable.** While a picture was drawn, a panel over every display took each click, so the Vitals menu could not be opened and drawn on (Alexander, 16:55: "man kann nicht mehr vitals öffnen zum zeichnen").
+  - **Drawing.** The strokes now lie on panels that let every event through. An event tap takes the right mouse button: dragged it draws, and a short right click goes on to the app. Left clicks, scrolling and typing are untouched. A press on **Sketch** leaves the menu open.
+  - **On and off.** Control+Option+H is a system-wide hot key and switches Sketch on and off; it used to hide the bar. **Done** begins the next picture by itself, so the states are off, blocked and on, and **Draw**, **Cancel** and the second bar are gone.
+  - **Keys.** Because the person types in other apps meanwhile, each key is held with Control and Option: Return, Z, R and B. Escape, Command+Z and Shift+R do nothing in Sketch any more.
+  - **Gone:** a dot by a click, since a click belongs to the app, and the question before drawing whether a photo will come. **Done** still says why there is none.
+  - **The right it needs.** Taking a mouse button needs Accessibility, which macOS ties to the signature. `pack.sh` signs with the Mac's `codesign-local` where it exists, so an update keeps the right; CI and other Macs stay ad hoc. That signature has the hardened runtime. The tap runs only while Sketch is on, on a thread of its own, and keeps no key.
+  - **Checks.** `selftest` holds what is a stroke and what a click, that no key acts without Control and Option alone, and the three states. **Not proven yet:** drawing over the open Vitals menu, the right after an update, and signing from the updater's job.
 - **Checklists: blocks you can move.** Alexander asked for coloured blocks in place of the tags, to rearrange like Lego.
   - **The blocks.** Under **In progress** each list is a block in its project's colour, and the blocks of a project stand together under its name. Grey blocks under **No project** belong to none. The selected block has a thick white edge.
   - **Moving.** A dragged block stays where it is put, and in another stack it belongs to that project, also for **Hand ... open lists of ...**. A dragged name takes its whole stack along. ⌥↑ and ⌥↓ move the selected block; a right-click and VoiceOver's actions do the same.

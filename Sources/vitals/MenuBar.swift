@@ -41,6 +41,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }()
     private lazy var clipboardPanel = ClipboardPanel(monitor: clipboard)
     private var clipboardHotKey: HotKey?
+    private var sketchHotKey: HotKey?
     private var checklistPanelLoaded = false
     private lazy var checklistPanel: ChecklistPanel = {
         checklistPanelLoaded = true
@@ -72,7 +73,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         transcripts.slice,
         XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
         SketchMode.slice(state: { [weak self] in self?.sketchMode.state ?? .off },
-                         press: { [weak self] in self?.sketchMode.menuPressed() })
+                         press: { [weak self] in self?.sketchMode.toggle() })
     ]
 
     /// The features above, then a button for each adapter (`adapters/README.md`).
@@ -140,6 +141,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         clipboardHotKey = HotKey(keyCode: HotKey.keyV, modifiers: [.control, .shift], id: 1) { [weak self] in
             self?.clipboardPanel.toggle()
         }
+        sketchHotKey = HotKey(keyCode: HotKey.keyH, modifiers: [.control, .option], id: 2) { [weak self] in
+            self?.sketchMode.toggle()
+        }
 
         // A feature whose state changes while the menu is open redraws its button.
         let launcherChanged: @MainActor () -> Void = { [weak self] in self?.updateLauncher() }
@@ -151,6 +155,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         mcp.onChange = launcherChanged
         adapters.start(onChange: launcherChanged)
         mailQueue.onStatusChange = launcherChanged
+        sketchMode.onStatusChange = launcherChanged
         mailQueue.currentName = { [weak self] name in self?.agentMail.shownName(name) }
         mailQueue.write = { [weak self] peer, reference in
             guard let self else { return }

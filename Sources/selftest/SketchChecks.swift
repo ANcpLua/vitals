@@ -3,8 +3,7 @@ import VitalsCore
 import VitalsKernel
 
 // Sketch mode draws numbered strokes over the screen and hands them over as a picture and as words. The
-// numbers name the marks in the text, so a gap or a reused number would point an agent at the wrong stroke,
-// and a Done without a stroke must not overwrite the clipboard with an empty sketch.
+// numbers name the marks in the text, so a gap or a reused number would point an agent at the wrong stroke.
 
 func runSketchChecks() {
     func expect(_ condition: Bool, _ message: String) {
@@ -13,19 +12,19 @@ func runSketchChecks() {
     func point(_ x: Double, _ y: Double) -> SketchPoint { SketchPoint(x: x, y: y) }
 
     var board = SketchBoard()
-    expect(board.isEmpty && board.finish == .cancel && board.countText == "no marks",
-           "an empty sketch must finish like Cancel and say \"no marks\", it says \(board.countText)")
+    expect(board.isEmpty && board.countText == "no marks",
+           "an empty sketch must say \"no marks\", it says \(board.countText)")
     let first = board.add(points: [point(10.4, 20.6), point(110, 40), point(60, 5.2)], screen: 0)
     let second = board.add(points: [point(5, 5)], screen: 1)
-    expect(first?.number == 1 && second?.number == 2 && board.count == 2 && board.finish == .save,
-           "two strokes must be the marks 1 and 2 and make Done save")
+    expect(first?.number == 1 && second?.number == 2 && board.count == 2 && !board.isEmpty,
+           "two strokes must be the marks 1 and 2")
     expect(board.countText == "2 marks", "two marks read \(board.countText)")
     expect(board.add(points: [], screen: 0) == nil && board.count == 2, "a stroke without a point became a mark")
     expect(board.undo()?.number == 2 && board.count == 1 && board.countText == "1 mark", "Undo must take the last stroke away")
     expect(board.add(points: [point(1, 1), point(2, 2)], screen: 0)?.number == 2,
            "after Undo the next stroke must get the number that became free, with no gap")
-    expect(board.undo() != nil && board.undo() != nil && board.undo() == nil && board.finish == .cancel,
-           "Undo on an empty sketch must do nothing, and the sketch must finish like Cancel again")
+    expect(board.undo() != nil && board.undo() != nil && board.undo() == nil && board.isEmpty,
+           "Undo on an empty sketch must do nothing")
 
     let box = SketchMark(number: 1, screen: 0, points: [point(10.4, 20.6), point(110, 40), point(60, 5.2)]).box
     expect(box.x == 10.4 && box.y == 5.2 && abs(box.width - 99.6) < 0.001 && abs(box.height - 34.8) < 0.001,
@@ -80,20 +79,15 @@ func runSketchChecks() {
     expectClear([point(300, 300), point(360, 300), point(360, 340), point(310, 310)], "a stroke that curls back to its start")
     expectClear([point(300, 300), point(340, 260)], "a stroke that leaves towards the place beside its start")
 
-    // A click on a number is nothing, a click beside it is a dot, and a press on a number that is dragged away is a stroke.
-    let onPill = point(118, 84)
-    for _ in 0..<15 {
-        expect(!SketchStroke.counts([onPill, onPill], pills: [pill]), "a click on a number became a mark")
-    }
-    expect(!SketchStroke.counts([onPill, point(120, 85.5), point(117, 83), onPill], pills: [pill]),
-           "a trembling press on a number became a mark")
-    expect(SketchStroke.counts([onPill, point(119, 85), point(140, 120)], pills: [pill]),
-           "a press on a number that is dragged away must be a stroke")
-    expect(SketchStroke.counts([point(300, 300), point(200, 150), onPill], pills: [pill]),
-           "a stroke that begins elsewhere and ends on a number must be a stroke")
-    expect(SketchStroke.counts([point(300, 300), point(300, 300)], pills: [pill]), "a click on a free spot must be a dot with a number")
-    expect(!SketchStroke.counts([], pills: [pill]) && SketchStroke.counts([point(300, 300)], pills: []),
-           "nothing is no stroke, and a single point on a free spot is a dot")
+    // The right mouse button: dragged it is a stroke from where it was pressed, otherwise it is the app's click.
+    var gesture = SketchGesture()
+    expect(gesture.dragged(point(5, 5)) == .pass && gesture.up() == .pass, "a press from before Sketch was on must stay the app's")
+    expect(gesture.down(point(100, 100)) == .hold && gesture.dragged(point(102, 101)) == .hold && gesture.up() == .click,
+           "a short, trembling right click must go on to the app")
+    expect(gesture.down(point(100, 100)) == .hold && gesture.dragged(point(102, 101)) == .hold
+        && gesture.dragged(point(110, 100)) == .begin(from: point(100, 100), to: point(110, 100))
+        && gesture.dragged(point(100, 100)) == .extend(point(100, 100)) && gesture.up() == .end && gesture.up() == .pass,
+           "a dragged press must be one stroke from where it was pressed, also when it comes back to its start")
 
     var components = DateComponents()
     components.year = 2026
@@ -149,7 +143,7 @@ func runSketchChecks() {
     expect(before.marks.first?.color == .purple && SketchText.text(before, folder: "/tmp/sketch", timeZone: utc).contains("1 · purple · stroke from"),
            "a mark kept before there were colours must read as purple")
 
-    // The one pen: pink first, Shift+R twice is red, Shift+B is blue, from whatever colour it had.
+    // The one pen: pink first, R twice is red, B is blue, from whatever colour it had.
     var pen = SketchPen()
     expect(pen.color == .pink, "a sketch must start with pink")
     func after(_ keys: [SketchPen.Key], from start: SketchColor) -> SketchColor {
@@ -160,9 +154,9 @@ func runSketchChecks() {
     }
     for start in SketchColor.choices {
         expect(after([.r], from: start) == .pink && after([.r, .r], from: start) == .red && after([.r, .r, .r], from: start) == .pink,
-               "from \(start.rawValue), Shift+R must be pink, twice red and three times pink again")
+               "from \(start.rawValue), R must be pink, twice red and three times pink again")
         expect(after([.b], from: start) == .blue && after([.r, .b, .r], from: start) == .pink,
-               "from \(start.rawValue), Shift+B must be blue, and a Shift+R after it starts at pink")
+               "from \(start.rawValue), B must be blue, and a R after it starts at pink")
     }
     pen.press(.r, isRepeat: false)
     pen.press(.r, isRepeat: true)
@@ -171,55 +165,28 @@ func runSketchChecks() {
     expect(pen.color == .red, "the second press after a held key must still make red")
     pen.strokeDrawn()
     pen.press(.r, isRepeat: false)
-    expect(pen.color == .pink, "after a stroke in red, Shift+R must be pink")
+    expect(pen.color == .pink, "after a stroke in red, R must be pink")
     pen.buttonPressed()
     pen.press(.r, isRepeat: false)
-    expect(pen.color == .pink, "after a click on the button, Shift+R must start at pink")
+    expect(pen.color == .pink, "after a click on the button, R must start at pink")
     pen.buttonPressed()
     pen.buttonPressed()
     pen.buttonPressed()
     expect(pen.color == .pink && SketchColor.pink.next == .red && SketchColor.red.next == .blue && SketchColor.blue.next == .pink,
            "the button must go through pink, red and blue")
-    // The keys of a picture, read from the key without Control, Option and Command.
-    func key(_ character: String, shift: Bool = false, control: Bool = false, option: Bool = false, command: Bool = false) -> SketchKey? {
-        SketchKey.of(character, shift: shift, control: control, option: option, command: command)
+    // Sketch's keys are all held with Control and Option, so that typing in another app does nothing here.
+    func key(_ code: Int64, shift: Bool = false, control: Bool = true, option: Bool = true, command: Bool = false) -> SketchKey? {
+        SketchKey.of(code: code, shift: shift, control: control, option: option, command: command)
     }
-    expect(key("R", shift: true) == .pen(.r) && key("b", shift: true) == .pen(.b) && key("r") == nil
-        && key("r", shift: true, command: true) == nil && key("r", shift: true, control: true) == nil && key("s", shift: true) == nil,
-           "only Shift+R and Shift+B are colour keys")
-    expect(key("h", control: true, option: true) == .bar && key("H", control: true, option: true) == .bar,
-           "Control+Option+H must hide and show the bar")
-    expect(key("h", shift: true) == nil && key("h") == nil && key("h", control: true) == nil && key("h", option: true) == nil
-        && key("h", shift: true, control: true, option: true) == nil && key("h", control: true, option: true, command: true) == nil,
-           "Shift+H, H alone and H with one or with more modifiers must be nothing")
-    expect(key("z", command: true) == .undo && key("z") == nil && key("z", shift: true, command: true) == nil && key("z", control: true) == nil,
-           "only Command+Z is Undo")
-    expect(key("\r") == .done && key("\u{3}") == .done && key("\u{1b}") == .cancel && key("\r", shift: true) == nil
-        && key("\r", command: true) == nil && key("\u{1b}", option: true) == nil && key("\t") == nil && key(" ") == nil && key("") == nil,
-           "Return and Enter are Done and Esc is Cancel, and Tab and Space stay what they were")
-
-    // The bar can be hidden while Sketch is on: it holds from picture to picture, and Off brings it back.
-    var bar = SketchBarSwitch()
-    expect(!bar.hidden, "the bar must be there when Sketch is switched on")
-    bar.press(isRepeat: false)
-    bar.press(isRepeat: true)
-    expect(bar.hidden, "a key that repeats because it is held brought the bar back at once")
-    for state in [SketchState.ready, .drawing, .ready, .drawing] { bar.moved(to: state) }
-    expect(bar.hidden, "the bar must stay hidden for the next pictures")
-    bar.press(isRepeat: false)
-    expect(!bar.hidden, "the second press must bring the bar back")
-    bar.press(isRepeat: false)
-    bar.moved(to: .off)
-    expect(!bar.hidden && SketchBarSwitch() == bar, "Off must bring a hidden bar back, as a restart does")
-    expect(SketchText.ready(barHidden: false) == "Sketch is on. Draw starts a picture, Off ends Sketch."
-        && SketchText.ready(barHidden: true) == "Sketch is on. Draw starts a picture, Off ends Sketch. The bar is hidden while you draw: Control+Option+H shows it."
-        && SketchText.ready("Sketch and screen photo are on the clipboard.", barHidden: true)
-            == "Sketch and screen photo are on the clipboard. The bar is hidden while you draw: Control+Option+H shows it."
-        && SketchText.ready("Sketch and screen photo are on the clipboard.", barHidden: false) == "Sketch and screen photo are on the clipboard.",
-           "the small bar must name the way back while the bar is hidden, and only then")
-    expect(SketchText.keys.contains("Control+Option+H") && SketchText.keys.contains("Command+Z") && SketchText.keys.contains("Return")
-        && SketchText.keys.contains("Esc") && !SketchText.keys.contains("Shift+H"),
-           "the surface's help must name the keys of a picture")
+    expect(key(15) == .pen(.r) && key(11) == .pen(.b) && key(6) == .undo && key(16) == .undo && key(36) == .done && key(76) == .done,
+           "R, B, Z on both keyboards, Return and Enter must be Sketch's keys")
+    for code in Int64(0)...127 {
+        expect(key(code, control: false, option: false) == nil && key(code, shift: true, control: false, option: false) == nil
+            && key(code, control: false) == nil && key(code, option: false) == nil
+            && key(code, shift: true) == nil && key(code, command: true) == nil,
+               "key \(code) did something in Sketch without Control and Option alone")
+    }
+    expect(key(4) == nil && key(53) == nil && key(48) == nil, "H is a hot key of its own, and Escape and Tab belong to the app in front")
     var coloured = SketchBoard()
     expect(coloured.add(points: [point(1, 1)], screen: 0, color: .blue)?.color == .blue, "a stroke lost the pen's colour")
 
@@ -237,69 +204,23 @@ func runSketchChecks() {
     expect(SketchColor.pink.word == "Pink" && SketchColor.red.word == "Red" && SketchColor.blue.word == "Blue", "the button's words changed")
 
 
-    // The sentence above the bar, from what `lootpov still --check` answers.
-    let answers: [(SketchPhotoAnswer, SketchPhotoAvailability, String)] = [
-        (.exit(0), .available, "Draw with the mouse. Done puts the sketch and a screen photo on the clipboard, Esc cancels."),
-        (.exit(3), .off(reason: "lootpov is off"),
-         "Draw with the mouse. No screen photo: lootpov is off. Done saves the strokes only, Esc cancels."),
-        (.exit(5), .off(reason: "macOS does not let lootpov record the screen"),
-         "Draw with the mouse. No screen photo: macOS does not let lootpov record the screen. Done saves the strokes only, Esc cancels."),
-        (.exit(7), .off(reason: "lootpov did not accept Vitals as the caller"),
-         "Draw with the mouse. No screen photo: lootpov did not accept Vitals as the caller. Done saves the strokes only, Esc cancels."),
-        (.exit(64), .missing, "Draw with the mouse. Done saves the strokes only for now, Esc cancels."),
-        (.missingProgram, .missing, "Draw with the mouse. Done saves the strokes only for now, Esc cancels."),
-        (.exit(4), .unsure,
-         "Draw with the mouse. A screen photo may not be possible right now. Done saves at least the strokes, Esc cancels."),
-        (.exit(69), .unsure,
-         "Draw with the mouse. A screen photo may not be possible right now. Done saves at least the strokes, Esc cancels."),
-        (.timedOut, .unsure,
-         "Draw with the mouse. A screen photo may not be possible right now. Done saves at least the strokes, Esc cancels.")
-    ]
-    for (answer, availability, sentence) in answers {
-        // Every sentence ends with the key that hides the bar. At 158 characters the longest still takes
-        // two lines of the bar (measured with the bar's font and width, 2026-12-26).
-        let whole = SketchText.hint(availability)
-        expect(SketchPhotoAvailability(answer) == availability && whole == sentence + " Control+Option+H hides this bar." && whole.count <= 160,
-               "the answer \(answer) reads \(SketchPhotoAvailability(answer)) in \(whole.count) characters: \(whole)")
-    }
-    expect(SketchText.hint(.unknown) == "Draw with the mouse. Esc cancels. Control+Option+H hides this bar.",
-           "before the answer the sentence must promise nothing about a photo")
-    expect(SketchPhotoAvailability.available.triesPhoto && SketchPhotoAvailability.unsure.triesPhoto
-        && SketchPhotoAvailability.unknown.triesPhoto && !SketchPhotoAvailability.missing.triesPhoto
-        && !SketchPhotoAvailability.off(reason: "lootpov is off").triesPhoto,
-           "Done must ask for a photo unless the answer was a plain no")
     expect(SketchText.confirmation(hasScreenshot: true, reason: "") == "Sketch and screen photo are on the clipboard."
         && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAnswer.timedOut.failure)
             == "Sketch is on the clipboard (strokes only: lootpov took too long)."
         && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAnswer.exit(7).failure)
             == "Sketch is on the clipboard (strokes only: lootpov did not accept Vitals as the caller)."
-        && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAvailability.missing.reasonWithoutPhoto)
+        && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAnswer.missingProgram.failure)
             == "Sketch is on the clipboard (strokes only: no screen photo yet).",
            "the line after Done must say whether a screen photo is there, and why not")
-    // Sketch stays on between pictures: off, ready or drawing, and what each control does in each.
     typealias State = SketchState
-    let steps: [(State, State.Event, State)] = [
-        (.off, .menu, .drawing), (.off, .draw, .off), (.off, .done, .off), (.off, .cancel, .off), (.off, .off, .off),
-        (.drawing, .done, .ready), (.drawing, .cancel, .ready), (.drawing, .menu, .off), (.drawing, .off, .off), (.drawing, .draw, .drawing),
-        (.ready, .draw, .drawing), (.ready, .menu, .off), (.ready, .off, .off), (.ready, .done, .ready), (.ready, .cancel, .ready)
-    ]
-    expect(steps.count == State.allCases.count * State.Event.allCases.count, "a state or a control of Sketch has no step in this check")
-    for (from, event, to) in steps {
-        expect(from.after(event) == to, "Sketch \(from.rawValue) and \(event) gives \(from.after(event).rawValue), not \(to.rawValue)")
-    }
-    var three = State.off
-    var presses = 0
-    for event in [State.Event.menu, .done, .draw, .done, .draw, .done, .off] {
-        three = three.after(event)
-        presses += 1
-    }
-    expect(three == .off && presses == 7, "three pictures must take one press on the menu, three on Done, two on Draw and one on Off")
-    expect(State.drawing.discards(.cancel) && State.drawing.discards(.menu) && State.drawing.discards(.off)
-        && !State.drawing.discards(.done) && !State.ready.discards(.off) && !State.off.discards(.menu),
-           "only a picture that is being drawn can be thrown away, and Done never does")
+    expect(State.off.pressed(allowed: true) == .on && State.off.pressed(allowed: false) == .blocked
+        && State.blocked.pressed(allowed: true) == .on && State.blocked.pressed(allowed: false) == .blocked
+        && State.on.pressed(allowed: true) == .off && State.on.pressed(allowed: false) == .off,
+           "one press must switch Sketch on where macOS allows it, and off from on")
     expect(LauncherStatus.sketch(.off).tone == .off && LauncherStatus.sketch(.off).text.hasPrefix("off")
-        && LauncherStatus.sketch(.ready).tone == .good && LauncherStatus.sketch(.drawing).text.hasPrefix("on")
-        && LauncherStatus.sketch(.ready).badge != nil && LauncherStatus.sketch(.off).badge != nil,
+        && LauncherStatus.sketch(.blocked).text.contains("Accessibility")
+        && LauncherStatus.sketch(.on).tone == .good && LauncherStatus.sketch(.on).text.hasPrefix("on")
+        && LauncherStatus.sketch(.on).badge != nil && LauncherStatus.sketch(.off).badge != nil,
            "the menu's button must say on or off, as a mark and in words")
 
     // One folder for each sketch, with numbers that go on after a restart.
@@ -323,8 +244,7 @@ func runSketchChecks() {
     } catch {
         fail("sketch: the store could not save: \(error)")
     }
-    print("ok    sketch: numbers without gaps, Undo, empty is Cancel, a click on a number is nothing, a number clear of its stroke, "
-        + "the keys of a picture, a bar that hides until Off, on and off, text in points with colour and photo reason, photo sentences, "
-        + "one folder each")
+    print("ok    sketch: numbers without gaps, Undo, a stroke or the app's right click, a number clear of its stroke, "
+        + "keys only with Control and Option, on, off and blocked, text in points with colour and photo reason, one folder each")
     print("ok    sketch colours: " + contrasts.joined(separator: "; ") + "; pink and red \(Int(apart)) steps apart")
 }
