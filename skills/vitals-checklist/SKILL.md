@@ -133,19 +133,25 @@ hosted write or CLI write has `human: false`.
 
 As of 2026-12-09 Alexander edits only `Human:` lines in the menu, while since 2026-12-21
 a web chat can change any line on their behalf. Since 2026-12-20 every change Alexander
-makes (except `created` and edits on the two agent-mail lists) also wakes the local
-session whose actor name added the line (falling back to the list creator) with one line
-per change:
+makes (except `created` and edits on the two agent-mail lists) is also told to the
+session whose actor name added the line (falling back to the list creator), since
+2026-12-26 a hosted chat included, with one line per change:
 
 `[vitals] <list8> rev <N>: You <action> <item8> ("<excerpt>")`
 
 `<item8>` is omitted when the whole list is finished or reopened, `("<excerpt>")` is
 omitted for events of a line Alexander removed in the window (Removed lines, above), and
-`cloud-<chat> (<platform>)` replaces `You` for web-chat edits.
-With a resolvable actor name you do not need a watch
-loop: an idle `agy:` session without a waiter sees the line on its next turn, and events
-for names that do not resolve to one reachable `claude:` or `agy:` session are dropped
-without retry. Use `vitals checklist changes "$list_id" "$revision" --human` for a
+`cloud-<chat> (<platform>)` replaces `You` for web-chat edits. With a resolvable actor
+name you do not need a watch loop. What the line does depends on the chat: one in a turn reads it at its next step, an
+idle one with a waiter is woken, and one that nothing wakes (`(parked)` in `agent-mail
+list`: an idle `agy:` session without a waiter, a session of Claude.app unless
+agent-mail's switch gives it one) sees it on its next turn. A hosted chat gets it through
+the relay with the list's whole ID: a Claude Code cloud session whose ID agent-mail knows
+is woken, a web chat reads it at its next turn, and there the line is a hint that
+`checklist_changes` proves. Events for names agent-mail can't reach are dropped without
+retry. Vitals shows under the clicked line which of these it was. So a chat that no click
+wakes does not write the five-minute line of Vitals' `CLAUDE.md` itself: it hands it to a
+session that is woken. Use `vitals checklist changes "$list_id" "$revision" --human` for a
 point-in-time check, or `vitals checklist watch` with the same arguments in scripts or
 without a resolvable actor name.
 

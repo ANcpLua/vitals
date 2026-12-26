@@ -124,12 +124,21 @@ final class ChecklistPanelModel: ObservableObject {
         if peers != updated { peers = updated }
     }
 
+    /// What came of telling the agents about clicks: the line under each item says whom Vitals told and whether
+    /// that chat acts on it now, so Alexander knows before they wait for it.
+    func noteTold(_ notices: [String: [ChecklistTickNotice]]) {
+        guard !notices.isEmpty else { return }
+        told.merge(notices) { _, new in new }
+    }
+
     var selectionChanged: ((ChecklistSelection?) -> Void)?
     @Published var creating = false
     /// Items ticked in the block during this visit. They stay in view until the person moves on.
     @Published private(set) var tickedHere: Set<String> = []
     /// The item in "Waiting for you" whose reason for handing it back is being written.
     @Published var handingBack: String?
+    /// By item: whom Vitals told about the last click on it, and how that got there.
+    @Published private(set) var told: [String: [ChecklistTickNotice]] = [:]
     let store: ChecklistStore
     private let archive: ChecklistArchiveWriter
     private var watcher: DispatchSourceFileSystemObject?
@@ -167,6 +176,7 @@ final class ChecklistPanelModel: ObservableObject {
     func releaseData() {
         lists.removeAll()
         tickedHere.removeAll()
+        told.removeAll()
         creating = false
         loadError = nil
         editError = nil

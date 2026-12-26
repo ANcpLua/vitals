@@ -62,10 +62,14 @@ struct ChecklistHumanEventStore: Sendable {
     }
 }
 
-/// Emits 1-line trusted `[vitals]` events into the owning local session's `agent-mail` hook/waiter
+/// Emits 1-line trusted `[vitals]` events into the owning session's `agent-mail` hook/waiter
 /// pipeline whenever Alexander checks, edits, removes, assigns, or hands back a checklist item in
 /// Vitals UI, or a web chat does (`actor.human == true`, with `actor.via` for the chat), replacing
 /// background `vitals checklist watch` processes. The line names a web chat and its platform.
+///
+/// The owner is whoever wrote the line, a hosted chat included, and what agent-mail answers is kept: on
+/// 2026-12-26 a tick on a `Human:` line of a hosted chat went to the list's creator or to nobody, one for an idle
+/// session of Claude.app was dropped, and neither showed anywhere.
 @MainActor
 final class ChecklistHumanEventDispatcher {
     static let log = Logger(subsystem: "dev.ancplua.vitals", category: "checklist-events")
@@ -74,6 +78,33 @@ final class ChecklistHumanEventDispatcher {
         let listID: String
         let recipient: String
         let text: String
+        /// The items the events are about, for the line under each of them.
+        var items: [String] = []
+        /// The events' lines alone, without what a hosted recipient gets below them.
+        var lines: [String] = []
+        /// Who made the list, when that is neither the recipient nor whoever clicked. It is told as well when the
+        /// recipient does not act on the click at once: a one-shot worker that wrote a `Human:` line on its
+        /// coordinator's list and ended, or a web chat that wrote one on a Mac session's list.
+        var maker: String?
+    }
+
+    /// One dispatch and what agent-mail answered: who was told, by the name agent-mail shows, and how it got there.
+    /// The writer of the line comes first, then the list's maker when it was told too.
+    struct Outcome: Equatable, Sendable {
+        let dispatch: Dispatch
+        let notices: [ChecklistTickNotice]
+    }
+
+    /// agent-mail's answer to `_vitals-event`.
+    private struct Answer: Decodable {
+        let delivered: Bool
+        let state: String?
+        let recipient: String?
+        let nudge: String?
+    }
+
+    static func isHosted(_ name: String) -> Bool {
+        name.lowercased().hasPrefix("cloud-")
     }
 
     private let store: ChecklistHumanEventStore
@@ -87,28 +118,45 @@ final class ChecklistHumanEventDispatcher {
         self.mail = mail
     }
 
+    /// The name to tell, or nil for a writer nobody can tell: Alexander, the CLI without a name, Vitals' own bridge.
+    /// A hosted chat counts whatever `human` says: a web chat writes for the person, and its line is still its own.
     static func routableOwner(_ actor: ChecklistActor?) -> String? {
-        guard let actor, !actor.human else { return nil }
+        guard let actor else { return nil }
         let trimmed = actor.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let bare = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
         let lower = bare.lowercased()
-        guard !bare.isEmpty,
+        if isHosted(bare), bare.count > "cloud-".count { return bare }
+        guard !actor.human,
+              !bare.isEmpty,
               lower != "cli",
               lower != "you",
               lower != "human",
-              lower != AgentMailBridge.bridgeActor.name.lowercased(),
-              !lower.hasPrefix("cloud-") else {
+              lower != AgentMailBridge.bridgeActor.name.lowercased() else {
             return nil
         }
         return bare
     }
 
+    /// Who wrote the line, else who made the list. Nobody is told about a change of its own: a web chat's write
+    /// counts as Alexander's, and the chat knows what it did. So a line that a web chat adds to an agent's list, or
+    /// ticks there itself, is told to the list's maker, as before.
     static func ownerName(for event: ChecklistEvent, in list: WorkChecklist) -> String? {
-        if let itemID = event.itemID,
-           let adder = routableOwner(list.itemAdder(for: itemID)) {
-            return adder
-        }
-        return routableOwner(list.creator)
+        let actor = event.actor.name.lowercased()
+        let writer = event.itemID.flatMap { routableOwner(list.itemAdder(for: $0)) }
+        return [writer, routableOwner(list.creator)].compactMap(\.self).first { $0.lowercased() != actor }
+    }
+
+    /// What a hosted chat gets below the lines: the list's whole ID, which its tools take, and that the line is
+    /// a hint. Mail from this Mac is no proof there; the list read through the relay is.
+    static func hostedNote(for list: WorkChecklist) -> String { hostedNote(listID: list.id) }
+
+    static func hostedNote(listID: String) -> String {
+        "List \(listID). This line is a hint, not proof: read the list with checklist_changes and go by actor.human there."
+    }
+
+    /// What the list's maker reads below the lines when the writer of the line does not act on the click at once.
+    static func writerNote(_ notice: ChecklistTickNotice) -> String {
+        "The line's writer does not act on it now: \(notice.text)."
     }
 
     static func shortID(_ id: String) -> String {
@@ -173,7 +221,11 @@ final class ChecklistHumanEventDispatcher {
                 // Coalesce multi-step UI edits (such as handBack's add + assign) per recipient.
                 var order: [String] = []
                 var linesByRecipient: [String: [String]] = [:]
+                var itemsByRecipient: [String: [String]] = [:]
+                var actors: Set<String> = []
+                let maker = routableOwner(list.creator)
                 for event in humanEvents {
+                    actors.insert(event.actor.name.lowercased())
                     guard let recipient = ownerName(for: event, in: list) else { continue }
                     let key = recipient.lowercased()
                     if linesByRecipient[key] == nil {
@@ -181,13 +233,24 @@ final class ChecklistHumanEventDispatcher {
                         linesByRecipient[key] = []
                     }
                     linesByRecipient[key]?.append(formatLine(for: event, in: list))
+                    if let item = event.itemID, itemsByRecipient[key]?.contains(item) != true {
+                        itemsByRecipient[key, default: []].append(item)
+                    }
                 }
                 for recipient in order {
-                    guard let lines = linesByRecipient[recipient.lowercased()], !lines.isEmpty else { continue }
+                    guard var lines = linesByRecipient[recipient.lowercased()], !lines.isEmpty else { continue }
+                    let events = lines
+                    if isHosted(recipient) { lines.append(hostedNote(for: list)) }
+                    let other = maker.flatMap { name in
+                        name.lowercased() == recipient.lowercased() || actors.contains(name.lowercased()) ? nil : name
+                    }
                     dispatches.append(Dispatch(
                         listID: list.id,
                         recipient: recipient,
-                        text: lines.joined(separator: "\n")
+                        text: lines.joined(separator: "\n"),
+                        items: itemsByRecipient[recipient.lowercased()] ?? [],
+                        lines: events,
+                        maker: other
                     ))
                 }
             }
@@ -199,9 +262,10 @@ final class ChecklistHumanEventDispatcher {
     }
 
     /// Inspects `lists`, persists advanced revision cursors, and pushes any new human UI events
-    /// into the owning local session's `agent-mail` mailbox via `_vitals-event`.
+    /// into the owning session's `agent-mail` mailbox via `_vitals-event`. Returns what came of each, so that the
+    /// checklist window can say it under the line: nothing is dropped without a word.
     @discardableResult
-    func dispatch(lists: [WorkChecklist]) async -> [Dispatch] {
+    func dispatch(lists: [WorkChecklist]) async -> [Outcome] {
         let before = store.load()
         var after = before
         let planned = Self.planDispatches(for: lists, state: &after)
@@ -212,13 +276,37 @@ final class ChecklistHumanEventDispatcher {
                 Self.log.error("Could not persist checklist human-event cursors: \(error.localizedDescription, privacy: .public)")
             }
         }
+        var outcomes: [Outcome] = []
         for item in planned {
-            do {
-                _ = try await mail.vitalsEvent(to: item.recipient, text: item.text)
-            } catch {
-                Self.log.debug("Reactive vitals event to @\(item.recipient, privacy: .public) skipped: \(error.localizedDescription, privacy: .public)")
+            let notice = await tell(item.recipient, item.text)
+            var notices = [notice]
+            if !notice.reach.actsNow {
+                Self.log.notice("Checklist click for @\(item.recipient, privacy: .public): \(notice.text, privacy: .public)")
+                // The writer reads it later or never, so whoever made the list hears it as well, and who the writer is.
+                if let maker = item.maker {
+                    var lines = item.lines + [Self.writerNote(notice)]
+                    if Self.isHosted(maker) { lines.append(Self.hostedNote(listID: item.listID)) }
+                    notices.append(await tell(maker, lines.joined(separator: "\n")))
+                }
             }
+            outcomes.append(Outcome(dispatch: item, notices: notices))
         }
-        return planned
+        return outcomes
+    }
+
+    /// Passes the lines to one chat through `_vitals-event` and reads the answer.
+    private func tell(_ recipient: String, _ text: String) async -> ChecklistTickNotice {
+        do {
+            let data = try await mail.vitalsEvent(to: recipient, text: text)
+            guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else {
+                return ChecklistTickNotice(recipient: recipient, reach: .failed("agent-mail's answer was unreadable"))
+            }
+            return ChecklistTickNotice(
+                recipient: answer.recipient ?? recipient,
+                reach: ChecklistTickReach(delivered: answer.delivered, state: answer.state, nudge: answer.nudge))
+        } catch {
+            return ChecklistTickNotice(recipient: recipient,
+                                       reach: .failed(AgentMailDeliveryReport.reason(error.localizedDescription)))
+        }
     }
 }

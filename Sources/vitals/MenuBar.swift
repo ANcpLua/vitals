@@ -252,7 +252,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     if let notice = WaitingWatch.notice(for: new) {
                         WaitingAlert.announce(title: notice.title, message: notice.message)
                     }
-                    await self.humanEventDispatcher.dispatch(lists: lists)
+                    let told = await self.humanEventDispatcher.dispatch(lists: lists)
+                    if !told.isEmpty, self.checklistPanelLoaded { self.checklistPanel.noteTold(told) }
                 }
             } while self.checklistReloadDirty
             self.checklistReloadTask = nil

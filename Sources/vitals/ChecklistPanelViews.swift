@@ -330,6 +330,7 @@ private struct ChecklistDetail: View {
                     }
                 }
                 ItemHistoryCaption(item: item, peers: model.peers)
+                if let notices = model.told[item.id], !notices.isEmpty { TickNoticeCaption(notices: notices) }
             }
             // Keep rows on Toggle checkboxes rather than `.textSelection(.enabled)` so clicking
             // the label still toggles the item; full item text copies via right-click Copy below.
@@ -421,6 +422,7 @@ private struct ForYouDetail: View {
                                     }
                                 }
                                 ItemHistoryCaption(item: item, peers: model.peers)
+                                if let notices = model.told[item.id], !notices.isEmpty { TickNoticeCaption(notices: notices) }
                                 if model.handingBack == item.id {
                                     HStack(spacing: 8) {
                                         TextField("What did not work?", text: $reason)
@@ -489,6 +491,23 @@ private struct ChecklistRemoveButton: View {
         .buttonStyle(.plain)
         .help("Remove item and move it with every wording to ~/Downloads/vitalschecklist")
         .accessibilityLabel("Remove \(item.text)")
+    }
+}
+
+/// Under an item Alexander clicked: whom Vitals told and whether somebody acts on it now. When nobody does, the
+/// line stands out by its symbol and by words in the text's own colour, not by a colour alone.
+private struct TickNoticeCaption: View {
+    let notices: [ChecklistTickNotice]
+
+    var body: some View {
+        let text = ChecklistTickNotice.line(notices)
+        Label(text, systemImage: ChecklistTickNotice.symbol(notices))
+            .font(.caption)
+            .foregroundStyle(notices.contains(where: \.reach.actsNow) ? .secondary : .primary)
+            .padding(.leading, 22)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(text)
     }
 }
 
