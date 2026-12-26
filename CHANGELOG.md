@@ -2,6 +2,12 @@
 
 ## 2026-12-26
 
+- **Checklists: lists of one project have one colour, and what is all ticked stands apart.** Alexander's window listed 31 lists under **In progress** with nothing to say which belong together or which are done.
+  - **The tag.** An open list shows its project's name on the project's colour. The project is the folder the list was made in. A list from a folder that only collects others, or from one of its own, gets the project its title names, or the one its maker made most lists for. Where neither is clear it has no tag. There are eight colours, so with more projects two share one.
+  - **All ticked** is a section of its own under **In progress**, for lists whose items are all ticked and that nobody has finished. Every row says how many items are ticked, such as `9/11`.
+  - **One message for all of them.** A list whose project has at least two lists with open items has the button **Hand 5 open lists of vitals to one agent…**. It opens **Message agents** with the IDs, titles and counts of those lists and a request to say what is connected, what is done and what comes first. A warm agent that made one of them or works in their folder is ticked. A cold one is never suggested, because waking it reads its whole context again. Nothing is sent before **Send**.
+  - `vitals checklist list` prints the project as `group`.
+  - **Checks.** `selftest` holds the grouping, the message and whom it is suggested for, on invented lists. **Not proven yet:** the look and the button on the installed app.
 - **Message agents: an open session that nothing wakes keeps its address.** Alexander's picture at 15:46 showed one agent in two states: **Mail queue** said that it reads a message with its next turn, **Message agents** said that its address was closed, and **Send** stayed grey.
   - **Why.** Both ask agent-mail, but **Message agents** then took the state from its own reading of the database, whose rule was from 2026-12-24. agent-mail takes mail for an idle Claude Code session as long as a process has it open (since 2026-12-26), and the reading closed the address two minutes after each turn. It also dropped that a chat is a one-shot run or that nothing wakes it.
   - **The change.** A session that agent-mail lists as open stays open until it signs out. This holds for every session without a waiter, such as those of Claude.app, and also for the list and **All agents**. An `agy` chat without a waiter reads **Reads it with its next message** now and not **Mail wakes it**.

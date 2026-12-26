@@ -33,6 +33,17 @@ enum ChecklistPane {
 @MainActor
 final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var lists: [WorkChecklist] = []
+    /// The project each open list belongs to, by the list's ID.
+    @Published private(set) var groups: [String: ChecklistGroups.Group] = [:]
+    /// Opens a message with the open lists of a project, or nil for a window that writes to nobody.
+    var handOver: (@MainActor (ChecklistHandover) -> Void)?
+    /// What goes to one agent together with this list.
+    func handover(with list: WorkChecklist) -> ChecklistHandover? {
+        guard handOver != nil, let project = groups[list.id] else { return nil }
+        // Asked at every switch between lists, so only the project's own lists are read, not the finished ones.
+        return ChecklistHandover(with: list.id, lists: lists.filter { groups[$0.id] == project }.map { ChecklistSummary($0) },
+                                 groups: groups)
+    }
     @Published private(set) var peers: [AgentMailPeer] = []
     @Published private(set) var loadError: String?
     @Published var editError: String?
@@ -175,6 +186,7 @@ final class ChecklistPanelModel: ObservableObject {
 
     func releaseData() {
         lists.removeAll()
+        groups.removeAll()
         tickedHere.removeAll()
         told.removeAll()
         creating = false
@@ -186,6 +198,7 @@ final class ChecklistPanelModel: ObservableObject {
     private func reload() {
         do {
             lists = try store.lists()
+            groups = ChecklistGroups.of(lists.map(ChecklistSummary.init))
             let valid: Bool
             switch selection {
             case .forYou: valid = showsForYou

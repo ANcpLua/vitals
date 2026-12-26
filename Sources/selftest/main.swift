@@ -665,6 +665,7 @@ do {
 runSealedCoreChecks()
 runNumberChecks()
 runChecklistChecks()
+runChecklistGroupChecks()
 runLauncherChecks()
 runSketchChecks()
 runProcessTitleChecks()

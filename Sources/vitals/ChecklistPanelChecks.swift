@@ -300,10 +300,25 @@ extension ChecklistPanel {
 
     /// Going from one list to another costs the same however often it was done. Measured in the time this thread
     /// computed, and once more in a new view when it looks slower, because the Mac can move the check to its slow
-    /// cores halfway.
-    private static func switchingSelftest(_ panel: ChecklistPanel) throws {
-        let lists = panel.model.lists.map(\.id)
-        guard lists.count > 1 else { throw CommandError.failure("The panel has no two lists to switch between.") }
+    /// cores halfway. Both lists are of one project, so each switch also draws its tag and the button that hands
+    /// its lists to an agent.
+    private static func switchingSelftest() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ChecklistStore(directory: directory)
+        let agent = ChecklistActor(name: "Test agent", human: false)
+        let lists = try ["First list", "Second list"].map {
+            try store.create(title: $0, workspace: "/Users/sample/Projects/example", actor: agent).id
+        }
+        let panel = ChecklistPanel(store: store)
+        panel.model.handOver = { _ in }
+        panel.open()
+        defer { panel.close() }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        guard panel.model.lists.count == 2,
+              panel.model.lists.allSatisfy({ panel.model.handover(with: $0)?.lists.count == 2 }) else {
+            throw CommandError.failure("Two open lists of one project can't be handed to an agent together.")
+        }
         /// The quickest of ten switches.
         func quickest() -> UInt64 {
             (0..<10).map { turn in
@@ -366,7 +381,7 @@ extension ChecklistPanel {
         guard after.contentView is NSHostingView<ChecklistBrowser> else {
             throw CommandError.failure("Reopening the checklist panel did not reattach its SwiftUI view.")
         }
-        try switchingSelftest(after)
+        try switchingSelftest()
         after.close()
         guard visibility.events == [true, true, false, true, false] else {
             throw CommandError.failure("Checklist visibility callbacks fired unexpectedly: \(visibility.events).")
@@ -468,7 +483,7 @@ extension ChecklistPanel {
         try first.edit(item: pressed, text: "Human: press the new button and say whether its window opens",
                        actor: lead, date: ago(hours: 1))
 
-        var second = try WorkChecklist(title: "Example: tidy the notes", workspace: "~/Projects/notes", actor: lead,
+        var second = try WorkChecklist(title: "Example: tidy the notes", workspace: "~/Projects/example", actor: lead,
                                        date: ago(days: 380))
         try second.add("Human: choose the release day", actor: helper, date: ago(days: 379))
 

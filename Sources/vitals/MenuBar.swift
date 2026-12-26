@@ -34,6 +34,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let transcripts = TranscriptsMenu()
     private let adapters = AdapterSlices()
     private let mailQueue = MailQueueFeature()
+    private let contacts = MailContactReader()
     private let clipboard: ClipboardMonitor = {
         let store = ClipboardMonitor.configuredStore()
         return ClipboardMonitor(url: store.url, isTestHistory: store.isTest)
@@ -48,6 +49,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         panel.onVisibilityChange = { [weak self] open in
             self?.agentMail.setChecklistOpen(open)
         }
+        panel.model.handOver = { [weak self] handover in self?.handOver(handover) }
         return panel
     }()
 
@@ -536,6 +538,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.mailWindow().open()
                 self.claude.refreshSessions()
             }
+        }
+    }
+
+    /// The open lists of one project, for a warm agent that knows them. No cold one is suggested.
+    private func handOver(_ handover: ChecklistHandover) {
+        Task { [weak self] in
+            let found = try? await self?.contacts.all(where: handover.knows)
+            guard let self else { return }
+            mailWindow().open()
+            agentMail.write(to: handover.agent(among: found ?? []), beginning: handover.message, whole: true,
+                            nobody: "No warm agent knows these lists, so nobody is ticked. Tick one, or paste the text into a new session.")
         }
     }
 

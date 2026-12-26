@@ -72,6 +72,8 @@ final class AgentMailModel: ObservableObject {
     private var chosen: String?
     /// The line about a mail that the window put into Compose. While it stands alone nobody has begun a text.
     private var prefilled: String?
+    /// The text the window put there is a whole message and can go out as it is.
+    private var prefilledIsWhole = false
     /// The request that a draft from before a restart answers, until the inbox has been read.
     private var awaitedReply: String?
     var onRoster: (([AgentMailPeer]) -> Void)?
@@ -276,20 +278,25 @@ final class AgentMailModel: ObservableObject {
 
     /// Turns the window to Compose for one agent, with a line about the mail it is about. Nothing is sent. A text
     /// that is begun already stays as it is, with whom it goes to.
-    /// - Parameter peer: The agent, or nil for one of the invented queue, whom no real mail may reach.
-    func write(to peer: AgentMailPeer?, beginning reference: String) {
+    /// - Parameters:
+    ///   - peer: The agent, or nil for one of the invented queue, whom no real mail may reach.
+    ///   - whole: The text is a message that can go out as it is.
+    ///   - nobody: What the window says when there is no agent to tick.
+    func write(to peer: AgentMailPeer?, beginning reference: String, whole: Bool = false,
+               nobody: String = "This mail is from the test queue, so nobody is ticked.") {
         showingInbox = false
         showingQuestions = false
         resumesTyping = true
         guard !sending, ComposeDraft(text: draft).isEmpty || draft == prefilled else {
-            delivery = "The message you had begun is still here. Send it or delete its text, then press the button in Mail queue again."
+            delivery = "The message you had begun is still here. Send it or delete its text, then press the button again."
             return
         }
         cancelReply()
-        delivery = peer == nil ? "This mail is from the test queue, so nobody is ticked." : nil
+        delivery = peer == nil ? nobody : nil
         toAll = false
         draft = reference
         prefilled = reference
+        prefilledIsWhole = whole
         chosen = peer?.name
         selection = []
         // The list may not offer the agent yet: its tick comes with the roster.
@@ -358,7 +365,7 @@ final class AgentMailModel: ObservableObject {
     }
     var recipients: [AgentMailPeer] { audience.members.map(\.peer) }
     var canSend: Bool {
-        !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft != prefilled
+        !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (prefilledIsWhole || draft != prefilled)
             && draft.utf8.count <= 16_000
             && (replyingTo != nil || (toAll ? !recipients.isEmpty : !selection.isEmpty))
     }

@@ -55,8 +55,11 @@ work. In the open menu the arrow keys move between the buttons and Return presse
 
 ## Follow the work
 
-Press **Checklists** to open **Progress checklists** and see active and finished work. Check or uncheck an
-item, or add a line to steer the agent working on that list. Under each item stands when it was added,
+Press **Checklists** to open **Progress checklists** and see active and finished work. An open list
+carries the name of its project on a colour, so that lists of one project stand out together; a list without
+a clear project has no tag. Lists whose items are all ticked stand under **All ticked** until
+somebody finishes them. **Hand 5 open lists of vitals to one agent…** puts the project's open lists into one
+message for one warm agent, so that you need not wake a cold one for each list. Check or uncheck an item, or add a line to steer the agent working on that list. Under each item stands when it was added,
 by whom, and when it last changed, so nobody has to write that into its text. For an item from before
 2026-12-23 the dates and the name come from **Activity**, which keeps a list's last 128 changes, and
 what it no longer holds is left out. **Activity** shows who

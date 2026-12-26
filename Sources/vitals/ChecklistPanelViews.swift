@@ -40,7 +40,9 @@ struct ChecklistBrowser: View {
                                     .tag(ChecklistSelection.forYou)
                             }
                         }
-                        section("In progress", lists: model.lists.filter { $0.finishedAt == nil })
+                        section("In progress", lists: model.lists.filter { $0.finishedAt == nil && !$0.allTicked })
+                        // Nothing is left to do in these, and nobody has pressed Finish.
+                        section("All ticked", lists: model.lists.filter(\.allTicked))
                         section("Finished", lists: model.lists.filter { $0.finishedAt != nil })
                     }
                     .listStyle(.sidebar)
@@ -146,15 +148,39 @@ struct ChecklistBrowser: View {
         }
     }
 
+    private func spoken(_ list: WorkChecklist, creator: String?, project: String?, done: Int) -> String {
+        var words = list.title
+        if let creator { words += ", created by \(creator)" }
+        if let project { words += ", project \(project)" }
+        if !list.items.isEmpty { words += ", \(done) of \(list.items.count) ticked" }
+        return words
+    }
+
     @ViewBuilder
     private func section(_ heading: String, lists: [WorkChecklist]) -> some View {
         if !lists.isEmpty {
             Section(heading) {
                 ForEach(lists, id: \.id) { list in
                     let shown = list.creator.map { WorkChecklist.displayCreator($0, peers: model.peers) }
+                    let group = model.groups[list.id]
+                    let done = list.items.lazy.filter(\.done).count
                     VStack(alignment: .leading, spacing: 2) {
                         Text(list.title)
                             .lineLimit(2)
+                        if group != nil || !list.items.isEmpty {
+                            HStack(spacing: 5) {
+                                if let group { ChecklistGroupTag(group: group) }
+                                if !list.items.isEmpty {
+                                    if done == list.items.count {
+                                        Image(systemName: "checkmark.circle.fill").font(.caption2)
+                                    }
+                                    Text("\(done)/\(list.items.count)")
+                                        .font(.caption2.monospacedDigit())
+                                        .fixedSize()
+                                }
+                            }
+                            .foregroundStyle(.secondary)
+                        }
                         if let shown {
                             HStack(spacing: 4) {
                                 if shown.isLive {
@@ -171,12 +197,37 @@ struct ChecklistBrowser: View {
                         }
                     }
                     .help(shown.map { "\(list.title)\nCreated by \($0.label)" + ($0.detail.map { " (\($0))" } ?? "") } ?? list.title)
-                    .accessibilityLabel(shown.map { "\(list.title), created by \($0.label)" } ?? list.title)
+                    .accessibilityLabel(spoken(list, creator: shown?.label, project: group?.name, done: done))
                     .tag(ChecklistSelection.list(list.id))
                 }
             }
         }
     }
+}
+
+/// The project of a list, in the project's colour. The word says it, and the colour lets the eye find the others.
+private struct ChecklistGroupTag: View {
+    let group: ChecklistGroups.Group
+
+    var body: some View {
+        Text(group.name)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Color.white)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(Self.colours[group.shade % Self.colours.count]))
+            // On the blue of a selected row the edge keeps a blue tag apart.
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.4), lineWidth: 0.5))
+    }
+
+    /// Dark enough for white words in either appearance, and colours of their own, because a system colour turns
+    /// lighter with Increase Contrast.
+    private static let colours: [Color] = [
+        (0x1D, 0x5F, 0xBF), (0x1B, 0x74, 0x3A), (0x7A, 0x3D, 0xB8), (0xA3, 0x45, 0x00),
+        (0xB0, 0x24, 0x6A), (0x0B, 0x6B, 0x7D), (0x74, 0x4E, 0x2C), (0x5A, 0x62, 0x10),
+    ].map { Color(.sRGB, red: Double($0.0) / 255, green: Double($0.1) / 255, blue: Double($0.2) / 255) }
 }
 
 private struct NewChecklistForm: View {
@@ -282,6 +333,12 @@ private struct ChecklistDetail: View {
                 } else {
                     Button("Reopen") { model.save { try $0.reopen(list.id, actor: .user) } }
                 }
+            }
+            if let handover = model.handover(with: list) {
+                Button("Hand \(handover.lists.count) open lists of \(handover.project) to one agent…") {
+                    model.handOver?(handover)
+                }
+                .help("Opens Message agents with these lists and a warm agent that knows them. Nothing is sent yet.")
             }
             let mine = list.items.filter(\.forHuman)
             let others = list.items.filter { !$0.forHuman }

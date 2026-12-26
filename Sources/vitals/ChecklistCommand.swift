@@ -21,8 +21,8 @@ enum ChecklistCommand {
       watch ID REVISION [--human]
 
     Commands print JSON. List returns a top-level array of open summaries by default (id, title,
-    workspace, revision, finishedAt, counts; --all includes finished lists; --workspace filters to
-    one path). Show prints the checklist object and its items[] (id, text, done, forHuman) without
+    workspace, revision, finishedAt, counts, and group, the project it stands with in the window,
+    left out where none is clear; --all includes finished lists; --workspace filters to one path). Show prints the checklist object and its items[] (id, text, done, forHuman) without
     activity history. --audit includes recent activity and says on each item when it was added, by
     whom, and when its text, its tick or whose it is last changed (addedAt, addedBy, changedAt,
     each left out where unknown), and what it said before it was reworded (wordings[] with number,
@@ -69,7 +69,10 @@ enum ChecklistCommand {
             switch command {
             case "list":
                 let workspace = options.workspace.map(Self.standardizedWorkspace)
-                try printJSON(store.summaries(includeFinished: options.includeAll, workspace: workspace))
+                var summaries = try store.summaries()
+                let groups = ChecklistGroups.of(summaries)
+                for index in summaries.indices { summaries[index].group = groups[summaries[index].id]?.name }
+                try printJSON(ChecklistSummary.filter(summaries, includeFinished: options.includeAll, workspace: workspace))
             case "create":
                 let workspace = Self.standardizedWorkspace(options.workspace ?? FileManager.default.currentDirectoryPath)
                 let created = try store.create(title: values[0], workspace: workspace, actor: options.actor)

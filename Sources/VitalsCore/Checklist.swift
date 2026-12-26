@@ -269,6 +269,8 @@ public struct ChecklistSummary: Encodable, Sendable {
     public let completedCount: Int
     public let waitingForHuman: Int
     public let createdBy: ChecklistActor?
+    /// The project whose colour an open list has in the window. Left out for a list without one.
+    public var group: String?
 
     public init(_ list: WorkChecklist) {
         id = list.id
