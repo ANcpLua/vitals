@@ -256,7 +256,7 @@ final class MailDatabaseReader: @unchecked Sendable {
             ? "EXISTS(SELECT 1 FROM waiters w WHERE w.id=leases.id)," : ""
         // `local-46` becomes `localOrchestrator-46` or gets another orderer in `names`, and no row of `peers` changes.
         let numberCol = tables.contains("names")
-            ? "(SELECT group_concat(n || role || boss) FROM names WHERE names.id=leases.id AND held=1)," : ""
+            ? "(SELECT group_concat(COALESCE(n,'') || char(31) || COALESCE(role,'') || char(31) || COALESCE(boss,''), char(30) ORDER BY n) FROM names WHERE names.id=leases.id AND held=1)," : ""
         // Track both `unexpired` (until > now) and `live` (active AND until > now), plus
         // `signed_out`, `oneshot`, and waiter presence: idle reachable agy/claude peers already
         // have `live = 0`, so a lazy sign-out, quiet lease expiry, or waiter change must still
