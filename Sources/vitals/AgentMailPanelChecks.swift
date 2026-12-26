@@ -126,11 +126,12 @@ enum AgentMailPanelChecks {
             chat("claude-example-0d", "localWorker-44", reachable=False),
             chat("neon-example-0e", "localWorker-45", harness="agy", live=True),
             chat("claude-example-0f", "localOrchestrator-46"),
+            chat("neon-example-1a", "localOrchestrator-47", harness="agy"),
             chat("cloud-example-coordinator", "cloud-07", harness="cloud", reachable=False, cwd="", via="claude.ai", lastCallAt=ago(90)),
             chat("cloud-example-notes", "cloud-08", harness="cloud", reachable=False, cwd="", via="gemini-web", lastCallAt=ago(2900)),
             dict(name="human", label="human", harness="human", session="local", cwd="/example", live=True),
         ]
-        states = {"claude-example-0a": "delivered", "claude-example-0b": "woke", "claude-example-0c": "parked"}
+        states = {"claude-example-0a": "delivered", "claude-example-0b": "woke", "claude-example-0c": "parked", "neon-example-1a": "woke"}
         if args == ["list", "--json", "--snapshot"]:
             out = roster
         elif args == ["--human", "read", "--retain-replies"]:
@@ -149,7 +150,7 @@ enum AgentMailPanelChecks {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
         let activity = AgentMailActivity(subagentSessions: ["neon-example-0e"], lastActive: [
             "claude-example-0a": ago(1), "claude-example-0b": ago(12), "claude-example-0c": ago(25),
-            "claude-example-0d": ago(5), "neon-example-0e": ago(2), "claude-example-0f": ago(200),
+            "claude-example-0d": ago(5), "neon-example-0e": ago(2), "claude-example-0f": ago(200), "neon-example-1a": ago(20),
             "cloud-example-coordinator": ago(90), "cloud-example-notes": ago(2900),
         ])
         model.refreshRoster()
@@ -163,7 +164,7 @@ enum AgentMailPanelChecks {
                 session("claude-example-0a", 41, .busy, "Sort the example files"), session("claude-example-0b", 42, .idle, "Draw the example map"),
                 session("claude-example-0c", 43, .idle, "Read the example notes"),
             ], capturedAt: now), now: now, gemini: [
-                GeminiSession(environment: .antigravity, sessionId: "neon-example-0e", pid: 45, title: "px-example-with-a-longer-title",
+                GeminiSession(environment: .antigravity, sessionId: "neon-example-1a", pid: 47, title: "px-example-with-a-longer-title",
                               model: "gemini-4-neon-xhigh", status: .idle, cwd: "/example/project", lastActiveAt: ago(234), lastContext: 160_000,
                               cache: ImplicitCache(lastRequestAt: ago(234), requests: 40, hitRatio: 0.9, recacheTokens: 160_000)),
             ], peers: model.peers))

@@ -931,7 +931,7 @@ private struct RecipientCard: View {
         } details: {
             if let phrase = member.reach.phrase {
                 // A list gives a label's icon the accent colour, which is lost on the dark card.
-                Label { Text(phrase) } icon: { Image(systemName: member.reach.symbol).foregroundStyle(.primary) }
+                Label { Text(phrase) } icon: { Image(systemName: member.reach.symbol).foregroundStyle(Color.white.opacity(0.85)) }
                     .font(.system(size: 11))
             }
             if section.status(row).pendingQuestion {
