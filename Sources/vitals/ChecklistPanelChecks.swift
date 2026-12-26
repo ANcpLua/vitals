@@ -298,6 +298,35 @@ extension ChecklistPanel {
                    "Handing an item back without a reason added an item or left it with the person.")
     }
 
+    /// Going from one list to another costs the same however often it was done. Measured in the time this thread
+    /// computed, and once more in a new view when it looks slower, because the Mac can move the check to its slow
+    /// cores halfway.
+    private static func switchingSelftest(_ panel: ChecklistPanel) throws {
+        let lists = panel.model.lists.map(\.id)
+        guard lists.count > 1 else { throw CommandError.failure("The panel has no two lists to switch between.") }
+        /// The quickest of ten switches.
+        func quickest() -> UInt64 {
+            (0..<10).map { turn in
+                let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                panel.model.select(.list(lists[turn % 2]))
+                panel.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.001))
+                return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
+            }.min() ?? 0
+        }
+        var slower = 0.0
+        for _ in 0..<2 {
+            panel.contentView = nil
+            panel.attachContentIfNeeded()
+            _ = quickest()
+            let first = quickest()
+            for _ in 0..<8 { _ = quickest() }
+            slower = Double(quickest()) / Double(max(first, 1))
+            if slower < 2 { return }
+        }
+        throw CommandError.failure(String(format: "After a hundred switches between checklists, one takes %.1f times as long.", slower))
+    }
+
     /// A restart of the menu app must bring back an open panel with its selection, and leave a closed one closed.
     private static func restartSelftest(store: ChecklistStore, selecting id: String) throws {
         guard let scratch = ScratchDefaults() else {
@@ -337,6 +366,7 @@ extension ChecklistPanel {
         guard after.contentView is NSHostingView<ChecklistBrowser> else {
             throw CommandError.failure("Reopening the checklist panel did not reattach its SwiftUI view.")
         }
+        try switchingSelftest(after)
         after.close()
         guard visibility.events == [true, true, false, true, false] else {
             throw CommandError.failure("Checklist visibility callbacks fired unexpectedly: \(visibility.events).")

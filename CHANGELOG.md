@@ -2,6 +2,11 @@
 
 ## 2026-12-26
 
+- **Checklists: going from list to list stays fast.** Every switch in the window made the next one slower, for as long as the window was open.
+  - **Why.** The right side was replaced directly inside the split view (`HSplitView`), and that keeps something of each side it had. A split view replaced by a plain row did not do it, and leaving out the sidebar, the rows' menus, checkboxes or the text field changed nothing.
+  - **The change.** The right side stands in a view of its own, which stays when its content changes.
+  - **Numbers.** CPU of one switch between two invented lists, debug build, average of 30 switches: 45 ms at first and 184 ms after 120 before, 30 and 29 ms now. Between **Waiting for you** and a list: 55 and 219 ms before, 36 and 34 ms now.
+  - **Checks.** `checklist-menu-selftest` switches a hundred times and compares the last ten with the first ten. Without the change it reports 4 times as long.
 - **Agents: Exit also signs an `agy` chat out of agent-mail.** Two chats whose windows had been closed that morning read mail afterwards: on the shared server a conversation goes on without a window, and mail wakes it (seen by claude-skills after 10:54).
   - **The change.** After the window is closed, **Exit** asks agent-mail to sign out this one chat (`agent-mail leave`). When that fails, the button says **Still gets mail** instead of **Exited**. A chat that has no window any more now has **Exit** too, as long as mail reaches it, and it then only signs out.
   - **What stays behind.** Between the two clicks the card says how many mails the agent has not read and whether it owes a report, for Claude Code sessions as well. The mail is read when you click, not with every reading.

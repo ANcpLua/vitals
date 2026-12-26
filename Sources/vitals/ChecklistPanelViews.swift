@@ -77,7 +77,9 @@ struct ChecklistBrowser: View {
                 }
                 .frame(minWidth: 150, idealWidth: 190, maxWidth: 290)
 
-                Group {
+                // One view of its own for the split view, which otherwise keeps something of every pane that was
+                // replaced here: each switch between two lists made the next one 1 ms slower (2026-12-26).
+                VStack(spacing: 0) {
                     switch model.activePane {
                     case .forYou:
                         ForYouDetail(model: model)
