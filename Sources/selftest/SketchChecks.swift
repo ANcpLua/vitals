@@ -31,17 +31,66 @@ func runSketchChecks() {
     expect(box.x == 10.4 && box.y == 5.2 && abs(box.width - 99.6) < 0.001 && abs(box.height - 34.8) < 0.001,
            "the box must be the smallest rectangle around all points of the stroke, it is \(box)")
 
-    // A click on a number is nothing, a click beside it is a dot, and a press on a number that is dragged away is a stroke.
-    let pill = SketchPill.rect(start: point(100, 100), textWidth: 8, displayWidth: 1470, displayHeight: 956)
-    expect(pill == SketchRect(x: 108, y: 74, width: 22, height: 20), "the number of a mark at (100, 100) stands at \(pill)")
-    let corner = SketchPill.rect(start: point(1465, 4), textWidth: 30, displayWidth: 1470, displayHeight: 956)
+    // Where a number stands. A dot has it beside it; a stroke has it clear of its own line and of its end,
+    // so that it never comes up where the pointer just was.
+    /// The least distance between a rectangle and a point.
+    func gap(_ rect: SketchRect, _ place: SketchPoint) -> Double {
+        let dx = max(rect.x - place.x, 0, place.x - (rect.x + rect.width))
+        let dy = max(rect.y - place.y, 0, place.y - (rect.y + rect.height))
+        return hypot(dx, dy)
+    }
+    /// The least distance between a rectangle and a line through points, measured along the line.
+    func gapToLine(_ rect: SketchRect, _ line: [SketchPoint]) -> Double {
+        var least = Double.infinity
+        for (from, to) in zip(line, line.dropFirst()) {
+            let steps = max(1, Int(hypot(to.x - from.x, to.y - from.y)))
+            for step in 0...steps {
+                let along = Double(step) / Double(steps)
+                least = min(least, gap(rect, point(from.x + (to.x - from.x) * along, from.y + (to.y - from.y) * along)))
+            }
+        }
+        return least
+    }
+    func number(of line: [SketchPoint], width: Double = 1470, height: Double = 956) -> SketchRect {
+        SketchPill.rect(points: line, textWidth: 8, displayWidth: width, displayHeight: height)
+    }
+    func expectClear(_ line: [SketchPoint], _ what: String) {
+        let place = number(of: line)
+        expect(gapToLine(place, line) >= SketchPill.clearance - 0.01 && gap(place, line[line.count - 1]) >= SketchPill.clearanceToEnd - 0.01,
+               "\(what): the number stands at \(place), \(gapToLine(place, line)) points from its own line and "
+                   + "\(gap(place, line[line.count - 1])) from its end")
+        expect(place.x >= 2 && place.y >= 2 && place.x + place.width <= 1470 - 2 && place.y + place.height <= 956 - 2,
+               "\(what): the number at \(place) left the display")
+        expect(place == number(of: line), "\(what): the same points gave two places")
+    }
+    let pill = number(of: [point(100, 100)])
+    expect(pill == SketchRect(x: 108, y: 74, width: 22, height: 20), "the number of a dot at (100, 100) stands at \(pill)")
+    let corner = SketchPill.rect(points: [point(1465, 4)], textWidth: 30, displayWidth: 1470, displayHeight: 956)
     expect(corner == SketchRect(x: 1426, y: 2, width: 42, height: 20), "a number at the display's corner must stay inside it, it stands at \(corner)")
+    // A shape whose end comes back near its start, as a 3 drawn the wrong way round: not in the gap between them.
+    let hook = [point(300, 300), point(360, 300), point(380, 330), point(360, 360), point(300, 345), point(300, 330)]
+    expectClear(hook, "a hook that ends near its start")
+    expect(gap(number(of: hook), point(300, 315)) >= SketchPill.clearance, "the number stands in the gap between the hook's start and its end")
+    let circle = (0...34).map { step -> SketchPoint in
+        let angle = Double(step) * 10 * Double.pi / 180
+        return point(600 + 60 * cos(angle), 400 + 60 * sin(angle))
+    }
+    expectClear(circle, "a circle that is almost closed")
+    expectClear([point(6, 6), point(200, 6)], "a stroke along the display's edge")
+    expectClear([point(300, 300), point(360, 300), point(360, 340), point(310, 310)], "a stroke that curls back to its start")
+    expectClear([point(300, 300), point(340, 260)], "a stroke that leaves towards the place beside its start")
+
+    // A click on a number is nothing, a click beside it is a dot, and a press on a number that is dragged away is a stroke.
     let onPill = point(118, 84)
-    expect(!SketchStroke.counts([onPill, onPill], pills: [pill]), "a click on a number became a mark")
+    for _ in 0..<15 {
+        expect(!SketchStroke.counts([onPill, onPill], pills: [pill]), "a click on a number became a mark")
+    }
     expect(!SketchStroke.counts([onPill, point(120, 85.5), point(117, 83), onPill], pills: [pill]),
            "a trembling press on a number became a mark")
     expect(SketchStroke.counts([onPill, point(119, 85), point(140, 120)], pills: [pill]),
            "a press on a number that is dragged away must be a stroke")
+    expect(SketchStroke.counts([point(300, 300), point(200, 150), onPill], pills: [pill]),
+           "a stroke that begins elsewhere and ends on a number must be a stroke")
     expect(SketchStroke.counts([point(300, 300), point(300, 300)], pills: [pill]), "a click on a free spot must be a dot with a number")
     expect(!SketchStroke.counts([], pills: [pill]) && SketchStroke.counts([point(300, 300)], pills: []),
            "nothing is no stroke, and a single point on a free spot is a dot")
@@ -85,6 +134,18 @@ func runSketchChecks() {
     let withPhoto = SketchText.text(photographed, folder: "/tmp/sketch", timeZone: utc)
     expect(withPhoto.hasSuffix("Image: /tmp/sketch/display-1.png") && !withPhoto.contains("Display 2"),
            "a sketch with a screen photo must name the image without a remark, and a display without marks has no block:\n\(withPhoto)")
+
+    // Without a photo the last line says why, where the sketch kept the reason. One kept before has none.
+    let noted = SketchRecord(number: 9, date: date, screens: screens, marks: [marks[0]], images: [images[0]], hasScreenshot: false,
+                             photoNote: SketchPhotoAnswer.exit(3).failure)
+    expect(SketchText.text(noted, folder: "/tmp/sketch", timeZone: utc).hasSuffix("Image: /tmp/sketch/display-1.png (strokes only: lootpov is off)"),
+           "a sketch without a photo must say why:\n\(SketchText.text(noted, folder: "/tmp/sketch", timeZone: utc))")
+    let old = #"{"number":3,"date":"2026-12-26T06:45:00Z","screens":[{"name":"Built-in","width":1470,"height":956}],"marks":[{"number":1,"screen":0,"points":[{"x":1,"y":2}]}],"images":[{"screen":0,"file":"display-1.png","pixelWidth":2940,"pixelHeight":1912}],"hasScreenshot":false}"#
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    guard let before = try? decoder.decode(SketchRecord.self, from: Data(old.utf8)) else { fail("sketch: a sketch.json without photoNote no longer reads") }
+    expect(before.photoNote == nil && SketchText.text(before, folder: "/tmp/sketch", timeZone: utc).hasSuffix("(strokes only, no screen photo)"),
+           "a sketch kept without a reason must read as before")
 
     // The sentence above the bar, from what `lootpov still --check` answers.
     let answers: [(SketchPhotoAnswer, SketchPhotoAvailability, String)] = [

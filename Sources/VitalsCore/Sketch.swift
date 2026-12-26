@@ -58,14 +58,66 @@ public struct SketchRect: Equatable, Sendable {
 /// a click on it from a stroke.
 public enum SketchPill {
     public static let height = 20.0
+    /// Room between the pill and the line of its own stroke, and more of it to where the stroke ended:
+    /// a number never comes up where the pointer just was (Alexander, 2026-12-26).
+    public static let clearance = 8.0
+    public static let clearanceToEnd = 24.0
 
-    /// Beside the stroke's start, a little above it, and kept inside the display. `textWidth` is the width
-    /// of the number as it is drawn.
-    public static func rect(start: SketchPoint, textWidth: Double, displayWidth: Double, displayHeight: Double) -> SketchRect {
+    /// A dot has its number beside it, a little above. A stroke has it at the first of a short, fixed list
+    /// of places that is clear of the stroke's line and of its end: beside the start, around the start, then
+    /// outside the stroke's box. Where none is clear, the one with the most room. Always inside the display,
+    /// and always the same for the same points. `textWidth` is the width of the number as it is drawn.
+    public static func rect(points: [SketchPoint], textWidth: Double, displayWidth: Double, displayHeight: Double) -> SketchRect {
         let width = max(22, textWidth + 12)
-        let x = min(max(start.x + 8, 2), displayWidth - width - 2)
-        let y = min(max(start.y - height - 6, 2), displayHeight - height - 2)
-        return SketchRect(x: x, y: y, width: width, height: height)
+        func placed(_ centerX: Double, _ centerY: Double) -> SketchRect {
+            SketchRect(x: min(max(centerX - width / 2, 2), displayWidth - width - 2),
+                       y: min(max(centerY - height / 2, 2), displayHeight - height - 2), width: width, height: height)
+        }
+        guard let start = points.first, let end = points.last else { return placed(0, 0) }
+        let beside = placed(start.x + 8 + width / 2, start.y - 6 - height / 2)
+        guard points.contains(where: { hypot($0.x - start.x, $0.y - start.y) > SketchStroke.tremor }) else { return beside }
+
+        // From the pill's middle: half its diagonal and the room, so that no corner comes closer.
+        let reach = hypot(width, height) / 2 + clearance
+        let xs = points.map(\.x), ys = points.map(\.y)
+        let left = xs.min() ?? start.x, right = xs.max() ?? start.x, top = ys.min() ?? start.y, bottom = ys.max() ?? start.y
+        let step = reach + 4
+        let candidates = [
+            beside,
+            placed(start.x - step, start.y - step), placed(start.x + step, start.y + step), placed(start.x - step, start.y + step),
+            placed(start.x, start.y - step - 6), placed(start.x, start.y + step + 6),
+            placed(start.x - step - 6, start.y), placed(start.x + step + 6, start.y),
+            placed(left + width / 2, top - reach), placed(right - width / 2, top - reach),
+            placed(left + width / 2, bottom + reach), placed(right - width / 2, bottom + reach),
+            placed(left - reach, (top + bottom) / 2), placed(right + reach, (top + bottom) / 2)
+        ]
+        /// How much more room a place has than it needs; negative where it is too close.
+        func room(_ rect: SketchRect) -> Double {
+            let middle = SketchPoint(x: rect.x + rect.width / 2, y: rect.y + rect.height / 2)
+            let line = zip(points, points.dropFirst()).map { distance(middle, $0, $1) }.min() ?? 0
+            let toEnd = hypot(middle.x - end.x, middle.y - end.y)
+            return min(line - reach, toEnd - reach - (clearanceToEnd - clearance))
+        }
+        var best = beside
+        var most = room(beside)
+        for candidate in candidates {
+            let free = room(candidate)
+            if free >= 0 { return candidate }
+            if free > most {
+                best = candidate
+                most = free
+            }
+        }
+        return best
+    }
+
+    /// From a point to the stretch between two points, not only to the points.
+    public static func distance(_ point: SketchPoint, _ from: SketchPoint, _ to: SketchPoint) -> Double {
+        let dx = to.x - from.x, dy = to.y - from.y
+        let length = dx * dx + dy * dy
+        guard length > 0 else { return hypot(point.x - from.x, point.y - from.y) }
+        let along = min(max(((point.x - from.x) * dx + (point.y - from.y) * dy) / length, 0), 1)
+        return hypot(point.x - (from.x + along * dx), point.y - (from.y + along * dy))
     }
 }
 
@@ -160,14 +212,19 @@ public struct SketchRecord: Equatable, Sendable, Codable {
     public let images: [SketchImage]
     /// False while the pictures show the strokes alone, on a dark ground, without what was on the display.
     public let hasScreenshot: Bool
+    /// Why there is no photo of the display, in a few words such as "lootpov is off". A sketch kept before
+    /// 2026-12-26 has none.
+    public let photoNote: String?
 
-    public init(number: Int, date: Date, screens: [SketchScreen], marks: [SketchMark], images: [SketchImage], hasScreenshot: Bool) {
+    public init(number: Int, date: Date, screens: [SketchScreen], marks: [SketchMark], images: [SketchImage], hasScreenshot: Bool,
+                photoNote: String? = nil) {
         self.number = number
         self.date = date
         self.screens = screens
         self.marks = marks
         self.images = images
         self.hasScreenshot = hasScreenshot
+        self.photoNote = photoNote
     }
 }
 
@@ -306,7 +363,10 @@ public enum SketchText {
                     + "(\(whole(box.x)), \(whole(box.y)), \(whole(box.width)), \(whole(box.height)))")
             }
             if let image {
-                lines.append("Image: \(folder)/\(image.file)" + (record.hasScreenshot ? "" : " (strokes only, no screen photo)"))
+                // Without a photo the line says why, where the sketch kept the reason.
+                let remark = record.hasScreenshot ? ""
+                    : record.photoNote.map { " (strokes only: \($0))" } ?? " (strokes only, no screen photo)"
+                lines.append("Image: \(folder)/\(image.file)" + remark)
             }
             blocks.append(lines.joined(separator: "\n"))
         }

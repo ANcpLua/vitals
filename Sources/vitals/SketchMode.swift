@@ -242,7 +242,7 @@ final class SketchMode: NSObject {
             images.append(SketchImage(screen: index, file: file, pixelWidth: rep.pixelsWide, pixelHeight: rep.pixelsHigh))
         }
         let record = SketchRecord(number: store.nextNumber(), date: Date(), screens: displays, marks: marks,
-                                  images: images, hasScreenshot: photographed)
+                                  images: images, hasScreenshot: photographed, photoNote: photographed ? nil : reason)
         let anchor = (panels.first { $0.isKeyWindow } ?? panels.first)?.screen
         close()
         do {
@@ -441,7 +441,7 @@ final class SketchCanvas: NSView {
     /// Where a mark's number stands. The core works it out, so that drawing and the click on it agree.
     private func pill(of mark: SketchMark) -> SketchRect {
         let textWidth = ("\(mark.number)" as NSString).size(withAttributes: SketchCanvas.numberAttributes).width
-        return SketchPill.rect(start: mark.start, textWidth: Double(textWidth),
+        return SketchPill.rect(points: mark.points, textWidth: Double(textWidth),
                                displayWidth: Double(bounds.width), displayHeight: Double(bounds.height))
     }
 
@@ -467,7 +467,8 @@ final class SketchCanvas: NSView {
         path.stroke()
     }
 
-    /// A small white pill beside the stroke's start. The number is the mark's name in the text.
+    /// A small white pill near the stroke's start, clear of the stroke's own line. The number is the mark's
+    /// name in the text.
     private func drawNumber(_ mark: SketchMark) {
         let text = "\(mark.number)" as NSString
         let size = text.size(withAttributes: SketchCanvas.numberAttributes)
