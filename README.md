@@ -231,6 +231,21 @@ while the relay link is on and its relay takes mail back. There is no button for
 chat was shown, for held and stopped mail, which **Waiting for you** decides, and for
 agent-mail's own records such as a dead letter; the window says why in each case.
 
+**Message @agent** writes to the recipient about the selected mail (since 2026-12-26). It opens
+**Message agents** with that agent ticked and a line that names the mail by sender, time and ID.
+The line quotes nothing, because under your signature another agent's words would read as yours.
+Nothing goes out before you press **Send**, and a message you had begun there stays. Beside the
+button stands what a message meets, and **Message agents** says it again above **Send**:
+
+- **Working** or **Idle**: it reads the message at its next step, or the message wakes it.
+- **Cold**: the message wakes it too, and it reads its whole context again at full price. The line
+  says for how long it has been idle and about how many tokens that is.
+- **Idle, and nothing wakes it**, or a **web or cloud chat**: it reads the message with its next turn.
+- **Ended**: agent-mail takes no mail for it. If this Mac still has a Claude Code session's
+  conversation, **Copy reopen command** stands in the button's place. Run the command in a
+  terminal; once the session is back, you can message it.
+- **No longer there**, or its address is closed: the line says so and there is no button.
+
 With the keyboard, the arrow keys move through the list, and Tab goes from the list to the
 mail's text, to each button and back to the list; Shift-Tab goes the other way and Space
 presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on

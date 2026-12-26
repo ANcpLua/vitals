@@ -67,6 +67,11 @@ final class AgentMailModel: ObservableObject {
     private var keeping: Task<Void, Never>?
     /// Ticks of a draft from before a restart whose agents the list does not offer yet (`ComposeDraft.settle`).
     private var awaited: Set<String> = []
+    /// The agent that **Mail queue** opened the window for. The filters keep it in the list while "All agents" is
+    /// off, so the message reaches a quiet agent without switching the filter off for the next one to all.
+    private var chosen: String?
+    /// The line about a mail that the window put into Compose. While it stands alone nobody has begun a text.
+    private var prefilled: String?
     /// The request that a draft from before a restart answers, until the inbox has been read.
     private var awaitedReply: String?
     var onRoster: (([AgentMailPeer]) -> Void)?
@@ -98,6 +103,8 @@ final class AgentMailModel: ObservableObject {
             if ComposeDraft(text: draft).isEmpty {
                 awaited = []
                 awaitedReply = nil
+                chosen = nil
+                prefilled = nil
                 keepDraft()
             } else {
                 draftChanged()
@@ -267,6 +274,41 @@ final class AgentMailModel: ObservableObject {
         readInbox()
     }
 
+    /// Turns the window to Compose for one agent, with a line about the mail it is about. Nothing is sent. A text
+    /// that is begun already stays as it is, with whom it goes to.
+    /// - Parameter peer: The agent, or nil for one of the invented queue, whom no real mail may reach.
+    func write(to peer: AgentMailPeer?, beginning reference: String) {
+        showingInbox = false
+        showingQuestions = false
+        resumesTyping = true
+        guard !sending, ComposeDraft(text: draft).isEmpty || draft == prefilled else {
+            delivery = "The message you had begun is still here. Send it or delete its text, then press the button in Mail queue again."
+            return
+        }
+        cancelReply()
+        delivery = peer == nil ? "This mail is from the test queue, so nobody is ticked." : nil
+        toAll = false
+        draft = reference
+        prefilled = reference
+        chosen = peer?.name
+        selection = []
+        // The list may not offer the agent yet: its tick comes with the roster.
+        awaited = Set([peer?.name].compactMap(\.self))
+        keepSelectionToRecipients()
+    }
+
+    /// What the message meets, while it goes to one agent.
+    var contact: (name: String, state: MailContact)? {
+        guard replyingTo == nil, !toAll, selection.count == 1 || selection.isEmpty && chosen != nil,
+              let name = selection.first ?? chosen, let peer = peers.first(where: { $0.name == name }) else { return nil }
+        let cache = peer.harnessKind == .claude ? rowStatuses[name]?.cache : nil
+        let now = Date()
+        let cold = cache.flatMap {
+            $0.isWarm(now: now) ? nil : (idle: now.timeIntervalSince($0.lastRequestAt), tokens: $0.recacheTokens)
+        }
+        return (peer.messagingName, MailContact(peer, cold: cold))
+    }
+
     func chat(about question: AgentQuestion) {
         discussion = question
         discussionDraft = ""
@@ -310,12 +352,13 @@ final class AgentMailModel: ObservableObject {
     /// direct mail each.
     var audience: AgentMailAudience {
         AgentMailRecipients.audience(peers, activity: activity,
-                                     filter: AgentMailRecipientFilter(skipSubagents: skipSubagents, skipQuiet: skipQuiet),
+                                     filter: AgentMailRecipientFilter(skipSubagents: skipSubagents, skipQuiet: skipQuiet,
+                                                                      chosen: toAll ? nil : chosen),
                                      now: .now)
     }
     var recipients: [AgentMailPeer] { audience.members.map(\.peer) }
     var canSend: Bool {
-        !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft != prefilled
             && draft.utf8.count <= 16_000
             && (replyingTo != nil || (toAll ? !recipients.isEmpty : !selection.isEmpty))
     }
@@ -763,6 +806,12 @@ private struct AgentMailBrowser: View {
                             .overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.3)))
                         if model.draft.utf8.count > 16_000 {
                             Text("Message exceeds 16,000 UTF-8 bytes.").foregroundStyle(.red)
+                        }
+                        if let contact = model.contact {
+                            Label("@\(contact.name): \(contact.state.sentence)", systemImage: contact.state.symbol)
+                                .font(.callout)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityElement(children: .combine)
                         }
                         HStack {
                             if model.replyingTo == nil { Toggle("Request a reply", isOn: $model.requestReply) }

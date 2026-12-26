@@ -49,6 +49,7 @@ enum AgentMailPanelChecks {
         try wait { !model.listing }
         guard model.working.map(\.name) == ["first", "second"] else { throw CommandError.failure("Unexpected selectable addresses.") }
         try checkRecipientFilters(model)
+        try checkWriteAboutMail(model)
         guard model.mode == .signed else { throw CommandError.failure("Send does not start as Alexander's own word.") }
         model.mode = .mail
         model.draft = "Test body"
@@ -463,6 +464,47 @@ enum AgentMailPanelChecks {
     /// conversations, and "Ignore agents on this Mac without a response for 60 min or more" drops agents
     /// quiet for an hour or longer, or with no visible activity unless they are live. Whoever a filter drops, and
     /// whoever can't be reached though it was active within the hour, stands under "Left out" with the reason.
+    /// **Mail queue** opens Compose for one agent. A quiet one is ticked with the filter still on, "All agents"
+    /// leaves it out again, and a text that is begun stays.
+    private static func checkWriteAboutMail(_ model: AgentMailModel) throws {
+        guard let idle = model.peers.first(where: { $0.name == "idle" }),
+              let first = model.peers.first(where: { $0.name == "first" }) else {
+            throw CommandError.failure("The invented roster lost its agents.")
+        }
+        model.showingInbox = true
+        model.write(to: idle, beginning: "About a mail:\n\n")
+        guard !model.showingInbox, model.selection == ["idle"], model.skipQuiet, model.draft == "About a mail:\n\n",
+              !model.canSend, model.contact?.name == "idle", model.contact?.state == .wakes else {
+            throw CommandError.failure("Compose did not open for the quiet agent of a mail: \(model.selection) \(String(describing: model.contact)).")
+        }
+        // Nothing was typed: the next mail takes its place.
+        model.write(to: first, beginning: "About another mail:\n\n")
+        guard model.selection == ["first"], model.draft == "About another mail:\n\n", model.contact?.state == .works else {
+            throw CommandError.failure("An untouched line about a mail was kept for the next one.")
+        }
+        model.write(to: idle, beginning: "About a mail:\n\n")
+        model.draft += "Please answer."
+        guard model.canSend else { throw CommandError.failure("A text about a mail can't be sent.") }
+        model.write(to: first, beginning: "About another mail:\n\n")
+        guard model.selection == ["idle"], model.draft.hasSuffix("Please answer."), model.delivery != nil else {
+            throw CommandError.failure("A text that was begun was replaced.")
+        }
+        model.toAll = true
+        guard !model.recipients.contains(where: { $0.name == "idle" }), model.contact == nil else {
+            throw CommandError.failure("All agents would wake the quiet agent of a mail.")
+        }
+        model.toAll = false
+        model.draft = ""
+        model.write(to: nil, beginning: "About an invented mail:\n\n")
+        guard model.selection.isEmpty, !model.canSend else {
+            throw CommandError.failure("A mail of the test queue ticked an agent.")
+        }
+        model.draft = ""
+        guard model.selection.isEmpty, !model.recipients.contains(where: { $0.name == "idle" }) else {
+            throw CommandError.failure("The agent of a mail stayed chosen after its text was gone.")
+        }
+    }
+
     private static func checkRecipientFilters(_ model: AgentMailModel) throws {
         func names() -> [String] { model.recipients.map(\.name) }
         func leftOut() -> [String] { model.audience.leftOut.map { "\($0.peer.name): \($0.reason(now: .now))" } }
