@@ -749,6 +749,9 @@ enum MailQueuePanelChecks {
             center.note(id: first.id, recipient: first.recipient, outcome: .delivered)
             try draw("mail-queue-too-late", .aqua)
             // A mail that was just removed and is still open, in a window that is locked in front.
+            // A window that cannot be seen reads nothing, and this one is transparent: let it read
+            // that the mail is gone.
+            model.isInView = { true }
             center.note(id: first.id, recipient: first.recipient, outcome: .removed)
             var writer: OpaquePointer?
             if sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK {
@@ -757,6 +760,9 @@ enum MailQueuePanelChecks {
             sqlite3_close_v2(writer)
             let left = Date(timeIntervalSinceNow: 5)
             while !model.openedLeft, Date() < left { settle(0.05) }
+            guard model.openedLeft else {
+                throw CommandError.failure("The preview's removed mail did not leave the invented queue.")
+            }
             model.toggleLock()
             try draw("mail-queue-removed", .darkAqua)
             try draw("mail-queue-removed-light", .aqua)
