@@ -27,7 +27,8 @@ a write returns a short receipt with `revision` and, for an item, its `itemID`. 
    to include finished lists, `--workspace PATH` to filter to one workspace, or both).
 2. Resume a matching title and workspace with `vitals checklist show "$list_id"`. `show`
    omits the `audit` log by default; pass `--audit` when you need recent activity (last
-   128 events).
+   128 events) or what an item said before it was reworded: each item's `wordings`
+   (`number`, `text`, `date`, `actor`, since 2026-12-26) outlast those 128 events.
 3. For new work, create a list with a short outcome as its title. The default workspace
    is the current directory; pass `--workspace PATH` when the work belongs elsewhere.
 
@@ -106,6 +107,15 @@ vitals checklist assign "$list_id" "$item_id" human
   that and adds Alexander's reason to the list as an agent item,
   `Handed back "<start of the line>": <reason>` — read it as what failed for them,
   reproduce it on their path, and answer on the list.
+- **Removed lines:** a line Alexander removed in the window is closed and needs no
+  reason: they take off what should not stay on a list, a proposal that drifted included.
+  Go on without that step, and neither ask why nor add the line again; where the work
+  can't go on without it, say so once in your report. Since 2026-12-26 such a removal
+  moves the line with every wording it had to Alexander's folder
+  (`~/Downloads/vitalschecklist`, one subfolder per line), which is theirs to read. Its
+  events in `changes` and the `[vitals]` line then carry no text
+  (`[vitals] <list8> rev <N>: You removed <item8>`), so tell the line by its `itemID`.
+  Your own `remove` and a web chat's keep the text in the activity, as before.
 - If `historyPruned` is true, reconcile against the full current list and take its
   revision as the new cursor.
 

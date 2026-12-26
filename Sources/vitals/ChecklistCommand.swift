@@ -25,7 +25,9 @@ enum ChecklistCommand {
     one path). Show prints the checklist object and its items[] (id, text, done, forHuman) without
     activity history. --audit includes recent activity and says on each item when it was added, by
     whom, and when its text, its tick or whose it is last changed (addedAt, addedBy, changedAt,
-    each left out where unknown). Changes and watch return an object with revision, historyPruned,
+    each left out where unknown), and what it said before it was reworded (wordings[] with number,
+    text, date and actor, the current text last; empty while the item says what it was added with,
+    left out where unknown). Changes and watch return an object with revision, historyPruned,
     and events[]. Write commands print a compact receipt (id, revision, and
     itemID/done/forHuman/finishedAt where applicable; --full prints the complete checklist
     including audit).
@@ -40,6 +42,8 @@ enum ChecklistCommand {
     adds or drops the "Human:" prefix moves the item with it. Remove takes an item off the list.
     Both are recorded in the list's activity with the text, and neither works on a finished
     list or on the lists Vitals keeps for agent mail.
+    An item the person removes in the Vitals window moves to their folder with every wording it
+    had, and its events in the activity then carry no text.
     Changes start after REVISION. Watch waits for a matching edit or pruned history,
     prints one result, and exits. --human selects edits marked as human, a web chat's included.
     """

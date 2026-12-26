@@ -102,7 +102,9 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   it lets a click through, the window's title read through accessibility is the proof, with no
   screenshot while the window is open; a refused click goes to Alexander on the `Human:` line.
   **Clipboard** is proven on a test history and **Mail queue** on a test queue (both below). A tick
-  in the checklist window is recorded as Alexander's. Screenshots of the menu show the agents' names and stay out of the repository.
+  in the checklist window is recorded as Alexander's. So is a removal with **x** there, which moves the item to
+  `~/Downloads/vitalschecklist` and takes its text out of the list's activity (since 2026-12-26), so press it on a
+  line of a list made for the proof. Screenshots of the menu show the agents' names and stay out of the repository.
 - A feature window opens with no row in keyboard focus. Click its title bar, then Tab reaches the
   first row and Shift-Tab the last. The clipboard panel closes when Vitals stops being active, so
   what a proof does in it belongs in the batch that opened it.

@@ -65,6 +65,18 @@ also reword an item (`vitals checklist edit ID ITEM TEXT`) or take a wrong one o
 (`vitals checklist remove ID ITEM`), and **Activity** names both with the item's text.
 Finish a list once everything is checked. You can reopen it later.
 
+The **x** on an item's row removes it, and moves it to `~/Downloads/vitalschecklist` first: a
+folder per item, named by the day, the start of its text and its ID, with one Markdown file for
+every wording the item had (`1-2026-12-26-NAME.md` and so on, each with who wrote it, when, and
+whether that was an agent, a web chat or your click) and `removed.md`, which says which list
+the item stood on, who removed it and when. **Activity** then still says who did what to the
+item and when, and no longer what it said, here and in the copy the relay holds for web chats:
+delete the folder and the text is gone. That folder is written only by your own removal, so it
+holds what you took off and nothing else. An item keeps its wordings itself (since 2026-12-26),
+so they outlast the 128 changes of **Activity**: its first wording and its newest 31. Agents
+read them with `vitals checklist show ID --audit`. Of an item reworded before that day the
+folder has what **Activity** still told, and a wording nobody can date or name any more says so.
+
 **Waiting for you** at the top of the window collects the open items that need you from
 every checklist: a decision, a sign-in, a check only you can make. The badge on the
 **Checklists** button shows their number. A tick there is saved in the item's own list, and the item stays visible

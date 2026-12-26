@@ -138,8 +138,10 @@ final class ChecklistHumanEventDispatcher {
         let who = actorLabel.isEmpty ? "You" : actorLabel
         let listShort = shortID(list.id)
         if let itemID = event.itemID {
-            let summary = excerpt(event.text)
-            return "[vitals] \(listShort) rev \(event.revision): \(who) \(event.action) \(shortID(itemID)) (\"\(summary)\")"
+            let line = "[vitals] \(listShort) rev \(event.revision): \(who) \(event.action) \(shortID(itemID))"
+            // An item the person removed in the window took its text to their folder.
+            guard let text = event.text else { return line }
+            return line + " (\"\(excerpt(text))\")"
         }
         let summary = excerpt(event.text ?? list.title)
         return "[vitals] \(listShort) rev \(event.revision): \(who) \(event.action) (\"\(summary)\")"

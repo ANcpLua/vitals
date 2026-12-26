@@ -100,7 +100,7 @@ struct ChecklistBrowser: View {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.text")
                         .foregroundStyle(.secondary)
-                    Text("Saved \(saved.lastPathComponent) to Downloads/vitalschecklist")
+                    Text("Moved \(saved.lastPathComponent) to Downloads/vitalschecklist")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -340,7 +340,7 @@ private struct ChecklistDetail: View {
                 }
                 .disabled(list.finishedAt != nil)
                 Divider()
-                Button("Remove (save to Downloads)", role: .destructive) {
+                Button("Remove (move to Downloads)", role: .destructive) {
                     model.remove(item: item, from: list)
                 }
                 .disabled(list.finishedAt != nil)
@@ -445,7 +445,7 @@ private struct ForYouDetail: View {
                                 }
                                 .disabled(group.list.finishedAt != nil)
                                 Divider()
-                                Button("Remove (save to Downloads)", role: .destructive) {
+                                Button("Remove (move to Downloads)", role: .destructive) {
                                     model.remove(item: item, from: group.list)
                                 }
                                 .disabled(group.list.finishedAt != nil)
@@ -487,7 +487,7 @@ private struct ChecklistRemoveButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Remove item and save as Markdown to ~/Downloads/vitalschecklist")
+        .help("Remove item and move it with every wording to ~/Downloads/vitalschecklist")
         .accessibilityLabel("Remove \(item.text)")
     }
 }
