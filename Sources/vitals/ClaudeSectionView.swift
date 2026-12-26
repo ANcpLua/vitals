@@ -837,7 +837,7 @@ final class AgentCardView: NSView {
     /// How often the card was drawn anew, for the check.
     private(set) var drawings = 0
     private var logPath: String?
-    private var contextTokens: Int?
+    private var contextText = ""
     private var hasSubtitle = false
     private var hasAlert = false
     private var armed: (key: String, until: Date)?
@@ -1138,7 +1138,7 @@ final class AgentCardView: NSView {
         case .antigravity, .geminiWeb, .webChat, .hosted, .peerOnly:
             break
         }
-        if let contextTokens { parts.append(TokenFormat.shortContext(contextTokens)) }
+        if !contextText.isEmpty { parts.append(contextText) }
         if !alertLabel.isHidden { parts.append(alertLabel.stringValue) }
         if isExpanded {
             parts += detailLines.map {
@@ -1180,7 +1180,7 @@ final class AgentCardView: NSView {
         self.isExpanded = expanded
         self.copiedText = { model.copyText(for: row) }
         self.logPath = model.primaryTranscriptPath(for: row)
-        self.contextTokens = model.contextTokens(row)
+        self.contextText = model.contextText(row)
 
         let status = model.status(row)
         let turn = status.turn

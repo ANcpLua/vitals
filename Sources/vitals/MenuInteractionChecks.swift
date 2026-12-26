@@ -1080,7 +1080,7 @@ enum MenuInteractionChecks {
               copyAllButton.accessibilityPerformPress(),
               let allText = copiedAll,
               allText.contains("Address & harness: @neon-example-0123456789 · agy\nModel & effort: neon xhigh\nState & PID: working · pid 55001\n"),
-              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (18%) ctx\nCache stats: cache ◐ 22m idle (no TTL) · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
+              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (35%) ctx\nCache stats: cache ◐ 22m idle (no TTL) · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
               !allText.contains("Fixture Web Chat"),
               allText.contains("Address & harness: @cloud-neon-web-1a2b · gemini.app · cloud\nState: hosted · hosted relay inbox") else {
             throw CommandError.failure("Copy all did not emit labeled multi-block headers: \(copiedAll ?? "nil")")
@@ -1190,12 +1190,12 @@ enum MenuInteractionChecks {
         }
         rowView.update(agyRow, model: model, expanded: true)
         guard !rowView.exitButton.isHidden, rowView.exitButton.currentTitle == "Exit", rowView.hideButton.isHidden,
-              model.compactContext(agyRow).text == "18%",
-              (rowView.accessibilityValue() as? String)?.contains("\n180k (18%) ctx") == true,
+              model.compactContext(agyRow).text == "35%",
+              (rowView.accessibilityValue() as? String)?.contains("\n180k (35%) ctx") == true,
               rowView.copyButton.accessibilityPerformPress(),
               agyCopied == model.copyText(for: agyRow), agyCopied?.contains("Model & effort: neon xhigh") == true,
               rowView.toolTip == nil else {
-            throw CommandError.failure("Standalone agy cards must offer Exit when expanded, show 1M-base percentage, and copy labeled headers.")
+            throw CommandError.failure("Standalone agy cards must offer Exit when expanded, show how near the chat is to its compaction, and copy labeled headers.")
         }
         rowView.exitButton.press()
         guard endedAgy.isEmpty, rowView.exitButton.currentTitle == "Exit?" else {

@@ -293,8 +293,9 @@ extension GeminiSessionParser {
                 status: status,
                 lastActivityAt: activity,
                 recentCalls: recentCalls,
-                lastContext: lastContext,
-                averageContext: averageContext,
+                // The size before a compaction says nothing about the chat after it.
+                lastContext: pendingCompaction ? nil : lastContext,
+                averageContext: pendingCompaction ? nil : averageContext,
                 cache: cache,
                 asksUser: asksUser
             )

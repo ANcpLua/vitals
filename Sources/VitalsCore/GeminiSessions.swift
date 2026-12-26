@@ -245,19 +245,24 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         return cwd
     }
 
-    /// Compact burn text matching the `×N · 180k (18%) ctx` convention used on Claude rows: how full the chat is
-    /// now, not the average over the calls.
+    /// Where agy compacts this chat, in tokens, and what its own status line divides by; it can go over 100 % just before.
+    /// agy takes the number from its server and writes it nowhere. For Neon the last answer before 141 compactions
+    /// had read 508k in the median and 513k at most (agy 1.6.4, 2026-12-26). Nil for a model without a compaction to
+    /// measure: Opus was seen at 515k without one. `/context` in agy shows the number when it has to be read again.
+    public var contextWindow: Int? { isNeon ? 512_000 : nil }
+
+    /// How full the chat is now, not the average over the calls: `180k (35%) ctx`, without a percentage where the
+    /// limit is not known, and `compacted` until the first answer after a compaction says the new size.
+    public var contextText: String {
+        guard let tokens = lastContext ?? averageContext, tokens > 0 else {
+            return (cache?.compactions ?? 0) > 0 ? "compacted" : ""
+        }
+        return TokenFormat.shortContext(tokens, window: contextWindow ?? 0)
+    }
+
+    /// The calls and the context, like `×6 · 180k (35%) ctx`, as on Claude rows.
     public var shortBurn: String {
-        if recentCalls > 0, let ctx = lastContext ?? averageContext, ctx > 0 {
-            return "×\(recentCalls) · \(TokenFormat.shortContext(ctx))"
-        }
-        if recentCalls > 0 {
-            return "×\(recentCalls)"
-        }
-        if let lastContext, lastContext > 0 {
-            return TokenFormat.shortContext(lastContext)
-        }
-        return ""
+        [recentCalls > 0 ? "×\(recentCalls)" : "", contextText].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// Host and path for `gemini.app` rows, without the `https://` scheme prefix.
