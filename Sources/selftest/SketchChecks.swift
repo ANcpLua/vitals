@@ -123,6 +123,9 @@ func runSketchChecks() {
         let read = store.records()
         expect(read.count == 1 && read[0].record == kept && store.nextNumber() == 2,
                "a saved sketch must read back as it was written, and the next one is sketch 2")
+        try FileManager.default.removeItem(at: folder)
+        expect(store.records().isEmpty && store.nextNumber() == 2,
+               "the number of a deleted sketch must stay free, or an old text would point at a newer picture")
     } catch {
         fail("sketch: the store could not save: \(error)")
     }

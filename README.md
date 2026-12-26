@@ -504,7 +504,9 @@ Image: /Users/you/Library/Application Support/Vitals/sketches/sketch-0007/displa
 ```
 
 `vitals sketch` lists the kept sketches, and
-`vitals sketch show [N]` prints that text for sketch N or for the newest one.
+`vitals sketch show [N]` prints that text for sketch N or for the newest one. Vitals removes no
+sketch and no picture: they stay in that folder until you delete them, and a number is given once,
+so an old text in a chat cannot point at a newer picture.
 
 The photo of the screen under the strokes comes from `lootpov still`, because lootpov has the
 right to record the screen. Vitals is signed ad hoc, would lose such a right with every install,
