@@ -453,21 +453,29 @@ struct ClaudeSectionModel: Equatable {
         }
     }
 
-    /// How many tokens fill the chat now, nil when no call told. The number of calls stands in the CLI only.
-    func contextTokens(_ row: AgentSessionRow) -> Int? {
-        let tokens: Int? = switch row.subject {
-        case .claude(let session, _): burns[session.pid].map { $0.lastContext ?? $0.counts.context }
-        case .antigravity(let gemini, _): gemini.lastContext ?? gemini.averageContext
+    /// How full the chat is now: its tokens, and the number that makes 100 %, if it is known.
+    private func fill(_ row: AgentSessionRow) -> (tokens: Int, window: Int?)? {
+        let fill: (tokens: Int, window: Int?)? = switch row.subject {
+        case .claude(let session, _): burns[session.pid].map { (tokens: $0.lastContext ?? $0.counts.context, window: TokenFormat.defaultContextWindow) }
+        case .antigravity(let gemini, _): (gemini.lastContext ?? gemini.averageContext).map { (tokens: $0, window: gemini.contextWindow) }
         case .geminiWeb, .webChat, .hosted, .peerOnly: nil
         }
-        return tokens.flatMap { $0 > 0 ? $0 : nil }
+        return fill.flatMap { $0.tokens > 0 ? $0 : nil }
+    }
+
+    /// `180k (35%) ctx` for VoiceOver. The number of calls stands in the CLI only.
+    func contextText(_ row: AgentSessionRow) -> String {
+        fill(row).map { TokenFormat.shortContext($0.tokens, window: $0.window ?? 0) } ?? row.gemini?.contextText ?? ""
     }
 
     /// Compact context/activity readout for the right side of a card's telemetry line.
     func compactContext(_ row: AgentSessionRow) -> (text: String, tone: AgentTone) {
         switch row.subject {
         case .claude, .antigravity:
-            guard let pct = contextTokens(row).flatMap({ TokenFormat.contextPercent($0) }) else { return ("", .neutral) }
+            guard let fill = self.fill(row) else { return (contextText(row), .neutral) }
+            guard let pct = TokenFormat.contextPercent(fill.tokens, window: fill.window ?? 0) else {
+                return (TokenFormat.count(Double(fill.tokens)), .neutral)
+            }
             return ("\(pct)%", pct >= 90 ? .coral : pct >= 75 ? .amber : .neutral)
         case .geminiWeb(let gemini):
             if gemini.isActiveTab { return ("active", .mint) }

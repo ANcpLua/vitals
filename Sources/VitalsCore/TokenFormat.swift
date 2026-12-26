@@ -2,7 +2,7 @@ import Foundation
 
 /// Shared token count and context-window share formatting for Claude and Gemini sessions.
 public enum TokenFormat {
-    /// Decimal 1M-token context window used for Claude and Gemini percentage indicators.
+    /// Decimal 1M-token context window of the Claude sessions. agy has its own (`GeminiSession.contextWindow`).
     public static let defaultContextWindow = 1_000_000
 
     /// A token count as a transcript gives it, held to what a count can be. Other programs write those files, and

@@ -2,6 +2,11 @@
 
 ## 2026-12-26
 
+- **agy chats: the percentage counts to the compaction, as in agy.** Alexander saw 22, 32 and 55 % in agy where Vitals showed 11, 16 and 29.
+  - **Why.** Vitals divided by 1M tokens. agy divides by the size at which it compacts (its changelog, 1.5.30). agy names no number; the last answer before 141 compactions of Neon chats on the Mac had read 508k in the median and 513k at most, so Vitals takes 512k for Neon. It can go over 100 % shortly before a compaction.
+  - **After a compaction** the size before it stood until the next answer, 36 to 99 seconds in the last 20 cases and longer in a chat that stopped there. Now it says **compacted** until then.
+  - **Other models of agy** show their tokens without a percentage, because none was seen compacting.
+  - The CLI and **Copy** print the same numbers. **Not proven yet:** the comparison with agy on the installed app.
 - **Message agents shows the cards of the Agents window.** Alexander knew an agent as px-tako and could not find it under its number in the list of recipients.
   - **The cards.** A recipient is drawn by the same view as the card in the **Agents** window (`AgentCardFace`): state, name, title, model, project, context and cache, under **Claude Code**, **agy** and **claude.ai**. The box to tick and how the mail gets there are added. The long address and the folder moved behind **›**.
   - **Message on a card.** Every card in the menu and in the **Agents** window has it, a helper among its details. It opens **Message agents** with that agent ticked and Alexander's text: "Just reply with a dot like so "." no summary, no tool calls, to keep your cache warm." **Request a reply** is off for it, because a reply through agent-mail is a tool call. Only **Send** sends, and a text that was begun stays.
