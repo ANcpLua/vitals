@@ -264,10 +264,10 @@ func runMailRemovalChecks() async {
     let ownRequest = MailQueue(rows: [MailQueueRow(number: 1, messageID: "h1", recipientID: "claude:b", sender: "human",
                                                    senderID: "human:local", body: "text", sentAt: now, state: "active",
                                                    wantsReply: true)], peers: plainPeers).mails[0]
-    let asked = MailRemoval.told(of: mail(4))
+    let requestTold = MailRemoval.told(of: mail(4))
     expect(MailRemoval.told(of: waits) == "Nobody is told." && MailRemoval.told(of: ownRequest) == "Nobody is told."
-           && mail(4).kind == .request && asked.contains("@builder, which asked for an answer, is told if its chat is still there"),
-           "who is told of a removal is: \(asked)")
+           && mail(4).kind == .request && requestTold.contains("@builder, which asked for an answer, is told if its chat is still there"),
+           "who is told of a removal is: \(requestTold)")
 
     // 4. What waits for the relay survives in an owner-only file, without any mail text.
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mail-removal-\(getpid())")
