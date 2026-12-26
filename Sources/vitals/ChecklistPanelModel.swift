@@ -39,8 +39,10 @@ final class ChecklistPanelModel: ObservableObject {
     var handOver: (@MainActor (ChecklistHandover) -> Void)?
     /// What goes to one agent together with this list.
     func handover(with list: WorkChecklist) -> ChecklistHandover? {
-        guard handOver != nil, groups[list.id] != nil else { return nil }
-        return ChecklistHandover(with: list.id, lists: lists.map(ChecklistSummary.init), groups: groups)
+        guard handOver != nil, let project = groups[list.id] else { return nil }
+        // Asked at every switch between lists, so only the project's own lists are read, not the finished ones.
+        return ChecklistHandover(with: list.id, lists: lists.filter { groups[$0.id] == project }.map { ChecklistSummary($0) },
+                                 groups: groups)
     }
     @Published private(set) var peers: [AgentMailPeer] = []
     @Published private(set) var loadError: String?
@@ -184,6 +186,7 @@ final class ChecklistPanelModel: ObservableObject {
 
     func releaseData() {
         lists.removeAll()
+        groups.removeAll()
         tickedHere.removeAll()
         told.removeAll()
         creating = false
