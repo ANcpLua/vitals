@@ -427,7 +427,7 @@ extension SketchText {
         + "Return is Done, Z is Undo, R and B pick the colour, H is off."
 
     public static let needsRight = "One right is missing. In System & App Protection Override press +, pick "
-        + "Vitals Sketch in the Applications folder of your home, and choose Bypass System Protections."
+        + "Vitals Sketch in the Applications folder of your home, and choose Override System Protections."
 }
 
 extension LauncherStatus {
