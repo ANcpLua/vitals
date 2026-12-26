@@ -306,6 +306,18 @@ check_published_main() {
         defer_publication 'The installed bundle changed during installation.'
 }
 
+# A new core has to have held real processes for four minutes. The updater leaves that to CI, which does it for every
+# commit on macOS 27: it is a throttled job itself, on a Mac without a fan. There the checks measured how
+# busy the Mac was (2026-12-26), and a failure would start them again every 15 minutes.
+core_held_in_ci() {
+    [[ $published_remote =~ ^https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)\.git$ ]] || return 1
+    local runs
+    runs=$(/usr/bin/curl -fsS --max-time 20 \
+        "https://api.github.com/repos/${BASH_REMATCH[1]}/commits/$published_commit/check-runs?check_name=macos") || return 1
+    python3 -c 'import json, sys
+sys.exit(not any(run["conclusion"] == "success" for run in json.load(sys.stdin)["check_runs"]))' <<<"$runs"
+}
+
 usage='usage: install.sh [--if-needed | --status | --published-main REMOTE COMMIT]'
 published_remote=
 published_commit=
@@ -399,8 +411,12 @@ packed=no
 if [[ $mode == install ]] || ! bundle_current; then
     # Before the build and its checks, which take minutes, and again for what was built.
     check_core "$(sealed_core)"
-    VITALS_CORE_CHECKED=$(plutil -extract VitalsCoreSeal raw -o - "$app/Contents/Info.plist" 2>/dev/null || true) \
-        pack check "$stage"
+    core_checked=$(plutil -extract VitalsCoreSeal raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)
+    if [[ -n $published_commit && $core_checked != "$(sealed_core)" ]]; then
+        core_held_in_ci || defer_publication 'CI has not passed this new core on macOS 27 yet.'
+        core_checked=$(sealed_core)
+    fi
+    VITALS_CORE_CHECKED=$core_checked pack check "$stage"
     check_core "$(plutil -extract VitalsCoreSeal raw -o - "$stage/Vitals.app/Contents/Info.plist")"
     packed=yes
 fi

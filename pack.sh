@@ -113,10 +113,10 @@ pack() (
         fi
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
         "$stage/core/check"
-        # These two run real processes for four minutes. An update with the core that is installed, which passed
-        # them on this Mac, does not run them again: main moves several times a day, and the Mac has no fan.
+        # These two run real processes for four minutes. install.sh names a core that has passed them already, so an
+        # update does not repeat them: main moves several times a day, and the Mac has no fan.
         if [[ ${VITALS_CORE_CHECKED:-} == "$seal" ]]; then
-            echo "ok    the core $seal is the installed one, which passed the seal and enforcement checks here"
+            echo "ok    the core $seal has passed the seal and enforcement checks before: it is installed, or CI ran them"
         else
             python3 -I core/test/seal_test.py
             python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25
