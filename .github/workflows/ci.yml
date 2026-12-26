@@ -12,4 +12,16 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: ./pack.sh check
+      # Throwaway branch: draws the Mail queue previews and prints two of them into the log.
+      - run: |
+          swift build -c release --product vitals
+          bin=$(swift build -c release --show-bin-path)
+          out="$RUNNER_TEMP/previews"
+          "$bin/vitals" launcher-preview "$out"
+          ls -l "$out" | grep mail-queue
+          for name in mail-queue-scrolled mail-queue-scrolled-light; do
+            sips -Z 1000 "$out/$name.png" --out "$out/$name-small.png" >/dev/null
+            echo "BEGIN-PNG $name"
+            base64 -i "$out/$name-small.png" | fold -w 20000
+            echo "END-PNG $name"
+          done
