@@ -256,25 +256,108 @@ public enum KeyChecks {
     private static func shellDefines(variable: String, in text: String) -> Bool {
         let prefix = variable + "="
         for rawLine in text.split(whereSeparator: \.isNewline) {
-            var line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("#") { continue }
-            if line.hasPrefix("export") {
-                let afterExport = line.dropFirst("export".count)
-                if let first = afterExport.first, first.isWhitespace {
-                    line = afterExport.trimmingCharacters(in: .whitespaces)
+            for statement in splitShellStatements(stripShellComment(rawLine)) {
+                let words = splitShellWords(statement)
+                guard let first = words.first else { continue }
+                if first == "export" {
+                    for word in words.dropFirst() {
+                        if word.hasPrefix("-") { continue }
+                        if matchesNonEmptyAssignment(word, prefix: prefix) { return true }
+                    }
+                } else {
+                    for word in words {
+                        guard isShellAssignmentWord(word) else { break }
+                        if matchesNonEmptyAssignment(word, prefix: prefix) { return true }
+                    }
                 }
-            }
-            guard line.hasPrefix(prefix) else { continue }
-            var value = stripShellComment(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-            if (value.hasPrefix("\"") && value.hasSuffix("\"") && value.count >= 2)
-                || (value.hasPrefix("'") && value.hasSuffix("'") && value.count >= 2) {
-                value = String(value.dropFirst().dropLast())
-            }
-            if !value.isEmpty {
-                return true
             }
         }
         return false
+    }
+
+    private static func matchesNonEmptyAssignment(_ word: String, prefix: String) -> Bool {
+        guard word.hasPrefix(prefix) else { return false }
+        var value = String(word.dropFirst(prefix.count))
+        if (value.hasPrefix("\"") && value.hasSuffix("\"") && value.count >= 2)
+            || (value.hasPrefix("'") && value.hasSuffix("'") && value.count >= 2) {
+            value = String(value.dropFirst().dropLast())
+        }
+        return !value.isEmpty
+    }
+
+    private static func isShellAssignmentWord(_ word: String) -> Bool {
+        guard let eq = word.firstIndex(of: "="), eq > word.startIndex else { return false }
+        let name = word[..<eq]
+        guard let first = name.first, first.isLetter || first == "_" else { return false }
+        return name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+    }
+
+    private static func splitShellStatements(_ line: String) -> [String] {
+        var statements: [String] = []
+        var current = ""
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+        for ch in line {
+            if escaped {
+                current.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\", !inSingle {
+                current.append(ch)
+                escaped = true
+                continue
+            }
+            if ch == "'", !inDouble {
+                inSingle.toggle()
+            } else if ch == "\"", !inSingle {
+                inDouble.toggle()
+            } else if ch == ";", !inSingle, !inDouble {
+                statements.append(current)
+                current = ""
+                continue
+            }
+            current.append(ch)
+        }
+        if !current.isEmpty { statements.append(current) }
+        return statements
+    }
+
+    private static func splitShellWords(_ statement: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+        for ch in statement {
+            if escaped {
+                current.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\", !inSingle {
+                current.append(ch)
+                escaped = true
+                continue
+            }
+            if ch == "'", !inDouble {
+                inSingle.toggle()
+                current.append(ch)
+            } else if ch == "\"", !inSingle {
+                inDouble.toggle()
+                current.append(ch)
+            } else if ch.isWhitespace, !inSingle, !inDouble {
+                if !current.isEmpty {
+                    words.append(current)
+                    current = ""
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty { words.append(current) }
+        return words
     }
 
     private static func stripShellComment(_ raw: Substring) -> String {
