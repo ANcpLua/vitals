@@ -1,0 +1,261 @@
+import Foundation
+
+/// A point on a display, in points from its top left corner.
+public struct SketchPoint: Equatable, Sendable, Codable {
+    public let x: Double
+    public let y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
+/// One stroke of a sketch. Its number is drawn at its start and names it in the text.
+public struct SketchMark: Equatable, Sendable, Codable {
+    public let number: Int
+    /// Which of the sketch's displays it was drawn on.
+    public let screen: Int
+    public let points: [SketchPoint]
+
+    public init(number: Int, screen: Int, points: [SketchPoint]) {
+        self.number = number
+        self.screen = screen
+        self.points = points
+    }
+
+    public var start: SketchPoint { points.first ?? SketchPoint(x: 0, y: 0) }
+    public var end: SketchPoint { points.last ?? start }
+
+    /// The smallest rectangle around the stroke.
+    public var box: (x: Double, y: Double, width: Double, height: Double) {
+        let xs = points.map(\.x), ys = points.map(\.y)
+        guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return (0, 0, 0, 0) }
+        return (left, top, right - left, bottom - top)
+    }
+}
+
+/// A display as the sketch saw it: its name and its size in points.
+public struct SketchScreen: Equatable, Sendable, Codable {
+    public let name: String
+    public let width: Int
+    public let height: Int
+
+    public init(name: String, width: Int, height: Int) {
+        self.name = name
+        self.width = width
+        self.height = height
+    }
+}
+
+/// The marks of a sketch while it is drawn. The mode's panels only show what this decides.
+public struct SketchBoard: Equatable, Sendable {
+    public enum Finish: Equatable, Sendable {
+        /// Nothing was drawn: nothing is kept and the clipboard stays as it is.
+        case cancel
+        case save
+    }
+
+    public private(set) var marks: [SketchMark] = []
+
+    public init() {}
+
+    public var isEmpty: Bool { marks.isEmpty }
+    public var count: Int { marks.count }
+
+    /// The next number is one more than the last mark's, so a stroke that was taken back leaves no gap.
+    /// A stroke without a point is no mark.
+    @discardableResult
+    public mutating func add(points: [SketchPoint], screen: Int) -> SketchMark? {
+        guard !points.isEmpty else { return nil }
+        let mark = SketchMark(number: (marks.last?.number ?? 0) + 1, screen: screen, points: points)
+        marks.append(mark)
+        return mark
+    }
+
+    /// Takes the last stroke away.
+    @discardableResult
+    public mutating func undo() -> SketchMark? {
+        marks.popLast()
+    }
+
+    /// Done without a stroke does what Cancel does.
+    public var finish: Finish { isEmpty ? .cancel : .save }
+
+    /// The count in the mode's bar.
+    public var countText: String { SketchText.count(marks.count) }
+}
+
+/// The picture of one display beside `sketch.json`. Its size is in pixels, the marks are in points.
+public struct SketchImage: Equatable, Sendable, Codable {
+    public let screen: Int
+    public let file: String
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+
+    public init(screen: Int, file: String, pixelWidth: Int, pixelHeight: Int) {
+        self.screen = screen
+        self.file = file
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+    }
+}
+
+/// A finished sketch as it is kept in its folder.
+public struct SketchRecord: Equatable, Sendable, Codable {
+    public let number: Int
+    public let date: Date
+    public let screens: [SketchScreen]
+    public let marks: [SketchMark]
+    public let images: [SketchImage]
+    /// False while the pictures show the strokes alone, on a dark ground, without what was on the display.
+    public let hasScreenshot: Bool
+
+    public init(number: Int, date: Date, screens: [SketchScreen], marks: [SketchMark], images: [SketchImage], hasScreenshot: Bool) {
+        self.number = number
+        self.date = date
+        self.screens = screens
+        self.marks = marks
+        self.images = images
+        self.hasScreenshot = hasScreenshot
+    }
+}
+
+/// What `lootpov still` answered, or why there is no answer. lootpov has the right to record the screen;
+/// Vitals is signed ad hoc and would lose such a right with every install, so it never records by itself.
+public enum SketchPhotoAnswer: Equatable, Sendable {
+    case exit(Int32)
+    /// The program is not on this Mac.
+    case missingProgram
+    case timedOut
+    /// It ended with 0 and left no picture that could be read.
+    case noPicture
+
+    /// A photo that did not come, in a few words for the line that confirms Done.
+    public var failure: String {
+        switch self {
+        case .exit(3): "lootpov is off"
+        case .exit(4): "not allowed right now"
+        case .exit(5): "macOS does not let lootpov record the screen"
+        case .exit(6): "the display or the file was not available"
+        case .exit(64), .missingProgram: "no screen photo yet"
+        case .exit(69): "lootpov did not answer"
+        case .timedOut: "lootpov took too long"
+        case .noPicture: "lootpov gave no picture"
+        case .exit(let code): "lootpov failed with \(code)"
+        }
+    }
+}
+
+/// Whether Done will have a photo of the display under the strokes. The mode asks once when it opens,
+/// never while it is open.
+public enum SketchPhotoAvailability: Equatable, Sendable {
+    /// Not answered yet.
+    case unknown
+    case available
+    /// A plain no, in words that finish "No screen photo: ".
+    case off(reason: String)
+    /// No program that could take one, or one that does not know the command yet.
+    case missing
+    /// It may or may not work at the moment Done is pressed.
+    case unsure
+
+    /// From the exit code of `lootpov still --check`.
+    public init(_ answer: SketchPhotoAnswer) {
+        switch answer {
+        case .exit(0): self = .available
+        case .exit(3): self = .off(reason: "lootpov is off")
+        case .exit(5): self = .off(reason: "macOS does not let lootpov record the screen")
+        case .exit(64), .missingProgram: self = .missing
+        default: self = .unsure
+        }
+    }
+
+    /// Done asks for a photo unless the answer was a plain no.
+    public var triesPhoto: Bool {
+        switch self {
+        case .available, .unsure, .unknown: true
+        case .off, .missing: false
+        }
+    }
+
+    /// Why Done kept the strokes alone without asking for a photo.
+    public var reasonWithoutPhoto: String {
+        switch self {
+        case .off(let reason): reason
+        default: "no screen photo yet"
+        }
+    }
+}
+
+/// The sketch in words: what goes to the clipboard beside the picture, so that a paste into a terminal
+/// tells an agent what the picture shows a person.
+public enum SketchText {
+    public static func count(_ marks: Int) -> String {
+        switch marks {
+        case 0: "no marks"
+        case 1: "1 mark"
+        default: "\(marks) marks"
+        }
+    }
+
+    /// The sentence above the bar. It says before the first stroke whether Done will have a photo of the
+    /// display under the strokes.
+    public static func hint(_ photo: SketchPhotoAvailability) -> String {
+        switch photo {
+        case .unknown: "Draw with the mouse. Esc cancels."
+        case .available: "Draw with the mouse. Done puts the sketch and a screen photo on the clipboard, Esc cancels."
+        case .off(let reason): "Draw with the mouse. No screen photo: \(reason). Done saves the strokes only, Esc cancels."
+        case .missing: "Draw with the mouse. Done saves the strokes only for now, Esc cancels."
+        case .unsure: "Draw with the mouse. A screen photo may not be possible right now. Done saves at least the strokes, Esc cancels."
+        }
+    }
+
+    /// What the mode says once Done has put a sketch on the clipboard. Without a photo it says why.
+    public static func confirmation(hasScreenshot: Bool, reason: String) -> String {
+        hasScreenshot ? "Sketch and screen photo are on the clipboard." : "Sketch is on the clipboard (strokes only: \(reason))."
+    }
+
+    /// One block for each display that has marks: a head line, where the numbers are measured from, a line
+    /// for each mark and the path of the picture.
+    public static func text(_ record: SketchRecord, folder: String, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let when = formatter.string(from: record.date)
+        func whole(_ value: Double) -> Int { Int(value.rounded()) }
+
+        var blocks: [String] = []
+        for (index, screen) in record.screens.enumerated() {
+            let marks = record.marks.filter { $0.screen == index }
+            guard !marks.isEmpty else { continue }
+            let image = record.images.first { $0.screen == index }
+            let size = image.map { "\(screen.width)×\(screen.height) points, image \($0.pixelWidth)×\($0.pixelHeight) px" }
+                ?? "\(screen.width)×\(screen.height) points"
+            var lines = [
+                "Sketch \(record.number) · \(when) · Display \(index + 1) (\(size)) · \(count(marks.count))",
+                "Numbers are points from the top left corner of the display."
+            ]
+            for mark in marks {
+                let box = mark.box
+                lines.append("\(mark.number) · stroke from (\(whole(mark.start.x)), \(whole(mark.start.y))) to "
+                    + "(\(whole(mark.end.x)), \(whole(mark.end.y))), box "
+                    + "(\(whole(box.x)), \(whole(box.y)), \(whole(box.width)), \(whole(box.height)))")
+            }
+            if let image {
+                lines.append("Image: \(folder)/\(image.file)" + (record.hasScreenshot ? "" : " (strokes only, no screen photo)"))
+            }
+            blocks.append(lines.joined(separator: "\n"))
+        }
+        return blocks.joined(separator: "\n\n")
+    }
+}
+
+extension LauncherStatus {
+    /// The sketch mode has no state while it is closed. With the button's name the words read
+    /// "Sketch, draw on the screen".
+    public static var sketch: LauncherStatus {
+        LauncherStatus(.neutral, "draw on the screen")
+    }
+}

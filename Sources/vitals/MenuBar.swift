@@ -26,6 +26,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let system = SystemWindow()
     private lazy var placementPanel = PlacementPanel()
     private lazy var xClipsPanel = XClipsPanel()
+    private lazy var sketchMode = SketchMode()
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
     private let awake = AwakeMenu()
@@ -67,7 +68,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         messagesSlice,
         mailQueue.slice,
         transcripts.slice,
-        XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() })
+        XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
+        SketchMode.slice(start: { [weak self] in self?.sketchMode.start() })
     ]
 
     /// The features above, then a button for each adapter (`adapters/README.md`).
