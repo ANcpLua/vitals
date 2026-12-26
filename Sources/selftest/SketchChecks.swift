@@ -78,6 +78,8 @@ func runSketchChecks() {
          "Draw with the mouse. No screen photo: lootpov is off. Done saves the strokes only, Esc cancels."),
         (.exit(5), .off(reason: "macOS does not let lootpov record the screen"),
          "Draw with the mouse. No screen photo: macOS does not let lootpov record the screen. Done saves the strokes only, Esc cancels."),
+        (.exit(7), .off(reason: "lootpov did not accept Vitals as the caller"),
+         "Draw with the mouse. No screen photo: lootpov did not accept Vitals as the caller. Done saves the strokes only, Esc cancels."),
         (.exit(64), .missing, "Draw with the mouse. Done saves the strokes only for now, Esc cancels."),
         (.missingProgram, .missing, "Draw with the mouse. Done saves the strokes only for now, Esc cancels."),
         (.exit(4), .unsure,
@@ -99,6 +101,8 @@ func runSketchChecks() {
     expect(SketchText.confirmation(hasScreenshot: true, reason: "") == "Sketch and screen photo are on the clipboard."
         && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAnswer.timedOut.failure)
             == "Sketch is on the clipboard (strokes only: lootpov took too long)."
+        && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAnswer.exit(7).failure)
+            == "Sketch is on the clipboard (strokes only: lootpov did not accept Vitals as the caller)."
         && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAvailability.missing.reasonWithoutPhoto)
             == "Sketch is on the clipboard (strokes only: no screen photo yet).",
            "the line after Done must say whether a screen photo is there, and why not")

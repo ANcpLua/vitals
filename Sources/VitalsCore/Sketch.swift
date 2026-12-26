@@ -138,6 +138,7 @@ public enum SketchPhotoAnswer: Equatable, Sendable {
         case .exit(4): "not allowed right now"
         case .exit(5): "macOS does not let lootpov record the screen"
         case .exit(6): "the display or the file was not available"
+        case .exit(7): "lootpov did not accept Vitals as the caller"
         case .exit(64), .missingProgram: "no screen photo yet"
         case .exit(69): "lootpov did not answer"
         case .timedOut: "lootpov took too long"
@@ -166,6 +167,8 @@ public enum SketchPhotoAvailability: Equatable, Sendable {
         case .exit(0): self = .available
         case .exit(3): self = .off(reason: "lootpov is off")
         case .exit(5): self = .off(reason: "macOS does not let lootpov record the screen")
+        // lootpov gives a picture to the installed Vitals only, which it knows by its place in the process tree.
+        case .exit(7): self = .off(reason: "lootpov did not accept Vitals as the caller")
         case .exit(64), .missingProgram: self = .missing
         default: self = .unsure
         }

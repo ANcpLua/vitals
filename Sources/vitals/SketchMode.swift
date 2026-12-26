@@ -506,7 +506,8 @@ final class SketchKeyButton: NSButton {
 /// The mode's controls at the bottom of each display: the sentence, the name, the count of marks, and
 /// the three buttons.
 final class SketchBar: SketchSurface {
-    static let size = NSSize(width: 700, height: 88)
+    /// High enough for a sentence of two lines above the controls.
+    static let size = NSSize(width: 700, height: 108)
 
     let hint: NSTextField
     let title = NSTextField(labelWithString: "Sketch mode")
@@ -516,7 +517,7 @@ final class SketchBar: SketchSurface {
     let done: SketchKeyButton
 
     init(hint text: String, target: SketchMode) {
-        hint = NSTextField(labelWithString: text)
+        hint = NSTextField(wrappingLabelWithString: text)
         undo = SketchKeyButton(title: "Undo", target: target, action: #selector(SketchMode.undoPressed(_:)))
         cancel = SketchKeyButton(title: "Cancel", target: target, action: #selector(SketchMode.cancelPressed(_:)))
         done = SketchKeyButton(title: "Done", target: target, action: #selector(SketchMode.donePressed(_:)))
@@ -525,10 +526,13 @@ final class SketchBar: SketchSurface {
         appearance = NSAppearance(named: .darkAqua)
         let width = SketchBar.size.width
 
+        // The longer sentences need two lines. None is cut: "Esc cancels" stands at their end.
         hint.font = .systemFont(ofSize: 12.5)
         hint.textColor = .white
-        hint.lineBreakMode = .byTruncatingTail
-        hint.frame = NSRect(x: 18, y: 56, width: width - 36, height: 18)
+        hint.isSelectable = false
+        hint.lineBreakMode = .byWordWrapping
+        hint.maximumNumberOfLines = 2
+        hint.frame = NSRect(x: 18, y: 56, width: width - 36, height: 40)
         addSubview(hint)
 
         title.font = .systemFont(ofSize: 13, weight: .semibold)
