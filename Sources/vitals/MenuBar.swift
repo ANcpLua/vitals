@@ -7,7 +7,9 @@ import VitalsKernel
 /// the features from the list in `slices` and keeps the readings, the alarms and the timers.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
-    static let menuWidth: CGFloat = 388
+    static let launcherWidth: CGFloat = 352
+    /// The narrowest the menu gets: the launcher, and beside it quotas that can still be read.
+    static let menuWidth: CGFloat = 580
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
@@ -410,39 +412,28 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     /// The menu holds three things: the launcher, the Claude + Agents block and Quit.
-    /// When >= 2 platform lanes are shown in Columns mode, the untouched 352pt Launcher sits beside
-    /// the Claude/Gemini quota panel so the multi-lane Agents board fills the width below cleanly.
+    /// The launcher stands beside the Claude and Gemini quotas, and the agents' columns fill the width below.
     private func render() {
         let options = menuIsOpen ? activeAgentViewOptions : AgentViewOptions()
         let model = claude.model()
-        let wide = model.usesMultiColumnLayout(for: options)
         let targetWidth = model.menuWidth(for: options, maxWidth: maxMenuWidth)
 
         clearMenu()
         menu.minimumWidth = targetWidth
         let entries = launcherEntries
-        let launcherWidth: CGFloat = wide ? 352 : targetWidth
-        let launcher = LauncherView(entries: entries, width: launcherWidth) { [weak self] in
+        let launcher = LauncherView(entries: entries, width: Self.launcherWidth) { [weak self] in
             self?.menu.cancelTracking()
         }
         launcherView = launcher
 
-        let refreshText = Self.refreshCaption(claude.refreshHint)
-        if wide {
-            let usage = ClaudeUsagePanelView(model: model, width: max(220, targetWidth - launcherWidth - 8))
-            usage.onRefresh = { [weak self] in self?.claude.manualRefresh() }
-            usage.setRefreshHint(refreshText)
-            usagePanelView = usage
-            let topRow = MenuTopRowView(launcher: launcher, usagePanel: usage, width: targetWidth)
-            menu.addItem(.wrapping(topRow, width: targetWidth))
-            menu.addItem(.separator())
-        } else {
-            menu.addItem(.wrapping(launcher, width: targetWidth))
-            menu.addItem(.separator())
-        }
+        let usage = ClaudeUsagePanelView(model: model, width: targetWidth - Self.launcherWidth - 8)
+        usage.onRefresh = { [weak self] in self?.claude.manualRefresh() }
+        usage.setRefreshHint(Self.refreshCaption(claude.refreshHint))
+        usagePanelView = usage
+        menu.addItem(.wrapping(MenuTopRowView(launcher: launcher, usagePanel: usage, width: targetWidth), width: targetWidth))
+        menu.addItem(.separator())
 
-        let view = ClaudeSectionView(model: model, width: targetWidth, options: options, showsUsageSection: !wide)
-        view.onRefresh = { [weak self] in self?.claude.manualRefresh() }
+        let view = ClaudeSectionView(model: model, width: targetWidth, options: options)
         view.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
         view.onMessage = { [weak self] peer in
             self?.menu.cancelTracking()
@@ -456,7 +447,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             self.menu.cancelTracking()
             self.openAgentsWindow(options: carryOptions)
         }
-        view.setRefreshHint(refreshText)
         claudeView = view
         view.add(to: menu, options: options)
         menu.addItem(.separator())
@@ -477,19 +467,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard menuIsOpen else { return }
         let model = prebuilt ?? claude.model()
         let targetWidth = model.menuWidth(for: activeAgentViewOptions, maxWidth: maxMenuWidth)
-        let wide = model.usesMultiColumnLayout(for: activeAgentViewOptions)
-        let refreshText = Self.refreshCaption(claude.refreshHint)
-        if wide != (usagePanelView != nil) {
-            render()
-            return
-        }
-        usagePanelView?.setRefreshHint(refreshText)
-        if let usagePanelView, !usagePanelView.update(model) {
-            render()
-            return
-        }
-        claudeView?.setRefreshHint(refreshText)
-        if claudeView?.update(model, options: activeAgentViewOptions, targetWidth: targetWidth) != true { render() }
+        usagePanelView?.setRefreshHint(Self.refreshCaption(claude.refreshHint))
+        guard usagePanelView?.update(model) == true,
+              claudeView?.update(model, options: activeAgentViewOptions, targetWidth: targetWidth) == true else { return render() }
     }
 
     private func openAgentsWindow(options: AgentViewOptions) {

@@ -340,15 +340,6 @@ private struct AgentsBrowser: View {
                 .labelsHidden()
                 .frame(width: 148)
 
-                Picker("Layout", selection: $store.options.layout) {
-                    Image(systemName: "rectangle.split.3x1").tag(AgentViewOptions.LayoutMode.columns)
-                    Image(systemName: "list.bullet").tag(AgentViewOptions.LayoutMode.list)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 68)
-                .help("Switch between platform lanes and single-column list")
-
                 Toggle(isOn: $store.options.showAllDetails) {
                     Label("Details", systemImage: store.options.showAllDetails ? "checkmark" : "rectangle.expand.vertical")
                 }
@@ -431,23 +422,12 @@ private struct AgentsBrowser: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(24)
-        } else if store.options.layout == .columns, store.displayedLanes.count >= 2 {
-            let lanes = store.displayedLanes
+        } else {
             ScrollView([.horizontal, .vertical]) {
                 HStack(alignment: .top, spacing: 10) {
-                    ForEach(lanes) { group in
+                    ForEach(store.displayedLanes) { group in
                         laneColumn(group)
                             .frame(minWidth: 316, maxWidth: 360, alignment: .top)
-                    }
-                }
-                .padding(14)
-            }
-        } else {
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    let attached = store.section.attachedHelpers(in: rows)
-                    ForEach(rows) { row in
-                        AgentBoardRow(row: row, attached: attached.contains(row.stableID), store: store)
                     }
                 }
                 .padding(14)

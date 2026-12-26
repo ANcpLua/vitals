@@ -3,7 +3,7 @@ import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
-/// Standalone Claude + Gemini quota panel, used beside `LauncherView` in wide multi-lane mode.
+/// The Claude and Gemini quotas beside the launcher.
 @MainActor
 final class ClaudeUsagePanelView: NSView {
     private static let horizontalInset: CGFloat = 14
@@ -18,7 +18,7 @@ final class ClaudeUsagePanelView: NSView {
 
     init(model: ClaudeSectionModel, width: CGFloat) {
         self.model = model
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: model.quotaOnlyHeight))
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: model.quotaHeight))
 
         sectionLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         sectionLabel.textColor = Palette.primary
@@ -56,7 +56,7 @@ final class ClaudeUsagePanelView: NSView {
     @discardableResult
     func update(_ model: ClaudeSectionModel) -> Bool {
         guard model.usageBars.count == usageRows.count,
-              model.quotaOnlyHeight == frame.height else { return false }
+              model.quotaHeight == frame.height else { return false }
         self.model = model
         apply()
         return true
@@ -135,7 +135,7 @@ final class ClaudeUsagePanelView: NSView {
     }
 }
 
-/// Wide menu top row: untouched `LauncherView` (352pt) on the left and Claude + Gemini quotas on the right.
+/// The menu's top row: `LauncherView` (352pt) on the left and Claude + Gemini quotas on the right.
 @MainActor
 final class MenuTopRowView: NSView {
     let launcher: LauncherView
@@ -171,44 +171,33 @@ final class MenuTopRowView: NSView {
     }
 }
 
-/// The Claude + Gemini usage block and the redesigned Agents header/filter bar inside the menu.
-/// In Columns mode with >= 2 non-empty platform lanes (`Claude Code`, `agy`, `claude.ai`, `gemini.google.com`),
-/// renders side-by-side lane columns in `AgentsBoardView`; in List mode or with 1 lane, renders each card as
-/// its own `NSMenuItem` without any "Show more" fold button.
+/// The Agents header with its filter bar, and below it the platform columns (`AgentsBoardView`), the one layout
+/// there is.
 @MainActor
 final class ClaudeSectionView: NSView {
     private static let horizontalInset: CGFloat = 14
-    private let showsUsageSection: Bool
-    private let sectionLabel = NSTextField(labelWithString: "Claude")
-    private let statusBadge = NSTextField(labelWithString: "")
-    private let messageLabel = NSTextField(labelWithString: "")
-    private let divider = NSView()
     private let sessionsLabel = NSTextField(labelWithString: "Agents")
     private let sessionsDetail = NSTextField(labelWithString: "")
     private let addButton = PillButton(symbol: "plus", title: "", accessibility: "Add web chat from clipboard")
     private let copyAllButton = PillButton(symbol: "doc.on.doc", title: "Copy all", accessibility: "Copy all agents")
     private let popOutButton = PillButton(symbol: "arrow.up.right.square", title: "", accessibility: "Open Agents window")
-    private let refreshLabel = FlashLabel(text: "Refresh")
 
     private let scopeTrack = NSView()
     private let cleanScopeButton = PillButton(symbol: nil, title: "Clean", accessibility: "Show clean agent list")
     private let allScopeButton = PillButton(symbol: nil, title: "All", accessibility: "Show all agents")
     private let coldFilterButton = PillButton(symbol: nil, title: "", accessibility: "Toggle cold sessions")
     private let closeColdButton = PillButton(symbol: nil, title: "", accessibility: "Close cold sessions")
-    private let layoutButton = PillButton(symbol: "rectangle.split.3x1", title: "Lanes", accessibility: "Toggle platform columns or single list")
     private let densityButton = PillButton(symbol: "rectangle.expand.vertical", title: "Details", accessibility: "Details of every agent")
 
-    /// Asks for fresh usage numbers and sessions. The caption says when they were last read.
-    var onRefresh: (@MainActor () -> Void)?
     /// Draws the block again after **+** or **Hide**, without asking for usage numbers.
     var onShadowChange: (@MainActor () -> Void)?
     /// Closes the menu and opens Message agents for the agent of a card.
     var onMessage: (@MainActor (AgentMailPeer) -> Void)?
     /// Closes the menu and opens the standalone SwiftUI Agents window.
     var onOpenWindow: (@MainActor () -> Void)?
-    /// Called whenever the user toggles filter/layout/density/expanded state so the menu controller remembers it while open.
+    /// Called whenever the user toggles filter/density/expanded state so the menu controller remembers it while open.
     var onOptionsChange: (@MainActor (AgentViewOptions) -> Void)?
-    /// Asked when a filter/layout change alters the required menu width so the menu controller can rebuild cleanly in place.
+    /// Asked when a filter change alters the required menu width so the menu controller can rebuild cleanly in place.
     var onRequestRebuild: (@MainActor () -> Void)?
     /// Writes what **+** and **Hide** change. Replaced by interaction checks, which must not write `/tmp`.
     var updateShadow: @MainActor (@escaping (inout WebChatShadow) -> Void) -> Void = { change in
@@ -234,39 +223,20 @@ final class ClaudeSectionView: NSView {
     }
     var copyText: @MainActor (String) -> Void = Clipboard.copy
 
-    private var usageRows: [MetricBarView] = []
     private weak var sectionItem: NSMenuItem?
-    private var contentItems: [NSMenuItem] = []
+    private var contentItem: NSMenuItem?
     private(set) var viewOptions: AgentViewOptions
     private var model: ClaudeSectionModel
 
     init(
         model: ClaudeSectionModel,
         width: CGFloat = MenuBarController.menuWidth,
-        options: AgentViewOptions = AgentViewOptions(),
-        showsUsageSection: Bool = true
+        options: AgentViewOptions = AgentViewOptions()
     ) {
         self.model = model
         self.viewOptions = options
-        self.showsUsageSection = showsUsageSection
-        let height = model.headerBlockHeight(showsFilterBar: !model.rows.isEmpty, wideToolbar: !showsUsageSection)
+        let height = model.headerBlockHeight(showsFilterBar: !model.rows.isEmpty)
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
-
-        sectionLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        sectionLabel.textColor = Palette.primary
-
-        statusBadge.font = NSFont.systemFont(ofSize: 9.5, weight: .bold)
-        statusBadge.alignment = .center
-        statusBadge.drawsBackground = true
-        statusBadge.wantsLayer = true
-        statusBadge.layer?.cornerRadius = 8
-        statusBadge.layer?.masksToBounds = true
-
-        messageLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        messageLabel.lineBreakMode = .byTruncatingTail
-
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.08).cgColor
 
         sessionsLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
         sessionsLabel.textColor = Palette.primary
@@ -296,13 +266,6 @@ final class ClaudeSectionView: NSView {
         closeColdButton.onClick = { [weak self] in self?.closeColdClicked() }
         closeColdButton.toolTip = "Click twice: ends cold Claude sessions and copies a handoff prompt"
 
-        layoutButton.onClick = { [weak self] in
-            guard let self else { return }
-            self.viewOptions.layout = self.viewOptions.layout == .columns ? .list : .columns
-            self.optionsChanged(mayChangeWidth: true)
-        }
-        layoutButton.toolTip = "Switch between platform columns (Claude Code, agy, claude.ai, gemini.google.com) and single list"
-
         densityButton.onClick = { [weak self] in
             guard let self else { return }
             self.viewOptions.showAllDetails.toggle()
@@ -323,16 +286,6 @@ final class ClaudeSectionView: NSView {
         popOutButton.toolTip = "Open Agents in a resizable window with search"
         popOutButton.onClick = { [weak self] in self?.onOpenWindow?() }
 
-        refreshLabel.setAccessibilityLabel("Refresh usage")
-        refreshLabel.onClick = { [weak self] in self?.onRefresh?() }
-
-        if showsUsageSection {
-            addSubview(sectionLabel)
-            addSubview(statusBadge)
-            addSubview(refreshLabel)
-            addSubview(messageLabel)
-            addSubview(divider)
-        }
         addSubview(sessionsLabel)
         addSubview(sessionsDetail)
         addSubview(addButton)
@@ -343,22 +296,13 @@ final class ClaudeSectionView: NSView {
         addSubview(scopeTrack)
         addSubview(coldFilterButton)
         addSubview(closeColdButton)
-        addSubview(layoutButton)
         addSubview(densityButton)
 
-        rebuildUsageRows()
         apply()
     }
 
     required init?(coder: NSCoder) {
         return nil
-    }
-
-    func setRefreshHint(_ hint: String) {
-        guard showsUsageSection else { return }
-        refreshLabel.setText("Refresh · \(hint)")
-        refreshLabel.setAccessibilityValue(hint)
-        needsLayout = true
     }
 
     func add(to menu: NSMenu, options: AgentViewOptions? = nil) {
@@ -367,35 +311,27 @@ final class ClaudeSectionView: NSView {
         menu.addItem(item)
         sectionItem = item
         apply()
-        reconcileContentItems()
+        reconcileContent()
     }
 
-    /// Builds content views (either one `AgentsBoardView` for multi-column lanes or individual cards) for preview PNGs.
-    func buildContentViews() -> [NSView] {
-        let displayed = model.displayedRows(for: viewOptions)
-        if displayed.isEmpty && !model.rows.isEmpty {
-            return [makeEmptyStateView()]
-        }
+    /// What stands below the header: the columns, or a line when the filter hides every agent.
+    func buildContentView() -> NSView? {
+        guard !model.rows.isEmpty else { return nil }
         let lanes = model.displayedLanes(for: viewOptions)
-        if viewOptions.layout == .columns, lanes.count >= 2 {
-            return [makeBoardView(lanes: lanes)]
-        }
-        let attached = model.attachedHelpers(in: displayed)
-        return displayed.map { makeCardView(for: $0, width: frame.width, outerHorizontalInset: 12, attached: attached.contains($0.stableID)) }
+        return lanes.isEmpty ? makeEmptyStateView() : makeBoardView(lanes: lanes)
     }
 
-    /// Updates in place while header height, usage bars, and width stay unchanged; returns false if menu should rebuild.
+    /// Updates in place while header height and width stay unchanged; returns false if menu should rebuild.
     @discardableResult
     func update(_ model: ClaudeSectionModel, options: AgentViewOptions? = nil, targetWidth: CGFloat? = nil) -> Bool {
         let nextOptions = options ?? viewOptions
         if let targetWidth, targetWidth != frame.width { return false }
-        let newHeight = model.headerBlockHeight(showsFilterBar: !model.rows.isEmpty, wideToolbar: !showsUsageSection)
-        if showsUsageSection, model.usageBars.count != usageRows.count { return false }
+        let newHeight = model.headerBlockHeight(showsFilterBar: !model.rows.isEmpty)
         guard newHeight == frame.height else { return false }
         viewOptions = nextOptions
         self.model = model
         apply()
-        reconcileContentItems()
+        reconcileContent()
         return true
     }
 
@@ -412,7 +348,7 @@ final class ClaudeSectionView: NSView {
             return
         }
         applyFilterBar()
-        reconcileContentItems()
+        reconcileContent()
         needsLayout = true
     }
 
@@ -473,59 +409,7 @@ final class ClaudeSectionView: NSView {
         }
     }
 
-    private func rebuildUsageRows() {
-        usageRows.forEach { $0.removeFromSuperview() }
-        guard showsUsageSection else {
-            usageRows = []
-            return
-        }
-        usageRows = model.usageBars.map { _ in MetricBarView() }
-        usageRows.forEach(addSubview)
-    }
-
     private func apply() {
-        if showsUsageSection {
-            let health = model.telemetry.health
-            let color: NSColor = switch health.level {
-            case .operational: Palette.mint
-            case .degraded: Palette.amber
-            case .outage: Palette.coral
-            case .unavailable: Palette.secondary
-            }
-            statusBadge.stringValue = health.label
-            statusBadge.textColor = color
-            statusBadge.backgroundColor = color.withAlphaComponent(0.13)
-            statusBadge.toolTip = health.hoverText
-            statusBadge.setAccessibilityLabel("Claude service status")
-            statusBadge.setAccessibilityValue(health.label)
-            statusBadge.setAccessibilityHelp(health.hoverText)
-
-            for (view, row) in zip(usageRows, model.usageBars) {
-                view.update(
-                    title: row.label,
-                    detail: row.detail,
-                    fraction: row.fraction,
-                    color: Palette.usage(row.fraction)
-                )
-                view.setAccessibilityElement(true)
-                view.setAccessibilityRole(.progressIndicator)
-                view.setAccessibilityLabel(row.label)
-                view.setAccessibilityMinValue(0)
-                view.setAccessibilityMaxValue(1)
-                view.setAccessibilityValue(row.fraction)
-                view.setAccessibilityValueDescription(row.detail)
-                view.setAccessibilityChildren([])
-            }
-            if let unavailable = model.telemetry.usage.unavailableMessage {
-                messageLabel.stringValue = unavailable
-                messageLabel.textColor = Palette.detail
-                messageLabel.isHidden = false
-                messageLabel.toolTip = unavailable
-            } else {
-                messageLabel.isHidden = true
-            }
-        }
-
         let turns = model.rows.map { model.status($0) }.filter { !$0.turnText.isEmpty && !$0.isHosted }.map(\.turn)
         let counts = Dictionary(grouping: turns, by: { $0 })
         sessionsDetail.stringValue = model.rows.isEmpty ? "none running" : ClaudeSessionsSnapshot.Turn.summaryOrder.compactMap { turn in
@@ -552,7 +436,6 @@ final class ClaudeSectionView: NSView {
 
         let cold = model.coldRows.count
         let inClean = viewOptions.scope == .clean
-        let isWide = frame.width >= 560
 
         let tucked = model.tuckedRows.count
         coldFilterButton.isHidden = !hasRows || !inClean || tucked == 0
@@ -589,17 +472,6 @@ final class ClaudeSectionView: NSView {
         }
         closeColdButton.setAccessibilityValue(closeColdButton.currentTitle)
 
-        let multiLaneAvailable = model.displayedLanes(for: viewOptions).count >= 2
-        layoutButton.isHidden = !hasRows || !multiLaneAvailable
-        if viewOptions.layout == .columns {
-            layoutButton.setContent(symbol: "list.bullet", title: isWide ? "List" : "")
-            layoutButton.isActive = false
-        } else {
-            layoutButton.setContent(symbol: "rectangle.split.3x1", title: isWide ? "Lanes" : "")
-            layoutButton.isActive = true
-            layoutButton.accentTone = .blue
-        }
-
         // One word, on or off: a second one for the way back read like compacting.
         densityButton.setContent(symbol: viewOptions.showAllDetails ? "checkmark" : "rectangle.expand.vertical", title: "Details")
         densityButton.setAccessibilityValue(viewOptions.showAllDetails ? "on" : "off")
@@ -607,53 +479,27 @@ final class ClaudeSectionView: NSView {
         densityButton.accentTone = .blue
     }
 
-    private func reconcileContentItems() {
+    private func reconcileContent() {
         guard let sectionItem, let menu = sectionItem.menu else { return }
-        let displayed = model.displayedRows(for: viewOptions)
-        if viewOptions.layout == .columns, contentItems.count == 1, let board = contentItems[0].view as? AgentsBoardView,
+        if let board = contentItem?.view as? AgentsBoardView,
            board.update(lanes: model.displayedLanes(for: viewOptions), model: model, isExpanded: viewOptions.isExpanded) {
             return
         }
-        let views = buildContentViews()
-        let attached = model.attachedHelpers(in: displayed)
-
-        while contentItems.count > views.count {
-            menu.removeItem(contentItems.removeLast())
-        }
-        let firstIndex = menu.index(of: sectionItem) + 1
-        for (offset, view) in views.enumerated() {
-            if offset < contentItems.count,
-               let existing = contentItems[offset].view as? AgentCardView,
-               let nextCard = view as? AgentCardView,
-               existing.frame.height == nextCard.frame.height,
-               existing.rowID == nextCard.rowID,
-               offset < displayed.count {
-                let row = displayed[offset]
-                existing.update(row, model: model, expanded: viewOptions.isExpanded(row.stableID), attached: attached.contains(row.stableID))
-                continue
-            }
-            let item = NSMenuItem.wrapping(view, width: frame.width)
-            if offset < contentItems.count {
-                menu.removeItem(contentItems[offset])
-                contentItems[offset] = item
-                menu.insertItem(item, at: firstIndex + offset)
-            } else {
-                contentItems.append(item)
-                menu.insertItem(item, at: firstIndex + offset)
-            }
-        }
+        if let contentItem { menu.removeItem(contentItem) }
+        contentItem = buildContentView().map { NSMenuItem.wrapping($0, width: frame.width) }
+        if let contentItem { menu.insertItem(contentItem, at: menu.index(of: sectionItem) + 1) }
     }
 
     private func makeBoardView(lanes: [ClaudeSectionModel.AgentLaneGroup]) -> AgentsBoardView {
         AgentsBoardView(width: frame.width, lanes: lanes, model: model) { [weak self] row, columnWidth, attached in
-            guard let self else { return AgentCardView(width: columnWidth, outerHorizontalInset: 6) }
-            return self.makeCardView(for: row, width: columnWidth, outerHorizontalInset: 6, attached: attached)
+            guard let self else { return AgentCardView(width: columnWidth) }
+            return self.makeCardView(for: row, width: columnWidth, attached: attached)
         }
     }
 
-    private func makeCardView(for row: AgentSessionRow, width: CGFloat, outerHorizontalInset: CGFloat, attached: Bool) -> AgentCardView {
+    private func makeCardView(for row: AgentSessionRow, width: CGFloat, attached: Bool) -> AgentCardView {
         let expanded = viewOptions.isExpanded(row.stableID)
-        let card = AgentCardView(width: width, outerHorizontalInset: outerHorizontalInset)
+        let card = AgentCardView(width: width)
         card.copyText = { [weak self] text in self?.copyText(text) }
         card.onHide = { [weak self] key in self?.hideRow(key) }
         card.onMessage = { [weak self] peer in self?.onMessage?(peer) }
@@ -699,27 +545,6 @@ final class ClaudeSectionView: NSView {
         let contentWidth = width - inset * 2
         var y = bounds.height
 
-        if showsUsageSection {
-            y -= ClaudeSectionModel.headerHeight
-            sectionLabel.frame = NSRect(x: inset, y: y + 5, width: max(50, contentWidth - 116), height: 20)
-            let statusWidth = statusBadge.intrinsicContentSize.width + 14
-            statusBadge.frame = NSRect(x: width - inset - statusWidth, y: y + 6, width: statusWidth, height: 16)
-            let refreshWidth = min(refreshLabel.fittingWidth, max(0, statusBadge.frame.minX - inset - 70))
-            refreshLabel.frame = NSRect(x: statusBadge.frame.minX - 8 - refreshWidth, y: y + 5, width: refreshWidth, height: 18)
-
-            if !messageLabel.isHidden {
-                y -= ClaudeSectionModel.messageHeight
-                messageLabel.frame = NSRect(x: inset, y: y + 5, width: contentWidth, height: 16)
-            }
-            for row in usageRows {
-                y -= ClaudeSectionModel.usageRowHeight
-                row.frame = NSRect(x: inset, y: y, width: contentWidth, height: ClaudeSectionModel.usageRowHeight)
-            }
-
-            y -= ClaudeSectionModel.sectionDividerHeight
-            divider.frame = NSRect(x: inset, y: y + 4, width: contentWidth, height: 1)
-        }
-
         y -= ClaudeSectionModel.sessionsHeaderHeight
         let buttonHeight: CGFloat = 20
         var rightX = width - inset
@@ -753,12 +578,6 @@ final class ClaudeSectionView: NSView {
             let densityW = densityButton.fittingWidth
             densityButton.frame = NSRect(x: rightBarX - densityW, y: barY + 1, width: densityW, height: 20)
             rightBarX = densityButton.frame.minX - 5
-
-            if !layoutButton.isHidden {
-                let layoutW = max(24, layoutButton.fittingWidth)
-                layoutButton.frame = NSRect(x: rightBarX - layoutW, y: barY + 1, width: layoutW, height: 20)
-                rightBarX = layoutButton.frame.minX - 6
-            }
 
             var chipX = scopeTrack.frame.maxX + 6
             for button in [coldFilterButton, closeColdButton] where !button.isHidden {
@@ -954,7 +773,7 @@ final class AgentLaneColumnView: NSView {
 /// clicking the card or chevron expands all metadata (aliases, full cache stats, transcript paths, actions) in place.
 @MainActor
 final class AgentCardView: NSView {
-    private let outerHorizontalInset: CGFloat
+    private static let outerHorizontalInset: CGFloat = 6
     private static let outerVerticalInset: CGFloat = 3
     private static let cardCornerRadius: CGFloat = 10
     private static let cardLeftPadding: CGFloat = 13
@@ -1018,7 +837,7 @@ final class AgentCardView: NSView {
     /// How often the card was drawn anew, for the check.
     private(set) var drawings = 0
     private var logPath: String?
-    private var burn: SessionBurn?
+    private var contextTokens: Int?
     private var hasSubtitle = false
     private var hasAlert = false
     private var armed: (key: String, until: Date)?
@@ -1047,8 +866,7 @@ final class AgentCardView: NSView {
         }
     }
 
-    init(width: CGFloat = MenuBarController.menuWidth, outerHorizontalInset: CGFloat = 12) {
-        self.outerHorizontalInset = outerHorizontalInset
+    init(width: CGFloat = 320) {
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 62))
 
         cardSurface.wantsLayer = true
@@ -1317,12 +1135,10 @@ final class AgentCardView: NSView {
         case .claude(let session, _):
             // A card says it in its second line, a helper has none.
             if subtitleLabel.isHidden, session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { parts.append(reason) }
-            if let burn { parts.append(burn.long) }
-        case .antigravity(let gemini, _):
-            if !gemini.shortBurn.isEmpty { parts.append(gemini.shortBurn) }
-        case .geminiWeb, .webChat, .hosted, .peerOnly:
+        case .antigravity, .geminiWeb, .webChat, .hosted, .peerOnly:
             break
         }
+        if let contextTokens { parts.append(TokenFormat.shortContext(contextTokens)) }
         if !alertLabel.isHidden { parts.append(alertLabel.stringValue) }
         if isExpanded {
             parts += detailLines.map {
@@ -1364,7 +1180,7 @@ final class AgentCardView: NSView {
         self.isExpanded = expanded
         self.copiedText = { model.copyText(for: row) }
         self.logPath = model.primaryTranscriptPath(for: row)
-        self.burn = row.session.flatMap { model.burns[$0.pid] }
+        self.contextTokens = model.contextTokens(row)
 
         let status = model.status(row)
         let turn = status.turn
@@ -1490,7 +1306,7 @@ final class AgentCardView: NSView {
 
         alphaValue = isDimmed(row, model: model) ? (Palette.increaseContrast ? 0.78 : 0.62) : 1
 
-        let innerWidth = max(120, frame.width - outerHorizontalInset * 2 - Self.cardLeftPadding - Self.cardRightPadding)
+        let innerWidth = max(120, frame.width - Self.outerHorizontalInset * 2 - Self.cardLeftPadding - Self.cardRightPadding)
         if expanded {
             var lines: [SessionLine] = []
             if let ws = row.fullWorkspace {
@@ -1589,7 +1405,7 @@ final class AgentCardView: NSView {
     override func layout() {
         super.layout()
         let helper = place.isHelper
-        var cardFrame = bounds.insetBy(dx: outerHorizontalInset, dy: Self.outerVerticalInset)
+        var cardFrame = bounds.insetBy(dx: Self.outerHorizontalInset, dy: Self.outerVerticalInset)
         if helper {
             cardFrame.origin.x += Self.helperIndent
             cardFrame.size.width -= Self.helperIndent

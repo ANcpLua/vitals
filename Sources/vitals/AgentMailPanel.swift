@@ -816,7 +816,7 @@ private struct AgentMailBrowser: View {
                                 }
                             }
                         }
-                    }.frame(minWidth: 300, idealWidth: 350).padding(.trailing, 8)
+                    }.frame(minWidth: 340, idealWidth: 400).padding(.trailing, 8)
                     VStack(alignment: .leading, spacing: 8) {
                         Picker("Send as", selection: $model.mode) {
                             Text("Me").tag(AgentMailModel.ComposeMode.signed)
@@ -930,7 +930,9 @@ private struct RecipientCard: View {
         } besideTitle: {
         } details: {
             if let phrase = member.reach.phrase {
-                Label(phrase, systemImage: member.reach.symbol).font(.system(size: 11))
+                // A list gives a label's icon the accent colour, which is lost on the dark card.
+                Label { Text(phrase) } icon: { Image(systemName: member.reach.symbol).foregroundStyle(.primary) }
+                    .font(.system(size: 11))
             }
             if section.status(row).pendingQuestion {
                 Button("View question", action: viewQuestion).buttonStyle(.link)

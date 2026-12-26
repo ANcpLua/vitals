@@ -162,7 +162,11 @@ enum AgentMailPanelChecks {
             sessions: ClaudeSessionsSnapshot(sessions: [
                 session("claude-example-0a", 41, .busy, "Sort the example files"), session("claude-example-0b", 42, .idle, "Draw the example map"),
                 session("claude-example-0c", 43, .idle, "Read the example notes"),
-            ], capturedAt: now), now: now, peers: model.peers))
+            ], capturedAt: now), now: now, gemini: [
+                GeminiSession(environment: .antigravity, sessionId: "neon-example-0e", pid: 45, title: "px-example-with-a-longer-title",
+                              model: "gemini-4-neon-xhigh", status: .idle, cwd: "/example/project", lastActiveAt: ago(234), lastContext: 160_000,
+                              cache: ImplicitCache(lastRequestAt: ago(234), requests: 40, hitRatio: 0.9, recacheTokens: 160_000)),
+            ], peers: model.peers))
         model.setActivity(activity)
         model.mode = .mail
         model.toAll = true

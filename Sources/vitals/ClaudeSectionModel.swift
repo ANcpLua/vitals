@@ -20,14 +20,7 @@ struct AgentViewOptions: Equatable, Sendable {
         case all
     }
 
-    enum LayoutMode: String, CaseIterable, Equatable, Sendable {
-        case columns
-        case list
-    }
-
     var scope: Scope = .clean
-    /// Default is side-by-side platform columns (`Claude Code`, `agy`, `claude.ai`, `gemini.google.com`).
-    var layout: LayoutMode = .columns
     /// In `.clean` mode, reveals cold interactive Claude sessions without switching to `.all`.
     var includeCold = false
     /// Default is compact 2-line cards; true expands every card's details.
@@ -167,7 +160,6 @@ struct ClaudeSectionModel: Equatable {
     static let headerHeight: CGFloat = 28
     static let sessionsHeaderHeight: CGFloat = 34
     static let filterBarHeight: CGFloat = 28
-    static let sectionDividerHeight: CGFloat = 9
     static let detailLineHeight: CGFloat = 14
     @MainActor static let detailFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
     static let bottomPadding: CGFloat = 6
@@ -461,33 +453,22 @@ struct ClaudeSectionModel: Equatable {
         }
     }
 
+    /// How many tokens fill the chat now, nil when no call told. The number of calls stands in the CLI only.
+    func contextTokens(_ row: AgentSessionRow) -> Int? {
+        let tokens: Int? = switch row.subject {
+        case .claude(let session, _): burns[session.pid].map { $0.lastContext ?? $0.counts.context }
+        case .antigravity(let gemini, _): gemini.lastContext ?? gemini.averageContext
+        case .geminiWeb, .webChat, .hosted, .peerOnly: nil
+        }
+        return tokens.flatMap { $0 > 0 ? $0 : nil }
+    }
+
     /// Compact context/activity readout for the right side of a card's telemetry line.
     func compactContext(_ row: AgentSessionRow) -> (text: String, tone: AgentTone) {
         switch row.subject {
-        case .claude(let session, _):
-            guard let burn = burns[session.pid] else { return ("", .neutral) }
-            let ctx = burn.counts.calls > 0 ? burn.counts.context : (burn.lastContext ?? 0)
-            let pct = ctx > 0 ? TokenFormat.contextPercent(ctx) : nil
-            let tone: AgentTone = if let pct {
-                pct >= 90 ? .coral : pct >= 75 ? .amber : .neutral
-            } else { .neutral }
-            if burn.counts.calls > 0, let pct {
-                return ("×\(burn.counts.calls) · \(pct)%", tone)
-            }
-            if let pct { return ("\(pct)%", tone) }
-            return (burn.short, .neutral)
-        case .antigravity(let gemini, _):
-            let ctx = gemini.lastContext ?? gemini.averageContext ?? 0
-            let pct = ctx > 0 ? TokenFormat.contextPercent(ctx) : nil
-            let tone: AgentTone = if let pct {
-                pct >= 90 ? .coral : pct >= 75 ? .amber : .neutral
-            } else { .neutral }
-            if gemini.recentCalls > 0, let pct {
-                return ("×\(gemini.recentCalls) · \(pct)%", tone)
-            }
-            if let pct { return ("\(pct)%", tone) }
-            if gemini.recentCalls > 0 { return ("×\(gemini.recentCalls)", .neutral) }
-            return ("", .neutral)
+        case .claude, .antigravity:
+            guard let pct = contextTokens(row).flatMap({ TokenFormat.contextPercent($0) }) else { return ("", .neutral) }
+            return ("\(pct)%", pct >= 90 ? .coral : pct >= 75 ? .amber : .neutral)
         case .geminiWeb(let gemini):
             if gemini.isActiveTab { return ("active", .mint) }
             if let at = gemini.lastActiveAt {
@@ -551,40 +532,29 @@ struct ClaudeSectionModel: Equatable {
         }
     }
 
-    /// True when the menu renders side-by-side platform columns (>= 2 non-empty lanes in Columns mode).
-    func usesMultiColumnLayout(for options: AgentViewOptions) -> Bool {
-        options.layout == .columns && displayedLanes(for: options).count >= 2
-    }
-
-    /// Adaptive menu width: 388pt for single-column/List, widening cleanly for 2-4 side-by-side platform lanes.
+    /// The menu's width: as wide as its platform columns like to be, and never narrower than for two of them, because
+    /// the launcher and the quotas stand side by side above.
     @MainActor
     func menuWidth(for options: AgentViewOptions, maxWidth: CGFloat = 1_240) -> CGFloat {
-        let lanes = displayedLanes(for: options)
-        guard options.layout == .columns, lanes.count >= 2 else { return MenuBarController.menuWidth }
-        let idealColumn: CGFloat = switch lanes.count {
+        let columns = max(2, displayedLanes(for: options).count)
+        let idealColumn: CGFloat = switch columns {
         case 2: 320
         case 3: 294
         default: 274
         }
-        let gap: CGFloat = lanes.count >= 4 ? 8 : 10
+        let gap: CGFloat = columns >= 4 ? 8 : 10
         let outerMargins: CGFloat = 24
-        let ideal = CGFloat(lanes.count) * idealColumn + CGFloat(lanes.count - 1) * gap + outerMargins
+        let ideal = CGFloat(columns) * idealColumn + CGFloat(columns - 1) * gap + outerMargins
         return min(ideal, max(MenuBarController.menuWidth, maxWidth))
     }
 
-    /// Height of the top header block (Claude + Quotas + Agents header + filter bar).
-    /// When `embeddedUsageOnly` is true (wide multi-column mode where the Launcher sits beside Quotas
-    /// in a separate top row), this block holds only the compact single-row Agents toolbar.
-    func headerBlockHeight(showsFilterBar: Bool, wideToolbar: Bool = false) -> CGFloat {
-        if wideToolbar {
-            return Self.sessionsHeaderHeight + (showsFilterBar ? Self.filterBarHeight : 0) + Self.bottomPadding
-        }
-        return Self.headerHeight + usageBlockHeight + Self.sectionDividerHeight + Self.sessionsHeaderHeight
-            + (showsFilterBar ? Self.filterBarHeight : 0) + Self.bottomPadding
+    /// Height of the Agents header with its filter bar.
+    func headerBlockHeight(showsFilterBar: Bool) -> CGFloat {
+        Self.sessionsHeaderHeight + (showsFilterBar ? Self.filterBarHeight : 0) + Self.bottomPadding
     }
 
-    /// Height needed for the standalone Claude + Gemini quota panel when placed beside LauncherView.
-    var quotaOnlyHeight: CGFloat {
+    /// Height of the Claude and Gemini quotas beside the launcher.
+    var quotaHeight: CGFloat {
         Self.headerHeight + usageBlockHeight + Self.bottomPadding
     }
 
