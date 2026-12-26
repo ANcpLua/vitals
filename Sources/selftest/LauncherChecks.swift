@@ -1,5 +1,7 @@
 import Foundation
+import os
 import VitalsCore
+import VitalsKernel
 
 // A launcher button replaces a text row, so its state must say what the row said: the tone picks
 // the colour, the badge a count or a mark, the text the words. A wrong tone hides a problem behind
@@ -78,6 +80,28 @@ func runLauncherChecks() {
 }
 
 /// Agents write their files several times a second; the readings must not follow every write.
+/// Three pieces of work asked for at once run one after the other, each gets its own result, and the next still runs later.
+func runOneAtATimeChecks() async {
+    let running = OSAllocatedUnfairLock(initialState: (now: 0, most: 0, order: [Int]()))
+    let queue = OneAtATime()
+    @Sendable func work(_ number: Int) async -> Int {
+        running.withLock { $0.now += 1; $0.most = max($0.most, $0.now); $0.order.append(number) }
+        try? await Task.sleep(for: .milliseconds(20))
+        running.withLock { $0.now -= 1 }
+        return number * 10
+    }
+    let results = await withTaskGroup(of: Int.self) { group in
+        for number in 1...3 { group.addTask { await queue.run { await work(number) } } }
+        return await group.reduce(into: Set<Int>()) { $0.insert($1) }
+    }
+    let after = await queue.run { await work(4) }
+    let seen = running.withLock { $0 }
+    guard results == [10, 20, 30], after == 40, seen.most == 1, seen.order.count == 4 else {
+        fail("one at a time: \(seen.most) ran at once, results \(results.sorted()) and \(after)")
+    }
+    print("ok    one at a time: the large programs never run side by side")
+}
+
 func runScanPaceChecks() {
     func expect(_ delay: Duration, menuOpen: Bool, since: Duration?, _ message: String) {
         let read = ScanPace.delay(pause: menuOpen ? ScanPace.menu : ScanPace.window, sinceLast: since)
