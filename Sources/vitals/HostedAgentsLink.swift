@@ -73,6 +73,10 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         static let states = Self(rawValue: 16)
     }
 
+    /// How often one connection hands the relay's answer about a mail taken back to agent-mail
+    /// before it stops asking the relay for it.
+    static let retractRecordAttempts = 3
+
     static func nextOutboundRetryDelay(after current: Double) -> Double {
         min(30.0, max(2.0, current * 2.0))
     }
@@ -98,6 +102,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     private let mail: AgentMailClient
     private let database: MailDatabase
     private let linkStore: AgentMailLinkStore
+    private let retracts: MailRetractCenter
     private lazy var bridge = AgentMailBridge(store: store, mail: mail, linkStore: linkStore)
     private let monitor = NWPathMonitor()
     private var checklistWatch: DispatchSourceFileSystemObject?
@@ -133,7 +138,9 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
 
     init(configuration: HostedAgentsConfiguration, store: ChecklistStore = ChecklistStore(),
          mail: AgentMailClient = AgentMailClient(), database: MailDatabase = .local,
-         linkStore: AgentMailLinkStore = AgentMailLinkStore(), rosterPause: Duration = ScanPace.window) {
+         linkStore: AgentMailLinkStore = AgentMailLinkStore(), rosterPause: Duration = ScanPace.window,
+         retracts: MailRetractCenter = .shared) {
+        self.retracts = retracts
         self.rosterPause = rosterPause
         self.configuration = configuration
         self.store = store
@@ -144,6 +151,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
 
     func start(onStatus: @escaping (Date?) -> Void) {
         guard loop == nil else { return }
+        retracts.wakeLink = { [weak self] in self?.connection?.mark(.mailBridge) }
         rosterWatch.start()
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
@@ -168,6 +176,8 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     }
 
     func stop() {
+        retracts.wakeLink = nil
+        retracts.linkSaid(retract: false)
         monitor.cancel()
         rosterWatch.stop()
         namesPace.reset()
@@ -252,12 +262,15 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
                 request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
                 let connected = HostedAgentsConnection(request: request, store: store, mail: mail,
                                                        bridge: bridge, linkStore: linkStore, database: database,
+                                                       retracts: retracts,
                                                        states: { [weak self] in self?.rosterWatch.states },
                                                        onReady: { onStatus($0) })
                 connection = connected
                 let activeSince = ContinuousClock.now
                 await connected.run()
                 connection = nil
+                // The next relay says for itself whether it takes `retract`.
+                retracts.linkSaid(retract: false)
                 if !Task.isCancelled { onStatus(nil) }
                 if ContinuousClock.now - activeSince > .seconds(30) { delay = 1 }
             } catch {
@@ -291,6 +304,12 @@ private final class HostedAgentsConnection {
     private var dirty: HostedAgentsLink.Dirty = []
     private var results: [String] = []
     private var inFlightOutboundKeys: Set<String> = []
+    private let retracts: MailRetractCenter
+    /// The `retract` frames this connection sent and has no answer for. A new connection starts
+    /// empty, so what still waits is asked again with the same key.
+    private var inFlightRetractKeys: Set<String> = []
+    /// How often agent-mail failed to record the relay's answer for a key on this connection.
+    private var retractRecordFailures: [String: Int] = [:]
     private var outboundRetryAfter: [String: ContinuousClock.Instant] = [:]
     private var outboundRetryTask: Task<Void, Never>?
     private var outboundRetryDelay = 2.0
@@ -314,7 +333,9 @@ private final class HostedAgentsConnection {
 
     init(request: URLRequest, store: ChecklistStore, mail: AgentMailClient,
          bridge: AgentMailBridge, linkStore: AgentMailLinkStore, database: MailDatabase,
-         states: @escaping () -> [MailInboxState]?, onReady: @escaping (Date) -> Void) {
+         retracts: MailRetractCenter, states: @escaping () -> [MailInboxState]?,
+         onReady: @escaping (Date) -> Void) {
+        self.retracts = retracts
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
@@ -522,6 +543,7 @@ private final class HostedAgentsConnection {
                 case .hostedRoster:
                     let inboxes = message.inboxes ?? []
                     relayBlobMax = message.blobMax
+                    retracts.linkSaid(retract: message.retract == true)
                     if let payload = try? Wire.syncPayload(inboxes, relayBlobMax: relayBlobMax) {
                         _ = try? await mail.syncHosted(payload)
                     }
@@ -538,6 +560,32 @@ private final class HostedAgentsConnection {
                         if status == "rejected" { mark(.mailBridge) }
                     } else if status == "retry" {
                         scheduleOutboundRetry(for: key)
+                    }
+                case .retractAck:
+                    // A status this Vitals does not know stays asked for this connection, so that
+                    // the question does not go out again with every drain.
+                    guard let key = message.key, let raw = message.status,
+                          let status = RelayRetractStatus(rawValue: raw) else { continue }
+                    // agent-mail records the answer first. If that fails the question stays; the
+                    // relay repeats its answer for 30 days.
+                    do {
+                        _ = try await mail.queueRelayRemoved(key: key, status: status.rawValue)
+                        inFlightRetractKeys.remove(key)
+                        retractRecordFailures.removeValue(forKey: key)
+                        if outboundRetryAfter.isEmpty { outboundRetryDelay = 2.0 }
+                        retracts.answered(key: key, status: status)
+                    } catch {
+                        let failures = retractRecordFailures[key, default: 0] + 1
+                        retractRecordFailures[key] = failures
+                        if failures < HostedAgentsLink.retractRecordAttempts {
+                            inFlightRetractKeys.remove(key)
+                            scheduleOutboundRetry()
+                        } else {
+                            // agent-mail keeps refusing, as one without the command would. This
+                            // connection stops asking; the next one asks again.
+                            if outboundRetryAfter.isEmpty { outboundRetryDelay = 2.0 }
+                            retracts.unrecorded(key: key, status: status, detail: error.localizedDescription)
+                        }
                     }
                 case .notices:
                     let items = message.items ?? []
@@ -666,6 +714,20 @@ private final class HostedAgentsConnection {
     }
 
     private func drainMailBridge() async {
+        // Mail to hosted chats that Alexander took back: ask this relay once per connection.
+        if retracts.relayTakesRetract {
+            for asked in retracts.underway where !inFlightRetractKeys.contains(asked.key) {
+                guard !closed else { return }
+                do {
+                    try enqueue(Wire.retractFrame(key: asked.key, toChat: asked.chat))
+                    inFlightRetractKeys.insert(asked.key)
+                } catch {
+                    HostedAgentsLink.log.debug("Pending retract flush failed")
+                    scheduleOutboundRetry()
+                    break
+                }
+            }
+        }
         do {
             try bridge.flushPendingStopped { frame in
                 try self.enqueue(frame)

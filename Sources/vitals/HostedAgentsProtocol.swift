@@ -133,6 +133,8 @@ enum HostedAgentsProtocol {
             case outboundAck = "outbound_ack"
             case notices
             case cancelRequest = "cancel_request"
+            /// The relay's answer to `retract` (2026-12-24). It comes only to a Vitals that sent one.
+            case retractAck = "retract_ack"
         }
 
         let type: Kind
@@ -149,9 +151,12 @@ enum HostedAgentsProtocol {
         /// On `hosted_roster`: the largest blob text the relay takes in `outbound_deliver`. A relay
         /// from before 2026-12-11 sends none and takes no blob.
         let blobMax: Int?
+        /// On `hosted_roster`: true when the relay takes the frame `retract` (2026-12-24). A relay
+        /// that leaves it out drops the link on that frame, so Vitals then sends none.
+        let retract: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case type, id, operation, inboxes, key, status, reason, items
+            case type, id, operation, inboxes, key, status, reason, items, retract
             case deadlineMS = "deadline_ms"
             case errorCode = "error_code"
             case requestID = "request_id"
@@ -463,6 +468,12 @@ enum HostedAgentsProtocol {
 
     static func cancelRequestFrame(requestID: String, reason: String) throws -> String {
         try encode("cancel_request", fields: ["request_id": requestID, "reason": reason])
+    }
+
+    /// Asks the relay to delete a mail to a hosted chat before the chat fetches it. The relay
+    /// answers `retract_ack` and keeps that answer for 30 days, so the frame can be sent again.
+    static func retractFrame(key: String, toChat: String) throws -> String {
+        try encode("retract", fields: ["key": key, "to_chat": toChat])
     }
 
     static func senderRecordFrame(key: String, toChat: String, record: [String: Any]) throws -> String {

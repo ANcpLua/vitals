@@ -64,6 +64,12 @@ use has the screen (since 2026-12-26). So have the build installed and the click
 before you add the line, stay within the five minutes, and note on the checklist when the screen
 is free again.
 
+The tick itself wakes a terminal session that waits for mail. It woke neither a cloud chat nor a
+Claude.app session on 2026-12-26: the session on the Mac saw the tick 12.5 minutes later, with its
+next turn. A cloud chat that takes the screen therefore names its session to agent-mail first (the
+`Session:` line of the skill `mac-agents`); the note Alexander sends to all agents after the tick
+then woke it within half a minute. Look again once a tick reaches such chats by itself.
+
 Since 2026-12-09 Claude's computer use can do that proof on Vitals (done on the installed
 `bd4ad2b`, and on the launcher of `46fd194` on 2026-12-10). The tool offers an app for approval
 only when its `Info.plist` has no `LSUIElement`, so the bundle leaves the key out and the code
@@ -110,8 +116,9 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   A look that the runner's pictures show is not yet the look on the Mac.
 - **Mail queue** and **Messages** take the keyboard while another app stays in front. The tool
   then refuses keys ("Vitals" holds keyboard focus while "Finder" is frontmost). Call
-  `open_application` for Vitals and send the keys in the next batch; two batches later they were
-  refused again (2026-12-26). Alexander's own keys need no such step.
+  `open_application` for Vitals and send the keys in the next batch. On 2026-12-26 they were
+  refused again two batches later in one run and went through for three batches in another, so
+  call it again when a key is refused. Alexander's own keys need no such step.
 - A background `app_type` in `replace` mode writes over the whole field. On 2026-12-26 it wrote
   over a draft Alexander was typing in **Messages**, so write nothing into a window they are using.
 - A macOS prompt on screen is Alexander's to answer, and the tool refuses clicks on it. **Send** as
@@ -130,6 +137,12 @@ For the mail queue window, do the same on a test queue, because the real one is 
 layout, and `defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder`
 with a restart points the installed app at it. The button's state and the window's title say
 **test queue** until `defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart.
+On a test queue **Remove…** runs the deployed `agent-mail` against that folder (`AGENT_MAIL_STATE`),
+so the removal there is agent-mail's own; mail to a web chat is refused, because no relay holds it.
+Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours. In
+the real queue computer use cannot pick one mail without opening others: a row is named by sender,
+recipient and place, a search by title in the background tools found no row, and only the rows on
+screen are in the tree (2026-12-26). A test there is two clicks for Alexander on the `Human:` line.
 
 Selftests are executables so Command Line Tools suffice. Use `./pack.sh DIRECTORY`
 when you need to keep a signed app for inspection. DIRECTORY is a temporary one or one whose

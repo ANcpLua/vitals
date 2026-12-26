@@ -17,9 +17,15 @@ public enum AgentMailError: LocalizedError, Equatable {
 
 public struct AgentMailClient: Sendable {
     private let executable: URL
+    /// A mailbox folder of its own for agent-mail (`AGENT_MAIL_STATE`), or nil for the Mac's mailbox.
+    private let state: URL?
 
-    public init(executable: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/agent-mail")) {
+    /// - Parameter state: The folder of a test mailbox. agent-mail then reads and writes there
+    ///   and leaves the Mac's own mailbox alone.
+    public init(executable: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/agent-mail"),
+                state: URL? = nil) {
         self.executable = executable
+        self.state = state
     }
 
     public func roster(snapshot: Bool = false) async throws -> [AgentMailPeer] {
@@ -205,6 +211,18 @@ public struct AgentMailClient: Sendable {
         try await bridge(["_held-drop", messageID])
     }
 
+    /// Takes one unread mail out of one inbox (agent-mail since 2026-12-24). The answer's `state` is
+    /// `removed`, `delivered`, `gone`, or `atRelay` with `chat` and `key` for mail to a web chat,
+    /// which agent-mail then holds back until `queueRelayRemoved` records the relay's answer.
+    public func queueDrop(messageID: String, recipientID: String) async throws -> Data {
+        try await bridge(["_queue-drop", messageID, recipientID])
+    }
+
+    /// Records what the relay's `retract_ack` said: `removed`, `read` or `gone`. It can be repeated.
+    public func queueRelayRemoved(key: String, status: String) async throws -> Data {
+        try await bridge(["_queue-drop", key, "--relay-removed", status])
+    }
+
     public func stoppedContinue(messageID: String) async throws -> Data {
         try await bridge(["_stopped-continue", messageID])
     }
@@ -336,7 +354,20 @@ public struct AgentMailClient: Sendable {
         guard !argv.contains(nil) else { throw AgentMailError.unavailable(path) }
         argv.append(nil)
         var child: pid_t = 0
-        guard posix_spawn(&child, path, &actions, &attributes, &argv, environ) == 0 else {
+        guard let state else {
+            guard posix_spawn(&child, path, &actions, &attributes, &argv, environ) == 0 else {
+                throw AgentMailError.unavailable(path)
+            }
+            return child
+        }
+        // A test mailbox: the child gets this process's environment with its own AGENT_MAIL_STATE.
+        var variables = ProcessInfo.processInfo.environment
+        variables["AGENT_MAIL_STATE"] = state.path
+        var envp = variables.map { strdup("\($0.key)=\($0.value)") }
+        defer { envp.forEach { free($0) } }
+        guard !envp.contains(nil) else { throw AgentMailError.unavailable(path) }
+        envp.append(nil)
+        guard posix_spawn(&child, path, &actions, &attributes, &argv, &envp) == 0 else {
             throw AgentMailError.unavailable(path)
         }
         return child

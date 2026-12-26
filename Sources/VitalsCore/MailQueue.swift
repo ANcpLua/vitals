@@ -97,6 +97,9 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         case stopped
         /// Read by its chat, and the sender still waits for the answer.
         case unanswered
+        /// Taken back by Alexander: agent-mail holds it, and the relay has not said yet whether the
+        /// web chat fetched it.
+        case removing
 
         public var word: String {
             switch self {
@@ -108,6 +111,7 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .held: "held for you"
             case .stopped: "stopped"
             case .unanswered: "no answer yet"
+            case .removing: "being removed"
             }
         }
 
@@ -122,12 +126,13 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .held: "Held back for you. Release or drop it in Waiting for you."
             case .stopped: "Stopped at the hop limit. Continue or dismiss it in Waiting for you."
             case .unanswered: "\(recipient) has read it and has not answered yet."
+            case .removing: "Being removed: the relay has not said yet whether \(recipient) fetched it."
             }
         }
 
         public var group: Group {
             switch self {
-            case .waiting, .parked, .shown, .leaving, .atRelay: .unread
+            case .waiting, .parked, .shown, .leaving, .atRelay, .removing: .unread
             case .unanswered: .unanswered
             case .held, .stopped: .yours
             }
@@ -218,6 +223,7 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         case "held": return .held
         case "stopped": return .stopped
         case "outbound", "outbound_blob": return .leaving
+        case "retracting": return .removing
         case "forwarded":
             if !row.seen { return .atRelay }
             return row.wantsReply ? .unanswered : nil
@@ -319,10 +325,12 @@ public struct MailQueue: Equatable, Sendable {
     }
 
     /// - Parameters:
+    ///   - removing: The keys of mail to web chats that Alexander took back and the relay has not
+    ///     answered for yet.
     ///   - truncated: The rows are only the newest of more, so older mail is missing from them.
     ///   - currentName: The name the roster shows now for a name the store has no inbox for, or
     ///     nil to keep it.
-    public init(rows: [MailQueueRow], peers: [MailQueuePeer], truncated: Bool = false,
+    public init(rows: [MailQueueRow], peers: [MailQueuePeer], removing: Set<String> = [], truncated: Bool = false,
                 currentName: (String) -> String? = { _ in nil }) {
         let peerByID = Dictionary(peers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // The inbox is the key and the name is only shown: a chat keeps its inbox while agent-mail
@@ -363,18 +371,25 @@ public struct MailQueue: Equatable, Sendable {
         for peer in peers.sorted(by: { $0.id < $1.id }) {
             guard let unread = peer.unreadAtRelay else { continue }
             let atRelay = listed.indices.filter { listed[$0].recipientID == peer.id && listed[$0].place == .atRelay }
+            // A mail agent-mail holds back for removal can have reached the relay just before. The
+            // relay counts it then, and it is no mail that did not pass through this Mac.
+            let heldBack = listed.filter { $0.recipientID == peer.id && $0.place == .removing }.count
             if atRelay.count > unread {
                 for index in atRelay.prefix(atRelay.count - unread) {
                     listed[index] = listed[index].moved(to: .unanswered)
                 }
-            } else if unread > atRelay.count, !truncated {
+            } else if unread > atRelay.count + heldBack, !truncated {
                 // With older rows left out, the difference can be mail of this Mac that was not read.
                 elsewhere.append(Elsewhere(recipientID: peer.id, recipient: shown("", id: peer.id),
-                                           count: unread - atRelay.count))
+                                           count: unread - atRelay.count - heldBack))
             }
         }
         // A read mail stays listed only while its sender waits for the answer.
         listed.removeAll { $0.place == .unanswered && $0.kind != .request }
+        // What the relay still counts as unread and Alexander took back says so until it answers.
+        for index in listed.indices where listed[index].place == .atRelay && removing.contains(listed[index].messageID) {
+            listed[index] = listed[index].moved(to: .removing)
+        }
         mails = listed
         self.elsewhere = elsewhere
         self.truncated = truncated

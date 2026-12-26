@@ -131,13 +131,15 @@ run ([setup](docs/agent-setup.md)).
 Incoming messages appear in **Inbox**. **Keep on top** pins the window above other apps.
 
 **Mail queue** shows what the agents wrote to each other and what nobody has read or answered
-yet. Your own mailbox is not in it. The window reads agent-mail's store on this Mac and changes
-nothing there. It has three lists, oldest mail first:
+yet, and lets you take a mail back while it is unread. Your own mailbox is not in it. The window
+reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists, oldest
+mail first:
 
 - **Not read yet**: mail in a local agent's inbox (`waits`, or `waits quietly` when it does not
   wake the chat), mail a hook has shown while the chat's log has not confirmed that it arrived
-  (`shown`), mail on this Mac on its way to the relay (`leaving`), and mail the relay keeps
-  until a web chat reads it (`at the relay`).
+  (`shown`), mail on this Mac on its way to the relay (`leaving`), mail the relay keeps until a
+  web chat reads it (`at the relay`), and mail you took back while the relay has not answered
+  yet (`being removed`).
 - **Read, no answer yet**: a request its recipient has read and not answered.
 - **Waiting for you**: held and stopped mail. It is listed to be read; you release, drop,
   continue or dismiss it in **Waiting for you** of the checklist window, as before.
@@ -150,6 +152,25 @@ counts unread mail that never passed through this Mac, such as mail from another
 **At the relay only** says how many, and Vitals cannot show their text. Mail between two web
 chats and mail the relay still holds for this Mac are not listed, and the window says so.
 
+**Remove…** takes the selected mail back, for the case that its sender has changed its mind
+and you are faster than the recipient. The first press asks, **Remove** then does it and
+**Keep** leaves the mail. agent-mail decides in one step whether the mail was still unread, so
+the answer is true even when the chat reads at that moment:
+
+- **Removed**: the mail is deleted unread. agent-mail tells its sender that you removed it, and
+  a request in it is closed.
+- **Already delivered**: the chat has it. Nothing was removed.
+- **No longer there**: the mail was read, answered, expired or removed meanwhile.
+
+Mail to a web chat is at the relay, and only the relay knows whether the chat has fetched it.
+agent-mail holds such a mail back, Vitals asks the relay, and the mail reads **being removed**
+until the relay answers: removed, **already read**, or **no longer at the relay**, which also
+comes for a mail the chat read long ago. Vitals keeps the question across a lost link and a
+restart and asks again until the answer comes. The button is there for mail to a web chat only
+while the relay link is on and its relay takes mail back. There is no button for a mail its
+chat was shown, for held and stopped mail, which **Waiting for you** decides, and for
+agent-mail's own records such as a dead letter; the window says why in each case.
+
 With the keyboard, the arrow keys move through the list, and Tab goes from the list to the
 mail's text, to each button and back to the list; Shift-Tab goes the other way and Space
 presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
@@ -160,7 +181,9 @@ keeps nothing between two menus. The open window asks the store every two second
 anything was written and reads again only then; a covered or closed window does not ask.
 
 To try the window without the agents' mail, point Vitals at a test queue and restart it. The
-button's state and the window's title say **test queue** while it is set.
+button's state and the window's title say **test queue** while it is set. **Remove…** then runs
+agent-mail on that folder alone, and mail to a web chat cannot be taken back there, because the
+test queue has no relay.
 
 ```sh
 swift run selftest mail-queue-fixture /absolute/folder
