@@ -386,19 +386,20 @@ private func checkGeminiModelsAndAnnotations() {
         fail("Gemini token unit threshold mismatch")
     }
 
-    let full1M = GeminiSession(environment: .antigravity, sessionId: "full-1m", status: .idle, lastContext: 1_000_000)
-    let idle281k = GeminiSession(environment: .antigravity, sessionId: "idle-281k", status: .idle, lastContext: 281_000)
-    let activeHalf = GeminiSession(environment: .antigravity, sessionId: "active-half", status: .working, recentCalls: 2, averageContext: 500_000)
-    let grown = GeminiSession(environment: .antigravity, sessionId: "grown", status: .working, recentCalls: 9, lastContext: 246_000, averageContext: 180_000)
-    let callsOnly = GeminiSession(environment: .antigravity, sessionId: "calls-only", status: .working, recentCalls: 2)
-    let emptyCtx = GeminiSession(environment: .antigravity, sessionId: "empty-ctx", status: .idle)
-    guard full1M.shortBurn == "1.0M (100%) ctx",
-          idle281k.shortBurn == "281k (28%) ctx",
-          activeHalf.shortBurn == "×2 · 500k (50%) ctx",
-          grown.shortBurn == "×9 · 246k (25%) ctx",
-          callsOnly.shortBurn == "×2",
-          emptyCtx.shortBurn.isEmpty else {
-        fail("Gemini shortBurn 1M percentage formatting mismatch: \(full1M.shortBurn) / \(idle281k.shortBurn) / \(activeHalf.shortBurn)")
+    func neon(calls: Int = 0, last: Int? = nil, average: Int? = nil, model: String = "gemini-4-neon-xhigh") -> GeminiSession {
+        GeminiSession(environment: .antigravity, sessionId: "example", model: model, status: .idle,
+                      recentCalls: calls, lastContext: last, averageContext: average)
+    }
+    // The three chats of 2026-12-26 that Vitals showed at 11, 16 and 29 %, and one just before it is compacted.
+    let shown = [(113_000, "113k (22%) ctx"), (164_000, "164k (32%) ctx"), (282_000, "282k (55%) ctx"), (550_000, "550k (107%) ctx")]
+    for (tokens, text) in shown where neon(last: tokens).shortBurn != text {
+        fail("agy's context is not measured against its compaction: \(neon(last: tokens).shortBurn) instead of \(text)")
+    }
+    let texts = [neon(calls: 2, average: 256_000), neon(calls: 9, last: 246_000, average: 180_000), neon(calls: 2), neon(),
+                 // Nobody saw this one compact, so there is no 100 %.
+                 neon(last: 434_000, model: "gemini-4-helium-high")].map(\.shortBurn)
+    guard texts == ["×2 · 256k (50%) ctx", "×9 · 246k (48%) ctx", "×2", "", "434k ctx"] else {
+        fail("agy's calls and context read \(texts)")
     }
 }
 
@@ -465,6 +466,15 @@ private func checkAgyTranscriptParsing() {
           compacted.compactions == 1, compacted.misses == 1, compacted.lastRequestMissed,
           compacted.missRepaidTokens == 32_000, compacted.lastHitRatio == 0.0 else {
         fail("CHECKPOINT / model-switch / eviction miss separation failed: \(String(describing: GeminiSessionParser.parseAgyTranscript(compactLog, now: now).cache))")
+    }
+    // Until the first answer after a compaction the size before it is no longer shown, as it stood for minutes.
+    let lines = compactLog.split(separator: "\n").map(String.init)
+    let justCompacted = GeminiSessionParser.parseAgyTranscript(lines[0...1].joined(separator: "\n"), now: now)
+    let answered = GeminiSessionParser.parseAgyTranscript(lines[0...2].joined(separator: "\n"), now: now)
+    let compactedChat = GeminiSession(environment: .antigravity, sessionId: "example", model: "gemini-4-neon-xhigh", status: .idle,
+                                      lastContext: justCompacted.lastContext, averageContext: justCompacted.averageContext, cache: justCompacted.cache)
+    guard justCompacted.lastContext == nil, compactedChat.contextText == "compacted", answered.lastContext == 28_000 else {
+        fail("after a compaction the chat reads \(compactedChat.contextText), then \(String(describing: answered.lastContext))")
     }
     let undatedLog = #"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":2000,"cache_read_tokens":18000}"#
     guard GeminiSessionParser.parseAgyTranscript(undatedLog, now: now).cache == nil,
@@ -703,7 +713,7 @@ private func checkGeminiSessionStoreEndToEnd() {
               agy.displayModel == "neon xhigh",
               agy.isNeon,
               agy.status == .working,
-              agy.shortBurn == "×1 · 50k (5%) ctx",
+              agy.shortBurn == "×1 · 50k (10%) ctx",
               let agyCache = agy.cache, agyCache.requests == 1, abs(agyCache.hitRatio - 0.9) < 0.0001,
               agyCache.misses == 0 else {
             fail("end-to-end agy discovery mismatch: \(cliOnly.sessions)")

@@ -123,13 +123,11 @@ enum PreviewCommands {
         board.take("disk\t{\"text\": \"81 % of the disk is used\", \"state\": \"look\", \"rows\": [{\"text\": \"Projects\", \"detail\": \"212 GB\"}, {\"text\": \"Library\", \"detail\": \"96 GB\"}]}")
         let said = board.entries["disk"]
         let disk = entry("adapter.disk", "Disk", "Disk", .symbol("internaldrive"), .adapter(said))
-        // The launcher is 388 points wide above a list of agents and 352 beside the quota block.
-        let launchers = [("launcher-calm", entries(calm: true), MenuBarController.menuWidth),
-                         ("launcher-attention", entries(calm: false), MenuBarController.menuWidth),
-                         ("launcher-beside-quota", entries(calm: false), 352),
-                         ("launcher-adapter", entries(calm: true) + [disk], MenuBarController.menuWidth)]
-        for (name, buttons, width) in launchers {
-            let launcher = LauncherView(entries: buttons, width: width) {}
+        let launchers = [("launcher-calm", entries(calm: true)),
+                         ("launcher-attention", entries(calm: false)),
+                         ("launcher-adapter", entries(calm: true) + [disk])]
+        for (name, buttons) in launchers {
+            let launcher = LauncherView(entries: buttons, width: MenuBarController.launcherWidth) {}
             let container = NSView(frame: launcher.frame)
             container.appearance = NSAppearance(named: .darkAqua)
             container.wantsLayer = true
@@ -153,10 +151,14 @@ enum PreviewCommands {
         for (name, image) in checklists { try write(image, name) }
         let mailQueue = try MailQueuePanelChecks.previewImages()
         for (name, image) in mailQueue { try write(image, name) }
+        let now = Date()
+        let quotas = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "SAMPLE", detail: ""),
+                                             usage: .unavailable("invented agents"), capturedAt: now)
+        try SessionsPreview.write(SessionsPreview.samples(now: now, telemetry: quotas), to: directory.appendingPathComponent("agents-menu.png"))
         let messages = try MainActor.assumeIsolated { try AgentMailPanelChecks.writePreviews(to: directory) }
         let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
             + mailQueue.map(\.name)
-            + messages
+            + ["agents-menu"] + messages
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }
 
