@@ -686,6 +686,7 @@ runWebChatShadowChecks()
 runAgentSessionCopyChecks()
 runTranscriptLedgerChecks()
 runMailQueueChecks()
+runComposeDraftChecks()
 
 do {
     await runAdapterChecks()

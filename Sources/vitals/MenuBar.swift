@@ -15,7 +15,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var menuIsOpen: Bool { menuOpenedAt != nil }
     private var readingPause: Duration { ScanPace.pause(menuOpenFor: menuOpenedAt.map { $0.duration(to: .now) }) }
     private let claude = ClaudeMonitor()
-    private let agentMail = AgentMailModel()
+    private let agentMail = AgentMailModel(drafts: ComposeDraftStore())
+    private let typing = TypingWatch()
     private var mailPanel: AgentMailPanel?
     private var agentsPanel: AgentsPanel?
     private var mcpDirectories: [String] = []
@@ -198,6 +199,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         Task { await agentMail.questions.recoverSavedVotes() }
         claude.start()
+        typing.start()
+        // An update restarts Vitals, which closes every window. Message agents comes back where it was, with
+        // what was begun in it.
+        if AgentMailPanel.wasLeftOpen(in: .standard) { mailWindow().restoreIfLeftOpen() }
         refresh()
         Task { [weak self] in
             while !Task.isCancelled {
@@ -474,18 +479,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.mailPanel == nil {
-                    let panel = AgentMailPanel(model: self.agentMail)
-                    panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
-                    self.mailPanel = panel
-                }
-                self.mailPanel?.open()
+                self.mailWindow().open()
                 self.claude.refreshSessions()
             }
         }
     }
 
+    private func mailWindow() -> AgentMailPanel {
+        if let mailPanel { return mailPanel }
+        let panel = AgentMailPanel(model: agentMail, remembering: .standard)
+        panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
+        mailPanel = panel
+        return panel
+    }
+
     @objc private func quit() {
+        agentMail.keepDraft()
         hostedAgents.control.stop()
         clipboard.stop()
         clipboard.poll()

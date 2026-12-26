@@ -9,11 +9,12 @@ enum AgentQuestionChecks {
     private typealias Object = [String: Any]
 
     static func model(client: AgentMailClient, directory: URL, database: MailDatabase? = nil,
+                      drafts: ComposeDraftStore? = nil,
                       sign: @escaping AgentMailModel.Sign = { _, _ in throw HumanKeyError.cancelled }) -> AgentMailModel {
         let questions = AgentQuestionsModel(client: client, storage: directory.appendingPathComponent("polls.json"),
                                            projects: directory.appendingPathComponent("projects"))
         return AgentMailModel(client: client, database: database ?? MailDatabase(url: directory.appendingPathComponent("mail.sqlite")),
-                              questions: questions, rosterPause: ScanPace.burst, sign: sign)
+                              questions: questions, rosterPause: ScanPace.burst, drafts: drafts, sign: sign)
     }
 
     private static func row(_ value: Object) throws -> Data {

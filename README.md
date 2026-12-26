@@ -137,12 +137,23 @@ why, and whom the message did not go to. An agent that refuses the mail is named
 and the others still get it. An agent you ticked that has gone quiet or out of reach since gets
 nothing, loses its tick and is named under "Left out".
 
+What you begin in **Compose** is kept. Half a second after a change, while there is text, the
+text, the agents you ticked, **All agents**, **Request a reply**, the two filters and **Send as** are in a file on this
+Mac that only you can read (`~/Library/Application Support/Vitals/message-draft.json`). Closing the
+window keeps them, and so does a restart of Vitals: a window that was open comes back where it
+was, behind the app you are working in, with the text in it. A tick comes back when its agent
+stands under **Can be reached** again, which can take a moment right after a restart. A reply comes
+back as a reply while its request is still open in the inbox; otherwise its text stands in
+**Compose** with nobody chosen. The file is removed when the message has gone out or you delete its
+text, and nothing of it leaves the Mac. It stays, like the draft in the window, when you cancel the
+prompt, a reply fails, or an agent you ticked by name refuses the mail. The text of **Chat about this** is not kept.
+
 In **Inbox**, a line from `@agent-mail` is agent-mail's own word that mail of yours reached nobody,
 for example a request that nobody answered within a day or that its recipient closed.
 
 **Send as** decides what the agents make of it:
 
-- **Me**, chosen when Vitals starts, asks for Touch ID or your login password when you press **Send**. macOS shows that
+- **Me**, chosen when Vitals starts without a draft, asks for Touch ID or your login password when you press **Send**. macOS shows that
   prompt; it shows how your message begins and the recipient, or how many there are. Your confirmation lets the Mac's Secure Enclave sign the text,
   the recipients and the time, once for all recipients. agent-mail checks the signature when an agent reads the
   mail and then tells it that this is your own word, as if you had typed it in its chat. An agent can press the
