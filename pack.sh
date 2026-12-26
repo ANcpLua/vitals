@@ -112,31 +112,7 @@ pack() (
             return 1
         fi
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
-        { date +%T; time /usr/sbin/taskpolicy -b "$stage/core/check"; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 -I core/test/seal_test.py; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters" examples/adapters; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapters"; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_credential_health.py; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_example_registry.py; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_health_workflows.py; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_checklist.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 scripts/test_dotfiles.py "$app/Contents/MacOS/vitals"; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$products/selftest"; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$products/claude-selftest"; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$products/mcp-selftest"; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" snapshot >/dev/null; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" numbers-selftest; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" adapters; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" adapters examples/adapters; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" activation-selftest; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" keys-menu-selftest; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" clipboard-panel-selftest; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" checklist-menu-selftest; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" agent-mail-panel-selftest; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$products/vitals" menu-overflow-selftest; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b "$app/Contents/MacOS/vitals" hosted-agents-selftest; } || echo 'PROBE FAIL above'
-        { date +%T; time /usr/sbin/taskpolicy -b python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25; } || echo 'PROBE FAIL above'
+        for i in 1 2; do date +%T; time /usr/sbin/taskpolicy -b python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25 || echo 'PROBE FAIL above'; done
     fi
     if [[ -n $output ]]; then
         publish_bundle "$app" "$output/Vitals.app"

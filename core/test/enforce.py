@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import stat
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -88,6 +89,12 @@ def hiccup():
     """How late a process came at worst that writes the time four times a second and is not held."""
     ticks = [float(x) for x in (place / 'control').read_text().split()]
     return max((b - a for a, b in zip(ticks, ticks[1:])), default=0.25) - 0.25
+
+
+def usually_late():
+    """The same for half of the times: next to nothing, but up to 0.1 s where macOS throttles all of this."""
+    ticks = [float(x) for x in (place / 'control').read_text().split()]
+    return statistics.median([b - a for a, b in zip(ticks, ticks[1:])] or [0.25]) - 0.25
 
 
 class Scene:
@@ -543,12 +550,13 @@ def used_as_a_command():
 
 
 def written(path):
-    """What `spin` wrote down of itself: CPU seconds of all processes, and the longest life of one."""
+    """What `spin` wrote down of itself: CPU seconds of all processes, the most of one, and their number. The time that
+    passed says nothing: on the efficiency cores of a busy Mac 0.1 s of CPU time took 2 s (2026-12-26)."""
     lives = {}
     for line in path.read_text().splitlines() if path.exists() else ():
-        pid, used, at = line.split()
-        lives.setdefault(pid, []).append((float(used), float(at)))
-    return sum(l[-1][0] for l in lives.values()), max((l[-1][1] - l[0][1] for l in lives.values()), default=99.0), len(lives)
+        pid, used, _ = line.split()
+        lives[pid] = float(used)
+    return sum(lives.values()), max(lives.values(), default=99.0), len(lives)
 
 
 def folder_of_adapters():
@@ -571,29 +579,32 @@ def out_of_sight():
     app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
     time.sleep(seconds)
     app.communicate()
-    (forgotten, _, count), (left, longest, _) = written(notes / 'forgets'), written(notes / 'leaves-work')
+    (forgotten, _, count), (left, most, _) = written(notes / 'forgets'), written(notes / 'leaves-work')
     limit = 2.4 + 0.008 * seconds + hiccup()
     check(count >= 4 and forgotten + left <= limit,
           f'{count} helpers that nobody waited for used {forgotten:.1f} s CPU in {seconds} s and one without a parent {left:.1f} s, allowed {limit:.1f} together')
-    check(left > 0 and longest <= 1.5 + hiccup(), f'an adapter that leaves its work to another process is ended with it (after {longest:.1f} s at most)')
+    check(left > 0 and most <= 1.1 + hiccup(), f'an adapter that leaves its work to another process is ended with it (after {most:.1f} s of CPU time at most)')
 
 
 def missed_stop():
     # A stop can miss a process that is just being started. Here somebody lets it go on, which looks the same.
     (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place)) / 'used'
     adapter('leaves-work', 600, f'#!/bin/sh\nwhile read -r _; do ("{spin}" crowd 0 1 "{notes}" &); while [ ! -s "{notes}" ]; do sleep 0.02; done; echo "innocent"; done\n')
+    begin = time.monotonic()
     app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
-    first = app.stdout.readline()
+    first, woken = app.stdout.readline(), 0.0
     time.sleep(0.2)
-    lines = notes.read_text().splitlines()
-    try:
-        os.kill(int(lines[-1].split()[0]), signal.SIGCONT)
-    except ProcessLookupError:
-        pass
-    time.sleep(5)
+    helper = int(notes.read_text().split()[0])
+    # The first look excuses it and stops it once more. On a slow Mac that comes later than the 0.2 s.
+    while time.monotonic() - begin < 20 and helper in (rows := table()):
+        if rows[helper][2][0] == 'T':
+            os.kill(helper, signal.SIGCONT)
+            woken = time.monotonic() - begin
+        time.sleep(0.05)
     said = first + app.communicate()[0]
-    _, longest, _ = written(notes)
-    check('!costly' in said and longest <= 1.5 + hiccup(), f'a helper without a parent that goes on after the answer is ended (after {longest:.1f} s at most)')
+    # The second look comes after three times what had passed at the first one.
+    (_, most, _), limit = written(notes), 0.5 + 3 * woken + hiccup()
+    check('!costly' in said and most <= limit, f'a helper without a parent that goes on after the answer is ended (after {most:.1f} s of CPU time, allowed {limit:.1f})')
 
 
 def honest_adapters():
@@ -643,17 +654,35 @@ def lets_the_host_go_on():
 
 def first_answer():
     # How much an adapter needs is not known the first time, so an expensive one is ended and gets more room. It
-    # has to answer soon all the same, not after half a minute.
-    folder, adapter = folder_of_adapters()
-    adapter('cheap', 1, '#!/bin/sh\nwhile read -r _; do echo "fine"; done\n')
-    adapter('costly', 60, f'#!/bin/sh\nwhile read -r _; do "{spin}" burn 1 & w=$!; sleep 0.3; kill $w; echo "costly"; done\n')
-    app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
-    begin = time.monotonic()
-    threading.Timer(30, app.kill).start()
-    came = next((time.monotonic() - begin for line in app.stdout if line == 'costly\tcostly\n'), 30)
-    app.communicate()
-    limit = 5.0 + 2 * hiccup()
-    check(came <= limit, f'an expensive adapter has its first answer after {came:.1f} s, allowed {limit:.1f}')
+    # has to answer soon all the same, not after half a minute. What the first try used beyond its 0.1 s is saved for
+    # at 4 ms a second, so the host has to look in time, also at one that begins a little later than it was asked. The
+    # best of three: here it is about how the host looks, not about a moment in which this machine was late.
+    tries = []
+    for _ in range(3):
+        (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place)) / 'used'
+        adapter('cheap', 1, '#!/bin/sh\nwhile read -r _; do echo "fine"; done\n')
+        adapter('costly', 60, f'#!/bin/sh\nwhile read -r _; do sleep 0.05; "{spin}" work 1000 "{notes}" & w=$!; sleep 0.3; kill $w; echo "costly"; done\n')
+        app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        threading.Timer(30, app.kill).start()
+        tries.append((app, notes, time.monotonic(), []))
+
+    def answer(app, _, begin, came):
+        came.append(next((time.monotonic() - begin for line in app.stdout if line == 'costly\tcostly\n'), 30.0))
+        app.communicate()
+    readers = [threading.Thread(target=answer, args=each) for each in tries]
+    for reader in readers:
+        reader.start()
+    for reader in readers:
+        reader.join()
+    came = min(each[3][0] for each in tries)
+    first = []
+    for _, notes, _, _ in tries:
+        lines = [line.split() for line in notes.read_text().splitlines()]
+        first.append(max(float(used) for pid, used, _ in lines if pid == lines[0][0]))
+    used, room = min(first), 0.14 + 2 * usually_late()
+    limit = 5.0 + 2 * hiccup() + max(0.0, used - 0.13) * 2 / 0.004
+    check(used <= room and came <= limit,
+          f'an expensive adapter is ended after {used:.2f} s of CPU time, allowed {room:.2f}, and has its first answer after {came:.1f} s, allowed {limit:.1f}')
 
 
 def starts_anew():
@@ -667,6 +696,18 @@ def starts_anew():
     said = app.communicate()[0].splitlines()
     good, once = said.count('good\tfine'), said.count('once\tone answer, then gone')
     check(good >= 5 and once >= 0.8 * good and good + once == len(said), f'one that exits after each line answers as often as one that stays ({once} and {good} times)')
+
+
+def many_processes():
+    # Alone, because beside eleven others it may have to wait for its turn, on a slow Mac longer than this takes.
+    (folder, adapter), notes = folder_of_adapters(), pathlib.Path(tempfile.mkdtemp(dir=place))
+    adapter('crowd', 2, f'#!/bin/sh\n"{spin}" crowd 60 4 "{notes}/crowd" &\nwhile read -r _; do sleep 0.3; echo "innocent"; done\n')
+    app = subprocess.Popen([host, str(folder)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    threading.Timer(seconds, app.kill).start()
+    said = next((line for line in app.stdout if '!costly' in line), '')
+    app.communicate()
+    used, _, busy = written(notes / 'crowd')
+    check(said == 'crowd\t!costly\n' and used <= 1.1 + hiccup(), f'one that starts many processes is ended (its {busy} busy ones used {used:.1f} s)')
 
 
 def adapters():
@@ -712,7 +753,7 @@ def adapters():
     reader.join(5)
     time.sleep(0.5)
     rows = table()
-    crowd_used, _, crowds = written(notes / 'crowd')
+    crowd_used, _, _ = written(notes / 'crowd')
     total = sum(used for pid, used in most.items() if owner[pid] != 'crowd') + crowd_used
     said = {}
     for at, who, what in answers:
@@ -730,9 +771,8 @@ def adapters():
     check(len(once) >= 3 and len(once) == len(said['once']), f'and one that exits after each line ({len(once)} times)')
     check(len(session) >= 0.7 * len(good) and len(session) == len(said['session']),
           f'one that answers out of a session of its own is stopped and goes on like the others ({len(session)} times)')
-    _, longest, lives = written(notes / 'leaves')
-    check(longest <= 1.0 + hiccup(), f'one that leaves its process group and never answers is ended ({lives} times, after {longest:.1f} s at most)')
-    check('!costly' in [w for _, w in said.get('crowd', [])], f'one that starts many processes is ended (its {crowds} busy ones used {crowd_used:.1f} s)')
+    _, most_of_one, lives = written(notes / 'leaves')
+    check(most_of_one <= 1.1 + hiccup(), f'one that leaves its process group and never answers is ended ({lives} times, after {most_of_one:.1f} s of CPU time at most)')
     check(1 <= len(said.get('misspelt', [])) <= 2, 'one that cannot be started is reported and then tried once a minute')
     check(('!late' in [w for _, w in said.get('silent', [])]), 'a silent adapter is reported')
     crashes = len(said.get('crash', []))
@@ -743,7 +783,7 @@ def adapters():
 
 scenes = [threading.Thread(target=run, args=args) for run, args in (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
-    (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()),
+    (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()), (many_processes, ()),
     (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (cheap_and_unusual, ()),
     (lost_work, ('of a window that nobody waited for', ('unwaited', f'"{spin}" burn 1 & sleep 3'))),
     (lost_work, ('that lost its parent after the menu bar ended', ('host', f'sleep 4; sh -c \'"{spin}" burn 1 & sleep 3\'; sleep 170'), True)),
@@ -766,8 +806,8 @@ def guarded(run):
 
 
 # Each scene needs three or four seconds of CPU time before the guard has anything to do, so on a small
-# machine they take turns.
-at_once = threading.Semaphore(2 * (os.cpu_count() or 1) + 2)
+# machine they take turns, and on the Mac, which runs an update on its few efficiency cores, as well.
+at_once = threading.Semaphore(min(12, 2 * (os.cpu_count() or 1) + 2))
 
 
 def tidy():

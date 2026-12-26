@@ -224,8 +224,11 @@ public final class XClipStore: Sendable {
         }
 
         // Remove stale assets left over from an earlier clip of the same post_id that are no longer referenced.
-        let keepNames = Set(resolvedAssets.compactMap { $0.error == nil ? URL(fileURLWithPath: $0.relativePath).lastPathComponent : nil })
-        pruneStaleAssets(in: assetsDir, keeping: keepNames)
+        // Skip pruning when any download failed so transient network errors do not destroy previously saved media.
+        if warnings.isEmpty {
+            let keepNames = Set(resolvedAssets.compactMap { $0.error == nil ? URL(fileURLWithPath: $0.relativePath).lastPathComponent : nil })
+            pruneStaleAssets(in: assetsDir, keeping: keepNames)
+        }
 
         let finalMeta = XClipMeta(
             schemaVersion: extraction.meta.schemaVersion,

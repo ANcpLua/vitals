@@ -37,6 +37,7 @@ final class XClipsModel: ObservableObject {
     @Published private(set) var recentClips: [XClipIndexEntry] = []
 
     private var clipTask: Task<Void, Never>?
+    private var clipToken: Int = 0
     private var gitSyncTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
 
@@ -119,6 +120,8 @@ final class XClipsModel: ObservableObject {
         let store = self.store
 
         isClipping = true
+        clipToken &+= 1
+        let token = clipToken
         progressText = XClipProgress.fetching.label
         errorMessage = nil
         copyNotice = nil
@@ -134,7 +137,8 @@ final class XClipsModel: ObservableObject {
                     note: note.isEmpty ? nil : note,
                     onProgress: { [weak self] progress in
                         Task { @MainActor [weak self] in
-                            self?.progressText = progress.label
+                            guard let self, self.clipToken == token, self.isClipping else { return }
+                            self.progressText = progress.label
                         }
                     }
                 )

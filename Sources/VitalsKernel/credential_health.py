@@ -264,9 +264,25 @@ def keychain(service, account=None, password=True):
         raise ProbeError('missing' if code == 44 else 'unavailable')
     return text.strip()
 
+def _quote_security_arg(text):
+    if not text or any(ch in text for ch in ('\r', '\n', '\0')):
+        raise ProbeError('unavailable')
+    return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
 def write_keychain(service, account, value):
-    # Use stdin, never the process argument list. Capture and discard all output.
-    line = 'add-generic-password -U -s ' + shlex.quote(service) + ' -a ' + shlex.quote(account) + ' -w ' + shlex.quote(value) + '\n'
+    # Use stdin, never the process argument list. Hex-encode the secret with -X so quotes,
+    # spaces, backslashes or newlines cannot be mangled by security -i's line parser.
+    if not isinstance(value, str):
+        raise ProbeError('unavailable')
+    line = (
+        'add-generic-password -U -s '
+        + _quote_security_arg(service)
+        + ' -a '
+        + _quote_security_arg(account)
+        + ' -X '
+        + value.encode('utf-8').hex()
+        + '\n'
+    )
     code, _ = command(['/usr/bin/security', '-i'], line)
     if code or keychain(service, account) != value:
         raise ProbeError('unavailable')

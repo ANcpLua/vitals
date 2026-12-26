@@ -127,7 +127,7 @@ static struct { int number, who; } watched[4096];
 int vp_watcher(void) { return inotify_init1(IN_CLOEXEC | IN_NONBLOCK); }
 
 static bool watch_one(int watcher, const char *path, int who) {
-    const int number = inotify_add_watch(watcher, path, IN_MODIFY | IN_CREATE | IN_DELETE | IN_MOVE | IN_MOVE_SELF | IN_DELETE_SELF | IN_ONESHOT);
+    const int number = inotify_add_watch(watcher, path, IN_MODIFY | IN_CREATE | IN_DELETE | IN_MOVE | IN_MOVE_SELF | IN_DELETE_SELF);
     if (number < 0) return false;
     watched[number % 4096].number = number;
     watched[number % 4096].who = who;
@@ -145,7 +145,12 @@ int vp_changed(int watcher) {
         }
         const struct inotify_event *event = (const struct inotify_event *)(const void *)(buffer + at);
         at += (ssize_t)(sizeof *event + event->len);
-        if (!(event->mask & IN_IGNORED) && watched[event->wd % 4096].number == event->wd) return watched[event->wd % 4096].who;
+        if ((event->mask & IN_IGNORED) || watched[event->wd % 4096].number != event->wd) continue;
+        /* Once each, but not with IN_ONESHOT: that takes the watch away a little after the event has come, and then
+         * takes away the next one as well, if somebody was quick to ask for it. */
+        watched[event->wd % 4096].number = -1;
+        inotify_rm_watch(watcher, event->wd);
+        return watched[event->wd % 4096].who;
     }
 }
 

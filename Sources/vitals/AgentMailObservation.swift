@@ -263,16 +263,16 @@ final class MailDatabaseReader: @unchecked Sendable {
         let named = columns.isSuperset(of: ["address", "ref"])
         // What the names, the roles and a sign-out come from, then what a chat does (`inbox` reads them in this
         // order). The numbers and roles stand in `names`, which also keeps those of every chat and subagent there
-        // ever was, so only the rows of the listed inboxes are read, by their index.
+        // ever was, so only the rows of the listed inboxes are read, by their index. A NULL would swallow its whole row.
         let hasNames = tables.contains("names")
         // Another orderer stands above the chat: agent-mail's `chain` changes with it.
         let boss = tableColumns(db: db, table: "names").contains("boss") ? "boss" : "''"
         let given = [
             "id", "name", named ? "address" : "''", named ? "ref" : "''", "label", "cwd",
-            "\(column("via", or: "''"))||' '||\(column("hosted_address", or: "''"))", column("signed_out", or: "0"),
+            "ifnull(\(column("via", or: "''")),'')||' '||ifnull(\(column("hosted_address", or: "''")),'')", column("signed_out", or: "0"),
             tables.contains("aliases")
                 ? "(SELECT group_concat(address,char(10)) FROM aliases WHERE aliases.id=peers.id AND kind='name')" : "''",
-            hasNames ? "(SELECT group_concat(n||' '||role||' '||held||' '||\(boss),char(10)) FROM names WHERE names.id=peers.id)" : "''",
+            hasNames ? "(SELECT group_concat(ifnull(n,'')||' '||ifnull(role,'')||' '||ifnull(held,'')||' '||ifnull(\(boss),''),char(10) ORDER BY n) FROM names WHERE names.id=peers.id)" : "''",
             hasNames ? "EXISTS(SELECT 1 FROM names WHERE names.id=peers.id AND n=0 AND held=1)" : "0",
         ]
         let does = [
