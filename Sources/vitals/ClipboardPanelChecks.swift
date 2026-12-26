@@ -16,6 +16,7 @@ enum ClipboardPanelChecks {
         }
         defer { scratch.remove() }
         let defaults = scratch.defaults
+        AccessoryApplication.keyboardTurn()
         try removal(in: directory.appendingPathComponent("removal"), defaults: defaults)
         try lockAndClose(in: directory.appendingPathComponent("lock"), defaults: defaults)
         try limitExportAndClear(in: directory.appendingPathComponent("export"), defaults: defaults)

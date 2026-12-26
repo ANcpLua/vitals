@@ -380,6 +380,7 @@ enum AgentMailPanelChecks {
         guard let scratch = ScratchDefaults() else { throw CommandError.failure("The self-test could not create its settings.") }
         defer { scratch.remove() }
         func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3)) }
+        AccessoryApplication.keyboardTurn()
         let shown = AgentMailPanel(model: orphan, remembering: scratch.defaults)
         shown.restoreIfLeftOpen()
         guard !shown.isVisible else { throw CommandError.failure("Message agents appeared on start though it was never opened.") }
