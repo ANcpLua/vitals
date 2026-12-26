@@ -23,6 +23,7 @@ struct ChecklistBrowser: View {
                         Label("New checklist", systemImage: "plus")
                     }
                     .keyboardShortcut("n")
+                    .controlSize(.large)
                     .padding(12)
 
                     List(selection: Binding<ChecklistSelection?>(
@@ -35,7 +36,7 @@ struct ChecklistBrowser: View {
                         }
                     )) {
                         if model.showsForYou {
-                            Section("For you") {
+                            Section {
                                 let selected = !model.creating && model.selection == .forYou
                                 // The list's own icon and badge keep a dark colour on the selected row.
                                 HStack(spacing: 6) {
@@ -51,6 +52,8 @@ struct ChecklistBrowser: View {
                                     .modifier(ChecklistBlock(shade: .none, selected: selected, isPlain: !selected))
                                     .help("Open items that wait for you, collected from every checklist.")
                                     .tag(ChecklistSelection.forYou)
+                            } header: {
+                                Text("For you").font(ChecklistRow.lineFont.weight(.semibold))
                             }
                         }
                         blocks
@@ -98,6 +101,7 @@ struct ChecklistBrowser: View {
                 .frame(width: width)
 
                 ChecklistSidebarEdge(width: width, window: window.size.width, model: model)
+                    .zIndex(1)
 
                 VStack(spacing: 0) {
                     switch model.activePane {
@@ -174,7 +178,7 @@ struct ChecklistBrowser: View {
         let entries = model.layout.entries
         if !entries.isEmpty {
             let lists = Dictionary(model.lists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            Section("In progress") {
+            Section {
                 ForEach(entries, id: \.self) { entry in
                     switch entry {
                     case .project(let name):
@@ -191,6 +195,8 @@ struct ChecklistBrowser: View {
                     guard let first = source.first else { return }
                     model.arrange(model.layout.moving(from: first, to: target))
                 }
+            } header: {
+                Text("In progress").font(ChecklistRow.lineFont.weight(.semibold))
             }
         }
     }
@@ -219,8 +225,10 @@ struct ChecklistBrowser: View {
     @ViewBuilder
     private func section(_ heading: String, lists: [WorkChecklist], areBlocks: Bool) -> some View {
         if !lists.isEmpty {
-            Section(heading) {
+            Section {
                 ForEach(lists, id: \.id) { row($0, isBlock: areBlocks) }
+            } header: {
+                Text(heading).font(ChecklistRow.lineFont.weight(.semibold))
             }
         }
     }
@@ -268,8 +276,8 @@ private struct ChecklistSidebarEdge: View {
         Rectangle()
             .fill(Color(nsColor: .separatorColor))
             .frame(width: 1)
-            .frame(width: 9)
-            .contentShape(Rectangle())
+            // A line to look at, and room to take hold of it that leaves no gap beside the column.
+            .contentShape(Rectangle().inset(by: -4))
             .pointerStyle(.columnResize)
             .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.space))
                 .onChanged { model.sidebarWidth = fitting($0.location.x) }
