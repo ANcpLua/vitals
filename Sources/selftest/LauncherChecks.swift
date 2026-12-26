@@ -21,6 +21,18 @@ func runLauncherChecks() {
            "a menu that lies within its screen was made narrower")
     expect(MenuFit.widthLimit(menuLeft: 1300, menuRight: 1688, screenRight: 1470, least: 388) == 388,
            "a menu was made narrower than its one column")
+    // YOU n is tried at places further and further right until it is drawn. A stand-in for the menu bar:
+    // what is saved at `foldedFrom` or more stays folded. The numbers are those of 2026-12-26: the readings'
+    // left edge 415 points from the right, 430 folded, 215 drawn.
+    func places(foldedFrom: Double) -> [Double] {
+        var tried = [WaitingPlace.first(readingsLeft: 415)]
+        while let last = tried.last, last >= foldedFrom, let next = WaitingPlace.next(after: last) { tried.append(next) }
+        return tried
+    }
+    expect(places(foldedFrom: 400) == [515, 257.5], "the item was not drawn at the second place: \(places(foldedFrom: 400))")
+    expect(places(foldedFrom: 250) == [515, 257.5, 128.75], "the item was not drawn at the third place: \(places(foldedFrom: 250))")
+    expect(places(foldedFrom: 0).count == 10 && places(foldedFrom: 0).last.map { $0 < 2 } == true,
+           "a search in a bar that folds everything did not end: \(places(foldedFrom: 0))")
     for tone in LauncherStatus.Tone.allCases where tone != .neutral {
         expect(tone.mark != nil, "the tone \(tone.rawValue) has no mark, so its colour would be the only sign")
     }

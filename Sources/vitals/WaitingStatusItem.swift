@@ -16,8 +16,21 @@ final class WaitingStatusItem: NSObject {
     private var item: NSStatusItem?
     private(set) var badge: WaitingBadge?
 
-    init(statusBar: NSStatusBar = .system, open: @escaping () -> Void) {
+    /// How far the readings' left edge is from the screen's right edge, and whether they are drawn. With it
+    /// the item looks for a place where macOS draws it when it was folded away (`WaitingPlace`). Nil in
+    /// checks, which have no readings.
+    var readings: (() -> (left: Double, drawn: Bool)?)?
+    private let defaults: UserDefaults
+    /// AppKit keeps an item's place under this name, and reads it when the item is made.
+    private static let placeKey = "NSStatusItem Preferred Position \(autosaveName)"
+    /// The place tried last while the item is still folded.
+    private var tried: Double?
+    private var searched = false
+    private var look: Timer?
+
+    init(statusBar: NSStatusBar = .system, defaults: UserDefaults = .standard, open: @escaping () -> Void) {
         self.statusBar = statusBar
+        self.defaults = defaults
         self.open = open
     }
 
@@ -30,10 +43,51 @@ final class WaitingStatusItem: NSObject {
         guard let badge else {
             if let item { statusBar.removeStatusItem(item) }
             item = nil
+            look?.invalidate()
+            look = nil
+            tried = nil
             return
         }
+        let made = self.item == nil
         let item = self.item ?? makeItem()
         Self.show(badge, on: item.button)
+        if made { lookAtPlace(after: 0.8) }
+    }
+
+    /// macOS needs a moment to put a new item into the menu bar.
+    private func lookAtPlace(after seconds: TimeInterval) {
+        look?.invalidate()
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.placeStep() }
+        }
+        look = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// One look at whether the item is drawn. Folded away while the readings show, it is made again with a
+    /// saved place further right, until it is drawn or no place is left. One search per run of the app.
+    private func placeStep() {
+        look = nil
+        guard let item, let badge, let window = item.button?.window, let readings = readings?(), readings.drawn,
+              !window.occlusionState.contains(.visible) else {
+            tried = nil
+            return
+        }
+        let place: Double
+        if let tried {
+            guard let next = WaitingPlace.next(after: tried) else { return }
+            place = next
+        } else {
+            guard !searched else { return }
+            searched = true
+            place = WaitingPlace.first(readingsLeft: readings.left)
+        }
+        tried = place
+        defaults.set(place, forKey: Self.placeKey)
+        statusBar.removeStatusItem(item)
+        self.item = nil
+        Self.show(badge, on: makeItem().button)
+        lookAtPlace(after: 0.7)
     }
 
     private func makeItem() -> NSStatusItem {
