@@ -27,11 +27,24 @@ final class WaitingStatusItem: NSObject {
     private var tried: Double?
     private var searched = false
     private var look: Timer?
+    private var screens: (any NSObjectProtocol)?
 
     init(statusBar: NSStatusBar = .system, defaults: UserDefaults = .standard, open: @escaping () -> Void) {
         self.statusBar = statusBar
         self.defaults = defaults
         self.open = open
+        super.init()
+        // A display that comes or goes changes what fits into the menu bar. On 2026-12-26 the item was made at
+        // the desk, on a wide display, and folded away when the laptop was opened alone.
+        screens = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                         object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.item != nil else { return }
+                self.searched = false
+                self.tried = nil
+                self.lookAtPlace(after: 2)
+            }
+        }
     }
 
     var button: NSStatusBarButton? { item?.button }
