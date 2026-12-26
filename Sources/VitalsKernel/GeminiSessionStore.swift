@@ -332,9 +332,11 @@ public enum GeminiSessionStore {
         }
         for pid in agyPIDs where pid != servers.first?.pid {
             let arguments = ProcessArguments.read(pid) ?? []
-            guard zip(arguments, arguments.dropFirst()).contains(where: {
-                $0 == ("server", "run") || $0 == ("remote-control", "serve")
-            }) else { continue }
+            // `--hub` and `acp` are no server for windows, but they host many chats in one process as well.
+            guard arguments.contains(where: { $0.hasPrefix("--hub") || $0 == "acp" })
+                    || zip(arguments, arguments.dropFirst()).contains(where: {
+                        $0 == ("server", "run") || $0 == ("remote-control", "serve")
+                    }) else { continue }
             servers.append((pid, processStartedAt(pid) ?? .distantPast))
         }
         return servers
@@ -543,8 +545,8 @@ public enum GeminiSessionStore {
 
         let settingsModel = (try? Data(contentsOf: home.settingsURL)).flatMap(GeminiSessionParser.parseSettingsModel)
         let windows = servers.isEmpty ? [:] : windowPIDs(home: home, agyPIDs: agyPIDs.filter { pid in !servers.contains { $0.pid == pid } })
-        // A window also holds the locks of its subagents, but only a server has several main chats. A lock whose chat
-        // agy's list does not know counts as one: a window without Exit costs less than a server that is ended.
+        // Subagents have locks too (agy 1.6.4), so only several main chats tell a server. A lock whose chat agy's list
+        // does not know counts as one: a window without Exit costs less than a server that is ended.
         let mainChats = Dictionary(grouping: topLevelIDs.compactMap { lockPaths[$0].flatMap { owners[$0] } }, by: \.self)
 
         var sessions: [GeminiSession] = []
