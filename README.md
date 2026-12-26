@@ -100,10 +100,15 @@ about whether it still works. Whoever a filter leaves out stands under **Left ou
 reason, before you send, and so does an agent that was active within the hour and that agent-mail
 can't reach; agents that ended are not listed.
 
-After **Send** the line under the message names every recipient once, by the name the list shows:
-who reads it now, who was woken, whose mail waits for their next message or at the relay, who got
-it as peer mail only, who refused it and why, and whom **All agents** left out. An agent that
-refuses the mail is named under "Not sent" and the others still get it.
+After **Send** the lines under the message name every recipient once, by the name the list shows:
+who reads it now, who was woken, whose mail waits for their next message or at the relay (where a
+message sent as **Me** arrives as peer mail only, which the same sentence says), who refused it and
+why, and whom the message did not go to. An agent that refuses the mail is named under "Not sent"
+and the others still get it. An agent you ticked that has gone quiet or out of reach since gets
+nothing, loses its tick and is named under "Left out".
+
+In **Inbox**, a line from `@agent-mail` is agent-mail's own word that mail of yours reached nobody,
+for example a request that nobody answered within a day or that its recipient closed.
 
 **Send as** decides what the agents make of it:
 

@@ -171,7 +171,8 @@ public enum AgentMailRecipients {
             let last = activity.lastActive(peer)
             let recent = last.map { now.timeIntervalSince($0) < AgentMailRecipientFilter.quietLimit }
             guard reach.takesMail else {
-                if case .none(.closed) = reach, recent == true, !activity.isSubagent(peer) {
+                // A subagent that the filter hides is not named for being out of reach either.
+                if case .none(.closed) = reach, recent == true, !(filter.skipSubagents && activity.isSubagent(peer)) {
                     leftOut.append(.init(peer: peer, why: .unreachable(.closed)))
                 }
                 continue
@@ -194,12 +195,6 @@ public enum AgentMailRecipients {
         return AgentMailAudience(members: members.sorted { before($0.peer, $1.peer) },
                                  leftOut: leftOut.sorted { before($0.peer, $1.peer) })
     }
-
-    /// The inboxes `audience` writes to.
-    public static func select(_ peers: [AgentMailPeer], activity: AgentMailActivity,
-                              filter: AgentMailRecipientFilter, now: Date) -> [AgentMailPeer] {
-        audience(peers, activity: activity, filter: filter, now: now).members.map(\.peer)
-    }
 }
 
 /// What became of one send from the window, recipient by recipient, in the names the list shows.
@@ -213,6 +208,7 @@ public struct AgentMailDeliveryReport: Equatable, Sendable {
 
     public struct Entry: Equatable, Sendable {
         public let name: String
+        /// A web or cloud chat: whatever the receipt says, its mail goes through the relay and carries no proof.
         public let hosted: Bool
         public let outcome: Outcome
 
@@ -254,7 +250,7 @@ public struct AgentMailDeliveryReport: Equatable, Sendable {
         return text.isEmpty ? "no reason given" : text
     }
 
-    /// The receipt under the composer: one sentence per result, every name once.
+    /// The receipt under the composer: one sentence per result, and every recipient in exactly one of them.
     public var text: String {
         func list(_ names: [String]) -> String { names.map { "@" + $0 }.joined(separator: ", ") }
         var groups: [(key: Int, names: [String])] = []
@@ -268,19 +264,28 @@ public struct AgentMailDeliveryReport: Equatable, Sendable {
             case .refused(let why):
                 refused.append("@\(entry.name) (\(Self.reason(why)))")
             case .accepted(let state, let nudge):
-                switch state {
-                case "delivered": add(0, entry.name)
-                case "woke": add(1, entry.name)
-                case "parked": add(2, entry.name)
-                case "queuedForRelay": add((nudge.map { !$0.hasPrefix("none") } ?? false) ? 4 : 3, entry.name)
-                default: add(5, entry.name)
+                if entry.hosted || state == "queuedForRelay" {
+                    // agent-mail's `nudge`: `none: …`, the session it wakes, or that session with how the last try failed.
+                    let wakes = nudge.map { !$0.hasPrefix("none") } ?? false
+                    add(!wakes ? 3 : nudge?.contains("The last one failed") == true ? 5 : 4, entry.name)
+                } else {
+                    switch state {
+                    case "delivered": add(0, entry.name)
+                    case "woke": add(1, entry.name)
+                    case "parked": add(2, entry.name)
+                    default: add(6, entry.name)
+                    }
                 }
             }
         }
+        // A hosted chat gets no proof with the mail, so a signed message is peer mail there.
+        let unproven = signed ? ", as peer mail only because the relay carries no signature" : ""
         let titles = [
             0: "Reads it now", 1: "Woken for it", 2: "Waits for their next message",
-            3: "Waits at the relay for their next turn there", 4: "At the relay, and agent-mail wakes their cloud session",
-            5: "Accepted",
+            3: "Waits at the relay for their next turn there" + unproven,
+            4: "At the relay, and agent-mail wakes their cloud session" + unproven,
+            5: "At the relay; agent-mail tries to wake their cloud session, which failed the last time" + unproven,
+            6: "Accepted",
         ]
         var lines: [String] = []
         if entries.isEmpty || accepted.isEmpty {
@@ -290,10 +295,6 @@ public struct AgentMailDeliveryReport: Equatable, Sendable {
         }
         for group in groups.sorted(by: { $0.key < $1.key }) {
             lines.append("\(titles[group.key] ?? "Accepted"): \(list(group.names)).")
-        }
-        let unproven = accepted.filter(\.hosted).map(\.name)
-        if signed, !unproven.isEmpty {
-            lines.append("As peer mail only, because the relay carries no signature: \(list(unproven)).")
         }
         if !refused.isEmpty { lines.append("Not sent: " + refused.joined(separator: ", ") + ".") }
         if !leftOut.isEmpty {

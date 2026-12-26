@@ -41,21 +41,33 @@ public struct AgentMailClient: Sendable {
         return inbox.messages
     }
 
-    /// What a read of `@human` returns. Beside messages it can hold agent-mail's own records, such as the dead
-    /// letter for a request that nobody answered within a day, which have neither `from` nor `text`. One of them
-    /// made the whole read unreadable; Vitals shows those on its "Agent mail: dead letters" list, so here they
-    /// are passed over (2026-12-26).
+    /// What a read of `@human` returns. Beside messages it can hold agent-mail's own records, which have neither
+    /// `from` nor `text`: until 2026-12-26 one of them made the whole read unreadable, and agent-mail deletes a
+    /// record once it was read. A dead letter is kept as a line from agent-mail, because for a request that its
+    /// recipient closed nothing else tells Alexander; any other record is passed over.
     private struct Inbox: Decodable {
         let messages: [AgentMailMessage]
 
-        private struct Record: Decodable {}
+        private struct Record: Decodable {
+            let kind: String?
+            let recipient: String?
+            let dead: String?
+            let preview: String?
+        }
 
         init(from decoder: Decoder) throws {
             var list = try decoder.unkeyedContainer()
             var found: [AgentMailMessage] = []
             while !list.isAtEnd {
-                if let message = try? list.decode(AgentMailMessage.self) { found.append(message) }
-                else { _ = try list.decode(Record.self) }
+                if let message = try? list.decode(AgentMailMessage.self) {
+                    found.append(message)
+                } else {
+                    let record = try list.decode(Record.self)
+                    if let line = AgentMailMessage.record(kind: record.kind, recipient: record.recipient,
+                                                          dead: record.dead, preview: record.preview) {
+                        found.append(line)
+                    }
+                }
             }
             messages = found
         }

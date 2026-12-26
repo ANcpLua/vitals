@@ -90,6 +90,7 @@ enum AgentMailPanelChecks {
         }
         guard signer.calls.isEmpty else { throw CommandError.failure("Peer mail asked for a signature.") }
         try checkSignedMail(model, signer: signer, directory: directory, sent: lines.count)
+        try checkLapsedTick(model, signer: signer, directory: directory)
         panel.close()
         try checkObservation(in: directory)
         try checkBridgeObservation(in: directory)
@@ -227,10 +228,12 @@ enum AgentMailPanelChecks {
         model.draft = "Test body"
         model.send()
         try wait { !model.sending }
-        guard let receipt = model.delivery,
-              receipt.hasPrefix("Sent to 3 of 3.\nAccepted: @cloud-chat, @first, @second."),
-              receipt.hasSuffix("As peer mail only, because the relay carries no signature: @cloud-chat.\n"
-                                + "Left out: @idle (no response seen), @parked (no response seen).") else {
+        guard model.delivery == """
+            Sent to 3 of 3.
+            Waits at the relay for their next turn there, as peer mail only because the relay carries no signature: @cloud-chat.
+            Accepted: @first, @second.
+            Left out: @idle (no response seen), @parked (no response seen).
+            """ else {
             throw CommandError.failure("A hosted chat, which gets no proof, was not named: \(model.delivery ?? "nothing")")
         }
         model.beginReply(model.inbox[0])
@@ -250,6 +253,35 @@ enum AgentMailPanelChecks {
         guard long == "send “Bitte pushen, danke " + String(repeating: "x", count: 40) + "…” to 2 agents as you",
               AgentMailModel.signReason(text: "Ja", recipients: ["a"]) == "send “Ja” to @a as you" else {
             throw CommandError.failure("The prompt does not say what is signed: \(long)")
+        }
+    }
+
+    /// A tick can be older than the list. An agent that is out of reach by the time of Send gets nothing, loses its
+    /// tick and is named in the receipt; when nobody ticked is left, nothing is signed or sent.
+    private static func checkLapsedTick(_ model: AgentMailModel, signer: Signer, directory: URL) throws {
+        func sends() throws -> Int {
+            try String(contentsOf: directory.appendingPathComponent("sends"), encoding: .utf8).split(separator: "\n").count
+        }
+        let before = try sends()
+        let signed = signer.calls.count
+        model.mode = .signed
+        model.toAll = false
+        model.requestReply = false
+        model.draft = "Test body"
+        model.selection = ["closed"]
+        model.send()
+        try wait { !model.sending }
+        guard try sends() == before, signer.calls.count == signed, model.selection.isEmpty, model.draft == "Test body",
+              model.delivery == "No inbox accepted the message.\nLeft out: @closed (not reachable any more)." else {
+            throw CommandError.failure("A tick on an agent out of reach was signed or sent: \(model.delivery ?? "nothing")")
+        }
+        model.mode = .mail
+        model.selection = ["first", "closed"]
+        model.send()
+        try wait { !model.sending }
+        guard try sends() == before + 1, model.selection.isEmpty, model.draft.isEmpty,
+              model.delivery == "Accepted: @first.\nLeft out: @closed (not reachable any more)." else {
+            throw CommandError.failure("One of two ticked agents was out of reach, and the other did not get the mail alone: \(model.delivery ?? "nothing")")
         }
     }
 

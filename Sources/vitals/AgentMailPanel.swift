@@ -122,7 +122,10 @@ final class AgentMailModel: ObservableObject {
     }
 
     func setActivity(_ activity: AgentMailActivity) {
-        if activity != self.activity { self.activity = activity }
+        guard activity != self.activity else { return }
+        self.activity = activity
+        // An agent that has gone quiet meanwhile stands under "Left out" and keeps no tick.
+        keepSelectionToRecipients()
     }
 
     private func keepSelectionToRecipients() {
@@ -301,7 +304,13 @@ final class AgentMailModel: ObservableObject {
         let all = toAll
         let requested = requestReply
         let audience = self.audience
-        let targets = reply.map { [$0.message.from] } ?? (all ? audience.members.map(\.peer.name) : selection.sorted())
+        let reachable = audience.members.map(\.peer.name)
+        // A tick can be older than the list: an agent that went quiet or out of reach since gets nothing, and the
+        // receipt names it. Until 2026-12-26 it got the mail while the window showed it under "Left out".
+        let chosen = selection.sorted()
+        let lapsed = reply == nil && !all ? chosen.filter { !reachable.contains($0) } : []
+        let targets = reply.map { [$0.message.from] } ?? (all ? reachable : chosen.filter(reachable.contains))
+        selection.subtract(lapsed)
         let signed = mode == .signed
         // The receipt names each inbox as the list does, by its number, and not by the address the mail went to.
         let roster = peers
@@ -309,10 +318,19 @@ final class AgentMailModel: ObservableObject {
             let peer = roster.first { $0.name == name } ?? roster.first { $0.answers(to: name) }
             return .init(name: peer?.messagingName ?? name, hosted: peer?.harnessKind == .cloud, outcome: outcome)
         }
-        // "All agents" says in its receipt, too, whom it did not write to.
-        var report = AgentMailDeliveryReport(
-            signed: signed,
-            leftOut: all && reply == nil ? audience.leftOut.map { ($0.peer.messagingName, $0.reason(now: .now)) } : [])
+        // The receipt says, too, whom the message did not go to: for "All agents" everybody left out, and of the
+        // agents ticked by name those that can't get it any more.
+        let skipped = audience.leftOut.filter { all || lapsed.contains($0.peer.name) }
+        let unlisted = lapsed.filter { name in !skipped.contains { $0.peer.name == name } }
+        var missing = skipped.map { (name: $0.peer.messagingName, reason: $0.reason(now: .now)) }
+        for name in unlisted {
+            missing.append((roster.first { $0.name == name }?.messagingName ?? name, "not reachable any more"))
+        }
+        var report = AgentMailDeliveryReport(signed: signed, leftOut: reply != nil ? [] : missing)
+        guard !targets.isEmpty else {
+            delivery = report.text
+            return
+        }
         sending = true
         delivery = nil
         Task {
@@ -498,10 +516,12 @@ private struct AgentMailBrowser: View {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
                                 Text("@" + model.shownName(row.message.from)).font(.headline)
-                                Text("Unverified peer message").font(.caption).foregroundStyle(.secondary)
+                                Text(row.message.isRecord ? "agent-mail's own record" : "Unverified peer message")
+                                    .font(.caption).foregroundStyle(.secondary)
                                 Spacer()
                                 if row.answered { Text("Replied").foregroundStyle(.secondary) }
-                                else {
+                                // agent-mail's own line has nobody behind it to answer.
+                                else if !row.message.isRecord {
                                     Button("Reply") { model.beginReply(row); model.showingInbox = false }
                                         .disabled(model.sending)
                                 }

@@ -237,10 +237,27 @@ public enum AgentAvailability: String, Codable, Sendable {
 }
 
 public struct AgentMailMessage: Codable, Equatable, Sendable {
+    /// The sender of a line that agent-mail wrote itself, such as a dead letter. No inbox has this name.
+    public static let agentMail = "agent-mail"
+
     public let from: String
     public let text: String
     public let replyID: String?
     public let inReplyTo: String?
+
+    /// Whether agent-mail wrote this line itself: there is nobody to answer.
+    public var isRecord: Bool { from == Self.agentMail }
+
+    /// A record of agent-mail's own as it stands in Alexander's mailbox, or nil for one that says nothing to them.
+    /// A dead letter tells that mail of theirs reached nobody: a request nobody answered within a day, or one
+    /// that its recipient closed, for which Vitals gets no other notice.
+    public static func record(kind: String?, recipient: String?, dead: String?, preview: String?) -> AgentMailMessage? {
+        guard kind == "dead_letter" else { return nil }
+        let to = (recipient ?? "").isEmpty ? "its recipient" : "@" + (recipient ?? "")
+        let why = (dead ?? "").isEmpty ? "no reason given" : dead ?? ""
+        let start = (preview ?? "").isEmpty ? "" : " It began: “\(preview ?? "")”"
+        return AgentMailMessage(from: agentMail, text: "Your mail to \(to) reached nobody: \(why).\(start)")
+    }
 
     enum CodingKeys: String, CodingKey {
         case from, text
