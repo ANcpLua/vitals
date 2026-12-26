@@ -12,8 +12,13 @@ final class AdapterSlices {
     let host: AdapterHost
     private var windows: [String: WindowSlot] = [:]
 
-    static var program: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/vitals-host") }
-    static var folder: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/adapters", isDirectory: true) }
+    /// `~/.local/bin/vitals` is a link into the app, and a process started through it has the link's folder as its bundle.
+    private static var contents: URL {
+        let binary = Bundle.main.executableURL ?? Bundle.main.bundleURL
+        return binary.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+    }
+    static var program: URL { contents.appendingPathComponent("MacOS/vitals-host") }
+    static var folder: URL { contents.appendingPathComponent("Resources/adapters", isDirectory: true) }
 
     init(host: AdapterHost? = nil) {
         self.host = host ?? AdapterHost(program: Self.program, folder: Self.folder)

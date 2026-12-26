@@ -122,7 +122,9 @@ pack() (
             python3 -I core/test/seal_test.py
             python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25
         fi
-        python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters" examples/adapters
+        python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters"
+        # One of the examples is slow on purpose. How soon it gets an answer out depends on what else the Mac does.
+        [[ -z ${CI:-} ]] || python3 -I adapters/check.py --host "$stage/core/vitals-host" examples/adapters
         python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapters"
         python3 scripts/test_credential_health.py
         python3 scripts/test_example_registry.py
@@ -135,9 +137,12 @@ pack() (
         "$products/mcp-selftest"
         "$app/Contents/MacOS/vitals" snapshot >/dev/null
         "$app/Contents/MacOS/vitals" numbers-selftest
-        # The packed app, its host and its adapters together, then an adapter from outside of it.
-        "$app/Contents/MacOS/vitals" adapters
-        "$app/Contents/MacOS/vitals" adapters examples/adapters
+        # The packed app, its host and its adapters together, called through a link as in ~/.local/bin. Then
+        # adapters from outside of it.
+        ln -s "$app/Contents/MacOS/vitals" "$stage/vitals"
+        "$stage/vitals" adapters
+        codesign --verify --deep --strict "$app"    # still, after its adapters have run
+        [[ -z ${CI:-} ]] || "$app/Contents/MacOS/vitals" adapters examples/adapters
         # The AppKit checks run from the build products: outside a bundle a process stays out of
         # the Dock, while the packed app shows there for half a second each time it starts.
         "$products/vitals" activation-selftest

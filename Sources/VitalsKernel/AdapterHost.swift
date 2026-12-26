@@ -85,6 +85,8 @@ public final class AdapterHost {
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = program
         process.arguments = [folder.path]
+        // An adapter runs inside the signed app. A file that Python leaves beside it would break the signature.
+        process.environment = ProcessInfo.processInfo.environment.merging(["PYTHONDONTWRITEBYTECODE": "1"]) { $1 }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
