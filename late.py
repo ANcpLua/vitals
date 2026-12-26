@@ -8,9 +8,9 @@ alone = True
 
 def one(kind):
     with Scene(itself=['tools', '700']) as scene:
-        app, end, times = scene.app.pid, time.monotonic() + 25, 0
+        app, end, times = scene.app.pid, time.monotonic() + (75 if kind == 'long' else 25), 0
         while time.monotonic() < end:
-            if kind == 'plain': time.sleep(0.2); continue
+            if kind in ('plain', 'long', 'rest'): time.sleep(0.2); continue
             rows = table()
             tools = [p for p, r in rows.items() if r[0] == app]
             if not tools: time.sleep(0.02); continue
@@ -24,14 +24,19 @@ def one(kind):
             except ProcessLookupError: continue
             times += 1
             time.sleep(1.0 if kind != 'quick' else random.uniform(0.05, 1.0))
+        if kind == 'rest':      # nothing is under way when the figures are taken
+            os.kill(app, signal.SIGSTOP)
+            time.sleep(3)
         rows = table()
         own = rows[scene.guard.pid][1]
         booked = scene.booked()
         rows = table()
-        used = sum(rows[p][1] for p in descendants(app, rows) if p != app) + scene.close()
-        print(f'{kind:6} stopped {times} times: used {used:.2f}, guard itself {own:.2f}, booked {booked:.2f}, too much {booked - used - own:+.2f}', flush=True)
+        parts = [round(rows[p][1], 2) for p in descendants(app, rows) if p != app]
+        waited = scene.close()
+        used = sum(parts) + waited
+        print(f'{kind:6} stopped {times} times: used {used:.2f}, guard itself {own:.2f}, booked {booked:.2f}, too much {booked - used - own:+.2f}, waited for {waited:.2f}, still there {parts}', flush=True)
 
 import concurrent.futures
-kinds = ['plain', 'tool', 'bar', 'quick'] * int(os.environ.get('TIMES', '3'))
+kinds = ['plain', 'long', 'rest'] * int(os.environ.get('TIMES', '3'))
 with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('AT_ONCE', '3'))) as pool: list(pool.map(one, kinds))
 control.kill()

@@ -85,7 +85,7 @@ pack() (
     digest=$(source_digest)
     core/build.sh "$stage/core"
     # Keep release compilation within the shared Mac's memory budget.
-        for n in 3 12; do echo "== $n scenes at once"; ENFORCE=core/test/enforce.py TIMES=6 AT_ONCE=$n python3 -I late.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin"; done
+        for n in 3; do echo "== $n scenes at once"; ENFORCE=core/test/enforce.py TIMES=6 AT_ONCE=$n python3 -I late.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin"; done
         exit 0
     swift build --jobs "${VITALS_BUILD_JOBS:-2}" --scratch-path "$stage/swift" -c release
     products=$(swift build --scratch-path "$stage/swift" -c release --show-bin-path)
