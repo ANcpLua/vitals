@@ -20,6 +20,9 @@ final class AgentsPanelModel: ObservableObject {
     @Published var armedExitKey: String?
     @Published var armedExitUntil: Date?
     @Published var exitingKeys: Set<String> = []
+    /// What the armed **Exit** would leave behind.
+    @Published private(set) var exitLeaves: String?
+    var leftBehind: @MainActor (AgentSessionRow) -> String? = { $0.leftBehind() }
     @Published var exitedMessages: [String: String] = [:]
 
     var onShadowChange: (@MainActor () -> Void)?
@@ -106,24 +109,14 @@ final class AgentsPanelModel: ObservableObject {
         }
     }
 
-    func exitKey(for row: AgentSessionRow) -> String? {
-        switch row.subject {
-        case .claude(let session, _) where session.kind == "interactive":
-            return "claude:\(session.sessionId)"
-        case .antigravity(let gemini, _):
-            return gemini.ownPID.map { "agy:\(gemini.sessionId):\($0)" }
-        default:
-            return nil
-        }
-    }
-
     func isExitArmed(for key: String) -> Bool {
         armedExitKey == key && (armedExitUntil ?? .distantPast) > Date()
     }
 
     func exitClicked(for row: AgentSessionRow) {
-        guard let key = exitKey(for: row), !exitingKeys.contains(key) else { return }
+        guard let key = row.exitKey, !exitingKeys.contains(key) else { return }
         guard isExitArmed(for: key) else {
+            exitLeaves = leftBehind(row)
             armedExitKey = key
             armedExitUntil = Date().addingTimeInterval(5)
             return
@@ -772,7 +765,7 @@ private struct AgentDrawer: View {
     var body: some View {
         let lines = model.detailLines(row, width: 520)
         let logPath = model.primaryTranscriptPath(for: row)
-        let exitKey = store.exitKey(for: row)
+        let exitKey = row.exitKey
 
         return VStack(alignment: .leading, spacing: 6) {
             Divider().opacity(0.22).padding(.vertical, 2)
@@ -815,6 +808,13 @@ private struct AgentDrawer: View {
                 .controlSize(.small)
                 .help("Copies the command that opens this conversation again")
                 .accessibilityLabel("Copy the command that resumes this session")
+            }
+
+            if let exitKey, let leaves = store.exitLeaves, store.isExitArmed(for: exitKey) {
+                Text("Exit leaves \(leaves)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             // In a narrow column the symbols go before the words do: two buttons that both say "Copy…" are no choice.

@@ -58,6 +58,7 @@ enum ClaudeCommands {
             let outcome = AgySessionExit.end(agy)
             Printer.out("session   \(agy.fallbackName) pid \(pid)  \(outcome.rawValue)")
             if outcome == .stillRunning { throw CommandError.failure("The agy session did not exit on SIGINT.") }
+            if outcome == .stillInMail { throw CommandError.failure("The window is closed, but agent-mail did not sign the chat out: mail still wakes it.") }
             return
         }
         throw CommandError.failure("No running Claude or standalone agy session has pid \(pid).")

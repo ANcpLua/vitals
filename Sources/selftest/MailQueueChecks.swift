@@ -246,6 +246,11 @@ func runMailQueueChecks() {
         expect(queue.summary == MailQueueSummary(unread: 8, unanswered: 1, yours: 2)
                && queue.elsewhere.map(\.count) == [1] && queue.elsewhere.first?.recipient == "@cloud-07",
                "the invented store counts \(queue.summary.text), elsewhere \(queue.elsewhere)")
+        let locals = [MailQueueFixture.builder, MailQueueFixture.reviewer, MailQueueFixture.docs]
+        expect(locals.map { store.unread(for: $0) } == locals.map { id in
+            unread.filter { $0.recipientID == id && [.waiting, .parked].contains($0.place) }.count
+        } && locals.contains { store.unread(for: $0) > 0 } && store.unread(for: "agy:nobody") == 0,
+               "the unread mail of one inbox is not what the window lists: \(locals.map { store.unread(for: $0) })")
         let request = queue.mails[0]
         expect(request.kind == .request && request.sender == "@builder" && request.recipient == "@reviewer"
                && request.text.contains("\n\nThe fourth row") && abs(request.sentAt.timeIntervalSince(now) + 180) < 1,

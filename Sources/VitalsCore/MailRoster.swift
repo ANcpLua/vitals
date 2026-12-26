@@ -129,7 +129,7 @@ extension AgentMailPeer {
             lastCallAt: hosted && state.lastCall > 0 ? Date(timeIntervalSince1970: state.lastCall) : nil,
             reachable: state.reachable, signedOut: signedOut,
             unreadCount: hosted ? state.unreadCount : 0, openRequests: hosted ? state.openRequests : 0,
-            reportTo: reportTo, chain: chain
+            reportTo: reportTo, reported: reported, chain: chain
         )
     }
 }
