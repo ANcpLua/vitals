@@ -257,6 +257,17 @@ public struct AgentMailClient: Sendable {
         return try await bridge(["_vitals-event", "--", target], body: text)
     }
 
+    /// Signs one local `agy` chat out (`agent-mail leave`), so that mail no longer wakes it, until the chat registers
+    /// again. Does nothing for a chat that has no inbox or is signed out. Blocks; call it off the main thread.
+    public func signOut(agyChat session: String) throws {
+        func isTheChat(_ other: String) -> Bool { other.lowercased() == session.lowercased() }
+        let peers = try JSONDecoder().decode([AgentMailPeer].self, from: run(["list", "--json", "--snapshot"], body: nil))
+        guard let peer = peers.first(where: { $0.harnessKind == .agy && isTheChat($0.session) }), peer.signedOut == nil else { return }
+        struct Left: Decodable { let session: String }
+        let left = try JSONDecoder().decode(Left.self, from: run(["leave", "@\(peer.name)"], body: nil))
+        guard isTheChat(left.session) else { throw AgentMailError.invalidResponse }
+    }
+
     private func bridge(_ arguments: [String], body: String? = nil) async throws -> Data {
         try Task.checkCancellation()
         return try await Self.blocking { try run(arguments, body: body) }

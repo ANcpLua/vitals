@@ -1018,7 +1018,11 @@ final class AgentCardView: NSView {
     private var hasSubtitle = false
     private var hasAlert = false
     private var armed: (key: String, until: Date)?
+    /// What the armed **Exit** would leave behind. The button says it in the width of its whole row.
+    private var exitLeaves: String?
+    private var exitTakesRow = false
     private var exiting: String?
+    var leftBehind: @MainActor (AgentSessionRow) -> String? = { $0.leftBehind() }
 
     var onToggleExpand: (@MainActor (String) -> Void)?
     var onHide: (@MainActor (String) -> Void)?
@@ -1229,22 +1233,13 @@ final class AgentCardView: NSView {
         onHide?(key)
     }
 
-    private var exitKey: String? {
-        guard let row else { return nil }
-        switch row.subject {
-        case .claude(let session, _) where session.kind == "interactive":
-            return "claude:\(session.sessionId)"
-        case .antigravity(let gemini, _):
-            return gemini.ownPID.map { "agy:\(gemini.sessionId):\($0)" }
-        default:
-            return nil
-        }
-    }
+    private var exitKey: String? { row?.exitKey }
 
     private func exitClicked() {
         guard let row, let key = exitKey else { return }
         guard let armed, armed.key == key, armed.until > Date() else {
             armed = (key, Date().addingTimeInterval(5))
+            exitLeaves = leftBehind(row)
             showExitState(key: key)
             return
         }
@@ -1280,12 +1275,20 @@ final class AgentCardView: NSView {
         let leaving = exiting == key
         let asking = armed?.key == key && (armed?.until ?? .distantPast) > Date()
         exitButton.setContent(symbol: leaving ? nil : "xmark.circle",
-                              title: leaving ? "Exiting…" : asking ? "Exit?" : "Exit")
+                              title: leaving ? "Exiting…" : asking ? ["Exit?", exitLeaves].compactMap(\.self).joined(separator: " ") : "Exit")
+        exitButton.showsWhatIsCut = asking
+        exitTakesRow = asking && exitLeaves != nil
+        drawerCopyButton.isHidden = !isExpanded || exitTakesRow
+        copyLogButton.isHidden = !isExpanded || exitTakesRow || logPath == nil
         exitButton.accentTone = asking ? .amber : .coral
         exitButton.isActive = asking
         exitButton.isEnabled = !leaving
         needsLayout = true
     }
+
+    private var buttons: [PillButton] { [copyButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton] }
+
+    override func accessibilityChildren() -> [Any]? { buttons.filter { !$0.isHidden } }
 
     override func accessibilityPerformPress() -> Bool {
         guard let row else { return false }
@@ -1526,7 +1529,7 @@ final class AgentCardView: NSView {
         if expanded, let key = exitKey {
             exitButton.isHidden = false
             exitButton.toolTip = key.hasPrefix("agy:")
-                ? "Click twice: copies the command that resumes this agy chat, then sends SIGINT"
+                ? "Click twice: copies the command that opens this agy chat again, then closes it, and mail wakes it no more"
                 : "Click twice: copies the command that resumes this session, then sends SIGINT"
             showExitState(key: key)
         } else {
@@ -1539,16 +1542,6 @@ final class AgentCardView: NSView {
         setAccessibilityRole(.button)
         setAccessibilityHelp("Press to expand or collapse agent details")
         setAccessibilityExpanded(expanded)
-        var children: [Any] = []
-        if isCard { children.append(copyButton) }
-        if expanded {
-            children.append(drawerCopyButton)
-            if !resumeButton.isHidden { children.append(resumeButton) }
-            if !copyLogButton.isHidden { children.append(copyLogButton) }
-            if !exitButton.isHidden { children.append(exitButton) }
-            if !hideButton.isHidden { children.append(hideButton) }
-        }
-        setAccessibilityChildren(children)
 
         frame.size.height = computedHeight()
         updateCardChrome()
@@ -1683,7 +1676,7 @@ final class AgentCardView: NSView {
                 copyLogButton.frame = NSRect(x: actionLeft, y: y, width: logBtnW, height: Self.actionBarHeight)
             }
             if !exitButton.isHidden {
-                let exitW = max(52, exitButton.fittingWidth)
+                let exitW = exitTakesRow ? innerW : max(52, exitButton.fittingWidth)
                 exitButton.frame = NSRect(x: rightEdge - exitW, y: y, width: exitW, height: Self.actionBarHeight)
             }
             if !hideButton.isHidden {
@@ -1697,7 +1690,6 @@ final class AgentCardView: NSView {
 extension AgentCardView: NSGestureRecognizerDelegate {
     func gestureRecognizer(_ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
         let point = cardSurface.convert(event.locationInWindow, from: nil)
-        let buttons = [copyButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton]
         return !buttons.contains { !$0.isHidden && $0.frame.contains(point) }
     }
 }

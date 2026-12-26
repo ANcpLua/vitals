@@ -146,6 +146,27 @@ private func checkAgyWindows() {
         }
         func alive(_ pid: Int32) -> Bool { running.contains { $0.processIdentifier == pid && $0.isRunning } }
 
+        // Stands in for agent-mail: it knows chats a and b, writes down what it is asked, and fails while `broken` is there.
+        let script = home.root.appendingPathComponent("agent-mail"), calls = home.root.appendingPathComponent("calls"), broken = home.root.appendingPathComponent("broken")
+        let peers = [a, b].map { #"{"name":"neon-\#($0.prefix(1))","label":"x","harness":"agy","session":"\#($0)","live":true,"cwd":""}"# }
+        try """
+            #!/bin/sh
+            echo "$*" >> '\(calls.path)'
+            [ "$1" = list ] && echo '[\(peers.joined(separator: ","))]' && exit
+            [ -e '\(broken.path)' ] && exit 1
+            [ "$2" = @neon-a ] && echo '{"session":"\(a)"}' || echo '{"session":"\(b)"}'
+            """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let mail = AgentMailClient(executable: script)
+        func end(_ session: GeminiSession, _ pids: [Int32]) -> AgySessionExit.Outcome {
+            AgySessionExit.end(session, home: home, agyPIDs: pids, mail: mail)
+        }
+        /// Whom agent-mail was asked to sign out since the last look.
+        func signedOut() -> [String] {
+            defer { try? FileManager.default.removeItem(at: calls) }
+            return ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.hasPrefix("leave ") }.map { String($0.dropFirst(6)) }
+        }
+
         try Data(#"{"pid":\#(getpid()),"port":50555}"#.utf8).write(to: home.sharedServerURL)
         let held = [try lock(a), try lock(b)]
         let logs = try ["cli-1.log", "cli-2.log"].map { try file(home.logDirectory.appendingPathComponent($0)) }
@@ -161,14 +182,26 @@ private func checkAgyWindows() {
         }
         // The first window goes to another chat after its card was drawn, and comes back.
         try logs[0].write(contentsOf: Data((stopped + shows(b, at: "08:00:01")).utf8))
-        let moved = AgySessionExit.end(card, home: home, agyPIDs: pids)
-        guard moved == .sharedServer, alive(first), chats(pids)[a]?.processText == "shared server", chats(pids)[a]?.ownPID == nil else {
+        let moved = end(card, pids)
+        guard moved == .sharedServer, signedOut().isEmpty, alive(first), chats(pids)[a]?.processText == "shared server", chats(pids)[a]?.ownPID == nil else {
             fail("Exit must leave a window alone that shows another chat now: \(moved)")
         }
         try logs[0].write(contentsOf: Data((line("08:00:02", "Stopping conversation stream") + shows(a, at: "08:00:03")).utf8))
-        let ended = AgySessionExit.end(card, home: home, agyPIDs: pids)
-        guard ended == .exited, !alive(first), alive(second) else {
-            fail("Exit on a shared-server chat must end its window and no other process: \(ended)")
+        let ended = end(card, pids), left = signedOut()
+        guard ended == .exited, left == ["@neon-a"], !alive(first), alive(second) else {
+            fail("Exit on a shared-server chat must end its window, sign that chat out and touch no other: \(ended) \(left)")
+        }
+        // The window closes, but agent-mail fails. Without a window the chat keeps its Exit, which then only signs it out.
+        guard let other = chats(pids)[b] else { fail("the second chat is gone") }
+        try Data().write(to: broken)
+        let half = end(other, pids)
+        try FileManager.default.removeItem(at: broken)
+        flock(held[1].fileDescriptor, LOCK_UN)
+        let later = GeminiSessionStore.loadAntigravity(home: home, agyPIDs: [getpid()], detachedSharedIDs: [b]).first { $0.sessionId == b }
+        guard half == .stillInMail, !alive(second), signedOut() == ["@neon-b"], let later, later.isDetached,
+              later.exitKey(getsMail: true) != nil, later.exitKey(getsMail: false) == nil,
+              end(later, [getpid()]) == .exited, signedOut() == ["@neon-b"] else {
+            fail("a chat that agent-mail did not sign out must say so and stay reachable for Exit: \(half)")
         }
         withExtendedLifetime(held) {}
 
@@ -190,12 +223,12 @@ private func checkAgyWindows() {
             let old = GeminiSession(environment: .antigravity, sessionId: chat, pid: server, status: .idle)
             let pids = [named, server, filed]
             guard let now = chats(pids)[chat], now.isSharedServer, now.ownPID == nil,
-                  AgySessionExit.end(old, home: home, agyPIDs: pids) == .sharedServer, alive(server) else {
+                  end(old, pids) == .sharedServer, signedOut().isEmpty, alive(server) else {
                 fail("no server may have Exit: \(chats(pids).values.map { $0.plainLine() })")
             }
         }
         guard let own = chats([alone])[f], own.ownPID == alone, own.processText == "pid \(alone)",
-              AgySessionExit.end(own, home: home, agyPIDs: [alone]) == .exited, !alive(alone), alive(named), alive(full) else {
+              end(own, [alone]) == .exited, signedOut().isEmpty, !alive(alone), alive(named), alive(full) else {
             fail("a chat with a process of its own must keep Exit")
         }
         GeminiSessionStore.clearCaches()
@@ -226,9 +259,6 @@ private func checkAgySessionExit() {
         let chat = GeminiSession(environment: .antigravity, sessionId: "a", pid: 5, status: .idle,
                                  isSharedServer: true, isDetached: detached, windowPID: window)
         guard chat.ownPID == nil else { fail("a detached chat has no window, and the server is nobody's window") }
-    }
-    guard AgySessionExit.end(shared) == .sharedServer else {
-        fail("AgySessionExit.end must refuse shared-server sessions without signalling")
     }
     let emptyRoot = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-agy-exit-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: emptyRoot) }

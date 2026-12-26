@@ -201,6 +201,13 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         return isSharedServer ? windowPID : pid
     }
 
+    /// What **Exit** acts on: the chat's own process, or for a chat without a window its place in agent-mail, when
+    /// mail still wakes it there. Nil where Exit has nothing to end. A chat that gets a new window gets a new key.
+    public func exitKey(getsMail: Bool) -> String? {
+        if let ownPID { return "agy:\(sessionId):\(ownPID)" }
+        return isDetached && getsMail ? "agy:\(sessionId):mail" : nil
+    }
+
     /// The process line of a card.
     public var processText: String? {
         if isDetached { return "detached on shared server" }

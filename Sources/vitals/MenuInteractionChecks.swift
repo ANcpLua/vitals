@@ -1231,9 +1231,39 @@ enum MenuInteractionChecks {
             detachedView.update(attachedModel.rows[0], model: attachedModel, expanded: true)
             guard detachedView.exitButton.isHidden != offered,
                   !attachedModel.copyText(for: attachedModel.rows[0]).contains("55099"),
-                  (AgentsPanelModel(section: attachedModel).exitKey(for: attachedModel.rows[0]) != nil) == offered else {
+                  (attachedModel.rows[0].exitKey != nil) == offered else {
                 throw CommandError.failure("A shared-server card offers Exit when its window is known, and only then: \(String(describing: window))")
             }
+        }
+        // A chat without a window has Exit while mail wakes it, and the question says what stays behind.
+        let mailedModel = ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now, gemini: [detachedSession], peers: [
+            AgentMailPeer(name: "neon-example-d", label: "x", harness: "agy", session: detachedSession.sessionId, live: true, cwd: "/example")
+        ])
+        let leaves = "12 unread mails, a report owed"
+        var signedOut: [String] = []
+        let mailedView = AgentCardView(width: 290, outerHorizontalInset: 6)
+        mailedView.copyText = { _ in }
+        mailedView.leftBehind = { _ in leaves }
+        mailedView.endAgySession = { session, finished in
+            signedOut.append(session.sessionId)
+            finished(.stillInMail)
+        }
+        mailedView.update(mailedModel.rows[0], model: mailedModel, expanded: true)
+        mailedView.exitButton.press()
+        mailedView.layoutSubtreeIfNeeded()
+        guard signedOut.isEmpty, mailedView.exitButton.currentTitle == "Exit? \(leaves)", mailedView.drawerCopyButton.isHidden,
+              mailedView.exitButton.frame.width > 220 else {
+            throw CommandError.failure("The question of Exit must say what stays behind: \(mailedView.exitButton.currentTitle)")
+        }
+        mailedView.exitButton.press()
+        guard signedOut == [detachedSession.sessionId], mailedView.exitButton.currentTitle == "Still gets mail", !mailedView.drawerCopyButton.isHidden else {
+            throw CommandError.failure("Exit on a chat without a window must sign it out, and say when that failed: \(mailedView.exitButton.currentTitle)")
+        }
+        let window = AgentsPanelModel(section: mailedModel)
+        window.leftBehind = { _ in leaves }
+        window.exitClicked(for: mailedModel.rows[0])
+        guard window.exitLeaves == leaves, window.isExitArmed(for: mailedModel.rows[0].exitKey ?? "") else {
+            throw CommandError.failure("The Agents window must say what Exit leaves behind.")
         }
         let usageSection = ClaudeSectionView(model: detachedModel, width: MenuBarController.menuWidth)
         usageSection.layoutSubtreeIfNeeded()

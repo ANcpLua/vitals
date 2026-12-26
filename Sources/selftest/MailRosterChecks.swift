@@ -68,14 +68,25 @@ func runMailRosterChecks() {
     expect(reading([human]).nextExpiry == nil, "the registration of @human, which Vitals renews itself, sets a timer")
     expect(reading([claude()], at: now + 60).nextExpiry == nil, "a lapsed registration sets a timer")
 
+    // What a chat leaves behind when it is ended.
+    func leaves(_ unread: Int, _ json: String = "") -> String? {
+        let peer = try? JSONDecoder().decode(AgentMailPeer.self, from: Data(#"{"name":"n","label":"n","harness":"agy","session":"s","live":true,"cwd":""\#(json)}"#.utf8))
+        return peer?.leftBehind(unread: unread)
+    }
+    expect(leaves(0) == nil && leaves(0, #","reportTo":"@boss","reported":true"#) == nil && leaves(0, #","reportTo":"@boss""#) == nil,
+           "a chat that owes nothing leaves something behind")
+    expect(leaves(1) == "1 unread mail" && leaves(2, #","reportTo":"@boss","reported":false"#) == "2 unread mails, a report owed",
+           "Exit does not say what a chat leaves behind")
+
     // The panel's list keeps agent-mail's names and takes the rest from the database.
     let listed = [
         AgentMailPeer(name: "claude-a", label: "A", harness: "claude", session: "a", live: true, cwd: "/work", address: "local-45", aliases: ["old"],
-                      reportTo: "@local-44", chain: ["@local-44", "@local-45"]),
+                      reportTo: "@local-44", reported: false, chain: ["@local-44", "@local-45"]),
         AgentMailPeer(name: "cloud-web", label: "web", harness: "cloud", session: "web", live: false, cwd: "", via: "claude.ai"),
     ]
+    expect((try? JSONDecoder().decode([AgentMailPeer].self, from: JSONEncoder().encode(listed))) == listed, "a saved roster lost a field")
     let taken = listed.taking(reading([claude(waiter: 77), hosted]).states)
-    expect(taken?[0].address == "local-45" && taken?[0].aliases == ["old"] && taken?[0].chain == ["@local-44", "@local-45"] && taken?[0].reportTo == "@local-44"
+    expect(taken?[0].address == "local-45" && taken?[0].aliases == ["old"] && taken?[0].chain == ["@local-44", "@local-45"] && taken?[0].reportTo == "@local-44" && taken?[0].reported == false
            && taken?[0].live == false && taken?[0].reachable == true
            && taken?[0].lastCallAt == nil, "an agent lost its name or its orderer, or kept its old state")
     expect(taken?[1].live == true && taken?[1].via == "claude.ai" && taken?[1].unreadCount == 2 && taken?[1].openRequests == 1
