@@ -144,6 +144,13 @@ extension ChecklistPanel {
               after.audit.contains(where: { $0.itemID == second.id && $0.text == second.text }) else {
             throw CommandError.failure("The list's activity kept the text of an item the person removed, or lost another item's.")
         }
+        // The agent that wrote the item hears that it was removed, and not what it said.
+        var cursors = ChecklistHumanEventStore.State(initialized: true, notifiedRevisions: [id: current.revision])
+        let told = ChecklistHumanEventDispatcher.planDispatches(for: [after], state: &cursors)
+        guard told.map(\.recipient) == [agent.name],
+              told.first?.text == "[vitals] \(id.prefix(8)) rev \(after.revision): You removed \(item.id.prefix(8))" else {
+            throw CommandError.failure("The line about a removed item reads: \(told.map(\.text)).")
+        }
         // An existing file in the archive folder must remain untouched on subsequent removals.
         let sentinel = archiveDir.appendingPathComponent("keep.txt")
         try "keep".write(to: sentinel, atomically: true, encoding: .utf8)
