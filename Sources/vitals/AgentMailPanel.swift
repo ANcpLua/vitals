@@ -105,6 +105,10 @@ final class AgentMailModel: ObservableObject {
         }
     }
     @Published var showingInbox = false
+    /// The window came back after a restart with the keyboard: the view puts it into the text. The focus is
+    /// SwiftUI's to give. Set from outside with `makeFirstResponder`, it was gone again on the installed app once
+    /// the window had filled, and a letter typed then reached Vitals and not the text (2026-12-26).
+    @Published var resumesTyping = false
     @Published private(set) var replyingTo: InboxRow? { didSet { draftChanged() } }
     @Published private(set) var sending = false
     @Published private(set) var listing = false
@@ -561,31 +565,7 @@ final class AgentMailPanel: NSPanel {
         }
         makeKeyAndOrderFront(nil)
         orderFrontRegardless()
-        resumeTyping()
-    }
-
-    /// SwiftUI builds the text's editor with the window's first layout, so this looks for it for a second.
-    private func resumeTyping(attempt: Int = 0) {
-        guard isVisible else { return }
-        if let editor = contentView.flatMap(Self.editor) {
-            makeFirstResponder(editor)
-            let end = NSRange(location: (editor.string as NSString).length, length: 0)
-            editor.setSelectedRange(end)
-            editor.scrollRangeToVisible(end)
-        } else if attempt < 20 {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(50))
-                self?.resumeTyping(attempt: attempt + 1)
-            }
-        }
-    }
-
-    private static func editor(in view: NSView) -> NSTextView? {
-        if let text = view as? NSTextView, text.isEditable { return text }
-        for child in view.subviews {
-            if let found = editor(in: child) { return found }
-        }
-        return nil
+        model.resumesTyping = true
     }
 
     override func becomeKey() {
@@ -636,6 +616,7 @@ private struct AgentMailBrowser: View {
     @ObservedObject var questions: AgentQuestionsModel
     let setPinned: (Bool) -> Void
     @MailViewState private var pinned: Bool
+    @FocusState private var typing: Bool
 
     init(model: AgentMailModel, questions: AgentQuestionsModel, initiallyPinned: Bool = false, setPinned: @escaping (Bool) -> Void) {
         self._model = ObservedObject(wrappedValue: model)
@@ -777,6 +758,7 @@ private struct AgentMailBrowser: View {
                             .font(.callout).foregroundStyle(.secondary)
                         TextEditor(text: $model.draft)
                             .font(.body)
+                            .focused($typing)
                             .accessibilityLabel("Message")
                             .overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.3)))
                         if model.draft.utf8.count > 16_000 {
@@ -798,6 +780,11 @@ private struct AgentMailBrowser: View {
                 }
             }
         }.padding(16)
+            .onChange(of: model.resumesTyping, initial: true) { _, resume in
+                guard resume else { return }
+                typing = true
+                model.resumesTyping = false
+            }
             .sheet(item: $model.discussion) { question in
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Chat about this").font(.headline)

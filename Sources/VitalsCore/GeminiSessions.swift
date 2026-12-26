@@ -87,8 +87,11 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
     public let environment: GeminiEnvironment
     /// Conversation UUID for `agy`, or the chat identifier from `/app/<id>` for `gemini.app`.
     public let sessionId: String
-    /// Local `agy` process holding the conversation lock, if resolved.
+    /// Local `agy` process holding the conversation lock, if resolved. For a chat on the shared server it is the
+    /// server, which has all of its chats.
     public let pid: Int32?
+    /// The terminal window of a chat on the shared server, when it is certain which process that is.
+    public let windowPID: Int32?
     public let title: String?
     /// Raw model identifier (for example `gemini-4-neon-xhigh` or `Gemini 4 Neon (XHigh)`).
     public let model: String?
@@ -157,7 +160,8 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         fullTranscriptPath: String? = nil,
         subagents: [SubagentTranscript] = [],
         isSharedServer: Bool = false,
-        isDetached: Bool = false
+        isDetached: Bool = false,
+        windowPID: Int32? = nil
     ) {
         self.environment = environment
         self.sessionId = sessionId
@@ -188,6 +192,20 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         self.subagents = subagents
         self.isSharedServer = environment == .antigravity && isSharedServer
         self.isDetached = environment == .antigravity && isSharedServer && isDetached
+        self.windowPID = self.isSharedServer && !self.isDetached && windowPID != pid ? windowPID : nil
+    }
+
+    /// The process that is this chat's alone, which **Exit** ends. Never the shared server.
+    public var ownPID: Int32? {
+        guard environment == .antigravity else { return nil }
+        return isSharedServer ? windowPID : pid
+    }
+
+    /// The process line of a card.
+    public var processText: String? {
+        if isDetached { return "detached on shared server" }
+        let own = ownPID.map { "pid \($0)" }
+        return isSharedServer ? ["shared server", own.map { "window " + $0 }].compactMap(\.self).joined(separator: " · ") : own
     }
 
     /// Compact model label such as `neon xhigh` for `gemini-4-neon-xhigh` or `Gemini 4 Neon (XHigh)`.
@@ -252,7 +270,8 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
             else if isSharedServer { parts.append("server") }
             if let displayModel { parts.append(displayModel) }
             parts.append(statusText)
-            if let pid { parts.append("pid \(pid)") }
+            if let pid { parts.append(isSharedServer ? "shared server pid \(pid)" : "pid \(pid)") }
+            if let windowPID { parts.append("window pid \(windowPID)") }
             if let cwd { parts.append(cwd) }
             parts.append("conversation \(sessionId)")
         case .geminiApp:

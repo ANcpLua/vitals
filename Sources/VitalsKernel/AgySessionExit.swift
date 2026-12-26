@@ -2,20 +2,29 @@ import Darwin
 import Foundation
 import VitalsCore
 
-/// Ends a running standalone Antigravity CLI (`agy`) session with SIGINT (measured 2026-12-23 on
+/// Ends the process of one running Antigravity CLI (`agy`) chat with SIGINT (measured 2026-12-23 on
 /// `agy 1.6.3`: 1x SIGINT exits cleanly with status 0; sent up to twice in case the first
 /// interrupts a running turn) and produces the shell command that resumes the conversation.
 ///
-/// Refuses to signal the shared local CLI server (`daemon/cli-server.json`), which hosts multiple
-/// conversations in one process.
+/// Of a chat on the shared local CLI server (`daemon/cli-server.json`) it ends the terminal window; the
+/// conversation stays on the server. It never signals the server, which has all of its chats in one process.
 public enum AgySessionExit {
     public enum Outcome: String, Sendable, Equatable {
         case exited
         case stillRunning = "still running"
-        /// No live standalone `agy` process holds this conversation's presence lock.
+        /// No live standalone `agy` process holds this conversation's presence lock, or its window shows another chat.
         case notRunning = "not running"
-        /// The conversation is owned by the shared local CLI server; never killed from one row.
+        /// Only the shared local CLI server is known for the conversation; never killed from one row.
         case sharedServer = "shared server"
+
+        /// What the button says afterwards.
+        public var title: String {
+            switch self {
+            case .exited, .notRunning: "Exited"
+            case .stillRunning: "Still running"
+            case .sharedServer: "Not ended"
+            }
+        }
     }
 
     /// One shell line that resumes the Antigravity conversation in its folder.
@@ -30,27 +39,21 @@ public enum AgySessionExit {
         return base
     }
 
-    /// Sends SIGINT up to twice to the standalone `agy` process holding `presence/<id>.lock`.
+    /// Sends SIGINT up to twice to the process that is this chat's alone: the standalone `agy` holding
+    /// `presence/<id>.lock`, or the window of a chat on the shared server. The chats are read again right before, so
+    /// what the card showed does not decide.
     public static func end(
         _ session: GeminiSession,
         home: GeminiHome = GeminiHome(),
+        agyPIDs: [Int32]? = nil,
         wait: TimeInterval = 5
     ) -> Outcome {
-        guard session.environment == .antigravity, let pid = session.pid, pid > 1 else {
-            return .notRunning
+        guard let pid = session.ownPID, pid > 1 else {
+            return session.isSharedServer ? .sharedServer : .notRunning
         }
-        if session.isSharedServer {
-            return .sharedServer
-        }
-        if let server = GeminiSessionStore.liveSharedServer(home: home), server.pid == pid {
-            return .sharedServer
-        }
-        let lockURL = home.presenceDirectory.appendingPathComponent("\(session.sessionId).lock")
-        let lockPath = GeminiSessionStore.canonicalPath(lockURL)
-        let owners = GeminiSessionStore.openLockPIDs(for: [pid], in: home.presenceDirectory)
-        guard owners[lockPath] == pid else {
-            return .notRunning
-        }
+        let running = agyPIDs ?? GeminiSessionStore.runningAgyPIDs()
+        let now = GeminiSessionStore.loadAntigravity(home: home, agyPIDs: running).first { $0.id == session.id }
+        guard now?.ownPID == pid else { return now?.isSharedServer == true ? .sharedServer : .notRunning }
         for _ in 0..<2 {
             discardLostOutput(pid)
             guard kill(pid, SIGINT) == 0 else { break }

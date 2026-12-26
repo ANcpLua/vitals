@@ -110,8 +110,8 @@ final class AgentsPanelModel: ObservableObject {
         switch row.subject {
         case .claude(let session, _) where session.kind == "interactive":
             return "claude:\(session.sessionId)"
-        case .antigravity(let gemini, _) where gemini.pid != nil && !gemini.isSharedServer:
-            return "agy:\(gemini.sessionId)"
+        case .antigravity(let gemini, _):
+            return gemini.ownPID.map { "agy:\(gemini.sessionId):\($0)" }
         default:
             return nil
         }
@@ -147,7 +147,7 @@ final class AgentsPanelModel: ObservableObject {
             endAgySession(gemini) { [weak self] outcome in
                 guard let self else { return }
                 self.exitingKeys.remove(key)
-                self.exitedMessages[key] = outcome == .stillRunning ? "Still running" : "Exited"
+                self.exitedMessages[key] = outcome.title
             }
         default:
             exitingKeys.remove(key)
@@ -782,9 +782,7 @@ private struct AgentDrawer: View {
                     switch row.subject {
                     case .claude(let s, _): return "\(ws) · pid \(s.pid)"
                     case .antigravity(let g, _):
-                        if g.isDetached { return "\(ws) · detached on shared server" }
-                        if let pid = g.pid { return "\(ws) · pid \(pid)" }
-                        return ws
+                        return [ws, g.processText].compactMap(\.self).joined(separator: " · ")
                     default: return ws
                     }
                 }()
