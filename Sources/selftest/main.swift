@@ -686,6 +686,7 @@ runWebChatShadowChecks()
 runAgentSessionCopyChecks()
 runTranscriptLedgerChecks()
 runMailQueueChecks()
+runMailArchiveChecks()
 runComposeDraftChecks()
 
 do {

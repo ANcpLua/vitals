@@ -39,6 +39,13 @@ final class MailQueueModel: ObservableObject {
     var isInView: @MainActor () -> Bool = { true }
 
     @Published private(set) var queue = MailQueue.empty
+    /// Alexander's archive: mail that ended chats left unread. Its mail is read only while the
+    /// window shows the archive; the queue needs how much it holds.
+    @Published private(set) var archive = MailArchive.empty
+    /// How much the archive holds, or nil for an agent-mail that keeps none.
+    @Published private(set) var archiveCount: MailArchive.Count?
+    /// The window lists the archive in place of the mail that is on its way.
+    @Published private(set) var showsArchive = false
     @Published private(set) var problem: String?
     /// The problem is that agent-mail has made no store yet: nothing is wrong, there is no mail.
     @Published private(set) var storeMissing = false
@@ -117,6 +124,25 @@ final class MailQueueModel: ObservableObject {
         return focus.map { current.only($0.inboxID) } ?? current
     }
 
+    /// The archive as the window lists it, without the removed mail whose time for Undo is over.
+    var shownArchive: MailArchive { archive.current(at: now) }
+
+    /// The mail of the view the window is in, as the store holds it.
+    private var stored: [QueuedMail] { showsArchive ? archive.mails : queue.mails }
+
+    /// The mail of the view the window is in, without the removed mail whose time for Undo is over.
+    private var listed: [QueuedMail] { showsArchive ? shownArchive.mails : queue.current(at: now).mails }
+
+    /// Switches between the mail that is on its way and the archive. The archive's mail is read
+    /// when the window turns to it and let go when it turns back.
+    func showArchive(_ on: Bool) {
+        guard on != showsArchive else { return }
+        showsArchive = on
+        selection = nil
+        if on { focus = nil } else { archive = .empty }
+        Task { await reload() }
+    }
+
     func onOpen() {
         guard !isOpen else { return }
         isOpen = true
@@ -160,6 +186,9 @@ final class MailQueueModel: ObservableObject {
         readAgain = false
         selection = nil
         keepsRemoved = false
+        showsArchive = false
+        archive = .empty
+        archiveCount = nil
         queue = .empty
         opened = nil
         openedLeft = false
@@ -174,6 +203,8 @@ final class MailQueueModel: ObservableObject {
     }
 
     func show(only focus: Focus?) {
+        // One chat's mail is asked for from another window: that is mail on its way.
+        if focus != nil { showArchive(false) }
         guard focus != self.focus else { return }
         self.focus = focus
         if let selection, !shown.mails.contains(where: { $0.id == selection }) { self.selection = nil }
@@ -197,7 +228,10 @@ final class MailQueueModel: ObservableObject {
 
     private func readOnce(onlyIfChanged: Bool) async {
         let store = store
-        let result = await Task.detached(priority: .utility) { store.read(onlyIfChanged: onlyIfChanged) }.value
+        let wantsArchive = showsArchive
+        let result = await Task.detached(priority: .utility) {
+            store.read(onlyIfChanged: onlyIfChanged, archive: wantsArchive)
+        }.value
         guard isOpen else { return }
         now = Date()
         // The time for Undo ends without a change in the store: the open mail is out for good then.
@@ -212,10 +246,20 @@ final class MailQueueModel: ObservableObject {
                                   removing: remover?.center.underwayKeys ?? [], truncated: snapshot.truncated) { names($0) }
             if fresh != queue { queue = fresh }
             if keepsRemoved != snapshot.keepsRemoved { keepsRemoved = snapshot.keepsRemoved }
+            let count = snapshot.archive.map { MailArchive.Count(total: $0.total, neverRead: $0.neverRead) }
+            if archiveCount != count { archiveCount = count }
+            // The read may have begun in the other view: then the next one brings what is shown now.
+            if showsArchive, wantsArchive {
+                let kept = MailArchive(rows: snapshot.archive?.rows ?? [], peers: snapshot.peers,
+                                       count: count ?? MailArchive.Count(total: 0, neverRead: 0),
+                                       truncated: snapshot.archive?.truncated ?? false) { names($0) }
+                if kept != archive { archive = kept }
+            }
             if problem != nil { problem = nil }
             if storeMissing { storeMissing = false }
         case .failure(let error):
             if !queue.isEmpty { queue = .empty }
+            if !archive.isEmpty { archive = .empty }
             if problem != error.message { problem = error.message }
             if storeMissing != (error == .missing) { storeMissing = error == .missing }
             if !loaded { loaded = true }
@@ -225,7 +269,7 @@ final class MailQueueModel: ObservableObject {
         }
         if !loaded { loaded = true }
         guard let selection else { return }
-        if let current = queue.current(at: now).mails.first(where: { $0.id == selection }) {
+        if let current = listed.first(where: { $0.id == selection }) {
             if opened != current { opened = current }
             if openedLeft { openedLeft = false }
         } else if opened != nil, !openedLeft {
@@ -237,7 +281,7 @@ final class MailQueueModel: ObservableObject {
         notice = nil
         removalArmed = nil
         openedLeft = false
-        opened = selection.flatMap { id in queue.current(at: now).mails.first { $0.id == id } }
+        opened = selection.flatMap { id in listed.first { $0.id == id } }
     }
 
     /// A long message's mail carries its first line; this is all of it once it was read.
@@ -296,8 +340,8 @@ final class MailQueueModel: ObservableObject {
     /// Whether Undo can put this removed mail back now. The store's present row decides, and not
     /// the copy the window opened earlier.
     func undoOffered(for mail: QueuedMail) -> Bool {
-        guard remover != nil, let listed = queue.mails.first(where: { $0.id == mail.id }) else { return false }
-        return MailRemoval.canUndo(listed, now: now)
+        guard remover != nil, let kept = stored.first(where: { $0.id == mail.id }) else { return false }
+        return MailRemoval.canUndo(kept, now: now)
     }
 
     /// Undo. agent-mail puts the mail back where it was, and the window stays on it.
@@ -311,7 +355,7 @@ final class MailQueueModel: ObservableObject {
             await self.reload()
             // Mail to a web chat is back under a new ID: the selection follows it there.
             if let back = restored.back, back != mail.id, self.selection == mail.id,
-               self.queue.mails.contains(where: { $0.id == back }) {
+               self.stored.contains(where: { $0.id == back }) {
                 self.selection = back
             }
         }
@@ -332,15 +376,19 @@ extension QueuedMail.Place {
         case .unanswered: "questionmark.bubble"
         case .removing: "arrow.uturn.backward.circle"
         case .removed: "trash"
+        case .neverRead: "envelope.badge"
+        case .maybeRead: "eye"
         }
     }
 
     /// System colours, so that light, dark and Increase Contrast each get their own shade.
     var tint: Color {
         switch group {
-        case .unread: Color(nsColor: .systemBlue)
-        case .unanswered, .removed: Color(nsColor: .secondaryLabelColor)
-        case .yours: Color(nsColor: .systemOrange)
+        case .unread?: Color(nsColor: .systemBlue)
+        case .unanswered?, .removed?: Color(nsColor: .secondaryLabelColor)
+        case .yours?: Color(nsColor: .systemOrange)
+        // In the archive: what nobody read is unread mail, and what may have been read steps back.
+        case nil: self == .neverRead ? Color(nsColor: .systemBlue) : Color(nsColor: .secondaryLabelColor)
         }
     }
 }
@@ -657,18 +705,20 @@ struct MailQueueView: View {
 
     var body: some View {
         let shown = model.shown
+        let archive = model.shownArchive
+        let nothing = model.showsArchive ? archive.isEmpty : shown.isEmpty
         VStack(alignment: .leading, spacing: 0) {
-            header(shown)
+            header(shown, archive)
             Divider()
-            if shown.isEmpty, model.opened == nil {
+            if nothing, model.opened == nil {
                 // Nothing to list and nothing open: the one line stands in the middle of the window.
-                list(shown)
+                list(shown, archive)
             } else {
                 // The list keeps its share of the window whatever is selected. A split view moved
                 // its divider with the content: 300 points wide with no mail open, 430 with one.
                 GeometryReader { space in
                     HStack(spacing: 0) {
-                        list(shown)
+                        list(shown, archive)
                             .frame(width: Self.listWidth(in: space.size.width))
                             .frame(maxHeight: .infinity)
                         Divider()
@@ -678,7 +728,7 @@ struct MailQueueView: View {
                 }
             }
             Divider()
-            Text("Mail between two web chats, and mail the relay still holds for this Mac, is not in agent-mail's store on this Mac and is not listed.")
+            Text(model.showsArchive ? Self.archiveFoot : Self.queueFoot)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -694,24 +744,59 @@ struct MailQueueView: View {
         min(max((total * 0.42).rounded(), 300), 420)
     }
 
-    private func header(_ shown: MailQueue) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    static let queueFoot = "Mail between two web chats, and mail the relay still holds for this Mac, is not in agent-mail's store on this Mac and is not listed."
+    static let archiveFoot = "The archive is in agent-mail's store on this Mac. No agent and no web chat can list it; `agent-mail _archive` in your own terminal prints the same."
+    static let queueTitle = "Mail between agents that is on its way"
+    static let archiveTitle = "Archive: mail that ended chats left unread"
+    static let showArchiveTitle = "Show the archive"
+    static let showQueueTitle = "Show the queue"
+
+    private func header(_ shown: MailQueue, _ archive: MailArchive) -> some View {
+        let counts = model.showsArchive ? archive.count.text : shown.summary.text
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Mail between agents that is on its way")
+                        Text(model.showsArchive ? Self.archiveTitle : Self.queueTitle)
                             .font(.headline)
-                        Text("Your own mailbox is in Messages, and held mail is decided in Waiting for you.")
+                        Text(model.showsArchive
+                            ? "agent-mail moves a chat's unread mail here a day after the chat ended. No chat reads it, and only you remove it."
+                            : "Your own mailbox is in Messages, and held mail is decided in Waiting for you.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Text(shown.summary.text)
+                    Text(counts)
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .accessibilityLabel("In this list: \(shown.summary.text)")
+                        .accessibilityLabel("In this list: \(counts)")
                 }
                 MailQueueLockButton(lock: model.lock) { model.toggleLock() }
+            }
+            // The way to the archive and back. It stands in both views at the same place, and is
+            // there only where agent-mail keeps an archive.
+            if model.showsArchive {
+                HStack(spacing: 8) {
+                    Label("Mail that is on its way is in the queue.", systemImage: "tray.and.arrow.down")
+                        .font(.callout)
+                    Spacer()
+                    MailQueueButton(Self.showQueueTitle, keyboardGoesTo: .list) { model.showArchive(false) }
+                }
+                if archive.truncated {
+                    Label("Only the \(MailQueueStore.archiveLimit.formatted()) mails archived last are listed. Older ones come into the list as you remove these.",
+                          systemImage: "ellipsis.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if let count = model.archiveCount {
+                HStack(spacing: 8) {
+                    Label("Archive of what ended chats left unread: \(count.text).", systemImage: "archivebox")
+                        .font(.callout)
+                    Spacer()
+                    MailQueueButton(Self.showArchiveTitle, keyboardGoesTo: .list) { model.showArchive(true) }
+                }
             }
             if model.isTestQueue {
                 Label("Test queue: invented mail from the folder that \(MailQueueStore.directoryKey) names.",
@@ -727,7 +812,7 @@ struct MailQueueView: View {
                     MailQueueButton("Show all mail", keyboardGoesTo: .list) { model.show(only: nil) }
                 }
             }
-            if shown.truncated {
+            if shown.truncated, !model.showsArchive {
                 Label("Only the newest \(MailQueueStore.rowLimit.formatted()) mails are listed. Older ones are in agent-mail's store and not shown, so mail at the relay that did not pass through this Mac is not counted.",
                       systemImage: "ellipsis.circle")
                     .font(.caption)
@@ -752,12 +837,18 @@ struct MailQueueView: View {
         .padding(.vertical, 10)
     }
 
+    /// The archive's mail is read when the window turns to it: until then the store's count says
+    /// that there is some.
+    private func awaitsArchive(_ archive: MailArchive) -> Bool {
+        model.showsArchive && archive.isEmpty && model.problem == nil && (model.archiveCount?.total ?? 0) > 0
+    }
+
     @ViewBuilder
-    private func list(_ shown: MailQueue) -> some View {
-        if shown.isEmpty {
+    private func list(_ shown: MailQueue, _ archive: MailArchive) -> some View {
+        if model.showsArchive ? archive.isEmpty : shown.isEmpty {
             VStack(spacing: 6) {
-                if model.loaded {
-                    Image(systemName: "tray")
+                if model.loaded, !awaitsArchive(archive) {
+                    Image(systemName: model.showsArchive ? "archivebox" : "tray")
                         .font(.title)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
@@ -768,11 +859,30 @@ struct MailQueueView: View {
                 } else {
                     ProgressView()
                         .controlSize(.small)
-                        .accessibilityLabel("Reading the mail queue")
+                        .accessibilityLabel(model.showsArchive ? "Reading the archive" : "Reading the mail queue")
                 }
             }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.showsArchive {
+            List(selection: $model.selection) {
+                ForEach(MailArchive.List.allCases, id: \.self) { list in
+                    let mails = archive.mails(in: list)
+                    if !mails.isEmpty {
+                        Section {
+                            ForEach(mails) { mail in
+                                MailQueueRowView(mail: mail, now: model.now)
+                                    .tag(mail.id)
+                            }
+                        } header: {
+                            MailQueueHeading("\(list.title) · \(mails.count)")
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .accessibilityLabel("Archived mail")
+            .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .list && model.selection == nil, inset: 2))
         } else {
             List(selection: $model.selection) {
                 ForEach(QueuedMail.Group.allCases, id: \.self) { group in
@@ -811,6 +921,9 @@ struct MailQueueView: View {
     }
 
     private var emptyText: String {
+        if model.showsArchive {
+            return "The archive is empty. Unread mail of a chat that ended comes here a day after its end."
+        }
         if let focus = model.focus {
             return "No mail waits for \(focus.name), and none it sent is unread or unanswered."
         }
@@ -822,7 +935,7 @@ struct MailQueueView: View {
         if let mail = model.opened {
             MailQueueDetailView(model: model, mail: mail, left: model.openedLeft)
         } else {
-            Text(model.shown.mails.isEmpty ? "" : "Select a mail to read it.")
+            Text((model.showsArchive ? model.shownArchive.isEmpty : model.shown.mails.isEmpty) ? "" : "Select a mail to read it.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -984,6 +1097,7 @@ private struct MailQueueDetailView: View {
         let age = Format.age(since: mail.sentAt, now: model.now)
         return "sent \(mail.sentAt.formatted(date: .abbreviated, time: .shortened))"
             + (age == "just now" ? " · just now" : " · \(age) ago")
+            + (mail.archivedAt.map { " · archived \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "")
     }
 
     private var names: some View {
@@ -1024,7 +1138,7 @@ private struct MailQueueDetailView: View {
             }
             // Why it left is known only where Alexander's removal took it out.
             let removed = MailRemoval.wasRemoved(mail, after: model.removalOutcome(for: mail))
-            let departure = MailRemoval.departure(removed: removed)
+            let departure = MailRemoval.departure(removed: removed, archived: mail.isArchived)
             // While agent-mail keeps a removed mail, Undo puts it back, until this time of day.
             let undoUntil: String? = !left && MailRemoval.canUndo(mail, now: model.now)
                 ? mail.undoUntil?.formatted(date: .omitted, time: .shortened) : nil
@@ -1037,11 +1151,12 @@ private struct MailQueueDetailView: View {
                     .font(.callout.weight(.medium))
                     .foregroundStyle(left ? Color(nsColor: .secondaryLabelColor) : mail.place.tint)
                 MailQueueChip(mail.kind.word)
+                if mail.isArchived, mail.automatic, mail.kind.isPeerMail { MailQueueChip("quiet note") }
                 if mail.urgent { MailQueueChip("urgent") }
                 if mail.longText != nil { MailQueueChip("long") }
             }
             .accessibilityElement(children: .combine)
-            Text(left ? departure.sentence : mail.place.sentence(recipient: mail.recipient))
+            Text(left ? departure.sentence : mail.sentence)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1111,7 +1226,7 @@ private struct MailQueueDetailView: View {
     @ViewBuilder
     private var removal: some View {
         if let outcome = model.removalOutcome(for: mail) {
-            Label(outcome.sentence(recipient: mail.recipient),
+            Label(MailRemoval.sentence(of: outcome, for: mail),
                   systemImage: outcome.took ? "trash" : outcome == .restored ? "arrow.uturn.backward"
                       : outcome.isFinal ? "exclamationmark.circle" : "hourglass")
                 .font(.callout)
@@ -1140,7 +1255,9 @@ private struct MailQueueDetailView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                MailQueueButton("Remove…", help: "Asks first. The mail is removed only if \(mail.recipient) has not read it.",
+                MailQueueButton("Remove…",
+                                help: mail.isArchived ? "Asks first. The mail then leaves your archive."
+                                    : "Asks first. The mail is removed only if \(mail.recipient) has not read it.",
                                 keyboardGoesTo: .button("Keep")) {
                     model.armRemoval(of: mail)
                 }
