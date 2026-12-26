@@ -132,8 +132,8 @@ Incoming messages appear in **Inbox**. **Keep on top** pins the window above oth
 
 **Mail queue** shows what the agents wrote to each other and what nobody has read or answered
 yet, and lets you take a mail back while it is unread. Your own mailbox is not in it. The window
-reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists, oldest
-mail first:
+reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists, each with
+its newest mail first:
 
 - **Not read yet**: mail in a local agent's inbox (`waits`, or `waits quietly` when it does not
   wake the chat), mail a hook has shown while the chat's log has not confirmed that it arrived
@@ -143,6 +143,10 @@ mail first:
 - **Read, no answer yet**: a request its recipient has read and not answered.
 - **Waiting for you**: held and stopped mail. It is listed to be read; you release, drop,
   continue or dismiss it in **Waiting for you** of the checklist window, as before.
+
+A row calls a chat by the name agents write to, which is its number on this Mac
+(`@localWorker-35`) or a web chat's `@cloud-17`, as agent-mail's own list does. The opened mail
+adds the chat's other name below: its session's name, or the web chat's own.
 
 Select a mail to read it. The right half names sender, recipient and time, says in a sentence
 where the mail is, and shows the text, which you can select or take with **Copy text**. A long
@@ -174,7 +178,16 @@ agent-mail's own records such as a dead letter; the window says why in each case
 With the keyboard, the arrow keys move through the list, and Tab goes from the list to the
 mail's text, to each button and back to the list; Shift-Tab goes the other way and Space
 presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
-or off. A frame shows where the keyboard is; in the list the selected row's colour does.
+or off. A frame shows where the keyboard is; in the list the selected row's colour does. When a
+press with Space replaces the button, the keyboard goes on to what follows: from **Remove…** to
+**Keep**, so that a second Space removes nothing, from **Keep** back to **Remove…**, and from
+**Show the whole long message** to the text.
+
+An agent reads the same list with `vitals mail-queue`: the three lists in the window's order,
+both names of each chat, the words on each row and the sentence that says where the mail is,
+as JSON. It prints no mail text; a chat reads its own mail with agent-mail. A dead letter's
+reason is printed where agent-mail wrote it; one a chat wrote itself is mail text and stays in
+the window.
 
 The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
 keeps nothing between two menus. The open window asks the store every two seconds whether
@@ -186,7 +199,7 @@ agent-mail on that folder alone, and mail to a web chat cannot be taken back the
 test queue has no relay.
 
 ```sh
-swift run selftest mail-queue-fixture /absolute/folder
+swift run selftest mail-queue-fixture /absolute/folder      # add a number for so many more unread notes
 defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder
 launchctl kickstart -k "gui/$(id -u)/dev.ancplua.vitals"
 ```
@@ -414,8 +427,8 @@ remotes surface a non-fatal inline warning without failing the local clip.
 | Dotfiles | The button shows **In sync** or how many checks failed. The window lists deployed files, Brewfile dependencies and the checkout's upstream status. Results are reused for five minutes. **Check Again** refreshes them immediately. |
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
-`vitals adapters`, `vitals checklist list` or `vitals dotfiles` for the corresponding terminal
-view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
+`vitals adapters`, `vitals checklist list`, `vitals mail-queue` or `vitals dotfiles` for the
+corresponding terminal view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
 Anthropic agent key. The shared credential skill resolves its file on demand for
 Claude Code API work. See [credential setup](docs/agent-setup.md#restore-local-credentials).
 For development and release checks, read [CLAUDE.md](CLAUDE.md).

@@ -451,9 +451,63 @@ final class MailQueuePanel: NSPanel {
     }
 
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        // The keyboard went to a view by a key or a click: nothing is owed to a pressed button any more.
+        if responder is NSView { keyboardWish = nil }
         let made = super.makeFirstResponder(responder)
         noteKeyboardPlace()
         return made
+    }
+
+    /// Where the keyboard goes when a button is pressed while it has the keyboard and then leaves
+    /// the window. macOS leaves the keyboard with no view then: after Space on **Remove…** no
+    /// frame was to be seen on the Mac, and Tab began at the list again (2026-12-26).
+    enum KeyboardHeir: Equatable {
+        /// The button with this title, once it is in the window.
+        case button(String)
+        case text
+        case list
+    }
+
+    private var keyboardWish: (heir: KeyboardHeir, since: Date)?
+
+    /// A button was pressed while it had the keyboard.
+    func keyboardFollows(_ heir: KeyboardHeir) {
+        keyboardWish = (heir, Date())
+        grantKeyboardWish()
+    }
+
+    /// Gives the keyboard to the view a pressed button named, if it is in the window by now. A
+    /// button calls this when it arrives. A wish nothing answered within two seconds is dropped,
+    /// so that no later button takes the keyboard for a press long ago.
+    func grantKeyboardWish() {
+        guard keyboardWish != nil else { return }
+        // Buttons come and go inside a SwiftUI update: look once it is over.
+        Task { @MainActor [weak self] in
+            guard let self, let wish = self.keyboardWish else { return }
+            guard Date().timeIntervalSince(wish.since) < 2 else {
+                self.keyboardWish = nil
+                return
+            }
+            guard let view = self.view(for: wish.heir) else { return }
+            self.keyboardWish = nil
+            _ = self.makeFirstResponder(view)
+        }
+    }
+
+    private func view(for heir: KeyboardHeir) -> NSView? {
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+        let all = contentView.map(views(in:)) ?? []
+        switch heir {
+        case .button(let title):
+            return all.first { view in
+                guard let button = view as? MailQueueKeyButton else { return false }
+                return button.title == title && button.canBecomeKeyView
+            }
+        case .text:
+            return all.first { $0.identifier == Self.textIdentifier }
+        case .list:
+            return all.first { $0 is NSTableView }
+        }
     }
 
     override func becomeKey() {
@@ -601,7 +655,7 @@ struct MailQueueView: View {
                           systemImage: "line.3.horizontal.decrease.circle")
                         .font(.callout)
                     Spacer()
-                    MailQueueButton("Show all mail") { model.show(only: nil) }
+                    MailQueueButton("Show all mail", keyboardGoesTo: .list) { model.show(only: nil) }
                 }
             }
             if shown.truncated {
@@ -781,10 +835,10 @@ struct MailQueueRowView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                 HStack(spacing: 5) {
-                    MailQueueChip(mail.place.word)
-                    if mail.kind != .message { MailQueueChip(mail.kind.word) }
-                    if mail.urgent { MailQueueChip("urgent") }
-                    if mail.longText != nil { MailQueueChip("long") }
+                    // The same words `vitals mail-queue` prints for this mail.
+                    ForEach(Array(mail.tags.enumerated()), id: \.offset) { tag in
+                        MailQueueChip(tag.element)
+                    }
                 }
             }
         }
@@ -841,6 +895,15 @@ private struct MailQueueDetailView: View {
                     sentLine
                 }
             }
+            if let otherNames = mail.otherNames {
+                // The row and the line above call a chat by the name agents write to. This is the
+                // name Alexander knows it by: its session's, or a web chat's own.
+                Text(otherNames)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 6) {
                 Label(left ? "left the queue" : mail.place.word, systemImage: left ? "checkmark.circle" : mail.place.symbol)
                     .font(.callout.weight(.medium))
@@ -871,7 +934,7 @@ private struct MailQueueDetailView: View {
                     Label("agent-mail no longer keeps the full text of this long message.", systemImage: "exclamationmark.triangle")
                         .font(.callout)
                 } else {
-                    MailQueueButton("Show the whole long message") { model.loadFullText(of: mail) }
+                    MailQueueButton("Show the whole long message", keyboardGoesTo: .text) { model.loadFullText(of: mail) }
                 }
             }
             removal
@@ -917,8 +980,9 @@ private struct MailQueueDetailView: View {
                     Text("Remove it before \(mail.recipient) reads it? This cannot be undone.")
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
-                    MailQueueButton("Remove", destructive: true) { model.remove(mail) }
-                    MailQueueButton("Keep") { model.keepMail() }
+                    // The keyboard arrives on Keep, so that a second Space removes nothing.
+                    MailQueueButton("Remove", destructive: true, keyboardGoesTo: .list) { model.remove(mail) }
+                    MailQueueButton("Keep", keyboardGoesTo: .button("Remove…")) { model.keepMail() }
                 }
             case .offered:
                 if mail.place == .removing, model.removalOutcome(for: mail) == nil {
@@ -927,7 +991,8 @@ private struct MailQueueDetailView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                MailQueueButton("Remove…", help: "Asks first. The mail is removed only if \(mail.recipient) has not read it.") {
+                MailQueueButton("Remove…", help: "Asks first. The mail is removed only if \(mail.recipient) has not read it.",
+                                keyboardGoesTo: .button("Keep")) {
                     model.armRemoval(of: mail)
                 }
             case .underway:
@@ -955,17 +1020,21 @@ struct MailQueueButton: View {
     let destructive: Bool
     /// What VoiceOver says after the title, where the title alone does not say what a press does.
     let help: String?
+    /// Where the keyboard goes when a press with a key makes this button leave the window.
+    let heir: MailQueuePanel.KeyboardHeir?
     let action: @MainActor () -> Void
 
-    init(_ title: String, destructive: Bool = false, help: String? = nil, action: @escaping @MainActor () -> Void) {
+    init(_ title: String, destructive: Bool = false, help: String? = nil,
+         keyboardGoesTo heir: MailQueuePanel.KeyboardHeir? = nil, action: @escaping @MainActor () -> Void) {
         self.title = title
         self.destructive = destructive
         self.help = help
+        self.heir = heir
         self.action = action
     }
 
     var body: some View {
-        KeyButton(title: title, destructive: destructive, help: help, action: action)
+        KeyButton(title: title, destructive: destructive, help: help, heir: heir, action: action)
             .fixedSize()
     }
 
@@ -973,17 +1042,19 @@ struct MailQueueButton: View {
         let title: String
         let destructive: Bool
         let help: String?
+        let heir: MailQueuePanel.KeyboardHeir?
         let action: @MainActor () -> Void
 
         func makeCoordinator() -> Coordinator { Coordinator(action: action) }
 
         func makeNSView(context: Context) -> MailQueueKeyButton {
             let button = MailQueueKeyButton(title: title, target: context.coordinator,
-                                            action: #selector(Coordinator.press))
+                                            action: #selector(Coordinator.press(_:)))
             button.controlSize = .small
             button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
             button.hasDestructiveAction = destructive
             button.setAccessibilityHelp(help)
+            button.heir = heir
             return button
         }
 
@@ -992,6 +1063,7 @@ struct MailQueueButton: View {
             if button.title != title { button.title = title }
             if button.hasDestructiveAction != destructive { button.hasDestructiveAction = destructive }
             if button.accessibilityHelp() != help { button.setAccessibilityHelp(help) }
+            if button.heir != heir { button.heir = heir }
         }
 
         func sizeThatFits(_ proposal: ProposedViewSize, nsView: MailQueueKeyButton, context: Context) -> CGSize? {
@@ -1006,7 +1078,15 @@ struct MailQueueButton: View {
                 self.action = action
             }
 
-            @objc func press() { action() }
+            @objc func press(_ sender: NSButton) {
+                // A press with Space finds the keyboard on the button. Say where it goes before the
+                // action takes the button out of the window.
+                if let button = sender as? MailQueueKeyButton, let heir = button.heir,
+                   let panel = button.window as? MailQueuePanel, panel.firstResponder === button {
+                    panel.keyboardFollows(heir)
+                }
+                action()
+            }
         }
     }
 }
@@ -1014,7 +1094,16 @@ struct MailQueueButton: View {
 /// The button itself: a stop for Tab also while macOS leaves buttons out of the Tab order. macOS
 /// draws its frame, and Space presses it.
 final class MailQueueKeyButton: NSButton {
+    /// Where the keyboard goes when this button is pressed while it has it and then leaves.
+    var heir: MailQueuePanel.KeyboardHeir?
+
     override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // The button that was pressed before this one came may have left the keyboard to it.
+        (window as? MailQueuePanel)?.grantKeyboardWish()
+    }
 }
 
 /// The frame around the place that has the keyboard, where macOS draws none.

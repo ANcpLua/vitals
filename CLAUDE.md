@@ -134,9 +134,12 @@ another restart. `swift run selftest clipboard-fixture /absolute/folder 300` fil
 
 For the mail queue window, do the same on a test queue, because the real one is the agents' mail:
 `swift run selftest mail-queue-fixture /absolute/folder` writes an invented store in agent-mail's
-layout, and `defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder`
+layout, whose two Claude sessions carry numbers (a count after the folder adds so many unread notes,
+for a list longer than its window), and `defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder`
 with a restart points the installed app at it. The button's state and the window's title say
 **test queue** until `defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart.
+`vitals mail-queue` prints what the window lists, in its order and without mail text, so a proof can
+compare the window with it.
 On a test queue **Remove…** runs the deployed `agent-mail` against that folder (`AGENT_MAIL_STATE`),
 so the removal there is agent-mail's own; mail to a web chat is refused, because no relay holds it.
 Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours. In
