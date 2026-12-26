@@ -55,12 +55,18 @@ public struct MailArchiveSnapshot: Equatable, Sendable {
     public let rows: [MailQueueRow]?
     /// The archive holds more mail than one read takes, and `rows` are the last archived.
     public let truncated: Bool
+    /// The chats of archived mail that have no inbox any more, under the number agent-mail gave
+    /// them: its table `names` keeps a chat's row after the chat is gone. Empty when the read
+    /// did not ask for the mail, and for a store without that table.
+    public let ended: [MailQueuePeer]
 
-    public init(total: Int, neverRead: Int, rows: [MailQueueRow]? = nil, truncated: Bool = false) {
+    public init(total: Int, neverRead: Int, rows: [MailQueueRow]? = nil, truncated: Bool = false,
+                ended: [MailQueuePeer] = []) {
         self.total = max(0, total)
         self.neverRead = max(0, neverRead)
         self.rows = rows
         self.truncated = truncated
+        self.ended = ended
     }
 }
 
@@ -295,7 +301,29 @@ public final class MailQueueStore: @unchecked Sendable {
                 archived = Array(lastFirst.prefix(Self.archiveLimit).reversed())
                 more = lastFirst.count > Self.archiveLimit
             }
-            archive = MailArchiveSnapshot(total: counts.0, neverRead: counts.1, rows: archived, truncated: more)
+            // A chat's inbox goes a day after its end, unless held or outbound mail refers to it
+            // (`mail_sweep.py`), so archived mail has none. Its number stays in `names`, whose rows
+            // outlive the chat: the one it signed with, as `by_id` in `mail_names.py` picks it.
+            var ended: [MailQueuePeer] = []
+            if wantsArchive, (columns(db, of: "names") ?? []).isSuperset(of: ["n", "id", "role", "since", "held"]) {
+                guard let gone = Self.rows(db, """
+                    SELECT id, 'local' || CASE WHEN role = 'Worker' THEN 'Worker' ELSE 'Orchestrator' END || printf('-%02d', n)
+                    FROM names
+                    WHERE n > 0 AND id NOT IN (SELECT id FROM peers)
+                      AND id IN (SELECT recipient FROM mail WHERE archived_at > 0 AND state IN ('archived', 'removed')
+                                 UNION
+                                 SELECT \(column("sender_id", or: "''")) FROM mail
+                                 WHERE archived_at > 0 AND state IN ('archived', 'removed'))
+                    ORDER BY id, held DESC, since, n
+                    """, { MailQueuePeer(id: text($0, 0), name: text($0, 1)) }) else {
+                    return .failure(.unreadable(String(cString: sqlite3_errmsg(db))))
+                }
+                // One name for a chat: the first row is the one it signed with.
+                var seen = Set<String>()
+                ended = gone.filter { seen.insert($0.id).inserted }
+            }
+            archive = MailArchiveSnapshot(total: counts.0, neverRead: counts.1, rows: archived, truncated: more,
+                                          ended: ended)
         }
 
         for required in ["id", "name"] where !peerColumns.contains(required) {
@@ -393,6 +421,8 @@ public enum MailQueueFixture {
     /// never put before their chat.
     public static let archived = 5
     public static let archivedNeverRead = 2
+    /// The number the chat that ended had in a numbered store: `localWorker-31`.
+    public static let endedNumber = 31
 
     /// A text over agent-mail's 16,000-byte mail limit, as a long message has one.
     public static let longText: String = (1...420)
@@ -475,8 +505,8 @@ public enum MailQueueFixture {
         try peer(webChat, "cloud-sample-web-7k2p", hosted: "cloud-07", unread: 3, open: 1)
         try peer(quietWebChat, "cloud-sample-notes-4m9x", hosted: "cloud-09")
         try peer("human:local", "human", address: "human")
-        // The chat that ended keeps its row, as agent-mail keeps it while mail refers to it.
-        if newer { try peer(ended, "claude-sample-000000000d", address: "tester") }
+        // The chat that ended has no row here: agent-mail drops an inbox a day after its end
+        // unless held or outbound mail refers to it (`mail_sweep.py`), and archived mail does not.
         if numbered {
             // agent-mail's own table (`mail_schema.py`). The reviewer's row of an earlier session
             // is no longer held, and its role is one that is spelled as an orchestrator. The docs
@@ -491,7 +521,8 @@ public enum MailQueueFixture {
                     (7,\(quoted(reviewer)),'Chief','',1,1),
                     (5,\(quoted(reviewer)),'Worker','',0.5,0),
                     (9,\(quoted(docs)),'Worker','',1,1),
-                    (0,\(quoted(docs)),'','',3,1);
+                    (0,\(quoted(docs)),'','',3,1),
+                    (\(endedNumber),\(quoted(ended)),'Worker','',0.2,1);
                 """)
         }
 
