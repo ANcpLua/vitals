@@ -497,13 +497,20 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 ## Sketch
 
 Press **Sketch** in the menu to show an agent what you mean on the screen. Every display gets a
-transparent panel with an orange frame, above windows and menus, and a bar above the Dock. The app
-in front stays in front. There is no hot key.
+transparent panel, above windows and menus, and a bar above the Dock that shows the mode. The app
+in front stays in front. There is no system-wide hot key.
 
-Mouse down, drag and up is a stroke, and each stroke gets a number in a white pill at its start.
-**Undo** takes the last stroke away. **Cancel** or Escape closes the mode: nothing is kept and the
-clipboard stays as it is. **Done** without a stroke does the same. Tab moves between the three
-buttons, with Keyboard navigation off too.
+Mouse down, drag and up is a stroke, and each stroke gets a number in a white pill near its start,
+clear of the stroke's own line and of its end. A click on a free spot is a dot with a number, and a
+click on a number is nothing. **Undo** takes the last stroke away. **Cancel** or Escape closes the
+mode: nothing is kept and the clipboard stays as it is. **Done** without a stroke does the same. Tab
+moves between the buttons, with Keyboard navigation off too.
+
+There is one pen, and it is pink, which reads best on the dark ground of a picture without a photo.
+While the mode is open, Shift+R is pink, Shift+R twice is red and Shift+B is blue. The button in the
+bar shows the colour as a dot and a word and goes to the next one on a click. A stroke keeps the
+colour it began with, and every sketch starts with pink. A colour has no meaning of its own: the
+text names it as a word.
 
 **Done** keeps the sketch in a folder of its own under
 `~/Library/Application Support/Vitals/sketches` (`sketch.json` and a PNG for each display with
@@ -513,10 +520,12 @@ picture and a paste into a terminal the text:
 ```text
 Sketch 7 · 2026-12-26 06:45 · Display 1 (1470×956 points, image 2940×1912 px) · 2 marks
 Numbers are points from the top left corner of the display.
-1 · stroke from (10, 21) to (60, 5), box (10, 5, 100, 35)
-2 · stroke from (300, 410) to (520, 430), box (300, 404, 220, 26)
+1 · pink · stroke from (10, 21) to (60, 5), box (10, 5, 100, 35)
+2 · red · stroke from (300, 410) to (520, 430), box (300, 404, 220, 26)
 Image: /Users/you/Library/Application Support/Vitals/sketches/sketch-0007/display-1.png
 ```
+
+Without a photo of the screen the last line says why, such as `(strokes only: lootpov is off)`.
 
 `vitals sketch` lists the kept sketches, and
 `vitals sketch show [N]` prints that text for sketch N or for the newest one. Vitals removes no
