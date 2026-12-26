@@ -3,13 +3,16 @@ import SQLite3
 import VitalsCore
 import VitalsKernel
 
-/// `swift run selftest mail-queue-fixture DIRECTORY`: an invented queue for a proof on the installed app.
+/// `swift run selftest mail-queue-fixture DIRECTORY [MORE]`: an invented queue for a proof on the
+/// installed app. Its two Claude sessions carry numbers, as agent-mail gives them, and MORE adds so
+/// many unread notes, for a list that is longer than its window.
 func writeMailQueueFixture(_ arguments: [String]) {
-    guard let path = arguments.first, path.hasPrefix("/") else {
-        fail("usage: selftest mail-queue-fixture /absolute/folder")
+    let more = arguments.count > 1 ? Int(arguments[1]) : 0
+    guard let path = arguments.first, path.hasPrefix("/"), let more, (0...2_000).contains(more), arguments.count <= 2 else {
+        fail("usage: selftest mail-queue-fixture /absolute/folder [0...2000 more unread notes]")
     }
     do {
-        let url = try MailQueueFixture.write(to: URL(fileURLWithPath: path, isDirectory: true))
+        let url = try MailQueueFixture.write(to: URL(fileURLWithPath: path, isDirectory: true), numbered: true, more: more)
         print("wrote an invented mail queue to \(url.path)")
         print("point the installed app at it: defaults write dev.ancplua.vitals \(MailQueueStore.directoryKey) -string \(path)")
     } catch {
@@ -107,6 +110,34 @@ func runMailQueueChecks() {
            "a renamed chat is not shown by its inbox's present name: \(renamed.mails.map(\.sender)) to \(renamed.mails.map(\.recipient))")
     expect(named.mails.filter(\.kind.isPeerMail).map(\.messageID) == ["m1", "m2"],
            "only a peer's message, request or answer may count as mail that can be taken back")
+    // A chat with a number is called by it, as agent-mail's own list calls it, and the name it has
+    // from its session stands beside it in the opened mail. A web chat's own name stands beside
+    // its `cloud-17`. A second name that says the same again is left out.
+    let numberedPeers = [
+        MailQueuePeer(id: "claude:a", stored: "Local-session-from-a-project", numbered: "localWorker-35"),
+        MailQueuePeer(id: "claude:b", stored: "reviewer", numbered: ""),
+        MailQueuePeer(id: "cloud:sample-web-7k2p", stored: "cloud-17", numbered: ""),
+        MailQueuePeer(id: "cloud:plain", stored: "cloud-plain", numbered: ""),
+        MailQueuePeer(id: "claude:c", stored: "LOCALWORKER-36", numbered: "localWorker-36")
+    ]
+    expect(numberedPeers.map(\.name) == ["localWorker-35", "reviewer", "cloud-17", "cloud-plain", "localWorker-36"]
+           && numberedPeers.map(\.also) == ["Local-session-from-a-project", nil, "sample-web-7k2p", nil, nil],
+           "an inbox is not called by its number with its other name beside it: \(numberedPeers.map(\.name)), \(numberedPeers.map(\.also))")
+    let twoNames = MailQueue(rows: [
+        row(1, to: "cloud:sample-web-7k2p", state: "forwarded", sender: "Local-session-from-a-project",
+            senderID: "claude:a", addressed: "cloud-17"),
+        row(2, to: "claude:a", state: "active", kind: "vitals_event", sender: "vitals", senderID: "vitals"),
+        row(3, to: "claude:b", state: "active", sender: "reviewer", senderID: "claude:b", addressed: "reviewer")
+    ], peers: numberedPeers)
+    let fromNumbered = twoNames.mails[0]
+    expect(fromNumbered.sender == "@localWorker-35" && fromNumbered.recipient == "@cloud-17"
+           && fromNumbered.spoken == "Message from @localWorker-35 to @cloud-17, at the relay: first line 1",
+           "a mail does not name its chats by number: \(fromNumbered.spoken)")
+    let otherNames = twoNames.mails.map { $0.otherNames ?? "none" }
+    expect(otherNames == ["@localWorker-35 also goes by Local-session-from-a-project. @cloud-17 also goes by sample-web-7k2p.",
+                          "@localWorker-35 also goes by Local-session-from-a-project.", "none"]
+           && twoNames.mails[1].sender == "Vitals",
+           "a mail does not say its chats' other names: \(otherNames)")
     let broadcast = MailQueue(rows: [
         MailQueueRow(number: 1, messageID: "same", recipientID: "claude:a", sender: "x", body: "", sentAt: now, state: "active"),
         MailQueueRow(number: 2, messageID: "same", recipientID: "claude:b", sender: "x", body: "", sentAt: now, state: "active"),
@@ -196,12 +227,14 @@ func runMailQueueChecks() {
         expect(!snapshot.rows.contains { $0.recipientID == "human:local" },
                "Alexander's own mailbox was read; Messages shows it")
         let queue = MailQueue(rows: snapshot.rows, peers: snapshot.peers)
-        // A group lists its newest mail first; `mails` keeps the store's order.
-        expect(queue.mails(in: .unread).map(\.place) == [.leaving, .atRelay, .atRelay, .leaving, .shown, .parked, .waiting]
-               && queue.mails(in: .yours).map(\.place) == [.stopped, .held]
+        // A group lists its newest mail first, by the time its row shows; `mails` keeps the store's order.
+        let unread = queue.mails(in: .unread)
+        expect(unread.map(\.place) == [.leaving, .shown, .waiting, .leaving, .atRelay, .atRelay, .parked]
+               && unread.map(\.sentAt) == unread.map(\.sentAt).sorted(by: >)
+               && queue.mails(in: .yours).map(\.place) == [.held, .stopped]
                && queue.mails(in: .unanswered).map(\.sender) == ["@cloud-07"]
-               && queue.mails.first?.place == .waiting,
-               "the invented store's mail is in other places or another order: \(queue.mails.map(\.place))")
+               && queue.mails.first?.place == .waiting && queue.mails.last?.kind == .deadLetter,
+               "the invented store's mail is in other places or another order: \(unread.map(\.place)), stored \(queue.mails.map(\.place))")
         expect(queue.summary == MailQueueSummary(unread: 8, unanswered: 1, yours: 2)
                && queue.elsewhere.map(\.count) == [1] && queue.elsewhere.first?.recipient == "@cloud-07",
                "the invented store counts \(queue.summary.text), elsewhere \(queue.elsewhere)")
@@ -241,6 +274,71 @@ func runMailQueueChecks() {
                "a request that its chat read did not move to the unanswered list")
         store.close()
         guard case .success? = store.read() else { fail("mail queue: the store was not read again after close()") }
+
+        // A store that numbers its chats: the reader spells the number as agent-mail does, takes the
+        // row that is still held, and leaves a chat without a number its name. Thirty more notes
+        // make a list of 37 unread mails, the oldest last.
+        let numberedURL = try MailQueueFixture.write(to: root.appendingPathComponent("numbered"), now: now,
+                                                     numbered: true, more: 30)
+        guard case let .success(numberedShot)? = MailQueueStore(url: numberedURL).read() else {
+            fail("mail queue: a store that numbers its chats was not read")
+        }
+        let byID = Dictionary(numberedShot.peers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func called(_ id: String) -> String {
+            guard let peer = byID[id] else { return "missing" }
+            return peer.also.map { "\(peer.name) (\($0))" } ?? peer.name
+        }
+        let chats = [MailQueueFixture.builder, MailQueueFixture.reviewer, MailQueueFixture.docs,
+                     MailQueueFixture.webChat, "human:local"].map(called)
+        expect(chats == ["localWorker-12 (builder)", "localOrchestrator-07 (reviewer)", "neon-docs",
+                         "cloud-07 (sample-web-7k2p)", "human"],
+               "the store's chats are not named by their numbers: \(chats)")
+        let numberedQueue = MailQueue(rows: numberedShot.rows, peers: numberedShot.peers)
+        let manyUnread = numberedQueue.mails(in: .unread)
+        expect(manyUnread.count == 37 && manyUnread.first?.place == .leaving
+               && manyUnread.last?.text.hasPrefix("Invented note 30 of 30") == true,
+               "a long queue is not listed newest first: \(manyUnread.count) unread, the last is \(manyUnread.last?.firstLine ?? "none")")
+        let numberedFirst = numberedQueue.mails[0]
+        expect(numberedFirst.sender == "@localWorker-12" && numberedFirst.recipient == "@localOrchestrator-07"
+               && numberedFirst.otherNames == "@localWorker-12 also goes by builder. @localOrchestrator-07 also goes by reviewer.",
+               "a mail in a numbered store is from \(numberedFirst.sender) to \(numberedFirst.recipient): \(numberedFirst.otherNames ?? "no other names")")
+        // What an agent reads with `vitals mail-queue` is what the window lists: the same groups in
+        // the same order, both names of a chat, the words on the row and the place's sentence. It
+        // carries no mail text, also where the queue it is made from does.
+        let report = MailQueueReport(numberedQueue, testQueue: true, now: now) { _, _ in "7m" }
+        expect(report.groups.map(\.id) == ["unread", "unanswered", "yours"]
+               && report.groups.map(\.title) == ["Not read yet", "Read, no answer yet", "Waiting for you"]
+               && report.groups.map(\.count) == [37, 1, 2],
+               "an agent reads other groups than the window lists: \(report.groups.map(\.title)), \(report.groups.map(\.count))")
+        expect(report.summary == numberedQueue.summary.text && report.unread == 38 && report.unanswered == 1
+               && report.heldForYou == 2 && report.testQueue && !report.olderMailLeftOut
+               && report.atRelayOnly.map(\.count) == [1] && report.atRelayOnly.first?.to.also == "sample-web-7k2p",
+               "an agent reads other counts than the window's header: \(report.summary)")
+        expect(report.groups[0].mails.map(\.id) == manyUnread.map(\.messageID)
+               && report.groups[2].mails.map(\.tags) == [["held for you"], ["stopped"]],
+               "an agent reads the mail in another order than the window lists it")
+        let reported = report.groups[0].mails[0]
+        expect(reported.from.address == "@localWorker-12" && reported.from.also == "builder"
+               && reported.from.inbox == MailQueueFixture.builder && reported.to.address == "@cloud-07"
+               && reported.to.also == "sample-web-7k2p" && reported.to.inbox == MailQueueFixture.webChat,
+               "an agent does not read both names of a mail's chats: \(reported.from), \(reported.to)")
+        expect(reported.tags == ["leaving"] && reported.age == "7m ago" && reported.note == nil
+               && reported.state == "On this Mac, on its way to the relay for @cloud-07."
+               && report.groups[1].mails.first?.tags == ["no answer yet", "Request", "urgent"]
+               && report.groups[0].mails.contains { $0.from.address == "agent-mail" && $0.from.inbox.isEmpty && $0.note != nil },
+               "an agent does not read the row's words and the place's sentence: \(reported.tags), \(reported.state)")
+        let reportEncoder = JSONEncoder()
+        reportEncoder.outputFormatting = [.sortedKeys]
+        let printed = String(decoding: (try? reportEncoder.encode(report)) ?? Data(), as: UTF8.self)
+        expect(printed.contains("\"also\":\"builder\"") && printed.contains("\"tags\":[\"leaving\"]")
+               && !printed.contains("Invented note") && !printed.contains("launcher spacing")
+               && !printed.contains("cleanup script") && !printed.contains("second sample"),
+               "what an agent reads lacks a name or a tag, or carries mail text")
+        guard case let .success(plainShot)? = store.read() else { fail("mail queue: the store was not read for its names") }
+        let plainBuilder = plainShot.peers.first { $0.id == MailQueueFixture.builder }
+        let plainWeb = plainShot.peers.first { $0.id == MailQueueFixture.quietWebChat }
+        expect(plainBuilder?.name == "builder" && plainBuilder?.also == nil && plainWeb?.also == "sample-notes-4m9x",
+               "a store without numbers does not keep its chats' names")
 
         // An older store without the newer columns still reads; what it cannot know stays unread.
         let legacyURL = try MailQueueFixture.write(to: root.appendingPathComponent("legacy"), now: now, legacy: true)

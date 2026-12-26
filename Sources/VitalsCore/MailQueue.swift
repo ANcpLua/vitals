@@ -65,15 +65,36 @@ public struct MailQueueRow: Equatable, Sendable {
 /// An inbox as agent-mail's `peers` table names it, with what the relay last said about a hosted one.
 public struct MailQueuePeer: Equatable, Sendable {
     public let id: String
-    /// The name to show: the address agent-mail gave the chat, else its original name.
+    /// The name to show, which is the one agents write to: the name with the chat's number
+    /// (`localWorker-35`), else the address agent-mail wrote for the inbox, else its original name.
     public let name: String
+    /// The chat's other name, where it has one that tells more than the shown one: its session's
+    /// name on this Mac beside its number, or a web chat's own name beside `cloud-17`.
+    public let also: String?
     /// Mail the relay holds unread for a hosted chat, or nil for an inbox the relay does not count.
     public let unreadAtRelay: Int?
 
-    public init(id: String, name: String, unreadAtRelay: Int? = nil) {
+    public init(id: String, name: String, also: String? = nil, unreadAtRelay: Int? = nil) {
         self.id = id
         self.name = name
+        self.also = also
         self.unreadAtRelay = unreadAtRelay
+    }
+
+    /// An inbox as the store names it. agent-mail's own list calls a chat by its number and keeps
+    /// the session's name as another name that reaches it (`mail_roster.py`, dotfiles 9b2f5f9,
+    /// 2026-12-26), so the window and an agent name the same chat alike.
+    /// - Parameters:
+    ///   - stored: The address agent-mail wrote for the inbox, else its original name.
+    ///   - numbered: The name with the chat's number, or empty for a chat without one.
+    public init(id: String, stored: String, numbered: String, unreadAtRelay: Int? = nil) {
+        let chat = id.hasPrefix("cloud:") ? String(id.dropFirst("cloud:".count)) : ""
+        let shown = numbered.isEmpty ? stored : numbered
+        let other = numbered.isEmpty ? chat : stored
+        // `cloud-sample` beside the chat `sample` tells nothing new.
+        let repeats = other.isEmpty || other.lowercased() == shown.lowercased()
+            || "cloud-\(other)".lowercased() == shown.lowercased()
+        self.init(id: id, name: shown, also: repeats ? nil : other, unreadAtRelay: unreadAtRelay)
     }
 }
 
@@ -184,6 +205,9 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
     public let senderID: String
     public let sender: String
     public let recipient: String
+    /// The sender's and the recipient's other name, without `@`, where the store has one.
+    public let senderAlso: String?
+    public let recipientAlso: String?
     public let text: String
     public let sentAt: Date
     public let place: Place
@@ -205,9 +229,29 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         return line ?? "(no text)"
     }
 
+    /// The words on the row, each in its capsule: where the mail is, what kind it is when it is
+    /// no plain message, and what else stands out. An agent reads the same words from
+    /// `vitals mail-queue`.
+    public var tags: [String] {
+        var tags = [place.word]
+        if kind != .message { tags.append(kind.word) }
+        if urgent { tags.append("urgent") }
+        if longText != nil { tags.append("long") }
+        return tags
+    }
+
     /// One sentence for a row's accessibility label.
     public var spoken: String {
         "\(kind.word) from \(sender) to \(recipient), \(place.word): \(firstLine)"
+    }
+
+    /// The other names of sender and recipient in a sentence each, for the opened mail, or nil
+    /// when the store has none for either.
+    public var otherNames: String? {
+        var parts: [String] = []
+        if let senderAlso { parts.append("\(sender) also goes by \(senderAlso).") }
+        if let recipientAlso, recipient != sender { parts.append("\(recipient) also goes by \(recipientAlso).") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// Whether the mail belongs to an inbox: sent to it, or sent by it.
@@ -248,13 +292,16 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         }
     }
 
-    init(_ row: MailQueueRow, place: Place, recipient: String, sender: String, note: String? = nil) {
+    init(_ row: MailQueueRow, place: Place, recipient: String, sender: String, note: String? = nil,
+         recipientAlso: String? = nil, senderAlso: String? = nil) {
         id = "\(row.messageID.isEmpty ? "n\(row.number)" : row.messageID)|\(row.recipientID)"
         messageID = row.messageID
         recipientID = row.recipientID
         senderID = row.senderID
         self.sender = sender
         self.recipient = recipient
+        self.senderAlso = senderAlso
+        self.recipientAlso = recipientAlso
         text = row.body
         sentAt = row.sentAt
         self.place = place
@@ -276,6 +323,8 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         senderID = mail.senderID
         sender = mail.sender
         recipient = mail.recipient
+        senderAlso = mail.senderAlso
+        recipientAlso = mail.recipientAlso
         text = mail.text
         sentAt = mail.sentAt
         self.place = place
@@ -294,12 +343,15 @@ public struct MailQueue: Equatable, Sendable {
     public struct Elsewhere: Equatable, Identifiable, Sendable {
         public let recipientID: String
         public let recipient: String
+        /// The web chat's own name beside its `cloud-17`, where the store has one.
+        public let recipientAlso: String?
         public let count: Int
         public var id: String { recipientID }
 
-        public init(recipientID: String, recipient: String, count: Int) {
+        public init(recipientID: String, recipient: String, recipientAlso: String? = nil, count: Int) {
             self.recipientID = recipientID
             self.recipient = recipient
+            self.recipientAlso = recipientAlso
             self.count = count
         }
 
@@ -310,7 +362,7 @@ public struct MailQueue: Equatable, Sendable {
         }
     }
 
-    /// Oldest first within each group.
+    /// In the order agent-mail stored them, oldest first. `mails(in:)` is the order of the window.
     public let mails: [QueuedMail]
     public let elsewhere: [Elsewhere]
     /// The store held more mail than one read takes: these are the newest, and older mail is missing.
@@ -345,6 +397,7 @@ public struct MailQueue: Equatable, Sendable {
         }
         var listed = rows.sorted { $0.number < $1.number }.compactMap { row -> QueuedMail? in
             guard let place = QueuedMail.place(of: row) else { return nil }
+            let recipientAlso = peerByID[row.recipientID]?.also
             switch QueuedMail.kind(of: row) {
             case .deadLetter, .released:
                 // agent-mail writes these itself, and `addressed` names the mail they are about.
@@ -354,13 +407,15 @@ public struct MailQueue: Equatable, Sendable {
                     ? "Tells \(recipient) that you released its mail to \(about)."
                     : "Tells \(recipient) that its mail to \(about) was not delivered"
                         + (row.reason.isEmpty ? "." : ": \(row.reason).")
-                return QueuedMail(row, place: place, recipient: recipient, sender: "agent-mail", note: note)
+                return QueuedMail(row, place: place, recipient: recipient, sender: "agent-mail", note: note,
+                                  recipientAlso: recipientAlso)
             case .vitalsEvent:
                 return QueuedMail(row, place: place, recipient: shown(row.addressed, id: row.recipientID), sender: "Vitals",
-                                  note: "Tells the chat what you did on a checklist.")
+                                  note: "Tells the chat what you did on a checklist.", recipientAlso: recipientAlso)
             case .message, .request, .answer, .other:
                 return QueuedMail(row, place: place, recipient: shown(row.addressed, id: row.recipientID),
-                                  sender: shown(row.sender, id: row.senderID))
+                                  sender: shown(row.sender, id: row.senderID),
+                                  recipientAlso: recipientAlso, senderAlso: peerByID[row.senderID]?.also)
             }
         }
 
@@ -380,7 +435,7 @@ public struct MailQueue: Equatable, Sendable {
                 }
             } else if unread > atRelay.count + heldBack, !truncated {
                 // With older rows left out, the difference can be mail of this Mac that was not read.
-                elsewhere.append(Elsewhere(recipientID: peer.id, recipient: shown("", id: peer.id),
+                elsewhere.append(Elsewhere(recipientID: peer.id, recipient: shown("", id: peer.id), recipientAlso: peer.also,
                                            count: unread - atRelay.count - heldBack))
             }
         }
@@ -396,10 +451,12 @@ public struct MailQueue: Equatable, Sendable {
     }
 
     /// A group as the window lists it: the newest mail first, so that what just arrived is at the
-    /// top and not below everything that has waited for days. `mails` itself stays in the order
-    /// agent-mail stored it, oldest first.
+    /// top and not below everything that has waited for days. The time is the one the row shows
+    /// as its age; mail of the same moment stands in the order agent-mail stored it, newest first.
+    /// `mails` itself stays in the store's order, oldest first.
     public func mails(in group: QueuedMail.Group) -> [QueuedMail] {
-        mails.filter { $0.place.group == group }.reversed()
+        mails.filter { $0.place.group == group }
+            .sorted { ($0.sentAt, $0.number) > ($1.sentAt, $1.number) }
     }
 
     /// The mail of one inbox: what waits for it and what it sent.

@@ -216,13 +216,32 @@ public final class MailQueueStore: @unchecked Sendable {
         }
         func peerText(_ name: String) -> String { peerColumns.contains(name) ? "COALESCE(\(name),'')" : "''" }
         let unread = peerColumns.contains("unread_count") ? "unread_count" : "NULL"
-        let peerSQL = "SELECT id, name, \(peerText("address")), \(peerText("hosted_address")), \(unread) FROM peers ORDER BY id"
+        // agent-mail numbers every chat on this Mac since 2026-12-24 and calls it by that number
+        // (`spell` and `by_id` in its `mail_names.py`, read at dotfiles 9b2f5f9 on 2026-12-26; the
+        // adapter `agents` reads the same). The chat that keeps the name `cordinator` has no number.
+        // A store from before has no such table, and its chats keep the names they have.
+        let names = columns(db, of: "names") ?? []
+        let numbered = names.isSuperset(of: ["n", "id", "role", "since", "held"]) && peerColumns.contains("address")
+            ? """
+              COALESCE((SELECT 'local' || CASE WHEN role = 'Worker' THEN 'Worker' ELSE 'Orchestrator' END || printf('-%02d', n)
+                        FROM names WHERE names.id = peers.id AND held = 1 AND n > 0
+                          AND NOT (lower(COALESCE(peers.address,'')) = 'cordinator'
+                                   AND EXISTS (SELECT 1 FROM names AS kept
+                                               WHERE kept.id = peers.id AND kept.n = 0 AND kept.held = 1))
+                        ORDER BY since, n LIMIT 1), '')
+              """
+            : "''"
+        let peerSQL = """
+            SELECT id, name, \(peerText("address")), \(peerText("hosted_address")), \(unread), \(numbered)
+            FROM peers ORDER BY id
+            """
         guard let peers = Self.rows(db, peerSQL, { statement -> MailQueuePeer in
             let id = text(statement, 0)
             let hosted = id.hasPrefix("cloud:")
             let given = text(statement, hosted ? 3 : 2)
             let counted = hosted && sqlite3_column_type(statement, 4) != SQLITE_NULL
-            return MailQueuePeer(id: id, name: given.isEmpty ? text(statement, 1) : given,
+            return MailQueuePeer(id: id, stored: given.isEmpty ? text(statement, 1) : given,
+                                 numbered: hosted ? "" : text(statement, 5),
                                  unreadAtRelay: counted ? Int(sqlite3_column_int64(statement, 4)) : nil)
         }) else {
             return .failure(.unreadable(String(cString: sqlite3_errmsg(db))))
@@ -288,10 +307,15 @@ public enum MailQueueFixture {
     }
 
     /// Writes `mail.sqlite` into the directory, replacing one that is there, and returns its URL.
-    /// - Parameter legacy: True leaves out the columns agent-mail added after 2026-12-10, as an
-    ///   older store has them.
+    /// - Parameters:
+    ///   - legacy: True leaves out the columns agent-mail added after 2026-12-10, as an older
+    ///     store has them.
+    ///   - numbered: True gives the two Claude sessions a number, as agent-mail does since
+    ///     2026-12-24: the builder is `localWorker-12` and the reviewer `localOrchestrator-07`.
+    ///   - more: So many further unread notes, for a list that is longer than its window.
     @discardableResult
-    public static func write(to directory: URL, now: Date = .now, legacy: Bool = false) throws -> URL {
+    public static func write(to directory: URL, now: Date = .now, legacy: Bool = false, numbered: Bool = false,
+                             more: Int = 0) throws -> URL {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let url = directory.appendingPathComponent("mail.sqlite")
@@ -351,6 +375,19 @@ public enum MailQueueFixture {
         try peer(webChat, "cloud-sample-web-7k2p", hosted: "cloud-07", unread: 3, open: 1)
         try peer(quietWebChat, "cloud-sample-notes-4m9x", hosted: "cloud-09")
         try peer("human:local", "human", address: "human")
+        if numbered {
+            // agent-mail's own table (`mail_schema.py`). The reviewer's row of an earlier session
+            // is no longer held, and its role is one that is spelled as an orchestrator.
+            try run("""
+                CREATE TABLE names (
+                    n INTEGER NOT NULL, id TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
+                    boss TEXT NOT NULL DEFAULT '', since REAL NOT NULL, held INTEGER NOT NULL DEFAULT 1);
+                INSERT INTO names(n,id,role,boss,since,held) VALUES
+                    (12,\(quoted(builder)),'Worker','',2,1),
+                    (7,\(quoted(reviewer)),'Chief','',1,1),
+                    (5,\(quoted(reviewer)),'Worker','',0.5,0);
+                """)
+        }
 
         var number = 0
         func mail(to recipient: String, addressed: String, from sender: String, senderID: String, _ body: String,
@@ -411,6 +448,13 @@ public enum MailQueueFixture {
         try mail(to: webChat, addressed: "reviewer", from: "agent-mail", senderID: "",
                  "Can you take the second sample too?", minutesAgo: 4, state: "outbound", kind: "dead_letter",
                  reason: "dropped by Alexander")
+
+        // Older than everything above, so that the newest mail stays what it is.
+        for index in 0..<max(0, more) {
+            try mail(to: docs, addressed: "neon-docs", from: "builder", senderID: builder,
+                     "Invented note \(index + 1) of \(more), so that the list is longer than its window.",
+                     minutesAgo: 300 + Double(index), state: "parked")
+        }
 
         try run("""
             INSERT INTO blobs(sha256,body,bytes,created_at)

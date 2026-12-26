@@ -141,6 +141,30 @@ enum MailQueuePanelChecks {
         }
     }
 
+    /// A button that is pressed while it has the keyboard and then leaves the window hands the
+    /// keyboard on: **Remove…** to **Keep**, and **Keep** back to **Remove…**. The press here is
+    /// `performClick`, which holds the hand-over and not the key; Space is proven on the Mac.
+    static func checkKeyboardFollows(_ panel: MailQueuePanel) throws {
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+        func keyboardButton() -> String? { (panel.firstResponder as? MailQueueKeyButton)?.title }
+        func press(_ title: String, expecting heir: String) throws {
+            let buttons = (panel.contentView.map(views(in:)) ?? []).compactMap { $0 as? MailQueueKeyButton }
+            guard let pressed = buttons.first(where: { $0.title == title }), panel.makeFirstResponder(pressed) else {
+                throw CommandError.failure("The mail queue window has no button \(title) that takes the keyboard: \(buttons.map(\.title)).")
+            }
+            pressed.performClick(nil)
+            let deadline = Date().addingTimeInterval(3)
+            while keyboardButton() != heir, Date() < deadline {
+                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
+            }
+            guard keyboardButton() == heir else {
+                throw CommandError.failure("\(title) was pressed with the keyboard on it, and the keyboard did not go to \(heir): it is on \(keyboardButton() ?? "no button").")
+            }
+        }
+        try press("Remove…", expecting: "Keep")
+        try press("Keep", expecting: "Remove…")
+    }
+
     static func run() throws {
         try checkTags()
         func wait(_ what: String, until done: () -> Bool) throws {
@@ -422,6 +446,10 @@ enum MailQueuePanelChecks {
         }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         try checkKeyboard(panel, buttons: ["Copy text", "Remove…"], inOrder: false)
+        try checkKeyboardFollows(panel)
+        guard model.removalArmed == nil, called().isEmpty else {
+            throw CommandError.failure("Pressing Remove… and then Keep armed or removed a mail.")
+        }
         model.remove(local)
         guard model.removalBusy == nil, called().isEmpty else {
             throw CommandError.failure("A mail was removed without the question before it.")
@@ -533,7 +561,8 @@ enum MailQueuePanelChecks {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("vitals-mail-queue-preview-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let url = try MailQueueFixture.write(to: root)
+        // Numbered chats, as a store of today has them, so the pictures show both names.
+        let url = try MailQueueFixture.write(to: root, numbered: true)
         // A remover of its own: nothing runs agent-mail here, and no relay link knows this center.
         let center = MailRetractCenter(store: MailRetractionStore(url: root.appendingPathComponent("mail-retractions.json")))
         center.linkSaid(retract: true)
