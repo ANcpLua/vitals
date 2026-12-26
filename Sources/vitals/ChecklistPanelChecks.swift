@@ -326,6 +326,16 @@ extension ChecklistPanel {
               try store.lists().count == 2 else {
             throw CommandError.failure("A moved block did not stay where it was put.")
         }
+        // Without a readable arrangement every list is still there, in the store's order.
+        let file = store.directory.appendingPathComponent("blocks")
+        try Data("no arrangement".utf8).write(to: file)
+        guard try store.blocks() == ChecklistBlocks(), try store.lists().count == 2 else {
+            throw CommandError.failure("A broken arrangement took lists away.")
+        }
+        try FileManager.default.removeItem(at: file)
+        guard try store.blocks() == ChecklistBlocks(), try store.lists().count == 2 else {
+            throw CommandError.failure("A missing arrangement took lists away.")
+        }
         /// The quickest of ten switches.
         func quickest() -> UInt64 {
             (0..<10).map { turn in
