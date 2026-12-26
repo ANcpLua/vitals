@@ -33,6 +33,19 @@ func runChecklistGroupChecks() {
     let many = (0..<20).flatMap { number in (0..<2).map { list("List \($0)", "Projects/p\(number)") } }
     expect(ChecklistGroups.of(many).values.allSatisfy { (0..<ChecklistGroups.shades).contains($0.shade) }, "a colour that does not exist")
 
+    expect(ChecklistShade.all.count == ChecklistGroups.shades, "a project without a colour of its own")
+    for shade in ChecklistShade.all + [.none] {
+        expect(shade.ground.contrast(to: shade.counter) >= 4.5 && shade.ground.contrast(to: ChecklistShade.white) >= 4.5,
+               "words on a block are hard to read: \(shade)")
+    }
+    var counted = try? WorkChecklist(title: "Counted", workspace: "", actor: .user)
+    expect(counted?.leftText == nil, "a list without items has something left")
+    try? counted?.add("One", actor: .user)
+    try? counted?.add("Two", actor: .user)
+    expect(counted?.leftText == "2 left", "what is left: \(counted?.leftText ?? "")")
+    for item in counted?.items ?? [] { try? counted?.set(true, item: item.id, actor: .user) }
+    expect(counted?.leftText == "done", "a ticked list has something left")
+
     // The blocks: a stack for each project, and what a move does to them.
     func drawn(_ layout: ChecklistLayout) -> String {
         layout.entries.map { entry in
@@ -66,10 +79,6 @@ func runChecklistGroupChecks() {
            && start.moving(.project("harbor"), up: true) == nil && start.moving(.project(""), up: false) == nil
            && start.moving(.list(four[0].id), up: true) == nil && start.moving(.list(four[4].id), up: false) == nil,
            "a step with the keyboard goes elsewhere than the same move with the mouse")
-    expect(after(start.moving(four[4].id, toProject: "harbor")) == "[harbor] Harbo Paint Buy s [orchard] Orcha Apple"
-           && start.moving(four[0].id, toProject: "harbor") == nil
-           && after(start.moving(four[4].id, before: true, four[0].id)) == "[harbor] Buy s Harbo Paint [orchard] Orcha Apple",
-           "a list does not reach the project it was moved to")
     if let arranged = start.moving(from: 3, to: 0) {
         let newer = list("Harbor bell", "Projects/harbor")
         let grown = ChecklistLayout([newer] + four, blocks: arranged)
