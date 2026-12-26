@@ -660,11 +660,12 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("A removed mail can be removed again.")
         }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-        try checkKeyboard(panel, buttons: ["Copy text", MailQueueView.undoTitle], inOrder: false)
+        // Asked before the walk with Tab, which moves the keyboard.
         guard try place(MailQueueView.undoTitle) == removePlace, try place("Copy text") == copyPlace,
               (panel.firstResponder as? MailQueueKeyButton)?.title == MailQueueView.undoTitle else {
             throw CommandError.failure("Undo is not where Remove was, moved what is beside it, or lost the keyboard: \(try place(MailQueueView.undoTitle)) for \(removePlace), \(try place("Copy text")) for \(copyPlace), \(String(describing: panel.firstResponder)).")
         }
+        try checkKeyboard(panel, buttons: ["Copy text", MailQueueView.undoTitle], inOrder: false)
 
         // When the ten minutes are over the mail leaves the list and stays open to be read, with
         // no Undo. agent-mail's sweep deletes the row later; the store here still has it.
