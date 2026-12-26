@@ -29,6 +29,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let mcp = MCPMenu()
     private let transcripts = TranscriptsMenu()
     private let adapters = AdapterSlices()
+    private let mailQueue = MailQueueFeature()
     private let clipboard: ClipboardMonitor = {
         let store = ClipboardMonitor.configuredStore()
         return ClipboardMonitor(url: store.url, isTestHistory: store.isTest)
@@ -61,6 +62,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         awake.slice,
         mcp.slice,
         messagesSlice,
+        mailQueue.slice,
         transcripts.slice,
         XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() })
     ]
@@ -132,6 +134,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         awake.onStatusChange = launcherChanged
         mcp.onChange = launcherChanged
         adapters.start(onChange: launcherChanged)
+        mailQueue.onStatusChange = launcherChanged
+        mailQueue.currentName = { [weak self] name in self?.agentMail.shownName(name) }
         mcp.sessionDirectories = { [weak self] in self?.claude.sessionDirectories ?? [] }
         transcripts.model = { [weak self] in self?.claude.model() }
         system.onVisibilityChange = { [weak self] visible in
@@ -161,11 +165,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.onAuthentication = { [weak self] in self?.credentials.updateAuthentication($0) }
         claude.onChange = { [weak self] in
             guard let self else { return }
-            agentMail.setRowStatuses(claude.statusByPeerName)
-            agentMail.setActivity(claude.mailActivity)
+            let current = claude.model()
+            agentMail.setRowStatuses(current.statusByPeerName)
+            agentMail.setActivity(current.mailActivity)
             transcripts.refreshWindow()
             if self.agentsPanel?.isInView == true {
-                self.agentsPanel?.update(self.claude.model())
+                self.agentsPanel?.update(current)
             }
             guard menuIsOpen else { return }
             let directories = claude.sessionDirectories
@@ -174,7 +179,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 mcp.reload(sessionDirectories: directories)
             }
             updateLauncher()
-            updateClaudeView()
+            updateClaudeView(model: current)
         }
         agentMail.onRosterStale = { [weak self] in self?.claude.rosterIsStale() }
         agentMail.onRoster = { [weak self] peers in
@@ -216,6 +221,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard !menuIsOpen else { return }
         hostedAgents.control.refresh()
         credentials.refresh()
+        mailQueue.refresh()
         mcpDirectories = claude.sessionDirectories
         mcp.reload(sessionDirectories: mcpDirectories)
         render()
@@ -399,9 +405,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if launcherView?.update(launcherEntries) != true { render() }
     }
 
-    private func updateClaudeView() {
+    private func updateClaudeView(model prebuilt: ClaudeSectionModel? = nil) {
         guard menuIsOpen else { return }
-        let model = claude.model()
+        let model = prebuilt ?? claude.model()
         let targetWidth = model.menuWidth(for: activeAgentViewOptions, maxWidth: maxMenuWidth)
         let wide = model.usesMultiColumnLayout(for: activeAgentViewOptions)
         let refreshText = Self.refreshCaption(claude.refreshHint)

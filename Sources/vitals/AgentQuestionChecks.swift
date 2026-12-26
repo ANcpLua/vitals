@@ -76,8 +76,67 @@ enum AgentQuestionChecks {
         }
     }
 
+    /// Atomic replacement followed by writes to both the old unlinked inode and the new file.
+    private static func checkReplacementWriter(in directory: URL) throws {
+        let projects = directory.appendingPathComponent("replacement-projects", isDirectory: true)
+        let peer = AgentMailPeer(name: "claude-replace", label: "Replace", harness: "claude",
+                                 session: "replace", live: true, cwd: "/example/replace")
+        let folder = projects.appendingPathComponent(ClaudeTranscripts.slug("/example/replace"), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("replace.jsonl")
+        func ask(_ id: String, _ text: String) throws -> Data {
+            try row(["type": "assistant", "sessionId": "replace", "message": ["content": [
+                ["type": "tool_use", "name": "AskUserQuestion", "id": id,
+                 "input": ["questions": [["question": text, "options": [["label": "A"], ["label": "B"]]]]]]]]])
+        }
+        let q1 = try ask("ask-1", "First?")
+        let q2 = try ask("ask-2", "Second?")
+        let qOld = try ask("ask-old", "Ghost?")
+        let q3 = try ask("ask-3", "Third?")
+
+        try q1.write(to: file)
+        let questions = AgentQuestionsModel(client: AgentMailClient(executable: directory.appendingPathComponent("no-mail")),
+                                            storage: directory.appendingPathComponent("replacement-polls.json"), projects: projects)
+        defer { questions.setPaused(true) }
+        questions.update(peers: [peer])
+        try wait("initial question before atomic replacement.") { questions.pending.map(\.id.call) == ["ask-1"] }
+
+        // Keep a writer open on the original inode, then atomically replace the path.
+        let oldStream = try FileHandle(forWritingTo: file)
+        defer { try? oldStream.close() }
+        try oldStream.seekToEnd()
+
+        try q2.write(to: file, options: .atomic)
+        try wait("replacement snapshot.") { questions.pending.map(\.id.call) == ["ask-2"] }
+
+        var cursor = QuestionFileReader(peer: peer)
+        try cursor.update(file)
+        let replacement = try FileHandle(forWritingTo: file)
+        defer { try? replacement.close() }
+        try replacement.seekToEnd()
+
+        try oldStream.write(contentsOf: qOld) // Old, unlinked inode.
+        try replacement.write(contentsOf: q3.prefix(12))
+        try cursor.update(file)
+        guard cursor.pending.map(\.id.call) == ["ask-2"] else {
+            throw CommandError.failure("Questions: incomplete line or unlinked-inode write changed pending questions.")
+        }
+        try replacement.write(contentsOf: q3.dropFirst(12))
+        try cursor.update(file)
+        guard cursor.pending.map(\.id.call) == ["ask-2", "ask-3"] else {
+            throw CommandError.failure("Questions: cursor missed completed write on replacement inode.")
+        }
+        try wait("open replacement writer.") { questions.pending.map(\.id.call) == ["ask-2", "ask-3"] }
+
+        questions.update(peers: [])
+        guard questions.pending.isEmpty else {
+            throw CommandError.failure("Questions: pending items outlived their roster session.")
+        }
+    }
+
     static func run(directory: URL) throws {
         try checkReading(in: directory)
+        try checkReplacementWriter(in: directory)
         let helper = directory.appendingPathComponent("question-mail")
         try #"""
         #!/usr/bin/python3

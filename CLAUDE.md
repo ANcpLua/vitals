@@ -37,8 +37,8 @@ button that opens a window, and nothing that runs while the window is closed. Wh
 reports is decided in `VitalsCore` (`LauncherStatus`) and tested with sample data; a feature
 whose content is a list of rows shows it in a `MenuListPanel` behind a `WindowSlot`, which
 holds the window only while it is open. `vitals launcher-preview DIRECTORY` draws the
-launcher and both window kinds, and **Waiting for you** and one checklist in dark and light,
-from invented states.
+launcher and both window kinds, and **Waiting for you**, one checklist and **Mail queue** in dark
+and light, from invented states.
 
 Keep changes to registry fields or provider checks aligned with the
 [schema](schema/keys.schema.json), [example](examples/keys.example.json) and setup guide.
@@ -51,10 +51,18 @@ Vitals needs macOS 27.0 (since 2026-12-09), so the code uses its API without ava
 checks. The [public CI workflow](.github/workflows/ci.yml) runs `./pack.sh check` on
 GitHub's `xcode-27` runner (macOS 27 on arm64) for each pushed revision. Use that command
 for a local release check. For a runtime or installer change, `./install.sh` runs the same
-full gate before installing the signed bundle. Exercise the changed surface through the
+full gate before installing the signed bundle, without the core's four minutes of real processes when
+the core is the installed one. Exercise the changed surface through the
 installed app. For docs-only changes, verify the paths, commands and examples against source.
 
 A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.
+
+Before an agent takes the screen for that proof, it adds one line to its checklist and goes on
+with other work: `Human: Wir brauchen 5 min Full Control zum E2E-Testen: <window or button>`. The
+tick means that the five minutes begin: Alexander is ready and then tells all agents that computer
+use has the screen (since 2026-12-26). So have the build installed and the clicks written down
+before you add the line, stay within the five minutes, and note on the checklist when the screen
+is free again.
 
 Since 2026-12-09 Claude's computer use can do that proof on Vitals (done on the installed
 `bd4ad2b`, and on the launcher of `46fd194` on 2026-12-10). The tool offers an app for approval
@@ -65,37 +73,63 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
 - The menu-bar items and the menu take the full-screen tools, whose clicks arrive as mouse events.
   The tool refuses a click in the menu bar while Claude's own window, the desktop or an app that
   is not approved is in front, and `open_application` did not bring Vitals forward while it had no
-  window. Bring another approved app with a window to the front first. The proofs used a test
-  app's panel; the tool's rule covers any app approved at the full tier, such as Finder, which was
-  not tried. It refuses drags in the menu bar, so only Alexander can move a menu-bar item.
+  window. Bring another approved app with a window to the front first: a test app's panel, or a
+  Finder window (2026-12-26). With Vitals itself in front after `open_application`, one click on
+  the readings opened nothing that day, and the click meant for a button landed on the desktop,
+  so look at the menu before you click in it. The tool refuses drags in the menu bar, so only
+  Alexander can move a menu-bar item.
 - When a batch starts, that front app becomes active again and the open Vitals menu closes. Open
   the menu and press its button within one batch; the window that opens then takes clicks, and
   keys after a click in it. Keys were refused while the menu was open. After a click in the menu
   that does not close it, the menu was still open in the next batch, whose first click on the
-  readings then closed it.
+  readings then closed it. With a Finder window in front the menu also stayed open from one batch
+  to the next, where a click on its button opened the window (2026-12-26).
 - With the menu open, the buttons' roles, names and states can be read through the accessibility
   API from a shell (`AXExtrasMenuBar` of the app, identifiers `launcher.<id>`).
 - The background `app_*` tools need an open window and press through accessibility (`AXPress`):
   that shows a control is reachable, not that a click works.
 - Full-screen screenshots hide every app that is not approved and leave it hidden, so show those
   apps again when you are done, and do not take the screen while Alexander is working at the Mac.
-- The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages** and **Checklists**
-  show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
+- The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages**, **Mail queue** and
+  **Checklists** show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
   2026-12-10 and, minutes after letting it through once, the one that opens **Transcripts**. Where
   it lets a click through, the window's title read through accessibility is the proof, with no
   screenshot while the window is open; a refused click goes to Alexander on the `Human:` line.
-  **Clipboard** is proven on a test history (below). A tick in the checklist window is recorded as
-  Alexander's. Screenshots of the menu show the agents' names and stay out of the repository.
+  **Clipboard** is proven on a test history and **Mail queue** on a test queue (both below). A tick
+  in the checklist window is recorded as Alexander's. Screenshots of the menu show the agents' names and stay out of the repository.
 - A feature window opens with no row in keyboard focus. Click its title bar, then Tab reaches the
   first row and Shift-Tab the last. The clipboard panel closes when Vitals stops being active, so
   what a proof does in it belongs in the batch that opened it.
-- A macOS prompt on screen is Alexander's to answer, and the tool refuses clicks on it.
+- Alexander's Mac runs with **Keyboard navigation** off, the macOS default and the runner's too,
+  and with **Increase contrast** and **Reduce transparency** on (read 2026-12-25). With Keyboard
+  navigation off, Tab skips every SwiftUI `Button`: in **Mail queue** it went from the list to
+  the mail's text and back. A control that Tab must reach is an AppKit view that says
+  `canBecomeKeyView` (`MailQueueKeyButton`, the rows of `MenuListPanel`), and its check walks the
+  window's key views. With Increase contrast on, `.quaternary` on a selected row was opaque white
+  on the Mac and 20 % white on the runner, so a ground under white text is a colour of its own.
+  A look that the runner's pictures show is not yet the look on the Mac.
+- **Mail queue** and **Messages** take the keyboard while another app stays in front. The tool
+  then refuses keys ("Vitals" holds keyboard focus while "Finder" is frontmost). Call
+  `open_application` for Vitals and send the keys in the next batch; two batches later they were
+  refused again (2026-12-26). Alexander's own keys need no such step.
+- A background `app_type` in `replace` mode writes over the whole field. On 2026-12-26 it wrote
+  over a draft Alexander was typing in **Messages**, so write nothing into a window they are using.
+- A macOS prompt on screen is Alexander's to answer, and the tool refuses clicks on it. **Send** as
+  **Me** in **Messages** ends at such a prompt for Touch ID or the login password ("Vitals is
+  trying to send ... as you"). Left unanswered, the window says **Not sent: you didn't confirm
+  it.** and no mail leaves (2026-12-26).
 
 For the clipboard panel, prove and show interactions on a test history, because the real one can
 hold secrets: `defaults write dev.ancplua.vitals ClipboardStoreDirectory -string /absolute/folder`
 and a restart point the installed app at a history in that folder, and the menu row and the panel
 say **test history** until `defaults delete dev.ancplua.vitals ClipboardStoreDirectory` and
 another restart. `swift run selftest clipboard-fixture /absolute/folder 300` fills such a folder.
+
+For the mail queue window, do the same on a test queue, because the real one is the agents' mail:
+`swift run selftest mail-queue-fixture /absolute/folder` writes an invented store in agent-mail's
+layout, and `defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder`
+with a restart points the installed app at it. The button's state and the window's title say
+**test queue** until `defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart.
 
 Selftests are executables so Command Line Tools suffice. Use `./pack.sh DIRECTORY`
 when you need to keep a signed app for inspection. DIRECTORY is a temporary one or one whose

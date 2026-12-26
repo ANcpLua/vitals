@@ -331,6 +331,8 @@ private struct ChecklistDetail: View {
                 }
                 ItemHistoryCaption(item: item, peers: model.peers)
             }
+            // Keep rows on Toggle checkboxes rather than `.textSelection(.enabled)` so clicking
+            // the label still toggles the item; full item text copies via right-click Copy below.
             .contextMenu {
                 Button("Copy") { Clipboard.copy(item.text) }
                 Button(item.forHuman ? "Hand to agents" : "Assign to me") {

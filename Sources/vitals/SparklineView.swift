@@ -91,16 +91,20 @@ final class ProcessRowView: NSView, MenuListRowContent {
     var rowLabel: String { nameLabel.stringValue }
     private(set) var rowValue = ""
 
+    private static let nameFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private static let exitedFont = NSFontManager.shared.convert(nameFont, toHaveTrait: .italicFontMask)
+
     init(showsNetwork: Bool) {
         self.showsNetwork = showsNetwork
-        super.init(frame: NSRect(x: 0, y: 0, width: 352, height: Self.height))
+        super.init(frame: NSRect(x: 0, y: 0, width: 440, height: Self.height))
         let mono = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         cpuLabel.font = mono
         cpuLabel.alignment = .right
         memLabel.font = mono
         memLabel.alignment = .right
-        nameLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.font = Self.nameFont
+        // The program at the start and the count at the end matter more than a long folder between them.
+        nameLabel.lineBreakMode = .byTruncatingMiddle
         netLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         netLabel.alignment = .right
         netLabel.isHidden = !showsNetwork
@@ -115,7 +119,8 @@ final class ProcessRowView: NSView, MenuListRowContent {
         return nil
     }
 
-    func update(cpu: Double?, mem: UInt64?, name: String, exited: Bool, peak: Double?, series: [Double?], net: NetworkRate?) {
+    func update(cpu: Double?, mem: UInt64?, name: String, exited: Bool, peak: Double?, series: [Double?],
+                net: NetworkRate?, detail: String? = nil) {
         let peak = peak ?? lastPeak
         lastPeak = peak
         netLabel.stringValue = net.map { "↓\(compactRate($0.inPerSecond)) ↑\(compactRate($0.outPerSecond))" } ?? "--"
@@ -127,19 +132,18 @@ final class ProcessRowView: NSView, MenuListRowContent {
         memLabel.stringValue = mem.map(compactBytes) ?? "--"
         memLabel.textColor = mem == nil ? Palette.secondary : Palette.mint
         nameLabel.stringValue = name
-        let nameFont = NSFont.systemFont(ofSize: 12, weight: .medium)
-        nameLabel.font = exited
-            ? NSFontManager.shared.convert(nameFont, toHaveTrait: .italicFontMask)
-            : nameFont
+        nameLabel.font = exited ? Self.exitedFont : Self.nameFont
         nameLabel.textColor = exited ? Palette.coral.withAlphaComponent(0.7) : Palette.primary
         sparkline.update(series)
-        toolTip = "60 s window · peak \(String(format: "%.0f%%", peak ?? 0))"
+        let windowTip = "60 s window · peak \(String(format: "%.0f%%", peak ?? 0))"
+        toolTip = detail.map { "\($0) · \(windowTip)" } ?? windowTip
         var words = [cpu.map { String(format: "CPU %.0f%%", $0) } ?? "no CPU reading"]
         if let mem { words.append("memory \(compactBytes(mem))") }
         if showsNetwork, let net {
             words.append("network down \(compactRate(net.inPerSecond)), up \(compactRate(net.outPerSecond))")
         }
         if let peak { words.append(String(format: "peak %.0f%% in 60 s", peak)) }
+        if let detail { words.append("in \(detail)") }
         rowValue = words.joined(separator: ", ")
     }
 
