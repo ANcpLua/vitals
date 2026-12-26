@@ -29,6 +29,20 @@ public struct ComposeDraft: Codable, Equatable, Sendable {
         self.replyID = replyID
     }
 
+    /// Only the text has to be there. A field that a later version adds is missing in a file from before it, and
+    /// the update that brings that version is the restart this file is for.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        text = try values.decode(String.self, forKey: .text)
+        recipients = try values.decodeIfPresent([String].self, forKey: .recipients) ?? []
+        toAll = try values.decodeIfPresent(Bool.self, forKey: .toAll) ?? false
+        requestReply = try values.decodeIfPresent(Bool.self, forKey: .requestReply) ?? false
+        skipSubagents = try values.decodeIfPresent(Bool.self, forKey: .skipSubagents) ?? true
+        skipQuiet = try values.decodeIfPresent(Bool.self, forKey: .skipQuiet) ?? true
+        signed = try values.decodeIfPresent(Bool.self, forKey: .signed) ?? true
+        replyID = try values.decodeIfPresent(String.self, forKey: .replyID)
+    }
+
     /// Without text there is nothing to keep: ticks and switches alone are set again in a moment.
     public var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
 

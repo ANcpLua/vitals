@@ -150,6 +150,8 @@ final class AgentMailModel: ObservableObject {
         guard drafts != nil, keeping == nil else { return }
         keeping = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
+            // Cancelled: the draft was written meanwhile, for a closing window or a sent message.
+            guard !Task.isCancelled else { return }
             self?.keepDraft()
         }
     }

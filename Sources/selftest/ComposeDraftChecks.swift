@@ -53,6 +53,9 @@ func runComposeDraftChecks() {
         guard !manager.fileExists(atPath: store.url.path), store.load() == nil else { fail("a sent draft stayed in its file") }
         try Data("{".utf8).write(to: store.url)
         guard store.load() == nil else { fail("a broken file was read as a draft") }
+        // A file from a version that knew fewer fields keeps its text, and one from a later version too.
+        try Data(#"{"text":"note","later":7}"#.utf8).write(to: store.url)
+        guard store.load() == ComposeDraft(text: "note") else { fail("a draft with fewer or other fields lost its text") }
     } catch {
         fail("draft store: \(error)")
     }
