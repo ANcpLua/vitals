@@ -207,8 +207,9 @@ window, and **Mail queue** in the menu brings it back as you left it. The button
 white lock on red while locked, and the lock is remembered across closes and restarts.
 
 **Remove…** takes the selected mail back, for the case that its sender has changed its mind
-and you are faster than the recipient. The first press asks and says that you can undo it for
-10 minutes and who is told after that; **Remove** then does it and **Keep** leaves the mail.
+and you are faster than the recipient. The button turns into **Remove**, which does it, and
+**Undo** then stands over the mail's text for 10 minutes. Before the second press, Esc or
+another mail in the list leaves the mail where it is.
 agent-mail decides in one step whether the mail was still unread, so the answer is true even
 when the chat reads at that moment:
 
@@ -236,8 +237,9 @@ mail's text, to each button and back to the list; Shift-Tab goes the other way a
 presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
 or off. A frame shows where the keyboard is; in the list the selected row's colour does. When a
 press with Space replaces the button, the keyboard goes on to what follows: from **Remove…** to
-**Keep**, so that a second Space removes nothing, from **Keep** back to **Remove…**, from
-**Show the whole long message** to the text, and from **Undo** to the list.
+**Remove**, with Esc back to **Remove…**, from **Show the whole long message** to the text, and
+from **Undo** to the list. The window writes out only what did not work; VoiceOver is also told
+that a mail was removed or put back.
 
 **Show the archive** in the window's head turns the window to your archive, and **Show the
 queue** turns it back. A day after a chat ended, agent-mail moves the mail it had not read into

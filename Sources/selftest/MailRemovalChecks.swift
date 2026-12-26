@@ -109,6 +109,10 @@ func runMailRemovalChecks() async {
     // An agent-mail from before 2026-12-26 knows the removal and not its Undo, and names both.
     expect(MailRemoval.undoFailure("usage: agent-mail …\nagent-mail: error: argument command: invalid choice: '_queue-restore' (choose from '_held-drop', '_queue-drop')")
            == .undoFailed("agent-mail on this Mac cannot put mail back yet."), "an agent-mail without Undo is not named")
+    let quiet: [MailRemoval.Outcome] = [.removed, .restored]
+    let spoken: [MailRemoval.Outcome] = [.delivered, .gone, .underway, .readAtRelay, .goneAtRelay, .failed("x"), .undoOver, .undoFailed("x")]
+    expect(quiet.allSatisfy { !$0.needsWords } && spoken.allSatisfy(\.needsWords),
+           "the window writes out what worked, or is silent about what did not")
     let unknown = MailRemoval.departure(after: nil)
     expect(unknown.word == "left the queue" && unknown.symbol != MailRemoval.departure(after: .removed).symbol
            && unknown.sentence.hasSuffix("This is the text as Vitals last saw it."),

@@ -214,6 +214,9 @@ public enum MailRemoval {
             }
         }
 
+        /// Whether the window writes the sentence out. A removal or an Undo that worked shows in
+        /// the list and in the frame around the text, so only VoiceOver is told in words.
+        public var needsWords: Bool { self != .removed && self != .restored }
         /// Whether the mail is out of every inbox because of this attempt.
         public var took: Bool { self == .removed }
         /// Whether nothing more will come for this attempt.
