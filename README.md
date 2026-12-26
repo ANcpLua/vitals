@@ -552,9 +552,10 @@ in the Applications folder of your home and choose **Bypass System Protections**
 
 Vitals starts other programs, which could use a right of its own. Vitals Sketch starts none, takes no
 arguments and no commands, never sees a key and only says where the right button drags. The right belongs
-to its exact binary, so a changed or rebuilt copy does not have it, and `install.sh` replaces the
-app only when its sources change. What remains: any program of yours can open Vitals Sketch, listen
-in place of Vitals and learn where the right button drags, or keep those drags from the apps.
+to its exact binary, so a changed one does not have it, and `install.sh` replaces the app only when its
+sources change. What remains: any program of yours can open Vitals Sketch, listen in place of Vitals and
+learn where the right button drags, or keep those drags from the apps. It can also connect to Vitals in
+place of Vitals Sketch and put strokes into your picture, so look at a sketch before you send it.
 
 **Done** keeps the sketch in a folder of its own under
 `~/Library/Application Support/Vitals/sketches` (`sketch.json` and a PNG for each display with

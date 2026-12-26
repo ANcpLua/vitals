@@ -459,15 +459,6 @@ if [[ $packed == yes ]]; then
     publish_bundle "$stage/Vitals.app" "$app"
     app_changed=yes
 fi
-# The program that takes the right mouse button for Sketch. Its right from macOS belongs to the exact binary, so
-# the installed one stays until its sources change.
-sketch="$apps/Vitals Sketch.app"
-sketch_digest() { plutil -extract VitalsSketchDigest raw -o - "$1/Contents/Info.plist" 2>/dev/null; }
-if [[ $(sketch_digest "$sketch" || true) != $(sketch_digest "$app/Contents/Resources/sketch-mouse") ]] ||
-    ! codesign --verify --strict "$sketch" 2>/dev/null; then
-    cp -R "$app/Contents/Resources/sketch-mouse" "$stage/Vitals Sketch.app"
-    publish_bundle "$stage/Vitals Sketch.app" "$sketch"
-fi
 if ! agent_plist matches; then
     [[ ! -e "$plist" ]] || cp -p "$plist" "$stage/previous.plist"
     plist_temp=$(mktemp "$(dirname "$plist")/.vitals-plist.XXXXXXXX")
@@ -499,5 +490,14 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(cli)) as tmp:
     os.symlink(binary, link)
     os.replace(link, cli)
 PY
+fi
+# The program that takes the right mouse button for Sketch. Its right from macOS belongs to the exact binary, so
+# the installed one stays until its sources change, and is replaced only once the new Vitals runs.
+sketch="$apps/Vitals Sketch.app"
+sketch_digest() { plutil -extract VitalsSketchDigest raw -o - "$1/Contents/Info.plist" 2>/dev/null; }
+if [[ $(sketch_digest "$sketch" || true) != $(sketch_digest "$app/Contents/Resources/sketch-mouse") ]] ||
+    ! codesign --verify --strict "$sketch" 2>/dev/null; then
+    cp -R "$app/Contents/Resources/sketch-mouse" "$stage/Vitals Sketch.app"
+    publish_bundle "$stage/Vitals Sketch.app" "$sketch"
 fi
 print_install_verification

@@ -13,6 +13,7 @@
 #include <math.h>
 #include <pwd.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/socket.h>
@@ -67,15 +68,53 @@ static int vitals;
 static CFMachPortRef tap;
 static struct gesture gesture;
 static CGEventRef held;
+static bool leaving;
 
-// A Vitals that no longer reads must never cost anybody the mouse: then this program ends, and the tap with it.
+// Ends the program, and the tap with it. A press that is still down is seen through to its release first, so
+// that a short right click arrives whole. Should no release come, the alarm ends the program.
+static void leave(void) {
+    if (gesture.phase == IDLE) {
+        CFRunLoopStop(CFRunLoopGetMain());
+    } else if (!leaving) {
+        leaving = true;
+        alarm(5);
+    }
+}
+
+// A Vitals that no longer reads must not cost anybody the mouse for long.
 static void tell(enum kind kind, CGPoint at) {
     double record[3] = { (double)kind, at.x, at.y };
-    if (write(vitals, record, sizeof record) != (ssize_t)sizeof record) exit(0);
+    if (!leaving && write(vitals, record, sizeof record) != (ssize_t)sizeof record) leave();
+}
+
+// The press that was held back goes on to the app.
+static void let_go(CGEventTapProxy proxy, CGEventTimestamp now) {
+    if (!held) return;
+    CGEventSetTimestamp(held, now);
+    CGEventTapPostEvent(proxy, held);
+}
+
+// macOS had switched the tap off for a moment. If the button came up meanwhile, the app saw a release without
+// its press, so a click is given to it anew.
+static void resume(CGEventTapProxy proxy) {
+    CGEventTapEnable(tap, true);
+    if (gesture.phase == IDLE || CGEventSourceButtonState(kCGEventSourceStateHIDSystemState, kCGMouseButtonRight)) return;
+    if (release(&gesture) == END) {
+        tell(STROKE_ENDS, gesture.start);
+    } else if (held) {
+        let_go(proxy, CGEventGetTimestamp(held));
+        CGEventSetType(held, kCGEventRightMouseUp);
+        CGEventTapPostEvent(proxy, held);
+    }
+    if (leaving) leave();
 }
 
 static CGEventRef take(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *unused) {
     (void)unused;
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        resume(proxy);
+        return event;
+    }
     CGPoint at = CGEventGetLocation(event);
     enum step step = PASS;
     if (type == kCGEventRightMouseDown) {
@@ -86,9 +125,7 @@ static CGEventRef take(CGEventTapProxy proxy, CGEventType type, CGEventRef event
         step = drag(&gesture, at);
     } else if (type == kCGEventRightMouseUp) {
         step = release(&gesture);
-    } else if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
-        if (release(&gesture) == END) tell(STROKE_ENDS, at);
-        CGEventTapEnable(tap, true);
+        if (leaving) leave();
     }
     switch (step) {
         case PASS: return event;
@@ -100,21 +137,19 @@ static CGEventRef take(CGEventTapProxy proxy, CGEventType type, CGEventRef event
         case EXTEND: tell(STROKE_GOES_ON, at); return NULL;
         case END: tell(STROKE_ENDS, at); return NULL;
         case CLICK:
-            // The press that was held back goes on now, just before its release.
-            if (held) {
-                CGEventSetTimestamp(held, CGEventGetTimestamp(event));
-                CGEventTapPostEvent(proxy, held);
-            }
+            let_go(proxy, CGEventGetTimestamp(event));   // just before its release
             return event;
     }
     return event;
 }
 
-static void vitals_spoke(void *unused) {
-    (void)unused;
+static void vitals_spoke(void *source) {
     char ignored[64];
     ssize_t count = read(vitals, ignored, sizeof ignored);
-    if (count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR)) exit(0);
+    if (count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR)) {
+        dispatch_source_cancel((dispatch_source_t)source);
+        leave();
+    }
 }
 
 int main(void) {
@@ -126,8 +161,6 @@ int main(void) {
     if (length < 0 || (size_t)length >= sizeof address.sun_path) return 1;
     vitals = socket(AF_UNIX, SOCK_STREAM, 0);
     if (vitals < 0 || connect(vitals, (struct sockaddr *)&address, sizeof address) != 0) return 1;
-    int room = 256 * 1024;
-    setsockopt(vitals, SOL_SOCKET, SO_SNDBUF, &room, sizeof room);
     fcntl(vitals, F_SETFL, O_NONBLOCK);
 
     CGEventMask mask = CGEventMaskBit(kCGEventRightMouseDown) | CGEventMaskBit(kCGEventRightMouseDragged)
@@ -140,6 +173,7 @@ int main(void) {
     }
     CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(NULL, tap, 0), kCFRunLoopCommonModes);
     dispatch_source_t closed = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)vitals, 0, dispatch_get_main_queue());
+    dispatch_set_context(closed, closed);
     dispatch_source_set_event_handler_f(closed, vitals_spoke);
     dispatch_resume(closed);
     tell(READY, CGPointZero);
