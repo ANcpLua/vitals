@@ -93,6 +93,26 @@ func runMailRosterChecks() {
            && taken?[1].lastCallAt == Date(timeIntervalSince1970: now - 599), "a hosted chat kept its old state")
     expect(listed.taking(reading([claude()]).states) == nil && listed.taking(reading([claude(), agy]).states) == nil
            && listed.taking([]) == nil, "a list of other inboxes was taken for this one")
+    // An idle session that nothing wakes: agent-mail takes its mail while a process has it open, also once its
+    // registration has lapsed. The database must not close an address that agent-mail lists as open.
+    func reach(_ listed: AgentMailPeer, _ row: MailInboxRow, at time: Double = now) -> AgentMailReach? {
+        [listed].taking([MailInboxState(row, now: time, runs: alive)]).map { AgentMailReach($0[0]) }
+    }
+    func session(live: Bool = false, reachable: Bool = true, parked: Bool = false, oneshot: Bool = false, ended: Bool = false) -> AgentMailPeer {
+        AgentMailPeer(name: "claude-a", label: "A", harness: "claude", session: "a", live: live, cwd: "/work", reachable: reachable,
+                      signedOut: ended ? Date(timeIntervalSince1970: now) : nil, parked: parked, oneshot: oneshot)
+    }
+    expect(reach(session(parked: true), claude()) == .nextTurn && reach(session(parked: true), claude(), at: now + 600) == .nextTurn
+           && reach(session(live: true), claude(), at: now + 600) == .nextTurn, "an open session that nothing wakes lost its address")
+    expect(reach(session(parked: true), claude(waiter: 77)) == .wakes && reach(session(parked: true), claude(active: true)) == .readsNow,
+           "a session that is woken or works still waits for its next turn")
+    expect(reach(session(reachable: false), claude()) == AgentMailReach.none(.closed)
+           && reach(session(ended: true), claude()) == AgentMailReach.none(.ended)
+           && reach(session(live: true, oneshot: true), claude()) == AgentMailReach.none(.oneShot),
+           "a session that is gone, or a one-shot run that is over, takes mail")
+    let neon = AgentMailPeer(name: "neon-b", label: "B", harness: "agy", session: "b", live: true, cwd: "/work")
+    expect(reach(neon, agy) == .nextTurn && reach(neon, agy, at: now + 60) == AgentMailReach.none(.closed),
+           "an agy chat without a waiter is said to be woken, or keeps its address after its registration")
 
     // The relay's list.
     var relay = MailReachableRoster()
