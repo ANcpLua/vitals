@@ -54,13 +54,16 @@ final class RosterNames {
             }
         }
         // Stores from before agent-mail knew addresses or sign-outs lack the later columns.
-        let columns = ["id || char(31) || name || char(31) || address || char(31) || (signed_out>0)",
-                       "id || char(31) || name || char(31) || address", "id || char(31) || name"]
+        let columns = [
+            "COALESCE(id,'') || char(31) || COALESCE(name,'') || char(31) || COALESCE(address,'') || char(31) || (COALESCE(signed_out,0)>0)",
+            "COALESCE(id,'') || char(31) || COALESCE(name,'') || char(31) || COALESCE(address,'')",
+            "COALESCE(id,'') || char(31) || COALESCE(name,'')"
+        ]
         for query in columns {
             guard let peers = column("SELECT \(query) FROM peers ORDER BY id") else { continue }
             // Since 2026-12-24: `local-46` becomes `localOrchestrator-46` here or gets another orderer, and no row of
             // `peers` changes with it. A subagent (`session/agent`) has a number too, but no address.
-            let numbers = column("SELECT id || char(31) || n || char(31) || role || char(31) || boss FROM names WHERE held=1 AND instr(id,'/')=0 ORDER BY id,n")
+            let numbers = column("SELECT COALESCE(id,'') || char(31) || COALESCE(n,'') || char(31) || COALESCE(role,'') || char(31) || COALESCE(boss,'') FROM names WHERE held=1 AND instr(id,'/')=0 ORDER BY id,n")
             return peers + (numbers ?? [])
         }
         return nil

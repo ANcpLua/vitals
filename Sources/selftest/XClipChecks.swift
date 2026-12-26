@@ -289,6 +289,30 @@ func runXClipChecks() async throws {
     expect(FileManager.default.fileExists(atPath: articleResult.folderURL.appendingPathComponent("assets/img-01.png").path), "img-01.png missing")
     expect(FileManager.default.fileExists(atPath: articleResult.folderURL.appendingPathComponent("assets/img-02.webp").path), "img-02.webp missing")
 
+    // Re-clip with a transient media fetch failure: previously downloaded assets must NOT be pruned.
+    let failingMediaTransport = MockXClipTransport(
+        responses: [
+            "https://api.fxtwitter.com/ExampleAuthor/status/1000000000000000001": (Data(articleJSON.utf8), "application/json")
+        ],
+        ytDlpBytes: mp4Bytes
+    )
+    let failingStore = XClipStore(archiveRoot: tempRoot, transport: failingMediaTransport)
+    let partialReclip = try await failingStore.clip(
+        url: "https://x.com/ExampleAuthor/status/1000000000000000001",
+        tags: ["agents"],
+        now: fixedNow.addingTimeInterval(30)
+    )
+    expect(!partialReclip.warnings.isEmpty, "expected download warnings on transient failure")
+    expect(FileManager.default.fileExists(atPath: articleResult.folderURL.appendingPathComponent("assets/cover.jpg").path),
+           "transient download failure must not prune previously saved cover.jpg")
+    // Restore clean article state for downstream assertions.
+    _ = try await store.clip(
+        url: "https://x.com/ExampleAuthor/status/1000000000000000001?s=20",
+        tags: ["agents", "harness", "Agents"],
+        note: "Key architecture reference",
+        now: fixedNow
+    )
+
     // Clip 2: Post with video, poster, bogus media facet indices, and quoted X Article
     let postResult = try await store.clip(
         url: "https://x.com/ExampleAuthor/status/1000000000000000002",

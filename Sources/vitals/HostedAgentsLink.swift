@@ -215,7 +215,12 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         var descriptor = stat()
         guard stat(store.directory.path, &path) == 0, fstat(Int32(watch.handle), &descriptor) == 0,
               path.st_ino == descriptor.st_ino, path.st_dev == descriptor.st_dev else {
-            connection?.close("checklist directory replaced")
+            if let connection {
+                connection.close("checklist directory replaced")
+            } else {
+                try? watchChecklists()
+                scheduleOfflineBridgeSync()
+            }
             return
         }
         if let connection {

@@ -77,7 +77,13 @@ public struct HumanKey: Sendable {
         let descriptor = Darwin.open(url.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw HumanKeyError.failed(String(cString: strerror(errno))) }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        try file.write(contentsOf: handle)
-        try file.synchronize()
+        do {
+            try file.write(contentsOf: handle)
+            try file.synchronize()
+        } catch {
+            try? file.close()
+            _ = Darwin.unlink(url.path)
+            throw error
+        }
     }
 }

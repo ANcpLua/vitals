@@ -19,10 +19,28 @@ enum SystemCommands {
     }
 
     static func watch(_ arguments: [String]) throws {
-        let interval = arguments.first.flatMap(Double.init) ?? 2
-        let diskGB = arguments.dropFirst().first.flatMap(Double.init) ?? 10
-        guard interval.isFinite,
-              let alert = UInt64(exactly: (diskGB * 1e9).rounded(.towardZero)),
+        guard arguments.count <= 2 else {
+            throw CommandError.usage("watch [s] [diskGB]")
+        }
+        let interval: Double
+        if let raw = arguments.first {
+            guard let parsed = Double(raw), parsed.isFinite, parsed > 0 else {
+                throw CommandError.usage("watch [s] [diskGB]")
+            }
+            interval = parsed
+        } else {
+            interval = 2
+        }
+        let diskGB: Double
+        if let raw = arguments.dropFirst().first {
+            guard let parsed = Double(raw), parsed.isFinite, parsed >= 0 else {
+                throw CommandError.usage("watch [s] [diskGB]")
+            }
+            diskGB = parsed
+        } else {
+            diskGB = 10
+        }
+        guard let alert = UInt64(exactly: (diskGB * 1e9).rounded(.towardZero)),
               let recover = UInt64(exactly: ((diskGB + 2) * 1e9).rounded(.towardZero)) else {
             throw CommandError.usage("watch [s] [diskGB]")
         }
