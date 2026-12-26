@@ -14,7 +14,7 @@ On a Mac managed by the dotfiles, `chezmoi apply` sets up automatic updates from
 
 For a direct install or reinstall, run `./install.sh` from the checkout. It builds and validates `~/Applications/Vitals.app`, links the CLI at `~/.local/bin/vitals` and restarts the LaunchAgent. Use the installer to restart with the lid closed and Stay awake active, since quitting clears the sleep override.
 
-The restart closes every window of Vitals, so both ways wait for a pause in the typing: the app is replaced once no key has gone to one of its windows for 30 seconds (`vitals typing-pause`, since 2026-12-26). When somebody types on for five minutes, the automatic update leaves it to its next run 15 minutes later, and `./install.sh` goes on. **Progress checklists** and **Message agents** come back after the restart if they were open, the latter with the text begun in it.
+The restart closes every window of Vitals, so both ways wait for a pause in the typing: the app is replaced once no key has gone to one of its windows for 30 seconds (`vitals typing-pause`, since 2026-12-26). When somebody types on for five minutes, the automatic update leaves it to its next run 15 minutes later, and `./install.sh` goes on. **Progress checklists** and **Message agents** come back after the restart if they were open, the latter with the text begun in it, and with the keyboard if it had it and text stood in it.
 
 Verify the installed CLI and the LaunchAgent.
 

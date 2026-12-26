@@ -141,7 +141,8 @@ What you begin in **Compose** is kept. Half a second after a change, while there
 text, the agents you ticked, **All agents**, **Request a reply**, the two filters and **Send as** are in a file on this
 Mac that only you can read (`~/Library/Application Support/Vitals/message-draft.json`). Closing the
 window keeps them, and so does a restart of Vitals: a window that was open comes back where it
-was, behind the app you are working in, with the text in it. A tick comes back when its agent
+was, with the text in it. If you were typing in it, it comes to the front with the keyboard at the
+end of your text, so the next keys go on there. Otherwise it stays behind the app you are working in. A tick comes back when its agent
 stands under **Can be reached** again, which can take a moment right after a restart. A reply comes
 back as a reply while its request is still open in the inbox; otherwise its text stands in
 **Compose** with nobody chosen. The file is removed when the message has gone out or you delete its

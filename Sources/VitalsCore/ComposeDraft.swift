@@ -46,6 +46,11 @@ public struct ComposeDraft: Codable, Equatable, Sendable {
     /// Without text there is nothing to keep: ticks and switches alone are set again in a moment.
     public var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
 
+    /// Whether the window takes the keyboard again when it returns after a restart: only where somebody was
+    /// typing in it. Returned behind the app in front and without the keyboard, it let the keys that followed a
+    /// pause go to that app. A window that only stood open stays behind and takes no key meant for another app.
+    public func takesKeyboardBack(hadKeyboard: Bool) -> Bool { hadKeyboard && !isEmpty }
+
     /// A reply's text is kept for the one who asked and for nobody else. "All agents" and ticks from before the
     /// reply stay out of the file: after a restart the text would otherwise stand in Compose, one key away from
     /// going to all of them.
