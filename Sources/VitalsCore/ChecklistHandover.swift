@@ -2,7 +2,7 @@ import Foundation
 
 /// The open lists of one project in one message to one agent. Writing about each list to whoever made it can wake
 /// a cold session every time, which reads its whole context again; one warm agent reads this in about 1,000 tokens.
-public struct ChecklistHandover: Equatable, Sendable {
+public struct ChecklistHandover: Sendable {
     public let project: String
     /// The lists that still have something to do, in the window's order.
     public let lists: [ChecklistSummary]
