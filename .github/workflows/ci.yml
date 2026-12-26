@@ -19,7 +19,7 @@ jobs:
           out="$RUNNER_TEMP/previews"
           "$bin/vitals" launcher-preview "$out"
           ls -l "$out" | grep mail-queue
-          for name in mail-queue-scrolled mail-queue-scrolled-light; do
+          for name in mail-queue mail-queue-removed mail-queue-removed-light; do
             sips -Z 1000 "$out/$name.png" --out "$out/$name-small.png" >/dev/null
             echo "BEGIN-PNG $name"
             base64 -i "$out/$name-small.png" | fold -w 20000
