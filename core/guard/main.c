@@ -137,7 +137,9 @@ static bool runs(pid_t pid, const char *ending) {
 }
 
 static bool is_menu_bar(pid_t pid, const vp_usage *use) {
-    return !use->ended && (any_parent || use->parent == 1) && runs(pid, program);
+    /* A copy that a menu bar has forked is one of its helpers. With any parent it would be a menu bar of its own, noted
+     * before the parent it hands its time to. */
+    return !use->ended && (any_parent ? !runs(use->parent, program) : use->parent == 1) && runs(pid, program);
 }
 
 /* The app runs without an argument or with "bar". Every other use of the program is a command, as in
@@ -310,7 +312,6 @@ static void settle(vc_sample *sum) {
             continue;
         }
         const int64_t known = gone->own_us + gone->reaped_us + gone->credit_us + gone->old_credit_us;
-        fprintf(stderr, "T %.3f gone %d of %d ended %d own %lld reaped %lld credit %lld old %lld\n", (double)sum->now_us / 1e6, gone->pid, gone->parent, gone->ended, (long long)gone->own_us, (long long)gone->reaped_us, (long long)gone->credit_us, (long long)gone->old_credit_us);
         int parent = member_count - 1;
         while (parent >= 0 && (parent == i || members[parent].pid != gone->parent)) parent--;
         if (parent < 0) { lost += known; continue; }
@@ -324,7 +325,6 @@ static void settle(vc_sample *sum) {
         member *m = &members[i];
         const int64_t reaped = m->now_reaped_us > m->reaped_us ? m->now_reaped_us - m->reaped_us : 0;
         const int64_t credit = m->old_credit_us + m->credit_us, known = reaped < credit ? reaped : credit;
-        if (reaped || credit || m->step_us > 1000) fprintf(stderr, "T %.3f %d of %d ended %d own %lld step %lld reaped %lld (%lld) credit %lld old %lld\n", (double)sum->now_us / 1e6, m->pid, m->parent, m->ended, (long long)m->own_us, (long long)m->step_us, (long long)reaped, (long long)m->now_reaped_us, (long long)m->credit_us, (long long)m->old_credit_us);
         m->reaped_us += reaped;
         m->step_us += reaped - known;
         m->episode_us += reaped - known;
