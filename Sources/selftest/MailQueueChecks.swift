@@ -375,6 +375,48 @@ func runMailQueueChecks() {
                && !printed.contains("Invented note") && !printed.contains("launcher spacing")
                && !printed.contains("cleanup script") && !printed.contains("second sample"),
                "what an agent reads lacks a name or a tag, or carries mail text")
+        // What goes to the relay for a web chat is the same list with fewer fields: no note, no
+        // inbox and no path, and each time as text.
+        let relayed = MailQueueRelayReport(report)
+        let relayedText = String(decoding: (try? relayed.json()) ?? Data(), as: UTF8.self)
+        let relayedObject = (try? JSONSerialization.jsonObject(with: Data(relayedText.utf8))) as? [String: Any]
+        let relayedMails = (relayedObject?["groups"] as? [[String: Any]])?.flatMap { $0["mails"] as? [[String: Any]] ?? [] } ?? []
+        expect(MailQueueRelayReport.groupIDs == ["unread", "unanswered", "yours"]
+               && relayed.groups.map(\.id) == MailQueueRelayReport.groupIDs
+               && relayed.groups.map(\.count) == report.groups.prefix(3).map(\.count)
+               && relayed.groups.map(\.mails.count) == [20, 0, 0]
+               && relayed.groups[0].mails.map(\.id) == report.groups[0].mails.suffix(20).reversed().map(\.id)
+               && relayed.summary == report.summary && relayed.unread == report.unread && relayed.testQueue
+               && relayed.atRelayOnly.map(\.count) == report.atRelayOnly.map(\.count),
+               "the list for the relay is not the list an agent reads on the Mac")
+        expect(Set(relayedObject?.keys.map { $0 } ?? [])
+               == ["testQueue", "summary", "unread", "unanswered", "heldForYou", "olderMailLeftOut", "groups", "atRelayOnly"]
+               && relayedMails.count == MailQueueRelayReport.mailLimit
+               && relayedMails.allSatisfy { Set($0.keys) == ["id", "from", "to", "sentAt", "age", "tags", "state"] }
+               && relayedMails.allSatisfy { ($0["sentAt"] as? String)?.hasSuffix("Z") == true }
+               && relayedMails.allSatisfy { mail in
+                   ["from", "to"].allSatisfy { Set((mail[$0] as? [String: Any] ?? [:]).keys).isSubset(of: ["address", "also"]) }
+               },
+               "the list for the relay has other fields than the relay passes on, or a time that is no text")
+        expect(relayedText.contains("\"also\":\"builder\"") && !relayedText.contains("\"note\"") && !relayedText.contains("\"inbox\"")
+               && !relayedText.contains("mailText") && !relayedText.contains(MailQueueFixture.builder) && !relayedText.contains("Invented note")
+               && !relayedText.contains("launcher spacing") && !relayedText.contains("second sample"),
+               "the list for the relay carries a note, an inbox or mail text")
+        // Under the limit every mail is named, and over it the longest waiting of all groups are.
+        func relayedMail(_ rows: [MailQueueRow]) -> [[String]] {
+            MailQueueRelayReport(MailQueueReport(MailQueue(rows: rows, peers: []), testQueue: true, now: now) { _, _ in "7m" })
+                .groups.map { $0.mails.map(\.id) }
+        }
+        func waiting(_ number: Int64, minutes: Double, state: String = "active") -> MailQueueRow {
+            MailQueueRow(number: number, messageID: "m\(number)", recipientID: "claude:b", addressed: "reviewer", sender: "builder",
+                         senderID: "claude:a", body: "x", sentAt: now.addingTimeInterval(-60 * minutes), state: state)
+        }
+        let waitingLong = (1...21).map { waiting(Int64($0), minutes: Double(100 - $0)) }
+        expect(relayedMail(waitingLong) == [(1...20).map { "m\($0)" }], "the relay does not get the 20 longest waiting, oldest first")
+        expect(relayedMail(Array(waitingLong.prefix(20))) == [(1...20).map { "m\($0)" }], "20 mails do not all go to the relay")
+        expect(relayedMail(waitingLong + [waiting(22, minutes: 200, state: "held"), waiting(23, minutes: 1, state: "held")])
+               == [(1...19).map { "m\($0)" }, ["m22"]],
+               "the limit does not count the groups together")
         // A dead letter's reason can be what a chat wrote with `agent-mail close --reason`. The
         // window shows it; the list for agents names only the reasons agent-mail writes itself.
         let closed = MailQueue(rows: [

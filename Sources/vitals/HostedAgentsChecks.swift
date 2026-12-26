@@ -78,6 +78,52 @@ enum HostedAgentsChecks {
                 throw CommandError.failure("A list for the relay has other item fields or lacks its activity.")
             }
         }
+        // The call `mail_queue` names no inbox and has no arguments. It answers what the Mail queue
+        // window lists, with the fields the relay passes on and no word of a mail.
+        let queueStore = try MailQueueFixture.write(to: directory.appendingPathComponent("mail-queue"), numbered: true)
+        let queueFrame = try JSONDecoder().decode(HostedAgentsProtocol.Frame.self, from: Data("""
+        {"type":"call","id":"d38b0595-a1a2-43dc-8d2d-df829e65569a","deadline_ms":0,
+        "operation":{"name":"mail_queue","arguments":{}}}
+        """.utf8))
+        guard let queueCall = queueFrame.operation, queueCall.name == .mailQueue else {
+            throw CommandError.failure("The relay protocol could not decode the call mail_queue with empty arguments.")
+        }
+        do {
+            _ = try await queueCall.run(store: store, mail: mail, deadline: .distantPast)
+            throw CommandError.failure("An expired mail_queue call was answered.")
+        } catch HostedAgentsProtocol.RelayError.expired {}
+        let queueResponse = try await queueCall.run(store: store, mail: mail, deadline: .now + 5,
+                                                    mailQueue: { try MailQueueCommand.relayData((queueStore, true)) })
+            .frame(id: id)
+        let queueResult = (try JSONSerialization.jsonObject(with: Data(queueResponse.utf8)) as? [String: Any])?["result"] as? [String: Any]
+        let queueData = queueResult?["data"] as? [String: Any]
+        let queueMails = (queueData?["groups"] as? [[String: Any]])?.flatMap { $0["mails"] as? [[String: Any]] ?? [] } ?? []
+        guard queueResult?["status"] as? String == "ok", queueData?["testQueue"] as? Bool == true,
+              queueData?["unread"] as? Int == 8, queueData?["summary"] as? String == "8 not read · 1 not answered · 2 held for you",
+              queueMails.count == 10,
+              queueMails.allSatisfy({ Set($0.keys) == ["id", "from", "to", "sentAt", "age", "tags", "state"] && $0["sentAt"] is String }),
+              queueMails.contains(where: { ($0["from"] as? [String: Any])?["address"] as? String == "@localWorker-12" }),
+              !queueResponse.contains("launcher spacing"), !queueResponse.contains("\"note\""), !queueResponse.contains("\"inbox\""),
+              !queueResponse.contains(directory.path) else {
+            throw CommandError.failure("The answer to mail_queue is not the window's list with the relay's fields and without mail text.")
+        }
+        // A Mac without a mail store says so in words that name no path.
+        let absentStore = directory.appendingPathComponent("no-mail/mail.sqlite")
+        do {
+            _ = try await queueCall.run(store: store, mail: mail, deadline: .now + 5,
+                                        mailQueue: { try MailQueueCommand.relayData((absentStore, true)) })
+            throw CommandError.failure("A Mac without a mail store answered mail_queue with a list.")
+        } catch let unread as MailQueueCommand.Unread {
+            let told = try HostedAgentsProtocol.errorFrame(id: id, for: unread)
+            guard unread.message == "agent-mail has no mail store yet", told.contains(unread.message),
+                  !told.contains(directory.path) else {
+                throw CommandError.failure("A missing mail store is not told to the relay in words without a path.")
+            }
+        }
+        guard try HostedAgentsProtocol.snapshotFrame(checklists: [Any](), roster: [Any](), rules: [String: Any]())
+            .contains("\"mail_queue\":true") else {
+            throw CommandError.failure("The snapshot does not say that this Vitals takes the call mail_queue.")
+        }
         // A hosted chat hands an item to the person and back; text in place of an item ID is refused.
         let marker = updated.items[0].id
         func assign(_ action: String, item: String) async throws -> WorkChecklist {
