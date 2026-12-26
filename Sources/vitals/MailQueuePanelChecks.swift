@@ -10,6 +10,12 @@ enum MailQueuePanelChecks {
     /// How far the word of a drawn tag stands out from the tag's ground, as a contrast ratio: 1
     /// when the two cannot be told apart. The caller's word is a row of full blocks, so that its
     /// colour fills whole pixels and the measure does not depend on how thin letters are smoothed.
+    ///
+    /// The picture is drawn in sRGB and its numbers are read as they stand, so the result is the same
+    /// on every Mac. Before 2026-12-26 the window had the colour space of its display, and each pixel
+    /// went through `usingColorSpace(.sRGB)`: on the built-in display that made every mid-tone
+    /// lighter (a grey of 0.5 came back as 0.574, also from a window that was sRGB already), a tag
+    /// that has 3.5 to 1 measured 2.80, and the gate failed whenever the lid was open.
     static func tagContrast<Tag: View>(_ tag: Tag, on ground: NSColor, appearance: NSAppearance) throws -> Double {
         let margin: CGFloat = 6
         let view = NSHostingView(rootView: tag.padding(margin).background(Color(nsColor: ground)))
@@ -20,6 +26,7 @@ enum MailQueuePanelChecks {
         window.isReleasedWhenClosed = false
         window.appearance = appearance
         window.alphaValue = 0
+        window.colorSpace = .sRGB
         window.contentView = view
         window.orderFrontRegardless()
         defer { window.close() }
@@ -44,7 +51,9 @@ enum MailQueuePanelChecks {
         var all: [Double] = []
         for y in insetY..<max(insetY, rep.pixelsHigh - insetY) {
             for x in insetX..<max(insetX, rep.pixelsWide - insetX) {
-                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                // The numbers as they were drawn. A picture that is not RGB is converted, as before.
+                guard let pixel = rep.colorAt(x: x, y: y),
+                      let color = pixel.colorSpace.colorSpaceModel == .rgb ? pixel : pixel.usingColorSpace(.sRGB) else { continue }
                 let value = luminance(color)
                 all.append(value)
                 counts[Int((value * 1000).rounded()), default: 0] += 1
@@ -62,6 +71,16 @@ enum MailQueuePanelChecks {
     static func checkTags() throws {
         // Gaps between the blocks, so that the ground shows inside the capsule too.
         let blocks = "\u{2588} \u{2588} \u{2588}"
+        // The measure itself reads back what was drawn: white on a grey of 0.5 is 3.95 to 1 in eight bits.
+        if let appearance = NSAppearance(named: .darkAqua) {
+            let grey = Color(.sRGB, red: 0.5, green: 0.5, blue: 0.5, opacity: 1)
+            let known = Text(blocks).font(.caption2.weight(.medium)).foregroundStyle(Color.white)
+                .padding(.horizontal, 6).padding(.vertical, 1.5).background(Capsule().fill(grey))
+            let read = try tagContrast(known, on: .white, appearance: appearance)
+            guard abs(read - 3.95) < 0.1 else {
+                throw CommandError.failure("The contrast measure does not read back what was drawn: white on a grey of 0.5 is 3.95 to 1, and it measured \(String(format: "%.2f", read)).")
+            }
+        }
         let appearances: [(NSAppearance.Name, ColorScheme)] = [
             (.darkAqua, .dark), (.aqua, .light),
             (.accessibilityHighContrastDarkAqua, .dark), (.accessibilityHighContrastAqua, .light),
