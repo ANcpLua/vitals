@@ -103,22 +103,21 @@ final class ChecklistPanelModel: ObservableObject {
         assign(item: item.id, toHuman: false, in: list)
     }
 
+    /// Moves an item to the person's folder with every wording it had. The store does both under one
+    /// lock, from the list as it stands in the file and not as this window last read it.
     func remove(item: ChecklistItem, from list: WorkChecklist) {
         guard list.finishedAt == nil else { return }
         let creatorLabel = list.creator.map { WorkChecklist.displayCreator($0, peers: peers).label }
-        do {
-            let exported = try archive.save(
-                item: item, from: list, removedBy: .user, creatorDisplay: creatorLabel
-            )
-            if save({ try $0.remove(item: item.id, in: list.id, actor: .user) }) != nil {
-                tickedHere.remove(item.id)
-                lastArchived = exported
-            } else {
-                try? FileManager.default.removeItem(at: exported)
-            }
-        } catch {
-            editError = "Could not save item to \(archive.directory.path): \(error.localizedDescription)"
+        var folder: URL?
+        let removed = save { store in
+            let moved = try store.remove(item: item.id, in: list.id, actor: .user, movingTo: archive,
+                                         creatorDisplay: creatorLabel)
+            folder = moved.folder
+            return moved.list
         }
+        guard removed != nil else { return }
+        tickedHere.remove(item.id)
+        lastArchived = folder
     }
 
     func updatePeers(_ updated: [AgentMailPeer]) {
