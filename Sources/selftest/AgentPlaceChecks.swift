@@ -25,6 +25,8 @@ func runAgentPlaceChecks() {
     expect(["@local-45", "localWorker-45", "@localOrchestrator-45 [00cf40]"].allSatisfy { AgentPlace.key($0) == "local-45" }
            && AgentPlace.key("@cloud-07") == "cloud-07" && AgentPlace.key("cordinator") == "cordinator" && AgentPlace.key("vitals-45") == "vitals-45",
            "an agent's number is not its key in every spelling")
+    expect(AgentPlace.key("@cloudOrchestrator-07") == "cloud-07" && ["local-", "localworker", "localworker-4a", "locally-12", "local-1-2", "localworkerorchestrator-1", "loca"]
+        .allSatisfy { AgentPlace.key($0) == $0 }, "a name that only looks like a number loses a part")
 
     // agent-mail's word comes first, then the process list.
     func place(_ address: String?, _ chain: [String] = [], _ starter: AgentStarter? = nil, detached: Bool = false) -> AgentPlace {
