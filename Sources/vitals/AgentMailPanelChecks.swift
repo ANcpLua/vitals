@@ -362,9 +362,10 @@ enum AgentMailPanelChecks {
         guard calls() - beforeCrowd <= 2 else { throw CommandError.failure("20 names in 2 s ran agent-mail \(calls() - beforeCrowd) times.") }
         // Each of these changes the names and nothing else: a role that only
         // the table `names` knows, an order that gives the agent another orderer, and a sign-out. A number for a
-        // subagent is no name in the mail list.
+        // subagent is no name in the mail list. A missing role hides nothing of the rest.
         try execute(db, "ALTER TABLE peers ADD COLUMN address TEXT NOT NULL DEFAULT ''; ALTER TABLE peers ADD COLUMN signed_out REAL NOT NULL DEFAULT 0")
         for (change, counts) in [("UPDATE names SET role='Orchestrator'", true), ("UPDATE names SET boss='claude:other'", true),
+                                 ("UPDATE names SET role=NULL", true), ("UPDATE names SET boss='claude:third'", true),
                                  ("INSERT INTO names(n,id,role) SELECT 47,id || '/sub','Worker' FROM peers LIMIT 1", false), ("UPDATE peers SET signed_out=1", true)] {
             try settle()
             try wait { !paced.listing }

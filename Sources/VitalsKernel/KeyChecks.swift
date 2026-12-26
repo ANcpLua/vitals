@@ -98,8 +98,15 @@ public enum KeyRegisterStore {
         _ = try decode(data).get()
         let backup = backupURL(for: url)
         if (try? Data(contentsOf: backup)) == data { return }
-        try data.write(to: backup, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+        let directory = backup.deletingLastPathComponent()
+        let folder = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard folder >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { Darwin.close(folder) }
+        try withStagedData(data, in: folder, name: ".last-good-\(UUID().uuidString).tmp") { staging in
+            guard renameat(folder, staging, folder, backup.lastPathComponent) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
     }
 
     /// Creation must never replace an existing or unreadable registry, even during startup.
@@ -196,7 +203,7 @@ public enum KeyChecks {
             for name in [".zshenv", ".zshrc", ".zprofile"] {
                 let url = home.appendingPathComponent(name)
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
-                if text.contains("\(variable)=") { return .present }
+                if Self.shellDefines(variable: variable, in: text) { return .present }
             }
             return .missing
         case let .file(path):
@@ -244,6 +251,62 @@ public enum KeyChecks {
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { return [:] }
         return (try? JSONDecoder().decode([String: AuthenticationResult].self, from: data)) ?? [:]
+    }
+
+    private static func shellDefines(variable: String, in text: String) -> Bool {
+        let prefix = variable + "="
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            var line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix("export") {
+                let afterExport = line.dropFirst("export".count)
+                if let first = afterExport.first, first.isWhitespace {
+                    line = afterExport.trimmingCharacters(in: .whitespaces)
+                }
+            }
+            guard line.hasPrefix(prefix) else { continue }
+            var value = stripShellComment(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+            if (value.hasPrefix("\"") && value.hasSuffix("\"") && value.count >= 2)
+                || (value.hasPrefix("'") && value.hasSuffix("'") && value.count >= 2) {
+                value = String(value.dropFirst().dropLast())
+            }
+            if !value.isEmpty {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func stripShellComment(_ raw: Substring) -> String {
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+        var previousWasWhitespace = true
+        var result = ""
+        for ch in raw {
+            if escaped {
+                result.append(ch)
+                escaped = false
+                previousWasWhitespace = false
+                continue
+            }
+            if ch == "\\", !inSingle {
+                result.append(ch)
+                escaped = true
+                previousWasWhitespace = false
+                continue
+            }
+            if ch == "'", !inDouble {
+                inSingle.toggle()
+            } else if ch == "\"", !inSingle {
+                inDouble.toggle()
+            } else if ch == "#", !inSingle, !inDouble, previousWasWhitespace {
+                break
+            }
+            result.append(ch)
+            previousWasWhitespace = ch.isWhitespace
+        }
+        return result
     }
 
     private static func run(_ path: String, _ arguments: [String]) -> Int32 {

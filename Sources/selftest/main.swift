@@ -540,6 +540,27 @@ guard KeyChecks.presence(of: .environment(variable: "VITALS_SELFTEST_KEY"), home
       KeyChecks.presence(of: .reference("op://vault/item"), home: keysDir) == .unchecked else {
     fail("environment and reference presence")
 }
+do {
+    let rcHome = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-rc-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: rcHome, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: rcHome) }
+    try "# export VITALS_SELFTEST_KEY=ignored\nexport OTHER_VITALS_SELFTEST_KEY=ignored\nVITALS_EMPTY_KEY=\nexport VITALS_EMPTY_QUOTED=\"\" # placeholder\nVITALS_EMPTY_COMMENT= # unset\nexport VITALS_HASH_KEY=\"a # b\"\n".write(
+        to: rcHome.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
+    guard KeyChecks.presence(of: .environment(variable: "VITALS_SELFTEST_KEY"), home: rcHome, environment: [:]) == .missing,
+          KeyChecks.presence(of: .environment(variable: "VITALS_EMPTY_KEY"), home: rcHome, environment: [:]) == .missing,
+          KeyChecks.presence(of: .environment(variable: "VITALS_EMPTY_QUOTED"), home: rcHome, environment: [:]) == .missing,
+          KeyChecks.presence(of: .environment(variable: "VITALS_EMPTY_COMMENT"), home: rcHome, environment: [:]) == .missing,
+          KeyChecks.presence(of: .environment(variable: "VITALS_HASH_KEY"), home: rcHome, environment: [:]) == .present else {
+        fail("commented, substring, or empty shell assignments must not count as present")
+    }
+    try "export VITALS_SELFTEST_KEY=live\n".write(
+        to: rcHome.appendingPathComponent(".zshenv"), atomically: true, encoding: .utf8)
+    guard KeyChecks.presence(of: .environment(variable: "VITALS_SELFTEST_KEY"), home: rcHome, environment: [:]) == .present else {
+        fail("active shell export must count as present")
+    }
+} catch {
+    fail("shell rc presence check: \(error)")
+}
 let keyStatuses = [
     KeyStatus(entry: KeyRegister.example.keys[0], presence: .present),
     KeyStatus(entry: KeyRegister.example.keys[1], presence: .missing)
