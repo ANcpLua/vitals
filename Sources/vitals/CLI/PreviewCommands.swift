@@ -114,7 +114,8 @@ enum PreviewCommands {
                       .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2))),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
-                      LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips"))
+                      LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips")),
+                entry("sketch", "Sketch", "Sketch", .symbol("pencil"), .sketch)
             ]
         }
         // One adapter beside the built-in features, as adapters/README.md describes it.
