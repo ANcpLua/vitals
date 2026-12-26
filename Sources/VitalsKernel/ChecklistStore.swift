@@ -90,6 +90,35 @@ public struct ChecklistStore: Sendable {
         try update(id) { _ = try $0.remove(item: itemID, actor: actor) }
     }
 
+    /// The person's removal in the window: the item moves to their folder with every wording it had,
+    /// and the list's activity lets its text go. Both happen under the store's lock and from the list
+    /// as it stands in the file, so a wording an agent wrote a moment ago is in the folder too. A
+    /// removal the list refuses writes no folder, and a list that cannot be written leaves none behind.
+    public func remove(item itemID: String, in id: String, actor: ChecklistActor,
+                       movingTo archive: ChecklistArchiveWriter,
+                       creatorDisplay: String? = nil) throws -> (list: WorkChecklist, folder: URL) {
+        try withLock(O_EXLOCK) { folder in
+            let list = try read(id, from: folder)
+            let date = Date()
+            var after = list
+            let item = try after.remove(item: itemID, actor: actor, date: date, keepingText: false)
+            let saved: URL
+            do {
+                saved = try archive.save(item: item, from: list, removedBy: actor, at: date,
+                                         creatorDisplay: creatorDisplay)
+            } catch {
+                throw ChecklistArchiveFailure(directory: archive.directory, reason: error.localizedDescription)
+            }
+            do {
+                try write(after, to: folder)
+            } catch {
+                try? FileManager.default.removeItem(at: saved)
+                throw error
+            }
+            return (after, saved)
+        }
+    }
+
     /// A hosted chat's change; ``WorkChecklist/apply(_:actor:kind:date:)`` holds its rules.
     public func apply(_ change: HostedChecklistChange, to id: String, actor: ChecklistActor,
                       kind: (String) -> AgentMailItemKind?) throws -> WorkChecklist {
@@ -235,9 +264,18 @@ public struct ChecklistStore: Sendable {
     }
 }
 
-/// Saves removed checklist items as Markdown files under `~/Downloads/vitalschecklist`.
-/// Tries `O_CREAT | O_EXCL` directly without pre-checking the folder and creates it only
-/// on `ENOENT`, so existing folders are neither re-checked nor overwritten.
+/// The item's folder could not be written, so the item stays on its list.
+public struct ChecklistArchiveFailure: LocalizedError, Sendable {
+    public let directory: URL
+    public let reason: String
+
+    public var errorDescription: String? { "Could not save item to \(directory.path): \(reason)" }
+}
+
+/// Saves a removed checklist item under `~/Downloads/vitalschecklist` as a folder of its own, with
+/// one Markdown file per wording the item had and `removed.md` (``ChecklistArchive``). It makes the
+/// folder with `mkdir` without looking first and creates the parent only on `ENOENT`, so an existing
+/// folder or file is neither reused nor overwritten: a name that is taken gets `-2`, `-3` and so on.
 public struct ChecklistArchiveWriter: Sendable {
     public let directory: URL
 
@@ -247,6 +285,7 @@ public struct ChecklistArchiveWriter: Sendable {
                 .appendingPathComponent("Downloads/vitalschecklist", isDirectory: true)
     }
 
+    /// - Returns: The item's folder.
     @discardableResult
     public func save(
         item: ChecklistItem,
@@ -255,26 +294,21 @@ public struct ChecklistArchiveWriter: Sendable {
         at date: Date = Date(),
         creatorDisplay: String? = nil
     ) throws -> URL {
-        let content = ChecklistArchive.markdown(
+        let files = ChecklistArchive.files(
             item: item, in: list, removedBy: actor, at: date, creatorDisplay: creatorDisplay
         )
-        let data = Data(content.utf8)
         var createdDirectory = false
         var suffix = 0
         while suffix <= 1000 {
-            let name = ChecklistArchive.filename(for: item, date: date, suffix: suffix)
-            let url = directory.appendingPathComponent(name, isDirectory: false)
-            let fd = Darwin.open(url.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
-            if fd >= 0 {
-                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            let name = ChecklistArchive.folderName(for: item, date: date, suffix: suffix)
+            let folder = directory.appendingPathComponent(name, isDirectory: true)
+            if Darwin.mkdir(folder.path, 0o700) == 0 {
                 do {
-                    try handle.write(contentsOf: data)
-                    try handle.synchronize()
-                    try handle.close()
-                    return url
+                    for file in files { try write(file, into: folder) }
+                    return folder
                 } catch {
-                    try? handle.close()
-                    _ = Darwin.unlink(url.path)
+                    // Only what this call made: the folder was new, and so is everything in it.
+                    try? FileManager.default.removeItem(at: folder)
                     throw error
                 }
             }
@@ -291,5 +325,15 @@ public struct ChecklistArchiveWriter: Sendable {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
         }
         throw NSError(domain: NSPOSIXErrorDomain, code: Int(EEXIST))
+    }
+
+    private func write(_ file: ChecklistArchive.File, into folder: URL) throws {
+        let path = folder.appendingPathComponent(file.name, isDirectory: false).path
+        let fd = Darwin.open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try handle.write(contentsOf: Data(file.content.utf8))
+        try handle.synchronize()
+        try handle.close()
     }
 }

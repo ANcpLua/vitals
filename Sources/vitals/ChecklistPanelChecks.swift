@@ -125,44 +125,48 @@ extension ChecklistPanel {
         }
         let current = try store.load(id)
         model.remove(item: item, from: current)
+        let after = try store.load(id)
         guard let saved = model.lastArchived,
               saved.deletingLastPathComponent().standardizedFileURL == archiveDir.standardizedFileURL,
-              saved.pathExtension == "md",
+              saved.hasDirectoryPath || (try? saved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
               saved.lastPathComponent.contains("-pruefen-ob-alles-passt-"),
-              let markdown = try? String(contentsOf: saved, encoding: .utf8),
+              let markdown = try? String(contentsOf: saved.appendingPathComponent(ChecklistArchive.recordName), encoding: .utf8),
               markdown.contains(current.title),
               markdown.contains("Test agent"),
               markdown.contains(item.text),
-              !(try store.load(id).items.contains(where: { $0.id == item.id })),
-              try store.load(id).audit.last?.action == "removed" else {
-            throw CommandError.failure("Removing a checklist item did not create its Markdown archive cleanly.")
+              !after.items.contains(where: { $0.id == item.id }),
+              after.audit.last?.action == "removed" else {
+            throw CommandError.failure("Removing a checklist item did not move it to a folder of its own cleanly.")
+        }
+        // The folder has the text now, and the list's activity only who did what to the item and when.
+        guard after.audit.filter({ $0.itemID == item.id }).allSatisfy({ $0.text == nil }),
+              after.audit.last?.actor == .user,
+              after.audit.contains(where: { $0.itemID == second.id && $0.text == second.text }) else {
+            throw CommandError.failure("The list's activity kept the text of an item the person removed, or lost another item's.")
+        }
+        // The agent that wrote the item hears that it was removed, and not what it said.
+        var cursors = ChecklistHumanEventStore.State(initialized: true, notifiedRevisions: [id: current.revision])
+        let told = ChecklistHumanEventDispatcher.planDispatches(for: [after], state: &cursors)
+        guard told.map(\.recipient) == [agent.name],
+              told.first?.text == "[vitals] \(id.prefix(8)) rev \(after.revision): You removed \(item.id.prefix(8))" else {
+            throw CommandError.failure("The line about a removed item reads: \(told.map(\.text)).")
         }
         // An existing file in the archive folder must remain untouched on subsequent removals.
         let sentinel = archiveDir.appendingPathComponent("keep.txt")
         try "keep".write(to: sentinel, atomically: true, encoding: .utf8)
-        let next = try store.load(id)
-        model.remove(item: second, from: next)
+        // The window still shows the list as it last read it, and an agent rewords the item before the click.
+        let reworded = "Second item, reworded before the click"
+        _ = try store.edit(item: second.id, text: reworded, in: id, actor: agent)
+        model.remove(item: second, from: after)
         guard let secondSaved = model.lastArchived,
               secondSaved != saved,
               FileManager.default.fileExists(atPath: saved.path),
               (try? String(contentsOf: sentinel, encoding: .utf8)) == "keep",
+              (try? FileManager.default.contentsOfDirectory(atPath: secondSaved.path))?.count == 3,
+              (try? String(contentsOf: secondSaved.appendingPathComponent(ChecklistArchive.recordName), encoding: .utf8))?
+                  .contains("- [ ] \(reworded)\n") == true,
               !(try store.load(id).items.contains(where: { $0.id == second.id })) else {
-            throw CommandError.failure("Subsequent removal overwrote existing files in the archive folder.")
-        }
-        // Writing the exact same item on the same fixed UTC day must get -2 and -3 suffixes without overwriting.
-        let fixed = Date(timeIntervalSince1970: 1_700_000_000) // 2023-11-14T22:13:20Z, distinct from today's removal above.
-        let writer = ChecklistArchiveWriter(directory: archiveDir)
-        let firstCopy = try writer.save(item: second, from: next, removedBy: .user, at: fixed)
-        let secondCopy = try writer.save(item: second, from: next, removedBy: .user, at: fixed)
-        let thirdCopy = try writer.save(item: second, from: next, removedBy: .user, at: fixed)
-        guard firstCopy != secondCopy,
-              secondCopy != thirdCopy,
-              !firstCopy.lastPathComponent.hasSuffix("-2.md"),
-              secondCopy.lastPathComponent.hasSuffix("-2.md"),
-              thirdCopy.lastPathComponent.hasSuffix("-3.md") else {
-            throw CommandError.failure(
-                "Colliding Markdown archive name was not disambiguated: \(firstCopy.lastPathComponent), \(secondCopy.lastPathComponent), \(thirdCopy.lastPathComponent)"
-            )
+            throw CommandError.failure("A second removal touched what was in the archive folder, or missed a wording written before the click.")
         }
     }
 
