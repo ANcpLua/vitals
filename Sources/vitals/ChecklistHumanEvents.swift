@@ -156,7 +156,7 @@ final class ChecklistHumanEventDispatcher {
 
     /// What the list's maker reads below the lines when the writer of the line does not act on the click at once.
     static func writerNote(_ notice: ChecklistTickNotice) -> String {
-        "The line's writer was told first and does not act on it now: \(notice.text)."
+        "The line's writer does not act on it now: \(notice.text)."
     }
 
     static func shortID(_ id: String) -> String {

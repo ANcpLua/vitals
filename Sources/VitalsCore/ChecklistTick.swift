@@ -43,7 +43,16 @@ public enum ChecklistTickReach: Equatable, Sendable {
         }
     }
 
-    /// One line under the ticked item. It stands there before Alexander waits for what the agent does next.
+    /// Whether the chat has the click at all, now or with a later turn.
+    public var gotIt: Bool {
+        switch self {
+        case .unreachable, .failed: false
+        default: true
+        }
+    }
+
+    /// What became of the click for one chat. It stands under the item before Alexander waits for what the agent
+    /// does next. That nobody was told is said by ``ChecklistTickNotice/line(_:)``, which knows whether somebody else was.
     public func phrase(for name: String) -> String {
         switch self {
         case .readsNow: "@\(name) reads it now"
@@ -51,7 +60,7 @@ public enum ChecklistTickReach: Equatable, Sendable {
         case .nextTurn: "Nothing wakes @\(name): it reads this with its next turn"
         case .cloudSession: "@\(name) is woken through the relay"
         case .hostedNextTurn: "Nothing wakes @\(name): it reads this at its next turn there"
-        case .unreachable: "@\(name) can't be reached, nobody was told"
+        case .unreachable: "@\(name) can't be reached"
         case .failed(let why): "@\(name) was not told: \(why)"
         }
     }
@@ -79,9 +88,13 @@ public struct ChecklistTickNotice: Equatable, Sendable {
 
     public var text: String { reach.phrase(for: recipient) }
 
-    /// The line under an item for everybody Vitals told about the click: who acts on it now comes first.
+    /// The line under an item for everybody Vitals tried to tell about the click: who acts on it now comes first.
+    /// "nobody was told" stands there only when no chat has it: beside a list's maker that was told, an unreachable
+    /// writer is just that.
     public static func line(_ notices: [ChecklistTickNotice]) -> String {
-        (notices.filter(\.reach.actsNow) + notices.filter { !$0.reach.actsNow }).map(\.text).joined(separator: "; ")
+        let text = (notices.filter(\.reach.actsNow) + notices.filter { !$0.reach.actsNow }).map(\.text).joined(separator: "; ")
+        let lost = !notices.contains(where: \.reach.gotIt) && notices.contains { $0.reach == .unreachable }
+        return lost ? text + ", nobody was told" : text
     }
 
     /// The symbol for that line: of the first who acts now, else of the first told.

@@ -1101,15 +1101,15 @@ enum HostedAgentsChecks {
               passedOn.count == 1, passedOn[0].dispatch.recipient == "gone1", passedOn[0].dispatch.maker == "coord1",
               passedOn[0].notices == [ChecklistTickNotice(recipient: "gone1", reach: .unreachable),
                                       ChecklistTickNotice(recipient: "coord1", reach: .readsNow)],
-              ChecklistTickNotice.line(passedOn[0].notices) == "@coord1 reads it now; @gone1 can't be reached, nobody was told",
+              ChecklistTickNotice.line(passedOn[0].notices) == "@coord1 reads it now; @gone1 can't be reached",
               fromWeb.count == 1, fromWeb[0].dispatch.recipient == "cloud-web-1a2b", fromWeb[0].dispatch.items == [webItem],
               ChecklistTickNotice.line(fromWeb[0].notices)
                   == "@coord1 reads it now; Nothing wakes @cloud-07: it reads this at its next turn there",
               told.count == 9, told[5].hasPrefix("@gone1|[vitals] "), told[6].hasPrefix("@coord1|[vitals] "),
-              told[6].hasSuffix(";The line's writer was told first and does not act on it now: @gone1 can't be reached, nobody was told."),
+              told[6].hasSuffix(";The line's writer does not act on it now: @gone1 can't be reached."),
               told[7].hasPrefix("@cloud-web-1a2b|[vitals] "), told[7].contains(";List \(list.id). This line is a hint"),
               told[8].hasPrefix("@coord1|[vitals] "), !told[8].contains("This line is a hint"),
-              told[8].hasSuffix(": Nothing wakes @cloud-07: it reads this at its next turn there.") else {
+              told[8].hasSuffix(";The line's writer does not act on it now: Nothing wakes @cloud-07: it reads this at its next turn there.") else {
             throw CommandError.failure("The list's maker did not hear a tick whose writer does not act at once: \(passedOn) \(fromWeb) \(told.suffix(4))")
         }
 

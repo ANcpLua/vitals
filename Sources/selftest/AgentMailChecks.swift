@@ -251,7 +251,7 @@ func checkTickNotice() throws {
         "@localWorker-07 is woken through the relay",
         "Nothing wakes @localWorker-07: it reads this at its next turn there",
         "Nothing wakes @localWorker-07: it reads this at its next turn there",
-        "@localWorker-07 can't be reached, nobody was told",
+        "@localWorker-07 can't be reached",
         "@localWorker-07 was not told: agent-mail answered held",
     ], said.map(\.reach.actsNow) == [true, true, false, true, false, false, false, false],
        said[2].reach.symbol == "moon.zzz", said[6].reach.symbol == "exclamationmark.triangle" else {
@@ -261,7 +261,14 @@ func checkTickNotice() throws {
     let both = [said[4], ChecklistTickNotice(recipient: "coord1", reach: .woken)]
     guard ChecklistTickNotice.line(both) == "@coord1 was woken; Nothing wakes @localWorker-07: it reads this at its next turn there",
           ChecklistTickNotice.symbol(both) == "bell.fill", ChecklistTickNotice.symbol([said[6]]) == "exclamationmark.triangle",
-          ChecklistTickNotice.line([said[0]]) == said[0].text else {
+          ChecklistTickNotice.line([said[0]]) == said[0].text,
+          // "nobody was told" only when no chat has the click.
+          ChecklistTickNotice.line([said[6]]) == "@localWorker-07 can't be reached, nobody was told",
+          ChecklistTickNotice.line([said[6], ChecklistTickNotice(recipient: "coord1", reach: .readsNow)])
+              == "@coord1 reads it now; @localWorker-07 can't be reached",
+          ChecklistTickNotice.line([said[6], ChecklistTickNotice(recipient: "coord1", reach: .nextTurn)])
+              == "@localWorker-07 can't be reached; Nothing wakes @coord1: it reads this with its next turn",
+          ChecklistTickNotice.line([said[7]]) == said[7].text else {
         throw MailCheckFailure("the line for two who were told: \(ChecklistTickNotice.line(both))")
     }
     print("ok    checklist click: the line under it says whom Vitals told and whether that chat acts on it now")
