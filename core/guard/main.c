@@ -686,5 +686,8 @@ int main(int argc, char **argv) {
     }
     let_go();
     unlink(state_file);
+    int64_t all = 0;
+    for (int i = 0; i < MINUTES; i++) all += minute_us[i];
+    fprintf(stderr, "ends: %.2f s CPU in the last ten minutes\n", (double)all / 1e6);
     return 0;
 }

@@ -59,7 +59,7 @@ pack() (
         return 2
     fi
 
-    local stage app products digest seal
+    local stage app products digest seal installed
     local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
     if [[ -n $output ]]; then
         mkdir -p "$output"
@@ -112,7 +112,7 @@ pack() (
             return 1
         fi
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
-        for i in 1 2; do date +%T; time /usr/sbin/taskpolicy -b python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25 || echo 'PROBE FAIL above'; done
+        for i in 1 2 3; do date +%T; time python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25 || echo 'PROBE FAIL above'; done
     fi
     if [[ -n $output ]]; then
         publish_bundle "$app" "$output/Vitals.app"
