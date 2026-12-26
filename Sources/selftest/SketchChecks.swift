@@ -236,7 +236,31 @@ func runSketchChecks() {
         && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAvailability.missing.reasonWithoutPhoto)
             == "Sketch is on the clipboard (strokes only: no screen photo yet).",
            "the line after Done must say whether a screen photo is there, and why not")
-    expect(LauncherStatus.sketch.tone == .neutral && LauncherStatus.sketch.badge == nil, "the closed sketch mode marks its button")
+    // Sketch stays on between pictures: off, ready or drawing, and what each control does in each.
+    typealias State = SketchState
+    let steps: [(State, State.Event, State)] = [
+        (.off, .menu, .drawing), (.off, .draw, .off), (.off, .done, .off), (.off, .cancel, .off), (.off, .off, .off),
+        (.drawing, .done, .ready), (.drawing, .cancel, .ready), (.drawing, .menu, .off), (.drawing, .off, .off), (.drawing, .draw, .drawing),
+        (.ready, .draw, .drawing), (.ready, .menu, .off), (.ready, .off, .off), (.ready, .done, .ready), (.ready, .cancel, .ready)
+    ]
+    expect(steps.count == State.allCases.count * State.Event.allCases.count, "a state or a control of Sketch has no step in this check")
+    for (from, event, to) in steps {
+        expect(from.after(event) == to, "Sketch \(from.rawValue) and \(event) gives \(from.after(event).rawValue), not \(to.rawValue)")
+    }
+    var three = State.off
+    var presses = 0
+    for event in [State.Event.menu, .done, .draw, .done, .draw, .done, .off] {
+        three = three.after(event)
+        presses += 1
+    }
+    expect(three == .off && presses == 7, "three pictures must take one press on the menu, three on Done, two on Draw and one on Off")
+    expect(State.drawing.discards(.cancel) && State.drawing.discards(.menu) && State.drawing.discards(.off)
+        && !State.drawing.discards(.done) && !State.ready.discards(.off) && !State.off.discards(.menu),
+           "only a picture that is being drawn can be thrown away, and Done never does")
+    expect(LauncherStatus.sketch(.off).tone == .off && LauncherStatus.sketch(.off).text.hasPrefix("off")
+        && LauncherStatus.sketch(.ready).tone == .good && LauncherStatus.sketch(.drawing).text.hasPrefix("on")
+        && LauncherStatus.sketch(.ready).badge != nil && LauncherStatus.sketch(.off).badge != nil,
+           "the menu's button must say on or off, as a mark and in words")
 
     // One folder for each sketch, with numbers that go on after a restart.
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-sketch-selftest-\(UUID().uuidString)")
@@ -260,6 +284,6 @@ func runSketchChecks() {
         fail("sketch: the store could not save: \(error)")
     }
     print("ok    sketch: numbers without gaps, Undo, empty is Cancel, a click on a number is nothing, a number clear of its stroke, "
-        + "the pen's keys, text in points with colour and photo reason, photo sentences, one folder each")
+        + "the pen's keys, on and off, text in points with colour and photo reason, photo sentences, one folder each")
     print("ok    sketch colours: " + contrasts.joined(separator: "; ") + "; pink and red \(Int(apart)) steps apart")
 }

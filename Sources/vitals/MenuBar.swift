@@ -69,7 +69,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         mailQueue.slice,
         transcripts.slice,
         XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
-        SketchMode.slice(start: { [weak self] in self?.sketchMode.start() })
+        SketchMode.slice(state: { [weak self] in self?.sketchMode.state ?? .off },
+                         press: { [weak self] in self?.sketchMode.menuPressed() })
     ]
 
     /// The features above, then a button for each adapter (`adapters/README.md`).
