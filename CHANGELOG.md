@@ -2,6 +2,11 @@
 
 ## 2026-12-26
 
+- **Message agents: after a restart the keyboard is given to the text by SwiftUI.** Shown across a real update on the installed app at 10:45 CET: the window that had the keyboard and a draft came back in front and key, and a letter typed without a click reached Vitals (the mark of the last key moved) and not the app behind. That was the case of 05:50. But the letter did not stand in the text.
+  - **What is known.** The window set the keyboard into the text's editor from outside (`makeFirstResponder`). In `agent-mail-panel-selftest` the editor then had the keyboard, also 1.5 seconds later with the agents and the inbox loaded and a letter typed. On the installed app, 33 seconds after the restart, it did not. Why is not known; a focus that SwiftUI did not give itself is the likely reason, since a click into the text keeps the keyboard there all night.
+  - **The change.** The window tells its view that typing goes on, and the view gives the focus itself (`@FocusState` on the message's text, `AgentMailModel.resumesTyping`). The search for the editor in the window is gone.
+  - **Checks.** `agent-mail-panel-selftest` now looks again once the agents and the inbox have arrived and types a letter, which has to stand at the end of the text. It passes with the old way too, so it does not show the fault.
+  - **Not proven yet.** The same test on the installed app after the next update: a letter typed without a click after the restart stands in the draft.
 - **Mail queue: one press removes, and Undo stands where Remove was.** This replaces the two presses described below, which Alexander used on the installed app the same morning: **Remove…** turned into **Remove**, and the same button had to be pressed again.
   - **One button.** **Remove** takes the mail out at once and becomes **Undo**, at the same place and in the same width. **Copy text** does not move, also when the 10 minutes are over. The strip over the text names the time and has no button of its own.
   - **No second press by accident.** The second click of a double-click and a held key press none of the window's buttons, so **Remove** does not turn into an Undo in one go. The keyboard stays on the button, for mail to a web chat it goes to the list.
