@@ -17,12 +17,15 @@ enum ChecklistCommand {
       uncheck ID ITEM [--actor NAME] [--full]
       finish ID [--actor NAME] [--full]
       reopen ID [--actor NAME] [--full]
+      move ID before|after OTHER
+      move ID to PROJECT|none
       changes ID REVISION [--human]
       watch ID REVISION [--human]
 
     Commands print JSON. List returns a top-level array of open summaries by default (id, title,
-    workspace, revision, finishedAt, counts, and group, the project it stands with in the window,
-    left out where none is clear; --all includes finished lists; --workspace filters to one path). Show prints the checklist object and its items[] (id, text, done, forHuman) without
+    workspace, revision, finishedAt, counts, group, the project it stands with in the window,
+    left out where none is clear, and place, its place there from 1, left out for a list that is all
+    ticked or finished; --all includes finished lists; --workspace filters to one path). Show prints the checklist object and its items[] (id, text, done, forHuman) without
     activity history. --audit includes recent activity and says on each item when it was added, by
     whom, and when its text, its tick or whose it is last changed (addedAt, addedBy, changedAt,
     each left out where unknown), and what it said before it was reworded (wordings[] with number,
@@ -31,6 +34,8 @@ enum ChecklistCommand {
     and events[]. Write commands print a compact receipt (id, revision, and
     itemID/done/forHuman/finishedAt where applicable; --full prints the complete checklist
     including audit).
+    Move arranges the blocks in the window, which is Alexander's own order, so move one only when
+    they want it. A list belongs to the project of the stack it is moved to. It prints id, group and place.
     Quote titles and item text containing spaces.
     A new checklist uses the current directory as its workspace by default.
     Supply --actor NAME on writes or set VITALS_CHECKLIST_ACTOR (default: cli).
@@ -69,9 +74,7 @@ enum ChecklistCommand {
             switch command {
             case "list":
                 let workspace = options.workspace.map(Self.standardizedWorkspace)
-                var summaries = try store.summaries()
-                let groups = ChecklistGroups.of(summaries)
-                for index in summaries.indices { summaries[index].group = groups[summaries[index].id]?.name }
+                let summaries = try placed(store.summaries(), blocks: store.blocks())
                 try printJSON(ChecklistSummary.filter(summaries, includeFinished: options.includeAll, workspace: workspace))
             case "create":
                 let workspace = Self.standardizedWorkspace(options.workspace ?? FileManager.default.currentDirectoryPath)
@@ -115,6 +118,8 @@ enum ChecklistCommand {
             case "reopen":
                 let updated = try store.reopen(values[0], actor: options.actor)
                 try printWrite(updated, full: options.fullOutput) { .list(updated) }
+            case "move":
+                try move(values, in: store)
             case "changes", "watch":
                 guard let revision = Int(values[1]), revision >= 0 else {
                     throw UsageError("REVISION must be a nonnegative integer.")
@@ -135,6 +140,51 @@ enum ChecklistCommand {
             Printer.err("vitals checklist: \(error.localizedDescription)")
             return 1
         }
+    }
+
+    /// The lists with the project and the place that the window shows.
+    private static func placed(_ lists: [ChecklistSummary], blocks: ChecklistBlocks) -> [ChecklistSummary] {
+        let layout = ChecklistLayout(lists, blocks: blocks)
+        let places = Dictionary(uniqueKeysWithValues: layout.lists.enumerated().map { ($1, $0 + 1) })
+        return lists.map { list in
+            var list = list
+            list.group = layout.groups[list.id]?.name
+            list.place = places[list.id]
+            return list
+        }
+    }
+
+    private struct MoveReceipt: Encodable {
+        let id: String
+        let group: String?
+        let place: Int?
+    }
+
+    private static func move(_ values: [String], in store: ChecklistStore) throws {
+        let lists = try store.summaries()
+        let layout = try ChecklistLayout(lists, blocks: store.blocks())
+        func shown(_ id: String) throws -> String {
+            let id = id.lowercased()
+            guard layout.lists.contains(id) else {
+                throw UsageError("\(id) is no open list with something left to do.")
+            }
+            return id
+        }
+        let id = try shown(values[0])
+        let blocks: ChecklistBlocks?
+        switch values[1] {
+        case "before", "after": blocks = try layout.moving(id, before: values[1] == "before", shown(values[2]))
+        case "to":
+            let project = values[2] == "none" ? "" : values[2]
+            guard project.isEmpty || layout.projects.contains(project) else {
+                throw UsageError("No stack is named \(project). There are: \(layout.projects.joined(separator: ", ")).")
+            }
+            blocks = layout.moving(id, toProject: project)
+        default: throw UsageError("Move a list before or after another one, or to a project.")
+        }
+        if let blocks { try store.save(blocks) }
+        guard let list = try placed(lists, blocks: store.blocks()).first(where: { $0.id == id }) else { return }
+        try printJSON(MoveReceipt(id: id, group: list.group, place: list.place))
     }
 
     private static func standardizedWorkspace(_ path: String) -> String {
@@ -183,7 +233,7 @@ enum ChecklistCommand {
             case "list", "waiting": expected = 0
             case "create", "show", "finish", "reopen": expected = 1
             case "add", "remove", "check", "uncheck", "changes", "watch": expected = 2
-            case "edit", "assign": expected = 3
+            case "edit", "assign", "move": expected = 3
             default: throw UsageError("Unknown command \(command).")
             }
             var iterator = arguments.makeIterator()

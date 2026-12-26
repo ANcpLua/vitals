@@ -40,12 +40,17 @@ struct ChecklistBrowser: View {
                                     .tag(ChecklistSelection.forYou)
                             }
                         }
-                        section("In progress", lists: model.lists.filter { $0.finishedAt == nil && !$0.allTicked })
+                        blocks
                         // Nothing is left to do in these, and nobody has pressed Finish.
-                        section("All ticked", lists: model.lists.filter(\.allTicked))
-                        section("Finished", lists: model.lists.filter { $0.finishedAt != nil })
+                        section("All ticked", lists: model.lists.filter(\.allTicked), areBlocks: true)
+                        section("Finished", lists: model.lists.filter { $0.finishedAt != nil }, areBlocks: false)
                     }
                     .listStyle(.sidebar)
+                    .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                        guard press.modifiers.contains(.option), case .list(let id) = model.selection else { return .ignored }
+                        step(.list(id), up: press.key == .upArrow)
+                        return .handled
+                    }
 
                     Menu {
                         Picker("Notification", selection: Binding(
@@ -148,86 +153,172 @@ struct ChecklistBrowser: View {
         }
     }
 
-    private func spoken(_ list: WorkChecklist, creator: String?, project: String?, done: Int) -> String {
-        var words = list.title
-        if let creator { words += ", created by \(creator)" }
-        if let project { words += ", project \(project)" }
-        if !list.items.isEmpty { words += ", \(done) of \(list.items.count) ticked" }
-        return words
-    }
-
+    /// Each project is a stack of blocks that touch. Dragging a block moves it, dragging a name its whole stack.
     @ViewBuilder
-    private func section(_ heading: String, lists: [WorkChecklist]) -> some View {
-        if !lists.isEmpty {
-            Section(heading) {
-                ForEach(lists, id: \.id) { list in
-                    let shown = list.creator.map { WorkChecklist.displayCreator($0, peers: model.peers) }
-                    let group = model.groups[list.id]
-                    let done = list.items.lazy.filter(\.done).count
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(list.title)
-                            .lineLimit(2)
-                        if group != nil || !list.items.isEmpty {
-                            HStack(spacing: 5) {
-                                if let group { ChecklistGroupTag(group: group) }
-                                if !list.items.isEmpty {
-                                    if done == list.items.count {
-                                        Image(systemName: "checkmark.circle.fill").font(.caption2)
-                                    }
-                                    Text("\(done)/\(list.items.count)")
-                                        .font(.caption2.monospacedDigit())
-                                        .fixedSize()
-                                }
-                            }
-                            .foregroundStyle(.secondary)
-                        }
-                        if let shown {
-                            HStack(spacing: 4) {
-                                if shown.isLive {
-                                    Circle()
-                                        .fill(Color.green)
-                                        .frame(width: 5, height: 5)
-                                }
-                                Text(shown.label)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
+    private var blocks: some View {
+        let entries = model.layout.entries
+        if !entries.isEmpty {
+            let lists = Dictionary(model.lists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            Section("In progress") {
+                ForEach(entries, id: \.self) { entry in
+                    switch entry {
+                    case .project(let name):
+                        stackName(name, entry: entry)
+                    case .list(let id):
+                        if let list = lists[id] {
+                            let index = entries.firstIndex(of: entry) ?? 0
+                            row(list, isBlock: true, top: index > 0 && isName(entries[index - 1]),
+                                bottom: index + 1 == entries.count || isName(entries[index + 1]))
+                                .contextMenu { moves(of: list) }
+                                .accessibilityAction(named: "Move up") { step(entry, up: true) }
+                                .accessibilityAction(named: "Move down") { step(entry, up: false) }
                         }
                     }
-                    .help(shown.map { "\(list.title)\nCreated by \($0.label)" + ($0.detail.map { " (\($0))" } ?? "") } ?? list.title)
-                    .accessibilityLabel(spoken(list, creator: shown?.label, project: group?.name, done: done))
-                    .tag(ChecklistSelection.list(list.id))
+                }
+                .onMove { source, target in
+                    guard let first = source.first else { return }
+                    model.arrange(model.layout.moving(from: first, to: target))
                 }
             }
         }
     }
-}
 
-/// The project of a list, in the project's colour. The word says it, and the colour lets the eye find the others.
-private struct ChecklistGroupTag: View {
-    let group: ChecklistGroups.Group
+    private func isName(_ entry: ChecklistLayout.Entry) -> Bool {
+        if case .project = entry { true } else { false }
+    }
 
-    var body: some View {
-        Text(group.name)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(Color.white)
+    private func step(_ entry: ChecklistLayout.Entry, up: Bool) {
+        model.arrange(model.layout.moving(entry, up: up))
+    }
+
+    private func stackName(_ name: String, entry: ChecklistLayout.Entry) -> some View {
+        Text(name.isEmpty ? "No project" : name)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.middle)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(Capsule().fill(Self.colours[group.shade % Self.colours.count]))
-            // On the blue of a selected row the edge keeps a blue tag apart.
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.4), lineWidth: 0.5))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
+            .contentShape(Rectangle())
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 2, trailing: 4))
+            .selectionDisabled()
+            .help("Drag to move the whole stack.")
+            .contextMenu {
+                Button("Move stack up") { step(entry, up: true) }
+                Button("Move stack down") { step(entry, up: false) }
+            }
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityAction(named: "Move stack up") { step(entry, up: true) }
+            .accessibilityAction(named: "Move stack down") { step(entry, up: false) }
+    }
+
+    @ViewBuilder
+    private func moves(of list: WorkChecklist) -> some View {
+        Button("Move up (⌥↑)") { step(.list(list.id), up: true) }
+        Button("Move down (⌥↓)") { step(.list(list.id), up: false) }
+        Menu("Move to project") {
+            ForEach(model.layout.projects, id: \.self) { name in
+                Button(name) { model.arrange(model.layout.moving(list.id, toProject: name)) }
+            }
+            Button("No project") { model.arrange(model.layout.moving(list.id, toProject: "")) }
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ heading: String, lists: [WorkChecklist], areBlocks: Bool) -> some View {
+        if !lists.isEmpty {
+            Section(heading) {
+                ForEach(lists, id: \.id) { row($0, isBlock: areBlocks) }
+            }
+        }
+    }
+
+    private func row(_ list: WorkChecklist, isBlock: Bool, top: Bool = true, bottom: Bool = true) -> some View {
+        let shown = list.creator.map { WorkChecklist.displayCreator($0, peers: model.peers) }
+        let group = model.groups[list.id]
+        let selected = !model.creating && model.selection == .list(list.id)
+        return ChecklistRow(list: list, creator: shown?.label, live: shown?.isLive ?? false, selected: selected,
+                            block: isBlock ? ChecklistRow.Block(shade: group?.shade, top: top, bottom: bottom) : nil)
+            .help(shown.map { "\(list.title)\nCreated by \($0.label)" + ($0.detail.map { " (\($0))" } ?? "") } ?? list.title)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken(list, creator: shown?.label, live: shown?.isLive ?? false, project: group?.name))
+            .listRowInsets(isBlock ? EdgeInsets(top: top ? 2 : 1, leading: 2, bottom: bottom ? 2 : 1, trailing: 2) : nil)
+            .tag(ChecklistSelection.list(list.id))
+    }
+
+    private func spoken(_ list: WorkChecklist, creator: String?, live: Bool, project: String?) -> String {
+        var words = list.title
+        if let creator { words += ", created by \(creator)" + (live ? ", running" : "") }
+        if let project { words += ", project \(project)" }
+        if !list.items.isEmpty { words += ", \(list.items.lazy.filter(\.done).count) of \(list.items.count) ticked" }
+        return words
+    }
+}
+
+/// One list in the sidebar: a block in its project's colour, or a plain row when it is finished.
+private struct ChecklistRow: View {
+    struct Block {
+        /// Which of the colours, or nil for grey: no project.
+        let shade: Int?
+        /// Whether it is the first and the last of its stack, whose outer corners are round.
+        let top: Bool
+        let bottom: Bool
+    }
+
+    let list: WorkChecklist
+    let creator: String?
+    let live: Bool
+    let selected: Bool
+    let block: Block?
+
+    var body: some View {
+        if let block {
+            let shape = UnevenRoundedRectangle(topLeadingRadius: block.top ? 8 : 2, bottomLeadingRadius: block.bottom ? 8 : 2,
+                                               bottomTrailingRadius: block.bottom ? 8 : 2, topTrailingRadius: block.top ? 8 : 2)
+            words(quiet: Color.white.opacity(0.88))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(shape.fill(block.shade.map { Self.colours[$0 % Self.colours.count] } ?? Self.grey))
+                .overlay(shape.strokeBorder(Color.white.opacity(selected ? 1 : 0.25), lineWidth: selected ? 2.5 : 0.5))
+                .contentShape(shape)
+        } else {
+            words(quiet: Color.secondary)
+        }
+    }
+
+    private func words(quiet: Color) -> some View {
+        let done = list.items.lazy.filter(\.done).count
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(list.title).lineLimit(2)
+            HStack(spacing: 4) {
+                if !list.items.isEmpty {
+                    if done == list.items.count { Image(systemName: "checkmark.circle.fill") }
+                    Text("\(done)/\(list.items.count)").monospacedDigit().fixedSize()
+                }
+                Spacer(minLength: 4)
+                if let creator {
+                    if live { Image(systemName: "bolt.fill") }
+                    Text(creator).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(quiet)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Dark enough for white words in either appearance, and colours of their own, because a system colour turns
     /// lighter with Increase Contrast.
-    private static let colours: [Color] = [
+    private static let colours = [
         (0x1D, 0x5F, 0xBF), (0x1B, 0x74, 0x3A), (0x7A, 0x3D, 0xB8), (0xA3, 0x45, 0x00),
         (0xB0, 0x24, 0x6A), (0x0B, 0x6B, 0x7D), (0x74, 0x4E, 0x2C), (0x5A, 0x62, 0x10),
-    ].map { Color(.sRGB, red: Double($0.0) / 255, green: Double($0.1) / 255, blue: Double($0.2) / 255) }
+    ].map { colour($0.0, $0.1, $0.2) }
+    private static let grey = colour(0x55, 0x59, 0x60)
+
+    private static func colour(_ red: Int, _ green: Int, _ blue: Int) -> Color {
+        Color(.sRGB, red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
+    }
 }
 
 private struct NewChecklistForm: View {

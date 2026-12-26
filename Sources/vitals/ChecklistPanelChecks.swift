@@ -319,6 +319,13 @@ extension ChecklistPanel {
               panel.model.lists.allSatisfy({ panel.model.handover(with: $0)?.lists.count == 2 }) else {
             throw CommandError.failure("Two open lists of one project can't be handed to an agent together.")
         }
+        // The second block goes above the first, and another reader of the folder sees it there.
+        let before = panel.model.layout.lists
+        panel.model.arrange(panel.model.layout.moving(from: 2, to: 1))
+        guard panel.model.layout.lists == before.reversed(), try store.blocks().order == before.reversed(),
+              try store.lists().count == 2 else {
+            throw CommandError.failure("A moved block did not stay where it was put.")
+        }
         /// The quickest of ten switches.
         func quickest() -> UInt64 {
             (0..<10).map { turn in

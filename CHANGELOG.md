@@ -2,6 +2,12 @@
 
 ## 2026-12-26
 
+- **Checklists: blocks you can move.** Alexander asked for coloured blocks in place of the tags, to rearrange like Lego.
+  - **The blocks.** Under **In progress** each list is a block in its project's colour, and the blocks of a project stand together under its name. Grey blocks under **No project** belong to none. The selected block has a thick white edge.
+  - **Moving.** A dragged block stays where it is put, and in another stack it belongs to that project, also for **Hand ... open lists of ...**. A dragged name takes its whole stack along. ⌥↑ and ⌥↓ move the selected block; a right-click and VoiceOver's actions do the same.
+  - **What stays.** The order was that of the last change and jumped with every write. Once something was moved, the arranged blocks keep their places, and new lists come first in their stack. It lies in `blocks` beside the lists; the lists themselves are unchanged.
+  - **For agents.** `vitals checklist move ID before|after OTHER` and `move ID to PROJECT|none`; `vitals checklist list` prints each open list's `place`.
+  - **Checks.** `selftest` holds where each move leads, and the panel's check that a move is kept. **Not proven yet:** dragging and the keys on the installed app.
 - **Checklists: lists of one project have one colour, and what is all ticked stands apart.** Alexander's window listed 31 lists under **In progress** with nothing to say which belong together or which are done.
   - **The tag.** An open list shows its project's name on the project's colour. The project is the folder the list was made in. A list from a folder that only collects others, or from one of its own, gets the project its title names, or the one its maker made most lists for. Where neither is clear it has no tag. There are eight colours, so with more projects two share one.
   - **All ticked** is a section of its own under **In progress**, for lists whose items are all ticked and that nobody has finished. Every row says how many items are ticked, such as `9/11`.

@@ -18,7 +18,9 @@ public enum ChecklistGroups {
 
     /// The group of each list by its ID. A list that fits nowhere, fits two projects alike or would stand alone
     /// has none.
-    public static func of(_ lists: [ChecklistSummary]) -> [String: Group] {
+    /// - Parameter byHand: The project of each list that was moved to it, empty for none. It counts for that list
+    ///   alone and changes nothing about the others.
+    public static func of(_ lists: [ChecklistSummary], byHand: [String: String] = [:]) -> [String: Group] {
         let open = lists.filter { $0.finishedAt == nil }
         let folders = Dictionary(open.map { ($0.id, path($0.workspace)) }, uniquingKeysWith: { first, _ in first })
         let all = Set(folders.values)
@@ -60,7 +62,10 @@ public enum ChecklistGroups {
             found[list.id] = best.key
         }
 
-        let shade = colours(of: projects)
+        for list in open {
+            if let name = byHand[list.id] { found[list.id] = name.isEmpty ? nil : name }
+        }
+        let shade = colours(of: Set(found.values))
         return found.mapValues { Group(name: $0, shade: shade[$0] ?? 0) }
     }
 

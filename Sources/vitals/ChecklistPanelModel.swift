@@ -33,8 +33,25 @@ enum ChecklistPane {
 @MainActor
 final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var lists: [WorkChecklist] = []
+    /// The open lists as stacks of blocks, one stack for each project.
+    @Published private(set) var layout = ChecklistLayout()
+    private var blocks = ChecklistBlocks()
     /// The project each open list belongs to, by the list's ID.
-    @Published private(set) var groups: [String: ChecklistGroups.Group] = [:]
+    var groups: [String: ChecklistGroups.Group] { layout.groups }
+
+    /// Puts the blocks into a new arrangement and keeps it. Nil changes nothing.
+    func arrange(_ arrangement: ChecklistBlocks?) {
+        guard let arrangement else { return }
+        do {
+            try store.save(arrangement)
+            blocks = arrangement
+            layOut()
+        } catch {
+            editError = error.localizedDescription
+        }
+    }
+
+    private func layOut() { layout = ChecklistLayout(lists.map { ChecklistSummary($0) }, blocks: blocks) }
     /// Opens a message with the open lists of a project, or nil for a window that writes to nobody.
     var handOver: (@MainActor (ChecklistHandover) -> Void)?
     /// What goes to one agent together with this list.
@@ -186,7 +203,7 @@ final class ChecklistPanelModel: ObservableObject {
 
     func releaseData() {
         lists.removeAll()
-        groups.removeAll()
+        layout = ChecklistLayout()
         tickedHere.removeAll()
         told.removeAll()
         creating = false
@@ -198,7 +215,8 @@ final class ChecklistPanelModel: ObservableObject {
     private func reload() {
         do {
             lists = try store.lists()
-            groups = ChecklistGroups.of(lists.map(ChecklistSummary.init))
+            blocks = try store.blocks()
+            layOut()
             let valid: Bool
             switch selection {
             case .forYou: valid = showsForYou
@@ -221,6 +239,7 @@ final class ChecklistPanelModel: ObservableObject {
             } else {
                 lists.insert(result, at: 0)
             }
+            layOut()
             editError = nil
             return result
         } catch {

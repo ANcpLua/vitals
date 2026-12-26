@@ -33,6 +33,50 @@ func runChecklistGroupChecks() {
     let many = (0..<20).flatMap { number in (0..<2).map { list("List \($0)", "Projects/p\(number)") } }
     expect(ChecklistGroups.of(many).values.allSatisfy { (0..<ChecklistGroups.shades).contains($0.shade) }, "a colour that does not exist")
 
+    // The blocks: a stack for each project, and what a move does to them.
+    func drawn(_ layout: ChecklistLayout) -> String {
+        layout.entries.map { entry in
+            switch entry {
+            case .project(let name): "[\(name)]"
+            case .list(let id): String(lists.first { $0.id == id }?.title.prefix(5) ?? "?")
+            }
+        }.joined(separator: " ")
+    }
+    let four = [lists[0], lists[2], lists[1], lists[3], lists[7]]
+    let start = ChecklistLayout(four)
+    expect(drawn(start) == "[harbor] Harbo Paint [orchard] Orcha Apple [] Buy s", "the stacks are \(drawn(start))")
+    func after(_ blocks: ChecklistBlocks?) -> String { blocks.map { drawn(ChecklistLayout(four, blocks: $0)) } ?? "nothing" }
+    for (from, to, wanted) in [
+        (2, 1, "[harbor] Paint Harbo [orchard] Orcha Apple [] Buy s"),
+        (5, 3, "[harbor] Harbo Paint Apple [orchard] Orcha [] Buy s"),
+        (1, 4, "[harbor] Paint [orchard] Harbo Orcha Apple [] Buy s"),
+        (7, 2, "[harbor] Harbo Buy s Paint [orchard] Orcha Apple"),
+        (4, 0, "[harbor] Orcha Harbo Paint [orchard] Apple [] Buy s"),
+        (1, 8, "[harbor] Paint [orchard] Orcha Apple [] Buy s Harbo"),
+        (3, 0, "[orchard] Orcha Apple [harbor] Harbo Paint [] Buy s"),
+        (0, 4, "[orchard] Orcha Apple [harbor] Harbo Paint [] Buy s"),
+        (6, 1, "[harbor] Harbo Paint [] Buy s [orchard] Orcha Apple"),
+        (2, 2, "nothing"), (2, 3, "nothing"), (0, 2, "nothing"), (9, 0, "nothing"),
+    ] {
+        expect(after(start.moving(from: from, to: to)) == wanted, "\(from) to \(to) gives \(after(start.moving(from: from, to: to)))")
+    }
+    expect(after(start.moving(.list(four[2].id), up: false)) == after(start.moving(from: 2, to: 4))
+           && after(start.moving(.project("orchard"), up: true)) == after(start.moving(from: 3, to: 0))
+           && after(start.moving(.project("harbor"), up: false)) == after(start.moving(from: 0, to: 6))
+           && start.moving(.project("harbor"), up: true) == nil && start.moving(.project(""), up: false) == nil
+           && start.moving(.list(four[0].id), up: true) == nil && start.moving(.list(four[4].id), up: false) == nil,
+           "a step with the keyboard goes elsewhere than the same move with the mouse")
+    expect(after(start.moving(four[4].id, toProject: "harbor")) == "[harbor] Harbo Paint Buy s [orchard] Orcha Apple"
+           && start.moving(four[0].id, toProject: "harbor") == nil
+           && after(start.moving(four[4].id, before: true, four[0].id)) == "[harbor] Buy s Harbo Paint [orchard] Orcha Apple",
+           "a list does not reach the project it was moved to")
+    if let arranged = start.moving(from: 3, to: 0) {
+        let newer = list("Harbor bell", "Projects/harbor")
+        let grown = ChecklistLayout([newer] + four, blocks: arranged)
+        expect(grown.lists == [four[1].id, four[3].id, newer.id, four[0].id, four[2].id, four[4].id],
+               "a new list moves the stacks that were arranged")
+    }
+
     // One message for a project's open lists, and the agent it is suggested for.
     let orchard = ChecklistHandover(with: lists[2].id, lists: lists, groups: groups)
     expect(orchard?.lists.map(\.title) == ["Orchard map", "Apple sorter", "Rules for pruning"]
@@ -59,5 +103,5 @@ func runChecklistGroupChecks() {
         try? work.finish(actor: agent)
         expect(!work.allTicked, "a finished list stands among those to be finished")
     }
-    print("ok    checklist groups: lists of one project by folder, title and maker, none on a guess, and what is all ticked")
+    print("ok    checklist groups: lists of one project by folder, title and maker, none on a guess, what is all ticked, and where a moved block goes")
 }
