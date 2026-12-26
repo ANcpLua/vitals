@@ -1321,13 +1321,15 @@ enum MenuInteractionChecks {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let megabyte = Data(String(repeating: #"{"type":"example","text":"\#(String(repeating: "x", count: 990))"}"# + "\n", count: 1_100).utf8)
         for session in sessions { try megabyte.write(to: folder.appendingPathComponent("\(session.sessionId).jsonl")) }
-        func used() -> Int { Int(Sampler.footprint(getpid()) ?? 0) / 1_048_576 }
-        let before = used()
-        let snapshot = SessionTranscriptScanner().scan(sessions, autoFix: [:], home: home, now: now)
-        let kept = used() - before
-        guard snapshot.burns.count == sessions.count, kept < 16 else {
-            throw CommandError.failure("Reading 32 logs of 1 MB kept \(kept) MB until the scan ended.")
+        func used() throws -> Int {
+            guard let bytes = Sampler.footprint(getpid()) else { throw CommandError.failure("The memory of this process could not be read.") }
+            return Int(bytes) / 1_048_576
         }
+        let before = try used(), read = SessionTranscriptScanner.bytesRead.withLock { $0 }
+        _ = SessionTranscriptScanner().scan(sessions, autoFix: [:], home: home, now: now)
+        let kept = try used() - before
+        guard SessionTranscriptScanner.bytesRead.withLock({ $0 }) - read > 30 << 20 else { throw CommandError.failure("The invented logs were not read.") }
+        guard kept < 16 else { throw CommandError.failure("Reading 32 logs of 1 MB kept \(kept) MB until the scan ended.") }
     }
 
     private static func checkTranscriptsMenu() throws {
