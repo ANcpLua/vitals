@@ -143,8 +143,12 @@ enum MailQueuePanelChecks {
               let text = all.first(where: { $0.identifier == MailQueuePanel.textIdentifier }) else {
             throw CommandError.failure("The mail queue window has no list or no mail text for the keyboard.")
         }
+        // The way to the archive, or back from it, stands in the window's head like the lock: it is
+        // one stop, wherever the walk comes by it.
+        let head = panel.model.showsArchive ? [MailQueueView.showQueueTitle]
+            : panel.model.archiveCount != nil ? [MailQueueView.showArchiveTitle] : []
         let buttons = all.compactMap { $0 as? MailQueueKeyButton }
-        guard buttons.map(\.title).sorted() == titles.sorted(), buttons.allSatisfy(\.canBecomeKeyView) else {
+        guard buttons.map(\.title).sorted() == (titles + head).sorted(), buttons.allSatisfy(\.canBecomeKeyView) else {
             throw CommandError.failure("The mail queue window's buttons are not the stops for Tab that it should have: \(buttons.map(\.title)).")
         }
         func walk(_ step: () -> Void) throws -> [String] {
@@ -152,7 +156,7 @@ enum MailQueuePanelChecks {
                 throw CommandError.failure("The mail list does not take the keyboard.")
             }
             var stops: [String] = []
-            for _ in 0..<(titles.count + 8) {
+            for _ in 0..<(titles.count + head.count + 8) {
                 step()
                 let responder = panel.firstResponder
                 if responder === table { return stops }
@@ -170,8 +174,8 @@ enum MailQueuePanelChecks {
         let backward = try walk { panel.selectPreviousKeyView(nil) }
         // The lock in the window's head is one stop, wherever the walk comes by it.
         let expected = ["text"] + titles
-        let below = forward.filter { $0 != "lock" }
-        guard forward.count == below.count + 1, inOrder ? below == expected : below.sorted() == expected.sorted(),
+        let below = forward.filter { $0 != "lock" && !head.contains($0) }
+        guard forward.count == below.count + 1 + head.count, inOrder ? below == expected : below.sorted() == expected.sorted(),
               backward == Array(forward.reversed()) else {
             let setting = NSApp.isFullKeyboardAccessEnabled ? "on" : "off"
             throw CommandError.failure("Tab does not go from the mail list through the mail's text, every button and the lock: forward \(forward), backward \(backward), with the macOS setting Keyboard navigation \(setting).")
@@ -767,6 +771,61 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("An agent-mail that cannot be run counts as a removal: \(String(describing: record.failed)).")
         }
 
+        // The archive: what a chat that ended left unread. The button in the window's head turns to
+        // it and back, its mail is read only while it is shown, and a removal there can be undone.
+        let asked = called().count
+        guard model.archiveCount == MailArchive.Count(total: MailQueueFixture.archived, neverRead: MailQueueFixture.archivedNeverRead),
+              !model.showsArchive, model.archive.isEmpty, !model.queue.mails.contains(where: \.isArchived) else {
+            throw CommandError.failure("The queue does not know how much the archive holds, or lists its mail: \(String(describing: model.archiveCount)).")
+        }
+        model.showArchive(true)
+        try wait("the archive's mail") { model.showsArchive && model.shownArchive.mails.count == MailQueueFixture.archived }
+        guard model.selection == nil, model.opened == nil,
+              model.shownArchive.mails(in: .neverRead).count == MailQueueFixture.archivedNeverRead,
+              model.shownArchive.mails(in: .maybeRead).count == 1, model.shownArchive.mails(in: .automatic).count == 2 else {
+            throw CommandError.failure("The archive does not list what was never read apart from the rest: \(MailArchive.List.allCases.map { model.shownArchive.mails(in: $0).count }).")
+        }
+        let never = model.shownArchive.mails(in: .neverRead)[0]
+        model.selection = never.id
+        guard model.opened == never, model.removalOffer(for: never) == .offered,
+              let ownRecord = model.shownArchive.mails(in: .automatic).first(where: { !$0.kind.isPeerMail }),
+              model.removalOffer(for: ownRecord) == .offered else {
+            throw CommandError.failure("A mail in the archive did not open, or cannot be removed there.")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", "Remove…"], inOrder: false)
+        model.armRemoval(of: never)
+        model.remove(never)
+        try wait("agent-mail's answer for archived mail") { model.removalOutcome(for: never) == .removed && model.removalBusy == nil }
+        try wait("the removed mail among the archive's removed mail") { model.opened?.place == .removed }
+        guard called().count == asked + 1, called().last == "_queue-drop \(never.messageID) \(never.recipientID)",
+              model.shownArchive.mails(in: .removed).map(\.id) == [never.id], let out = model.opened, out.isArchived,
+              model.archiveCount?.total == MailQueueFixture.archived - 1, model.undoOffered(for: out),
+              !model.queue.mails.contains(where: { $0.id == never.id }) else {
+            throw CommandError.failure("A mail removed from the archive is not listed there as removed, with Undo: \(called()).")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        try checkKeyboard(panel, buttons: ["Copy text", MailQueueRemovedStrip.undoTitle], inOrder: false)
+        model.undoRemoval(of: out)
+        try wait("the mail back in the archive") { model.opened?.place == .neverRead && model.removalBusy == nil }
+        guard model.removalOutcome(for: never) == .restored, model.archiveCount?.total == MailQueueFixture.archived,
+              model.shownArchive.mails(in: .removed).isEmpty, model.selection == never.id else {
+            throw CommandError.failure("Undo did not put the mail back into the archive: \(called()).")
+        }
+        // Back in the queue the archive's mail is let go, and one chat's mail is asked for there.
+        model.showArchive(false)
+        try wait("the queue again") { !model.showsArchive && !model.reading }
+        guard model.archive.isEmpty, model.selection == nil, model.opened == nil else {
+            throw CommandError.failure("The window kept the archive's mail after it turned back to the queue.")
+        }
+        model.showArchive(true)
+        model.show(only: MailQueueModel.Focus(inboxID: MailQueueFixture.docs, name: "@neon-docs"))
+        guard !model.showsArchive, model.focus?.inboxID == MailQueueFixture.docs else {
+            throw CommandError.failure("One chat's mail was asked for, and the window stayed in the archive.")
+        }
+        model.show(only: nil)
+        try wait("the reads after the archive") { !model.reading }
+
         model.armRemoval(of: local)
         panel.close()
         guard model.removalArmed == nil, model.queue.isEmpty else {
@@ -868,6 +927,17 @@ enum MailQueuePanelChecks {
             }
             try draw("mail-queue-removed-over", .darkAqua)
         }
+        // The archive: what the chat that ended left unread, with a mail open that was never read.
+        model.isInView = { true }
+        model.showArchive(true)
+        let read = Date(timeIntervalSinceNow: 5)
+        while model.shownArchive.isEmpty, Date() < read { settle(0.05) }
+        guard let unread = model.shownArchive.mails(in: .neverRead).first else {
+            throw CommandError.failure("The preview's archive has no mail that was never read.")
+        }
+        model.selection = unread.id
+        try draw("mail-queue-archive", .darkAqua)
+        try draw("mail-queue-archive-light", .aqua)
         return images
     }
 }

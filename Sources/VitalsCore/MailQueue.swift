@@ -39,12 +39,18 @@ public struct MailQueueRow: Equatable, Sendable {
     /// When Alexander removed the mail (`removed_at`, seconds since 1970), or 0. agent-mail keeps
     /// such a row in the state `removed` while the removal can be taken back.
     public let removedAt: Double
+    /// How often a hook put the mail before its chat (`shows`). Zero means that the chat never
+    /// had it before it.
+    public let shows: Int
+    /// When the mail went into Alexander's archive (`archived_at`, seconds since 1970), or 0. It
+    /// stays set while Alexander removes the mail there and can still put it back.
+    public let archivedAt: Double
 
     public init(number: Int64, messageID: String, recipientID: String, addressed: String = "", sender: String,
                 senderID: String = "", body: String, sentAt: Date, state: String, seen: Bool = false,
                 shownAt: Double = 0, wantsReply: Bool = false, answers: String? = nil, urgent: Bool = false,
                 kind: String = "message", blob: String = "", quiet: Bool = false, reason: String = "",
-                removedAt: Double = 0) {
+                removedAt: Double = 0, shows: Int = 0, archivedAt: Double = 0) {
         self.number = number
         self.messageID = messageID
         self.recipientID = recipientID
@@ -64,6 +70,8 @@ public struct MailQueueRow: Equatable, Sendable {
         self.quiet = quiet
         self.reason = reason
         self.removedAt = removedAt
+        self.shows = shows
+        self.archivedAt = archivedAt
     }
 }
 
@@ -129,6 +137,11 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         /// Removed by Alexander and out of its inbox. agent-mail keeps it for `MailRemoval.undoWindow`,
         /// in which Undo puts it back.
         case removed
+        /// In Alexander's archive: its chat ended, and no hook ever put the mail before it.
+        case neverRead
+        /// In Alexander's archive: a hook put the mail before its chat, and the chat's log shows
+        /// no trace of it. agent-mail's `_archive` calls that `uncertain`.
+        case maybeRead
 
         public var word: String {
             switch self {
@@ -142,6 +155,8 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .unanswered: "no answer yet"
             case .removing: "being removed"
             case .removed: "removed"
+            case .neverRead: "never read"
+            case .maybeRead: "maybe read"
             }
         }
 
@@ -160,15 +175,22 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
             case .removed:
                 "You removed it from the inbox of \(recipient). Undo puts it back for \(MailRemoval.undoMinutes) minutes "
                     + "after the removal; then only a sender that asked for an answer is told."
+            case .neverRead:
+                "Never read: \(recipient) ended before this mail was put before it. It is in your archive, which no chat reads."
+            case .maybeRead:
+                "Maybe read: this mail was put before \(recipient), and its log shows no trace of it. "
+                    + "It is in your archive, which no chat reads."
             }
         }
 
-        public var group: Group {
+        /// The queue's list for the place, or nil for a place in the archive, which has its own lists.
+        public var group: Group? {
             switch self {
             case .waiting, .parked, .shown, .leaving, .atRelay, .removing: .unread
             case .unanswered: .unanswered
             case .held, .stopped: .yours
             case .removed: .removed
+            case .neverRead, .maybeRead: nil
             }
         }
     }
@@ -238,7 +260,15 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
     public let noteWithoutChatText: String?
     /// Until when Undo puts a removed mail back, or nil for a mail that is not removed.
     public let undoUntil: Date?
+    /// Since when the mail is in Alexander's archive, or nil for mail that is on its way. A mail
+    /// Alexander removed from the archive keeps it while Undo can put it back there.
+    public let archivedAt: Date?
+    /// No chat wrote it for another to read and answer: one of agent-mail's own records, or a
+    /// note that wakes nobody, such as a start note or the copy of a report.
+    public let automatic: Bool
     let number: Int64
+
+    public var isArchived: Bool { archivedAt != nil }
 
     public var isHosted: Bool { recipientID.hasPrefix("cloud:") }
 
@@ -261,9 +291,16 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
     public var tags: [String] {
         var tags = [place.word]
         if kind != .message { tags.append(kind.word) }
+        if isArchived, automatic, kind.isPeerMail { tags.append("quiet note") }
         if urgent { tags.append("urgent") }
         if longText != nil { tags.append("long") }
         return tags
+    }
+
+    /// Where the mail is, in a sentence. A mail removed from the archive goes back there.
+    public var sentence: String {
+        guard isArchived, place == .removed else { return place.sentence(recipient: recipient) }
+        return "You removed it from your archive. Undo puts it back for \(MailRemoval.undoMinutes) minutes after the removal."
     }
 
     /// One sentence for a row's accessibility label.
@@ -296,6 +333,10 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         case "retracting": return .removing
         // Only agent-mail's removal writes this state, and it writes the time with it.
         case "removed": return row.removedAt > 0 ? .removed : nil
+        // Only agent-mail's sweep writes this state, with the time (dotfiles c0f8e29, 2026-12-26).
+        case "archived":
+            guard row.archivedAt > 0 else { return nil }
+            return row.shows > 0 ? .maybeRead : .neverRead
         case "forwarded":
             if !row.seen { return .atRelay }
             return row.wantsReply ? .unanswered : nil
@@ -348,6 +389,8 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         self.note = note
         self.noteWithoutChatText = noteWithoutChatText ?? note
         undoUntil = place == .removed ? Date(timeIntervalSince1970: row.removedAt + MailRemoval.undoWindow) : nil
+        archivedAt = row.archivedAt > 0 ? Date(timeIntervalSince1970: row.archivedAt) : nil
+        automatic = row.quiet || !Self.kind(of: row).isPeerMail
         number = row.number
     }
 
@@ -374,7 +417,60 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         noteWithoutChatText = mail.noteWithoutChatText
         // A mail is moved between places of mail that is on its way, never to or from `removed`.
         undoUntil = mail.undoUntil
+        archivedAt = mail.archivedAt
+        automatic = mail.automatic
         number = mail.number
+    }
+}
+
+extension QueuedMail {
+    /// The name the window shows for an inbox. The inbox is the key and the name is only shown: a
+    /// chat keeps its inbox while agent-mail renames it (local-02 becomes localWorker-2). The
+    /// store's name for that inbox is read with the mail and wins; the roster, which can be older,
+    /// is asked only about a name that the row wrote and the store has no inbox for.
+    static func shownName(_ stored: String, id: String, peers peerByID: [String: MailQueuePeer],
+                          currentName: (String) -> String?) -> String {
+        func bare(_ name: String) -> String { name.hasPrefix("@") ? String(name.dropFirst()) : name }
+        if let peer = peerByID[id] { return "@" + bare(peer.name) }
+        let written = bare(stored.isEmpty ? id : stored)
+        return "@" + (currentName(written) ?? written)
+    }
+
+    /// The mail of stored rows in the store's order, oldest first, named as the window names it.
+    /// A row that is no mail between agents, or in a state this reader does not know, is left out.
+    static func listed(_ rows: [MailQueueRow], peers peerByID: [String: MailQueuePeer],
+                       currentName: (String) -> String?) -> [QueuedMail] {
+        func shown(_ stored: String, id: String) -> String {
+            shownName(stored, id: id, peers: peerByID, currentName: currentName)
+        }
+        return rows.sorted { $0.number < $1.number }.compactMap { row -> QueuedMail? in
+            guard let place = QueuedMail.place(of: row) else { return nil }
+            let recipientAlso = peerByID[row.recipientID]?.also
+            switch QueuedMail.kind(of: row) {
+            case .deadLetter, .released:
+                // agent-mail writes these itself, and `addressed` names the mail they are about.
+                let recipient = shown("", id: row.recipientID)
+                let about = row.addressed.isEmpty ? "another chat" : shown(row.addressed, id: "")
+                let undelivered = "Tells \(recipient) that its mail to \(about) was not delivered"
+                let note = row.kind == "released"
+                    ? "Tells \(recipient) that you released its mail to \(about)."
+                    : undelivered + (row.reason.isEmpty ? "." : ": \(row.reason).")
+                let chatsWords = row.kind != "released" && !row.reason.isEmpty
+                    && !QueuedMail.ownReasons.contains(row.reason)
+                return QueuedMail(row, place: place, recipient: recipient, sender: "agent-mail", note: note,
+                                  noteWithoutChatText: chatsWords
+                                      ? undelivered + ", for a reason its chat wrote. The Mail queue window shows it."
+                                      : nil,
+                                  recipientAlso: recipientAlso)
+            case .vitalsEvent:
+                return QueuedMail(row, place: place, recipient: shown(row.addressed, id: row.recipientID), sender: "Vitals",
+                                  note: "Tells the chat what you did on a checklist.", recipientAlso: recipientAlso)
+            case .message, .request, .answer, .other:
+                return QueuedMail(row, place: place, recipient: shown(row.addressed, id: row.recipientID),
+                                  sender: shown(row.sender, id: row.senderID),
+                                  recipientAlso: recipientAlso, senderAlso: peerByID[row.senderID]?.also)
+            }
+        }
     }
 }
 
@@ -427,44 +523,11 @@ public struct MailQueue: Equatable, Sendable {
     public init(rows: [MailQueueRow], peers: [MailQueuePeer], removing: Set<String> = [], truncated: Bool = false,
                 currentName: (String) -> String? = { _ in nil }) {
         let peerByID = Dictionary(peers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        // The inbox is the key and the name is only shown: a chat keeps its inbox while agent-mail
-        // renames it (local-02 becomes localWorker-2). The store's name for that inbox is read with
-        // the mail and wins; the roster, which can be older, is asked only about a name that the
-        // row wrote and the store has no inbox for.
         func shown(_ stored: String, id: String) -> String {
-            func bare(_ name: String) -> String { name.hasPrefix("@") ? String(name.dropFirst()) : name }
-            if let peer = peerByID[id] { return "@" + bare(peer.name) }
-            let written = bare(stored.isEmpty ? id : stored)
-            return "@" + (currentName(written) ?? written)
+            QueuedMail.shownName(stored, id: id, peers: peerByID, currentName: currentName)
         }
-        var listed = rows.sorted { $0.number < $1.number }.compactMap { row -> QueuedMail? in
-            guard let place = QueuedMail.place(of: row) else { return nil }
-            let recipientAlso = peerByID[row.recipientID]?.also
-            switch QueuedMail.kind(of: row) {
-            case .deadLetter, .released:
-                // agent-mail writes these itself, and `addressed` names the mail they are about.
-                let recipient = shown("", id: row.recipientID)
-                let about = row.addressed.isEmpty ? "another chat" : shown(row.addressed, id: "")
-                let undelivered = "Tells \(recipient) that its mail to \(about) was not delivered"
-                let note = row.kind == "released"
-                    ? "Tells \(recipient) that you released its mail to \(about)."
-                    : undelivered + (row.reason.isEmpty ? "." : ": \(row.reason).")
-                let chatsWords = row.kind != "released" && !row.reason.isEmpty
-                    && !QueuedMail.ownReasons.contains(row.reason)
-                return QueuedMail(row, place: place, recipient: recipient, sender: "agent-mail", note: note,
-                                  noteWithoutChatText: chatsWords
-                                      ? undelivered + ", for a reason its chat wrote. The Mail queue window shows it."
-                                      : nil,
-                                  recipientAlso: recipientAlso)
-            case .vitalsEvent:
-                return QueuedMail(row, place: place, recipient: shown(row.addressed, id: row.recipientID), sender: "Vitals",
-                                  note: "Tells the chat what you did on a checklist.", recipientAlso: recipientAlso)
-            case .message, .request, .answer, .other:
-                return QueuedMail(row, place: place, recipient: shown(row.addressed, id: row.recipientID),
-                                  sender: shown(row.sender, id: row.senderID),
-                                  recipientAlso: recipientAlso, senderAlso: peerByID[row.senderID]?.also)
-            }
-        }
+        // What was archived is no mail on its way: `MailArchive` lists it.
+        var listed = QueuedMail.listed(rows.filter { $0.archivedAt <= 0 }, peers: peerByID, currentName: currentName)
 
         // agent-mail marks forwarded mail as read only when the relay reports nothing unread for the
         // chat. A web chat reads all its mail at once, so when the relay counts fewer unread mails
