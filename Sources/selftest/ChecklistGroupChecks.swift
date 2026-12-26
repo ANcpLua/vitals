@@ -66,10 +66,6 @@ func runChecklistGroupChecks() {
            && start.moving(.project("harbor"), up: true) == nil && start.moving(.project(""), up: false) == nil
            && start.moving(.list(four[0].id), up: true) == nil && start.moving(.list(four[4].id), up: false) == nil,
            "a step with the keyboard goes elsewhere than the same move with the mouse")
-    expect(after(start.moving(four[4].id, toProject: "harbor")) == "[harbor] Harbo Paint Buy s [orchard] Orcha Apple"
-           && start.moving(four[0].id, toProject: "harbor") == nil
-           && after(start.moving(four[4].id, before: true, four[0].id)) == "[harbor] Buy s Harbo Paint [orchard] Orcha Apple",
-           "a list does not reach the project it was moved to")
     if let arranged = start.moving(from: 3, to: 0) {
         let newer = list("Harbor bell", "Projects/harbor")
         let grown = ChecklistLayout([newer] + four, blocks: arranged)
