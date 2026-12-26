@@ -1,0 +1,49 @@
+name: relay
+# The real Vitals and the real relay (ANcpLua/agents-relay) on one machine, over 127.0.0.1, with an
+# invented mail queue and synthetic credentials: a web chat's `mail_queue`, and what it hears once
+# Vitals is gone. The checks in pack.sh hold each side only against a copy of the other.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/relay.yml
+      - Sources/vitals/HostedAgents*.swift
+      - Sources/vitals/MailQueueCommand.swift
+      - Sources/VitalsCore/MailQueueReport.swift
+permissions:
+  contents: read
+jobs:
+  mail-queue:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      RELAY_REF: mail-queue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ANcpLua/agents-relay
+          ref: ${{ env.RELAY_REF }}
+          path: agents-relay
+      - run: ./pack.sh "$RUNNER_TEMP/vitals.noindex"
+      - run: swift run selftest mail-queue-fixture "$RUNNER_TEMP/queue" 30
+      - name: Point Vitals at the relay on 127.0.0.1 and at the invented queue
+        run: |
+          umask 077
+          mkdir -p ~/.config/vitals ~/.local/bin
+          printf 'synthetic-link-token\n' > ~/.config/vitals/relay-link-token
+          printf '%s\n' '{"keys":[{"name":"Agents Relay Link Token","kind":"file","path":"~/.config/vitals/relay-link-token","note":"Synthetic."}]}' > ~/.config/vitals/keys.json
+          # agent-mail lives in a private repository. The link only needs an answer from it; the
+          # queue is read from the store, without agent-mail.
+          printf '%s\n' '#!/bin/sh' 'case "$1" in _notices-pop) echo "{\"notices\":[],\"cancellations\":[]}" ;; *) echo "[]" ;; esac' > ~/.local/bin/agent-mail
+          chmod 700 ~/.local/bin/agent-mail
+          defaults write dev.ancplua.vitals HostedAgentsURL -string ws://127.0.0.1:8080/link
+          defaults write dev.ancplua.vitals HostedAgentsEnabled -bool true
+          defaults write dev.ancplua.vitals MailQueueStoreDirectory -string "$RUNNER_TEMP/queue"
+      - name: A web chat asks the relay for the queue
+        working-directory: agents-relay
+        env:
+          VITALS_BIN: ${{ runner.temp }}/vitals.noindex/Vitals.app/Contents/MacOS/vitals
+        run: cargo test --locked --test http -- --ignored --nocapture the_real_vitals
+      - if: failure()
+        run: /usr/bin/log show --last 10m --style compact --predicate 'subsystem == "dev.ancplua.vitals"' | tail -60

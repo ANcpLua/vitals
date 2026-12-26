@@ -235,7 +235,8 @@ the window.
 
 A web chat reads that list through the relay's tool `mail_queue`, once its relay offers it. Vitals
 tells the relay in its snapshot that it takes the call (`mail_queue`), reads the store once for
-each call and answers with the same groups, names, times, tags and sentences. A mail's note, an
+each call and answers with the same groups, names, times, tags and sentences. It names at most 20
+mails, the longest waiting of all groups first, and each group's count says how many it holds. A mail's note, an
 inbox's ID, the store's path and every mail text stay on the Mac; the relay would drop them too.
 
 The button's badge counts the mail no chat has read. Vitals counts when the menu opens and

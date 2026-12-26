@@ -104,7 +104,13 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
 /// fields the relay passes on, and no others. The relay drops the rest itself (`note`, because a
 /// chat can write a reason into it, `inbox`, a session's ID, and `mailText`); what does not leave
 /// the Mac cannot be passed on by a relay that forgot to.
+///
+/// It names at most `mailLimit` mails, the ones that have waited longest, over all groups together.
+/// The groups keep the window's order and every group its full `count`, so the rest is a number.
 public struct MailQueueRelayReport: Encodable, Equatable, Sendable {
+    /// Alexander's limit of 2026-12-26.
+    public static let mailLimit = 20
+
     public struct Chat: Encodable, Equatable, Sendable {
         public let address: String
         public let also: String?
@@ -128,7 +134,9 @@ public struct MailQueueRelayReport: Encodable, Equatable, Sendable {
     public struct Group: Encodable, Equatable, Sendable {
         public let id: String
         public let title: String
+        /// All mail of the group, also what `mails` leaves out.
         public let count: Int
+        /// The longest waiting first, the other way round than in the window.
         public let mails: [Mail]
     }
 
@@ -154,8 +162,14 @@ public struct MailQueueRelayReport: Encodable, Equatable, Sendable {
         unanswered = report.unanswered
         heldForYou = report.heldForYou
         olderMailLeftOut = report.olderMailLeftOut
-        groups = report.groups.map { group in
-            Group(id: group.id, title: group.title, count: group.count, mails: group.mails.map { mail in
+        let longestWaiting = report.groups.enumerated()
+            .flatMap { index, group in group.mails.map { (group: index, sentAt: $0.sentAt) } }
+            .sorted { ($0.sentAt, $0.group) < ($1.sentAt, $1.group) }
+            .prefix(Self.mailLimit)
+        groups = report.groups.enumerated().map { index, group in
+            // A group lists its newest mail first, so its longest waiting are its last.
+            let named = group.mails.suffix(longestWaiting.count(where: { $0.group == index })).reversed()
+            return Group(id: group.id, title: group.title, count: group.count, mails: named.map { mail in
                 Mail(id: mail.id, from: Chat(mail.from), to: Chat(mail.to), sentAt: mail.sentAt, age: mail.age,
                      tags: mail.tags, state: mail.state)
             })
