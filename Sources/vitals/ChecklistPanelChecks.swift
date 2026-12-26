@@ -472,6 +472,8 @@ extension ChecklistPanel {
             panel.model.handingBack = pressed
             images.append(("waiting-for-you-hand-back" + suffix, try shot()))
             panel.model.select(.list(first))
+            // Tall enough for the last block and the finished list.
+            panel.setContentSize(NSSize(width: width, height: 900))
             images.append(("checklist" + suffix, try shot()))
         }
         return images

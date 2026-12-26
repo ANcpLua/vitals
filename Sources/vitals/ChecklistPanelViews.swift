@@ -35,8 +35,15 @@ struct ChecklistBrowser: View {
                         if model.showsForYou {
                             Section("For you") {
                                 let selected = !model.creating && model.selection == .forYou
-                                Label("Waiting for you", systemImage: "person")
-                                    .badge(model.waitingCount)
+                                // The list's own icon and badge keep a dark colour on the selected row.
+                                HStack(spacing: 6) {
+                                    Image(systemName: "person")
+                                    Text("Waiting for you").lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text("\(model.waitingCount)").font(.caption).monospacedDigit()
+                                }
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel("Waiting for you, \(model.waitingCount)")
                                     .foregroundStyle(selected ? Color.white : Color.primary)
                                     .modifier(ChecklistBlock(shade: nil, selected: selected, isPlain: !selected))
                                     .help("Open items that wait for you, collected from every checklist.")
@@ -321,7 +328,15 @@ private struct ChecklistBlock: ViewModifier {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(shape.fill(isPlain ? Color.clear : shade.map { Self.colours[$0 % Self.colours.count] } ?? Self.grey))
-            .overlay(shape.strokeBorder(Color.white.opacity(isPlain ? 0 : selected ? 1 : 0.25), lineWidth: selected ? 2.5 : 0.5))
+            .overlay {
+                if selected {
+                    // The dark line keeps the white edge apart from a light sidebar.
+                    shape.inset(by: 1).strokeBorder(Color.white, lineWidth: 2.5)
+                    shape.strokeBorder(Color.black.opacity(0.8), lineWidth: 1)
+                } else if !isPlain {
+                    shape.strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5)
+                }
+            }
             .background { if selected { NoListHighlight() } }
             .contentShape(shape)
     }
