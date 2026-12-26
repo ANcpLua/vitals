@@ -68,6 +68,7 @@ static int vitals;
 static CFMachPortRef tap;
 static struct gesture gesture;
 static CGEventRef held;
+static CGPoint sent;
 static bool leaving;
 
 // Ends the program, and the tap with it. A press that is still down is seen through to its release first, so
@@ -87,32 +88,14 @@ static void tell(enum kind kind, CGPoint at) {
     if (!leaving && write(vitals, record, sizeof record) != (ssize_t)sizeof record) leave();
 }
 
-// The press that was held back goes on to the app.
-static void let_go(CGEventTapProxy proxy, CGEventTimestamp now) {
-    if (!held) return;
-    CGEventSetTimestamp(held, now);
-    CGEventTapPostEvent(proxy, held);
-}
-
-// macOS had switched the tap off for a moment. If the button came up meanwhile, the app saw a release without
-// its press, so a click is given to it anew.
-static void resume(CGEventTapProxy proxy) {
-    CGEventTapEnable(tap, true);
-    if (gesture.phase == IDLE || CGEventSourceButtonState(kCGEventSourceStateHIDSystemState, kCGMouseButtonRight)) return;
-    if (release(&gesture) == END) {
-        tell(STROKE_ENDS, gesture.start);
-    } else if (held) {
-        let_go(proxy, CGEventGetTimestamp(held));
-        CGEventSetType(held, kCGEventRightMouseUp);
-        CGEventTapPostEvent(proxy, held);
-    }
-    if (leaving) leave();
-}
-
 static CGEventRef take(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *unused) {
     (void)unused;
-    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
-        resume(proxy);
+    // macOS switches off a tap that answers too late, and the apps get the events meanwhile. What this program
+    // then thinks of the button is out of date, so nothing is kept or given again until the next press.
+    if (!CGEventTapIsEnabled(tap) || type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (release(&gesture) == END) tell(STROKE_ENDS, sent);
+        if (leaving) leave();
+        CGEventTapEnable(tap, true);
         return event;
     }
     CGPoint at = CGEventGetLocation(event);
@@ -132,12 +115,19 @@ static CGEventRef take(CGEventTapProxy proxy, CGEventType type, CGEventRef event
         case HOLD: return NULL;
         case BEGIN:
             tell(STROKE_BEGINS, gesture.start);
-            tell(STROKE_GOES_ON, at);
+            tell(STROKE_GOES_ON, sent = at);
             return NULL;
-        case EXTEND: tell(STROKE_GOES_ON, at); return NULL;
+        case EXTEND:
+            // A mouse may report 8,000 times a second. A step below a point is not worth telling.
+            if (hypot(at.x - sent.x, at.y - sent.y) >= 1) tell(STROKE_GOES_ON, sent = at);
+            return NULL;
         case END: tell(STROKE_ENDS, at); return NULL;
         case CLICK:
-            let_go(proxy, CGEventGetTimestamp(event));   // just before its release
+            // The press that was held back goes on now, just before its release.
+            if (held) {
+                CGEventSetTimestamp(held, CGEventGetTimestamp(event));
+                CGEventTapPostEvent(proxy, held);
+            }
             return event;
     }
     return event;
@@ -162,6 +152,8 @@ int main(void) {
     vitals = socket(AF_UNIX, SOCK_STREAM, 0);
     if (vitals < 0 || connect(vitals, (struct sockaddr *)&address, sizeof address) != 0) return 1;
     fcntl(vitals, F_SETFL, O_NONBLOCK);
+    int room = 64 * 1024;   // a few seconds of drawing, for a Vitals that is busy for a moment
+    setsockopt(vitals, SOL_SOCKET, SO_SNDBUF, &room, sizeof room);
 
     CGEventMask mask = CGEventMaskBit(kCGEventRightMouseDown) | CGEventMaskBit(kCGEventRightMouseDragged)
         | CGEventMaskBit(kCGEventRightMouseUp);
