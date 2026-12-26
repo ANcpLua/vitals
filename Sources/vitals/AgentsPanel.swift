@@ -810,19 +810,20 @@ private struct AgentDrawer: View {
                 .accessibilityLabel("Copy the command that resumes this session")
             }
 
-            if let exitKey, let leaves = store.exitLeaves, store.isExitArmed(for: exitKey) {
-                Text("Exit leaves \(leaves)")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
             // In a narrow column the symbols go before the words do: two buttons that both say "Copy…" are no choice.
             ViewThatFits(in: .horizontal) {
                 actions(logPath: logPath, exitKey: exitKey).labelStyle(.titleAndIcon)
                 actions(logPath: logPath, exitKey: exitKey).labelStyle(.titleOnly)
             }
             .padding(.top, 4)
+
+            // Below the buttons, so that the second click on **Exit** finds it where the first one was.
+            if let exitKey, let leaves = store.exitLeaves, store.isExitArmed(for: exitKey) {
+                Text("Exit leaves \(leaves)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

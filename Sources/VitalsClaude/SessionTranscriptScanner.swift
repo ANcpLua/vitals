@@ -338,7 +338,10 @@ public final class SessionTranscriptScanner: Sendable {
                 tails[url] = existing
                 return existing
             }
-            guard let file = TranscriptFile(url: url, revision: revision, includesFacts: includesFacts, continuing: existing) else { return nil }
+            // Without a pool of its own, what `FileHandle` read stays until the whole scan ends: 1 MB for every log.
+            guard let file = autoreleasepool(invoking: {
+                TranscriptFile(url: url, revision: revision, includesFacts: includesFacts, continuing: existing)
+            }) else { return nil }
             tails[url] = file
             return file
         }

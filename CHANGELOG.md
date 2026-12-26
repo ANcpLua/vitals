@@ -2,6 +2,17 @@
 
 ## 2026-12-26
 
+- **Reading the agents' logs no longer holds all of them in memory at once.** A log of Vitals' memory every 2 minutes (06:53 to 12:44) showed about 130 MB with one window and 160 MB with two, and 477 and 493 MB at 09:50 and 09:54, just under the 500 MB Vitals may use. 24 agents were listed that morning.
+  - **Why, as far as measured.** What `FileHandle` reads stays until the memory pool around it ends, and a scan reads up to 1 MB of every Claude Code log and 4 MB of every `agy` log in one pool. 200 files of 1 MB held 200 MB in a test, with a pool for each file nothing. Whether this explains the whole peak is not known: it has not come back since.
+  - **Numbers.** Highest memory of one command on the real logs with 9 agents, debug build: `vitals transcripts` 49 to 34 MB, `vitals burn` 36 to 24 MB, `vitals gemini` 24 to 18 MB.
+  - **Checks.** `menu-overflow-selftest` scans 32 invented logs of 1 MB: 35 MB stayed before, 1 to 3 MB now, and 16 MB fail it.
+- **Agents window: the second click on Exit finds the button.** With mail or a report left behind, the sentence "Exit leaves 1 unread mail" came above the buttons and pushed **Exit?** down, so a second click at the same place closed the card instead (a click test at 12:41). The sentence stands below the buttons now, and `menu-overflow-selftest` holds the button in its place.
+  - **Proven by clicks** on the installed `ad77999`, on test chats of their own: **Exit** closes the window, signs the chat out and the card goes, while the shared server and the other chats run on. A chat that was writing signed itself in again with its next hook and kept its card and **Exit**; a second **Exit** after its turn ended it. A chat without a window is signed out. **Not clicked:** **Exit** on a card in the menu, and a chat that owes a report.
+- **Checklists: going from list to list stays fast.** Every switch in the window made the next one slower, for as long as the window was open.
+  - **Why.** The right side was replaced directly inside the split view (`HSplitView`), and that keeps something of each side it had. A split view replaced by a plain row did not do it, and leaving out the sidebar, the rows' menus, checkboxes or the text field changed nothing.
+  - **The change.** The right side stands in a view of its own, which stays when its content changes.
+  - **Numbers.** CPU of one switch between two invented lists, debug build, average of 30 switches: 45 ms at first and 184 ms after 120 before, 30 and 29 ms now. Between **Waiting for you** and a list: 55 and 219 ms before, 36 and 34 ms now.
+  - **Checks.** `checklist-menu-selftest` switches a hundred times and compares ten switches at the start with ten at the end. Without the change it reports 4 times as long.
 - **Agents: Exit also signs an `agy` chat out of agent-mail.** Two chats whose windows had been closed that morning read mail afterwards: on the shared server a conversation goes on without a window, and mail wakes it (seen by claude-skills after 10:54).
   - **The change.** After the window is closed, **Exit** asks agent-mail to sign out this one chat (`agent-mail leave`). When that fails, the button says **Still gets mail** instead of **Exited**. A chat that has no window any more now has **Exit** too, as long as mail reaches it, and it then only signs out.
   - **What stays behind.** Between the two clicks the card says how many mails the agent has not read and whether it owes a report, for Claude Code sessions as well. The mail is read when you click, not with every reading.
