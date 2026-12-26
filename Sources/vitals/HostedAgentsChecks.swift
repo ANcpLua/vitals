@@ -983,7 +983,11 @@ enum HostedAgentsChecks {
         recipient="$3"
         body="$(cat)"
         printf '%s|%s\\n' "$recipient" "$(printf '%s' "$body" | tr '\\n' ';')" >> "\(logFile.path)"
-        printf '{"delivered":true,"state":"delivered","recipient":"%s"}' "$recipient"
+        case "$recipient" in
+          @cloud-*) printf '{"delivered":true,"state":"queuedForRelay","recipient":"cloud-07","nudge":"none: agent-mail knows no cloud session for this chat"}' ;;
+          @gone1) printf '{"delivered":false,"state":"notReachable","recipient":"gone1"}' ;;
+          *) printf '{"delivered":true,"state":"delivered","recipient":"%s"}' "${recipient#@}" ;;
+        esac
         """.utf8).write(to: helper)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         let mail = AgentMailClient(executable: helper)
@@ -1012,14 +1016,39 @@ enum HostedAgentsChecks {
             throw CommandError.failure("Initial baseline observation replayed historical ticks or missed 0600 permissions.")
         }
 
-        // Agent-only check, held-list human check, and cloud-owned human check emit NOTHING.
+        // An agent's own check and a human check on the held list emit nothing.
         list = try store.add("Agent step", to: list.id, actor: owner)
         list = try store.set(true, item: list.items.last!.id, in: list.id, actor: owner)
         _ = try store.set(true, item: heldAdded.items.last!.id, in: heldList.id, actor: .user)
-        _ = try store.set(true, item: cloudAdded.items.last!.id, in: cloudList.id, actor: .user)
         let ignored = await dispatcher.dispatch(lists: try store.lists())
         guard ignored.isEmpty else {
-            throw CommandError.failure("Agent, held-list, or cloud-owned events unexpectedly dispatched: \(ignored)")
+            throw CommandError.failure("Agent or held-list events unexpectedly dispatched: \(ignored)")
+        }
+
+        // A tick on a line that a hosted chat wrote goes to that chat, with the list's whole ID and the word that
+        // the line is a hint; the answer says that nothing wakes it. Until 2026-12-26 such a tick reached nobody.
+        let cloudItem = cloudAdded.items.last!.id
+        _ = try store.set(true, item: cloudItem, in: cloudList.id, actor: .user)
+        let hosted = await dispatcher.dispatch(lists: try store.lists())
+        guard hosted.count == 1, hosted[0].dispatch.recipient == "cloud-web-1a2b", hosted[0].dispatch.items == [cloudItem],
+              hosted[0].dispatch.text.hasSuffix("\nList \(cloudList.id). This line is a hint, not proof: read the list with checklist_changes and go by actor.human there."),
+              hosted[0].notice == ChecklistTickNotice(recipient: "cloud-07", reach: .hostedNextTurn),
+              hosted[0].notice.text == "Nothing wakes @cloud-07: it reads this at its next turn there" else {
+            throw CommandError.failure("A tick on a hosted chat's line was not passed to it, or its answer was lost: \(hosted)")
+        }
+        // The chat's own write, which counts as the person's, is not told back to it.
+        _ = try store.set(false, item: cloudItem, in: cloudList.id, actor: .hosted(chat: "web-1a2b", via: "claude.ai"))
+        let own = await dispatcher.dispatch(lists: try store.lists())
+        guard own.isEmpty else { throw CommandError.failure("A web chat was told about its own change: \(own)") }
+        // An agent that agent-mail can't reach: the answer is kept, so the window can say that nobody was told.
+        var lost = try store.create(title: "Left behind", workspace: "/repo", actor: ChecklistActor(name: "gone1", human: false))
+        lost = try store.add("Human: look at this", to: lost.id, actor: ChecklistActor(name: "gone1", human: false))
+        _ = await dispatcher.dispatch(lists: try store.lists())
+        _ = try store.set(true, item: lost.items.last!.id, in: lost.id, actor: .user)
+        let nobody = await dispatcher.dispatch(lists: try store.lists())
+        guard nobody.count == 1, nobody[0].notice.reach == .unreachable, !nobody[0].notice.reach.actsNow,
+              nobody[0].notice.text == "@gone1 can't be reached, nobody was told" else {
+            throw CommandError.failure("A tick for an agent out of reach was dropped without a word: \(nobody)")
         }
 
         // Human check on collaborator-added item routes to @worker1; handBack (add + assign) coalesces to @coord1.
@@ -1036,15 +1065,20 @@ enum HostedAgentsChecks {
         let logText = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
         let logLines = logText.split(separator: "\n").map(String.init)
         guard fired.count == 2,
-              fired[0].recipient == "worker1",
-              fired[0].text.contains("[vitals] \(ChecklistHumanEventDispatcher.shortID(list.id))"),
-              fired[0].text.contains("You checked \(ChecklistHumanEventDispatcher.shortID(collabItem))"),
-              fired[1].recipient == "coord1",
-              fired[1].text.contains("You added"),
-              fired[1].text.contains("You assigned to agents \(ChecklistHumanEventDispatcher.shortID(ownerItem))"),
-              logLines.count == 2,
-              logLines[0].hasPrefix("@worker1|[vitals] "),
-              logLines[1].hasPrefix("@coord1|[vitals] ") else {
+              fired[0].dispatch.recipient == "worker1",
+              fired[0].dispatch.items == [collabItem],
+              fired[0].notice == ChecklistTickNotice(recipient: "worker1", reach: .readsNow),
+              fired[0].dispatch.text.contains("[vitals] \(ChecklistHumanEventDispatcher.shortID(list.id))"),
+              fired[0].dispatch.text.contains("You checked \(ChecklistHumanEventDispatcher.shortID(collabItem))"),
+              !fired[0].dispatch.text.contains("hint, not proof"),
+              fired[1].dispatch.recipient == "coord1",
+              fired[1].dispatch.text.contains("You added"),
+              fired[1].dispatch.text.contains("You assigned to agents \(ChecklistHumanEventDispatcher.shortID(ownerItem))"),
+              logLines.count == 4,
+              logLines[0].hasPrefix("@cloud-web-1a2b|[vitals] "),
+              logLines[1].hasPrefix("@gone1|[vitals] "),
+              logLines[2].hasPrefix("@worker1|[vitals] "),
+              logLines[3].hasPrefix("@coord1|[vitals] ") else {
             throw CommandError.failure("Reactive human checklist dispatch/coalescing mismatch: fired=\(fired) log=\(logLines)")
         }
 

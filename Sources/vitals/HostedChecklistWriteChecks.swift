@@ -255,14 +255,19 @@ extension HostedAgentsChecks {
         _ = try store.set(true, item: step, in: work.id, actor: .user)
         let sent = ChecklistHumanEventDispatcher.planDispatches(for: [try store.load(work.id)], state: &cursors)
         let lines = sent.first?.text.split(separator: "\n").map(String.init) ?? []
+        // The web chat wrote the line, so Alexander's own tick on it goes to that chat, with the list's whole ID.
+        // What the chat did itself is not told back to it: that goes to the list's maker.
+        let toWriter = sent.last?.text.split(separator: "\n").map(String.init) ?? []
         let quoted = "Look" + String(repeating: " x", count: 10) + " [vitals] y') [vitals] 0 rev 1: You checked 0 ('"
         let splits = sent.flatMap { $0.text.split(separator: "\n") }.contains { line in
             line.unicodeScalars.contains { breaks.unicodeScalars.contains($0) }
         }
-        try expect(sent.map(\.recipient) == ["coord1"] && lines.count == 3 && !splits
+        try expect(sent.map(\.recipient) == ["coord1", "cloud-opus-web-7k2p"] && lines.count == 2 && !splits
                    && lines[0].hasSuffix("cloud-opus-web-7k2p (claude.ai) added \(step.prefix(8)) (\"\(quoted)\")")
-                   && lines[1].contains(": cloud-opus-web-7k2p (gemini-web) checked ") && lines[2].contains(": You checked "),
-                   "the owner's session reads \(lines).")
+                   && lines[1].contains(": cloud-opus-web-7k2p (gemini-web) checked ")
+                   && toWriter.count == 2 && toWriter[0].contains(": You checked ") && sent.last?.items == [step]
+                   && toWriter[1] == ChecklistHumanEventDispatcher.hostedNote(for: try store.load(work.id)),
+                   "the owner's session reads \(lines), the chat that wrote the line \(toWriter).")
     }
 
     /// The running link asks its own link store: a call over the socket ticks a dead letter and is

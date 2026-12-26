@@ -388,6 +388,12 @@ extension ChecklistPanel {
             content.cacheDisplay(in: content.bounds, to: rep)
             return rep
         }
+        // What stands under a clicked item: one agent that was woken, one chat that nothing wakes.
+        let waiting = panel.model.forYouGroups.flatMap(\.items).map(\.id)
+        var notices: [String: ChecklistTickNotice] = [:]
+        if let item = waiting.first { notices[item] = ChecklistTickNotice(recipient: "example-lead", reach: .woken) }
+        if waiting.count > 1 { notices[waiting[1]] = ChecklistTickNotice(recipient: "cloud-07", reach: .hostedNextTurn) }
+        panel.model.noteTold(notices)
         var images: [(name: String, image: NSBitmapImageRep)] = []
         for (suffix, appearance, width) in [("", NSAppearance.Name.darkAqua, 720.0), ("-light", .aqua, 900)] {
             panel.appearance = NSAppearance(named: appearance)

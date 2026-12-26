@@ -330,6 +330,7 @@ private struct ChecklistDetail: View {
                     }
                 }
                 ItemHistoryCaption(item: item, peers: model.peers)
+                if let notice = model.told[item.id] { TickNoticeCaption(notice: notice) }
             }
             // Keep rows on Toggle checkboxes rather than `.textSelection(.enabled)` so clicking
             // the label still toggles the item; full item text copies via right-click Copy below.
@@ -421,6 +422,7 @@ private struct ForYouDetail: View {
                                     }
                                 }
                                 ItemHistoryCaption(item: item, peers: model.peers)
+                                if let notice = model.told[item.id] { TickNoticeCaption(notice: notice) }
                                 if model.handingBack == item.id {
                                     HStack(spacing: 8) {
                                         TextField("What did not work?", text: $reason)
@@ -494,6 +496,22 @@ private struct ChecklistRemoveButton: View {
 
 /// When and by whom an item was added and when it last changed, so that no agent has to write it
 /// into the text. It stands on every row, in a colour of its own.
+/// Under an item Alexander clicked: whom Vitals told and whether that chat acts on it now. A chat that nothing
+/// wakes stands out by its symbol and by words in the text's own colour, not by a colour alone.
+private struct TickNoticeCaption: View {
+    let notice: ChecklistTickNotice
+
+    var body: some View {
+        Label(notice.text, systemImage: notice.reach.symbol)
+            .font(.caption)
+            .foregroundStyle(notice.reach.actsNow ? .secondary : .primary)
+            .padding(.leading, 22)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(notice.text)
+    }
+}
+
 private struct ItemHistoryCaption: View {
     let item: ChecklistItem
     let peers: [AgentMailPeer]

@@ -73,6 +73,14 @@ are grouped under **For you**, the rest under **For agents**. Right-click an ite
 assign it to yourself or to hand it back. Agents mark such an item by starting its text
 with `Human:`.
 
+A click on an item is told to the chat that wrote the line, or else to the one that made the list,
+a web or cloud chat included, and a line under the item says what came of it before you wait for
+that chat: **@name reads it now**, **@name was woken**, **@name is woken through the relay** for a
+Claude Code cloud session, **Nothing wakes @name: it reads this with its next turn** for an idle
+chat without a waiter, such as most sessions of Claude.app, or **at its next turn there** for a web
+chat, and **@name can't be reached, nobody was told**. A change a web chat makes itself is told to
+the list's maker, not back to the chat.
+
 When an item did not work for you, press **Hand back** on its row in **Waiting for you** and
 say why. The item goes back to the agents, and what you wrote lands on its list as an item
 for them: `Handed back "choose the release day": it was a Sunday`. Return sends it, Escape
