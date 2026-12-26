@@ -45,7 +45,7 @@ struct ChecklistBrowser: View {
                                     .accessibilityElement(children: .ignore)
                                     .accessibilityLabel("Waiting for you, \(model.waitingCount)")
                                     .foregroundStyle(selected ? Color.white : Color.primary)
-                                    .modifier(ChecklistBlock(shade: nil, selected: selected, isPlain: !selected))
+                                    .modifier(ChecklistBlock(shade: .none, selected: selected, isPlain: !selected))
                                     .help("Open items that wait for you, collected from every checklist.")
                                     .tag(ChecklistSelection.forYou)
                             }
@@ -163,7 +163,7 @@ struct ChecklistBrowser: View {
         }
     }
 
-    /// Each project is a stack of blocks that touch. Dragging a block moves it, dragging a name its whole stack.
+    /// Each project is a stack of blocks. Dragging a block moves it, dragging a name its whole stack.
     @ViewBuilder
     private var blocks: some View {
         let entries = model.layout.entries
@@ -176,9 +176,7 @@ struct ChecklistBrowser: View {
                         stackName(name, entry: entry)
                     case .list(let id):
                         if let list = lists[id] {
-                            let index = entries.firstIndex(of: entry) ?? 0
-                            row(list, isBlock: true, top: index > 0 && isName(entries[index - 1]),
-                                bottom: index + 1 == entries.count || isName(entries[index + 1]))
+                            row(list, isBlock: true)
                                 .accessibilityAction(named: "Move up") { step(entry, up: true) }
                                 .accessibilityAction(named: "Move down") { step(entry, up: false) }
                         }
@@ -190,10 +188,6 @@ struct ChecklistBrowser: View {
                 }
             }
         }
-    }
-
-    private func isName(_ entry: ChecklistLayout.Entry) -> Bool {
-        if case .project = entry { true } else { false }
     }
 
     private func step(_ entry: ChecklistLayout.Entry, up: Bool) {
@@ -226,114 +220,118 @@ struct ChecklistBrowser: View {
         }
     }
 
-    private func row(_ list: WorkChecklist, isBlock: Bool, top: Bool = true, bottom: Bool = true) -> some View {
+    private func row(_ list: WorkChecklist, isBlock: Bool) -> some View {
         let shown = list.creator.map { WorkChecklist.displayCreator($0, peers: model.peers) }
+        let names = list.creator.map { WorkChecklist.otherNames(of: $0, peers: model.peers, titles: model.titles) }
+        let other = [names?.title, names.flatMap { $0.former.isEmpty ? nil : "formerly " + $0.former.joined(separator: ", ") }]
+            .compactMap(\.self).joined(separator: " · ")
         let group = model.groups[list.id]
         let selected = !model.creating && model.selection == .list(list.id)
-        return ChecklistRow(list: list, creator: shown?.label, live: shown?.isLive ?? false, selected: selected,
-                            block: isBlock ? ChecklistRow.Block(shade: group?.shade, top: top, bottom: bottom) : nil)
-            .help(shown.map { "\(list.title)\nCreated by \($0.label)" + ($0.detail.map { " (\($0))" } ?? "") } ?? list.title)
+        return ChecklistRow(list: list, creator: shown?.label, otherNames: other, live: shown?.isLive ?? false, selected: selected,
+                            isBlock: isBlock, shade: ChecklistShade.of(group?.shade))
+            .help(shown.map { "\(list.title)\nCreated by \($0.label)" + (other.isEmpty ? "" : "\n\(other)") } ?? list.title)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken(list, creator: shown?.label, live: shown?.isLive ?? false, project: group?.name))
-            .listRowInsets(isBlock ? EdgeInsets(top: top ? 2 : 1, leading: 2, bottom: bottom ? 2 : 1, trailing: 2) : nil)
+            .accessibilityLabel(spoken(list, creator: shown?.label, otherNames: other, live: shown?.isLive ?? false, project: group?.name))
+            // Room between the blocks, because those of one stack have one colour.
+            .listRowInsets(isBlock ? EdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2) : nil)
             .tag(ChecklistSelection.list(list.id))
     }
 
-    private func spoken(_ list: WorkChecklist, creator: String?, live: Bool, project: String?) -> String {
+    private func spoken(_ list: WorkChecklist, creator: String?, otherNames: String, live: Bool, project: String?) -> String {
         var words = list.title
+        if let left = list.leftText { words += ", \(left)" }
         if let creator { words += ", created by \(creator)" + (live ? ", running" : "") }
+        if !otherNames.isEmpty { words += ", \(otherNames)" }
         if let project { words += ", project \(project)" }
-        if !list.items.isEmpty { words += ", \(list.items.lazy.filter(\.done).count) of \(list.items.count) ticked" }
         return words
     }
 }
 
-/// One list in the sidebar: a block in its project's colour, or a plain row when it is finished.
-private struct ChecklistRow: View {
-    struct Block {
-        /// Which of the colours, or nil for grey: no project.
-        let shade: Int?
-        /// Whether it is the first and the last of its stack, whose outer corners are round.
-        let top: Bool
-        let bottom: Bool
+private extension Color {
+    init(_ colour: ChecklistShade.RGB) {
+        self.init(.sRGB, red: colour.red, green: colour.green, blue: colour.blue)
     }
+}
 
+/// One list in the sidebar: a block in its project's colour, or a plain row when it is finished. A block says in
+/// badges what is left and whose list it is, and below them what else that agent is called.
+private struct ChecklistRow: View {
     let list: WorkChecklist
     let creator: String?
+    let otherNames: String
     let live: Bool
     let selected: Bool
-    let block: Block?
+    let isBlock: Bool
+    let shade: ChecklistShade
 
     var body: some View {
         // A finished list is a plain row until it is selected.
-        let isPlain = block == nil && !selected
-        words(quiet: isPlain ? Color.secondary : Color.white.opacity(0.88))
-            .foregroundStyle(isPlain ? Color.primary : Color.white)
-            .modifier(ChecklistBlock(shade: block?.shade, selected: selected, isPlain: isPlain,
-                                     top: block?.top ?? true, bottom: block?.bottom ?? true))
-    }
-
-    private func words(quiet: Color) -> some View {
-        let done = list.items.lazy.filter(\.done).count
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(list.title).lineLimit(2)
-            HStack(spacing: 4) {
-                if !list.items.isEmpty {
-                    if done == list.items.count { Image(systemName: "checkmark.circle.fill") }
-                    Text("\(done)/\(list.items.count)").monospacedDigit().fixedSize()
+        let isPlain = !isBlock && !selected
+        VStack(alignment: .leading, spacing: 4) {
+            Text(list.title).fontWeight(isPlain ? .regular : .medium).lineLimit(2)
+            HStack(spacing: 5) {
+                if let left = list.leftText {
+                    badge(left, symbol: list.items.allSatisfy(\.done) ? "checkmark" : nil, isPlain: isPlain,
+                          words: Color(shade.ground), ground: Color(shade.counter))
+                        .fixedSize()
                 }
-                Spacer(minLength: 4)
                 if let creator {
-                    if live { Image(systemName: "bolt.fill") }
-                    Text(creator).lineLimit(1).truncationMode(.middle)
+                    // A darker ground than the block's, on which the counter colour stands out even more.
+                    badge(creator, symbol: live ? "bolt.fill" : nil, isPlain: isPlain,
+                          words: Color(shade.counter), ground: Color.black.opacity(0.35))
                 }
             }
-            .font(.caption2)
-            .foregroundStyle(quiet)
+            if !otherNames.isEmpty {
+                Text(otherNames).font(.caption).lineLimit(2).foregroundStyle(isPlain ? Color.secondary : Color.white)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(isPlain ? Color.primary : Color.white)
+        .modifier(ChecklistBlock(shade: shade, selected: selected, isPlain: isPlain))
+    }
+
+    @ViewBuilder
+    private func badge(_ text: String, symbol: String?, isPlain: Bool, words: Color, ground: Color) -> some View {
+        let label = HStack(spacing: 3) {
+            if let symbol { Image(systemName: symbol) }
+            Text(text).lineLimit(1).truncationMode(.middle)
+        }
+        if isPlain {
+            label.font(.caption).foregroundStyle(.secondary)
+        } else {
+            label.font(.caption.weight(.semibold))
+                .foregroundStyle(words)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(ground))
+        }
     }
 }
 
 /// The ground of a row: its project's colour, or grey without one, and a thick white edge when it is selected.
 private struct ChecklistBlock: ViewModifier {
-    let shade: Int?
+    let shade: ChecklistShade
     let selected: Bool
     /// Without a ground, but with the same room around the words.
     let isPlain: Bool
-    var top = true
-    var bottom = true
 
     func body(content: Content) -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: top ? 8 : 2, bottomLeadingRadius: bottom ? 8 : 2,
-                                           bottomTrailingRadius: bottom ? 8 : 2, topTrailingRadius: top ? 8 : 2)
+        let shape = RoundedRectangle(cornerRadius: 8)
         content
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(shape.fill(isPlain ? Color.clear : shade.map { Self.colours[$0 % Self.colours.count] } ?? Self.grey))
+            .padding(.vertical, 7)
+            .background(shape.fill(isPlain ? Color.clear : Color(shade.ground)))
             .overlay {
                 if selected {
                     // The dark line keeps the white edge apart from a light sidebar.
                     shape.inset(by: 1).strokeBorder(Color.white, lineWidth: 2.5)
                     shape.strokeBorder(Color.black.opacity(0.8), lineWidth: 1)
                 } else if !isPlain {
-                    shape.strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5)
+                    shape.strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
                 }
             }
             .background { if selected { NoListHighlight() } }
             .contentShape(shape)
-    }
-
-    /// Dark enough for white words in either appearance, and colours of their own, because a system colour turns
-    /// lighter with Increase Contrast.
-    private static let colours = [
-        (0x1D, 0x5F, 0xBF), (0x1B, 0x74, 0x3A), (0x7A, 0x3D, 0xB8), (0xA3, 0x45, 0x00),
-        (0xB0, 0x24, 0x6A), (0x0B, 0x6B, 0x7D), (0x74, 0x4E, 0x2C), (0x5A, 0x62, 0x10),
-    ].map { colour($0.0, $0.1, $0.2) }
-    private static let grey = colour(0x55, 0x59, 0x60)
-
-    private static func colour(_ red: Int, _ green: Int, _ blue: Int) -> Color {
-        Color(.sRGB, red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
     }
 }
 

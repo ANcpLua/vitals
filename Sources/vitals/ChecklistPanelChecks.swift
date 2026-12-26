@@ -423,7 +423,9 @@ extension ChecklistPanel {
                                    archive: ChecklistArchiveWriter(directory: directory.appendingPathComponent("archive")))
         panel.updatePeers([
             AgentMailPeer(name: "claude-example-1234", label: "example", harness: "claude", session: "s1",
-                          live: true, cwd: "/work", address: "example-lead", aliases: ["claude-example-1234"])
+                          live: true, cwd: "/work", address: "example-lead", aliases: ["claude-example-1234"]),
+            AgentMailPeer(name: "neon-example-5678", label: "px-example", harness: "agy", session: "s2",
+                          live: false, cwd: "/work", address: "localOrchestrator-282", aliases: ["garden-agent", "first-gardener"])
         ])
         panel.alphaValue = 0
         panel.attachContentIfNeeded()
@@ -434,7 +436,7 @@ extension ChecklistPanel {
         }
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         let deadline = Date(timeIntervalSinceNow: 10)
-        while panel.model.lists.count < 8, Date() < deadline { settle(0.05) }
+        while panel.model.lists.count < 14, Date() < deadline { settle(0.05) }
         panel.model.select(.forYou)
         panel.orderFront(nil)
         func shot() throws -> NSBitmapImageRep {
@@ -518,9 +520,12 @@ extension ChecklistPanel {
 
         // A second project, a list without one, one that is all ticked and one that is finished.
         let gardener = ChecklistActor(name: "garden-agent", human: false)
-        var others = try [("Example: water the beds", "~/Projects/garden"), ("Example: order the seeds", "~/Projects/garden"),
+        var gardens = [("Example: water the beds", "~/Projects/garden"), ("Example: order the seeds", "~/Projects/garden"),
                           ("Buy stamps", ""), ("Example: mend the fence", "~/Projects/garden"),
-                          ("Example: last year's harvest", "~/Projects/garden")].enumerated().map { number, list -> WorkChecklist in
+                          ("Example: last year's harvest", "~/Projects/garden")]
+        // Enough blocks of one colour under each other to see where one ends.
+        for number in 1...6 { gardens.append(("Example: a longer title that needs a second line, bed \(number)", "~/Projects/garden")) }
+        var others = try gardens.enumerated().map { number, list -> WorkChecklist in
             var made = try WorkChecklist(title: list.0, workspace: list.1, actor: list.1.isEmpty ? helper : gardener,
                                          date: ago(days: Double(400 + number)))
             try made.add("Do the work", actor: gardener, date: ago(days: 399))

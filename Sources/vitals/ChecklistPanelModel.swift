@@ -62,6 +62,8 @@ final class ChecklistPanelModel: ObservableObject {
                                  groups: groups)
     }
     @Published private(set) var peers: [AgentMailPeer] = []
+    /// What each agent's chat is called, by its inbox, as on the cards of the Agents board.
+    @Published private(set) var titles: [String: String] = [:]
     @Published private(set) var loadError: String?
     @Published var editError: String?
     @Published var lastArchived: URL?
@@ -150,6 +152,10 @@ final class ChecklistPanelModel: ObservableObject {
 
     func updatePeers(_ updated: [AgentMailPeer]) {
         if peers != updated { peers = updated }
+    }
+
+    func updateTitles(_ updated: [String: String]) {
+        if titles != updated { titles = updated }
     }
 
     /// What came of telling the agents about clicks: the line under each item says whom Vitals told and whether
