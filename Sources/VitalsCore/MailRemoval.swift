@@ -215,8 +215,9 @@ public enum MailRemoval {
         }
 
         /// Whether the window writes the sentence out. A removal or an Undo that worked shows in
-        /// the list and in the frame around the text, so only VoiceOver is told in words.
-        public var needsWords: Bool { self != .removed && self != .restored }
+        /// the list and in the frame around the text, and the wait for the relay where the button
+        /// was, so only VoiceOver is told those in words.
+        public var needsWords: Bool { self != .removed && self != .restored && self != .underway }
         /// Whether the mail is out of every inbox because of this attempt.
         public var took: Bool { self == .removed }
         /// Whether nothing more will come for this attempt.
@@ -262,18 +263,16 @@ public enum MailRemoval {
             ?? "Removed. Still here to read until you select another mail or close the window."
     }
 
-    /// The question after the first press of Remove.
-    /// - Parameter keepsRemoved: agent-mail on this Mac keeps a removed mail for Undo: its store
-    ///   has the column for it. An agent-mail from before 2026-12-26 deletes the mail at once.
-    public static func question(for mail: QueuedMail, keepsRemoved: Bool) -> String {
-        let ask = mail.isArchived ? "Remove it from your archive?" : "Remove it before \(mail.recipient) reads it?"
-        guard keepsRemoved else { return ask + " This cannot be undone." }
-        let undo = " You can undo it for \(undoMinutes) minutes."
+    /// Why Remove is not there on a store that keeps no removed mail: one press removes, and only
+    /// Undo makes that safe. An agent-mail from before 2026-12-26 deletes the mail at once.
+    public static let noCopy = "agent-mail on this Mac keeps no copy of a removed mail, so it could not be put back."
+
+    /// Who hears of the removal once Undo is over. The strip over the text says the rest.
+    public static func told(of mail: QueuedMail) -> String {
         // Nobody waits for mail in the archive: agent-mail told its asker when it archived it.
-        if mail.isArchived { return ask + undo + " Nobody is told." }
         // Alexander's own request tells nobody: they see the removal themselves.
-        guard mail.kind == .request, mail.senderID != "human:local" else { return ask + undo + " Nobody is told." }
-        return ask + undo + " After that \(mail.sender), which asked for an answer, is told if its chat is still there."
+        guard !mail.isArchived, mail.kind == .request, mail.senderID != "human:local" else { return "Nobody is told." }
+        return "After that \(mail.sender), which asked for an answer, is told if its chat is still there."
     }
 
     /// What the window says of an opened mail that is no longer in the queue. Vitals knows why

@@ -482,10 +482,51 @@ public enum SketchText {
     }
 }
 
+/// Whether Sketch is on, and what it does then. On 2026-12-26 three pictures took six presses on the Vitals
+/// menu, because every Done closed the mode; now Sketch stays on between pictures until it is switched off.
+public enum SketchState: String, Equatable, Sendable, CaseIterable {
+    /// No window and no work.
+    case off
+    /// On, and the screen is the person's: only a small bar with Draw and Off stands there.
+    case ready
+    /// The drawing panels cover every display.
+    case drawing
+
+    public enum Event: Equatable, Sendable, CaseIterable {
+        /// The Sketch button in the Vitals menu.
+        case menu
+        /// The small bar's buttons.
+        case draw, off
+        /// The drawing bar's buttons; Esc is Cancel.
+        case done, cancel
+    }
+
+    /// The menu's button switches Sketch on, straight into drawing, and off again from wherever it is. Done
+    /// and Cancel end one picture and leave Sketch on, so that the next picture is one press on Draw away.
+    public func after(_ event: Event) -> SketchState {
+        switch (self, event) {
+        case (.off, .menu): .drawing
+        case (_, .menu), (_, .off): .off
+        case (.ready, .draw): .drawing
+        case (.drawing, .done), (.drawing, .cancel): .ready
+        default: self
+        }
+    }
+
+    /// Whether this control throws a picture away that is being drawn: every one that ends it, but Done.
+    public func discards(_ event: Event) -> Bool {
+        self == .drawing && event != .done && after(event) != .drawing
+    }
+}
+
+extension SketchText {
+    /// What the small bar says while nothing else is to say.
+    public static let ready = "Sketch is on. Draw starts a picture, Off ends Sketch."
+}
+
 extension LauncherStatus {
-    /// The sketch mode has no state while it is closed. With the button's name the words read
-    /// "Sketch, draw on the screen".
-    public static var sketch: LauncherStatus {
-        LauncherStatus(.neutral, "draw on the screen")
+    /// The menu's button says whether Sketch is on, as a mark and in words: "Sketch, on, draw on the screen".
+    public static func sketch(_ state: SketchState) -> LauncherStatus {
+        state == .off ? LauncherStatus(.off, "off, draw on the screen") : LauncherStatus(.good, "on, draw on the screen")
     }
 }

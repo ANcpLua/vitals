@@ -109,8 +109,8 @@ func runMailRemovalChecks() async {
     // An agent-mail from before 2026-12-26 knows the removal and not its Undo, and names both.
     expect(MailRemoval.undoFailure("usage: agent-mail …\nagent-mail: error: argument command: invalid choice: '_queue-restore' (choose from '_held-drop', '_queue-drop')")
            == .undoFailed("agent-mail on this Mac cannot put mail back yet."), "an agent-mail without Undo is not named")
-    let quiet: [MailRemoval.Outcome] = [.removed, .restored]
-    let spoken: [MailRemoval.Outcome] = [.delivered, .gone, .underway, .readAtRelay, .goneAtRelay, .failed("x"), .undoOver, .undoFailed("x")]
+    let quiet: [MailRemoval.Outcome] = [.removed, .restored, .underway]
+    let spoken: [MailRemoval.Outcome] = [.delivered, .gone, .readAtRelay, .goneAtRelay, .failed("x"), .undoOver, .undoFailed("x")]
     expect(quiet.allSatisfy { !$0.needsWords } && spoken.allSatisfy(\.needsWords),
            "the window writes out what worked, or is silent about what did not")
     let unknown = MailRemoval.departure(after: nil)
@@ -260,19 +260,14 @@ func runMailRemovalChecks() async {
     expect(MailRemoval.strip(undoUntil: "08:10") == "Removed. Undo puts it back until 08:10."
            && MailRemoval.strip(undoUntil: nil) == MailRemoval.Outcome.removed.stillShown,
            "the strip over a removed mail does not say until when Undo puts it back")
-    // The question before a removal says whether it can be undone, and who is told.
+    // Who is told of a removal.
     let ownRequest = MailQueue(rows: [MailQueueRow(number: 1, messageID: "h1", recipientID: "claude:b", sender: "human",
                                                    senderID: "human:local", body: "text", sentAt: now, state: "active",
                                                    wantsReply: true)], peers: plainPeers).mails[0]
-    expect(MailRemoval.question(for: waits, keepsRemoved: false) == "Remove it before @reviewer reads it? This cannot be undone."
-           && MailRemoval.question(for: waits, keepsRemoved: true)
-               == "Remove it before @reviewer reads it? You can undo it for 10 minutes. Nobody is told."
-           && MailRemoval.question(for: ownRequest, keepsRemoved: true).hasSuffix("Nobody is told."),
-           "the question before a removal does not say whether it can be undone: \(MailRemoval.question(for: waits, keepsRemoved: true))")
-    let asking = MailRemoval.question(for: mail(4), keepsRemoved: true)
-    expect(mail(4).kind == .request && asking.contains("You can undo it for 10 minutes.")
-           && asking.contains("@builder, which asked for an answer, is told if its chat is still there"),
-           "the question before removing a request does not name who is told: \(asking)")
+    let requestTold = MailRemoval.told(of: mail(4))
+    expect(MailRemoval.told(of: waits) == "Nobody is told." && MailRemoval.told(of: ownRequest) == "Nobody is told."
+           && mail(4).kind == .request && requestTold.contains("@builder, which asked for an answer, is told if its chat is still there"),
+           "who is told of a removal is: \(requestTold)")
 
     // 4. What waits for the relay survives in an owner-only file, without any mail text.
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mail-removal-\(getpid())")
