@@ -217,6 +217,10 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
     public let longText: String?
     /// What one of agent-mail's own records tells its recipient, or nil for a peer's mail.
     public let note: String?
+    /// The note as the list for agents prints it. A dead letter's reason is a word of agent-mail or
+    /// of the relay, or what a chat wrote with `agent-mail close --reason`. A chat's words are mail
+    /// text, which that list leaves out, so there the note says only that the window shows them.
+    public let noteWithoutChatText: String?
     let number: Int64
 
     public var isHosted: Bool { recipientID.hasPrefix("cloud:") }
@@ -292,8 +296,17 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         }
     }
 
+    /// The reasons agent-mail and the relay write themselves (dotfiles 64a341d and agents-relay,
+    /// read 2026-12-26). A reason that is not among them counts as a chat's own words, so a new
+    /// reason of agent-mail is left out of the list for agents until it is added here.
+    public static let ownReasons: Set<String> = [
+        "request expired", "superseded", "inbox expired", "delivery expired", "not released",
+        "hop limit", "hop limit: Alexander was told", "dropped by Alexander", "removed by Alexander",
+        "the chat ended before it read this", "unknown recipient", "ambiguous recipient", "recipient_gone",
+    ]
+
     init(_ row: MailQueueRow, place: Place, recipient: String, sender: String, note: String? = nil,
-         recipientAlso: String? = nil, senderAlso: String? = nil) {
+         noteWithoutChatText: String? = nil, recipientAlso: String? = nil, senderAlso: String? = nil) {
         id = "\(row.messageID.isEmpty ? "n\(row.number)" : row.messageID)|\(row.recipientID)"
         messageID = row.messageID
         recipientID = row.recipientID
@@ -309,6 +322,7 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         urgent = row.urgent
         longText = row.blob.isEmpty ? nil : row.blob
         self.note = note
+        self.noteWithoutChatText = noteWithoutChatText ?? note
         number = row.number
     }
 
@@ -332,6 +346,7 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         urgent = mail.urgent
         longText = mail.longText
         note = mail.note
+        noteWithoutChatText = mail.noteWithoutChatText
         number = mail.number
     }
 }
@@ -403,11 +418,16 @@ public struct MailQueue: Equatable, Sendable {
                 // agent-mail writes these itself, and `addressed` names the mail they are about.
                 let recipient = shown("", id: row.recipientID)
                 let about = row.addressed.isEmpty ? "another chat" : shown(row.addressed, id: "")
+                let undelivered = "Tells \(recipient) that its mail to \(about) was not delivered"
                 let note = row.kind == "released"
                     ? "Tells \(recipient) that you released its mail to \(about)."
-                    : "Tells \(recipient) that its mail to \(about) was not delivered"
-                        + (row.reason.isEmpty ? "." : ": \(row.reason).")
+                    : undelivered + (row.reason.isEmpty ? "." : ": \(row.reason).")
+                let chatsWords = row.kind != "released" && !row.reason.isEmpty
+                    && !QueuedMail.ownReasons.contains(row.reason)
                 return QueuedMail(row, place: place, recipient: recipient, sender: "agent-mail", note: note,
+                                  noteWithoutChatText: chatsWords
+                                      ? undelivered + ", for a reason its chat wrote. The Mail queue window shows it."
+                                      : nil,
                                   recipientAlso: recipientAlso)
             case .vitalsEvent:
                 return QueuedMail(row, place: place, recipient: shown(row.addressed, id: row.recipientID), sender: "Vitals",

@@ -20,7 +20,8 @@ enum MailQueueCommand {
 
     `address` is the name agents write to, such as @localWorker-35. `also` is the chat's other
     name: its session's on this Mac, or a web chat's own. No mail text is printed. The window
-    shows it, and a chat reads its own mail with agent-mail.
+    shows it, and a chat reads its own mail with agent-mail. A dead letter's note names its
+    reason where agent-mail wrote it, and not where a chat wrote it.
     """
 
     private struct Output: Encodable {

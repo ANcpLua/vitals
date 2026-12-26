@@ -88,7 +88,8 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
                             from: chat(mail.sender, also: mail.senderAlso, inbox: mail.senderID),
                             to: chat(mail.recipient, also: mail.recipientAlso, inbox: mail.recipientID),
                             sentAt: mail.sentAt, age: since == "just now" ? since : "\(since) ago",
-                            tags: mail.tags, state: mail.place.sentence(recipient: mail.recipient), note: mail.note)
+                            tags: mail.tags, state: mail.place.sentence(recipient: mail.recipient),
+                            note: mail.noteWithoutChatText)
             })
         }
         atRelayOnly = queue.elsewhere.map { rest in

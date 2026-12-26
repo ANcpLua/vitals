@@ -185,7 +185,9 @@ press with Space replaces the button, the keyboard goes on to what follows: from
 
 An agent reads the same list with `vitals mail-queue`: the three lists in the window's order,
 both names of each chat, the words on each row and the sentence that says where the mail is,
-as JSON. It prints no mail text; a chat reads its own mail with agent-mail.
+as JSON. It prints no mail text; a chat reads its own mail with agent-mail. A dead letter's
+reason is printed where agent-mail wrote it; one a chat wrote itself is mail text and stays in
+the window.
 
 The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
 keeps nothing between two menus. The open window asks the store every two seconds whether

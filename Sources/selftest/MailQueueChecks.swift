@@ -334,6 +334,28 @@ func runMailQueueChecks() {
                && !printed.contains("Invented note") && !printed.contains("launcher spacing")
                && !printed.contains("cleanup script") && !printed.contains("second sample"),
                "what an agent reads lacks a name or a tag, or carries mail text")
+        // A dead letter's reason can be what a chat wrote with `agent-mail close --reason`. The
+        // window shows it; the list for agents names only the reasons agent-mail writes itself.
+        let closed = MailQueue(rows: [
+            row(1, to: "claude:a", state: "active", kind: "dead_letter", reason: "request expired"),
+            row(2, to: "claude:a", state: "active", kind: "dead_letter", reason: "invented words of a chat"),
+            row(3, to: "claude:a", state: "active", kind: "dead_letter"),
+        ], peers: [MailQueuePeer(id: "claude:a", name: "builder")])
+        let closedNotes = MailQueueReport(closed, testQueue: true, now: now) { _, _ in "7m" }.groups[0].mails.map(\.note)
+        expect(closed.mails.map(\.note) == [
+            "Tells @builder that its mail to @reviewer was not delivered: request expired.",
+            "Tells @builder that its mail to @reviewer was not delivered: invented words of a chat.",
+            "Tells @builder that its mail to @reviewer was not delivered.",
+        ], "the window does not show a dead letter's reason: \(closed.mails.map(\.note))")
+        expect(closedNotes == [
+            "Tells @builder that its mail to @reviewer was not delivered.",
+            "Tells @builder that its mail to @reviewer was not delivered, for a reason its chat wrote. "
+                + "The Mail queue window shows it.",
+            "Tells @builder that its mail to @reviewer was not delivered: request expired.",
+        ], "the list for agents prints a chat's own reason, or drops agent-mail's: \(closedNotes)")
+        expect(QueuedMail.ownReasons.contains("removed by Alexander") && QueuedMail.ownReasons.contains("superseded")
+               && !QueuedMail.ownReasons.contains(""),
+               "agent-mail's own reasons are not the ones the list for agents names")
         guard case let .success(plainShot)? = store.read() else { fail("mail queue: the store was not read for its names") }
         let plainBuilder = plainShot.peers.first { $0.id == MailQueueFixture.builder }
         let plainWeb = plainShot.peers.first { $0.id == MailQueueFixture.quietWebChat }
