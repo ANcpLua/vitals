@@ -149,8 +149,10 @@ enum PreviewCommands {
         for (name, image) in checklists { try write(image, name) }
         let mailQueue = try MailQueuePanelChecks.previewImages()
         for (name, image) in mailQueue { try write(image, name) }
+        let messages = try MainActor.assumeIsolated { try AgentMailPanelChecks.writePreviews(to: directory) }
         let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
             + mailQueue.map(\.name)
+            + messages
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }
 
