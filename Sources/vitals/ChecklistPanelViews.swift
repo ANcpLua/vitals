@@ -222,10 +222,8 @@ struct ChecklistBrowser: View {
 
     private func row(_ list: WorkChecklist, isBlock: Bool) -> some View {
         let shown = list.creator.map { WorkChecklist.displayCreator($0, peers: model.peers) }
-        let names = list.creator.map { WorkChecklist.otherNames(of: $0, peers: model.peers, titles: model.titles) }
-        let other = [names?.title, names.flatMap { $0.former.isEmpty ? nil : "formerly " + $0.former.joined(separator: ", ") }]
-            .compactMap(\.self).joined(separator: " · ")
         let group = model.groups[list.id]
+        let other = list.creator.map { otherNamesLine($0, model: model, under: group?.name) } ?? ""
         let selected = !model.creating && model.selection == .list(list.id)
         return ChecklistRow(list: list, creator: shown?.label, otherNames: other, live: shown?.isLive ?? false, selected: selected,
                             isBlock: isBlock, shade: ChecklistShade.of(group?.shade))
@@ -253,9 +251,19 @@ private extension Color {
     }
 }
 
+/// The title of the agent's chat and the names it had before, in one line.
+/// - Parameter heading: The project's name above the block. A chat that is called the same would only repeat it.
+@MainActor
+private func otherNamesLine(_ creator: ChecklistActor, model: ChecklistPanelModel, under heading: String? = nil) -> String {
+    let names = WorkChecklist.otherNames(of: creator, peers: model.peers, titles: model.titles)
+    let title = names.title.flatMap { $0.lowercased() == heading?.lowercased() ? nil : $0 }
+    let former = names.former.isEmpty ? nil : "formerly " + names.former.joined(separator: ", ")
+    return [title, former].compactMap(\.self).joined(separator: " · ")
+}
+
 /// One list in the sidebar: a block in its project's colour, or a plain row when it is finished. A block says in
 /// badges what is left and whose list it is, and below them what else that agent is called.
-private struct ChecklistRow: View {
+struct ChecklistRow: View {
     let list: WorkChecklist
     let creator: String?
     let otherNames: String
@@ -282,7 +290,8 @@ private struct ChecklistRow: View {
                 }
             }
             if !otherNames.isEmpty {
-                Text(otherNames).font(.caption).lineLimit(2).foregroundStyle(isPlain ? Color.secondary : Color.white)
+                // One line, so that more blocks fit; the opened list shows all of it.
+                Text(otherNames).font(.caption).lineLimit(1).foregroundStyle(isPlain ? Color.secondary : Color.white)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -443,6 +452,10 @@ private struct ChecklistDetail: View {
             if let creator = list.creator {
                 let shown = WorkChecklist.displayCreator(creator, peers: model.peers)
                 CreatorBadge(creator: creator, shown: shown, prefix: "Created by", selectable: true)
+                let other = otherNamesLine(creator, model: model)
+                if !other.isEmpty {
+                    Text(other).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
             }
             if !list.workspace.isEmpty {
                 Label(list.workspace, systemImage: "folder")
