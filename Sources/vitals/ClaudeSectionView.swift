@@ -1234,8 +1234,8 @@ final class AgentCardView: NSView {
         switch row.subject {
         case .claude(let session, _) where session.kind == "interactive":
             return "claude:\(session.sessionId)"
-        case .antigravity(let gemini, _) where gemini.pid != nil && !gemini.isSharedServer:
-            return "agy:\(gemini.sessionId)"
+        case .antigravity(let gemini, _):
+            return gemini.ownPID.map { "agy:\(gemini.sessionId):\($0)" }
         default:
             return nil
         }
@@ -1266,7 +1266,7 @@ final class AgentCardView: NSView {
                 guard let self, self.exiting == key, self.exitKey == key else { return }
                 self.exiting = nil
                 self.exitButton.isEnabled = true
-                self.exitButton.setContent(symbol: nil, title: outcome == .stillRunning ? "Still running" : "Exited")
+                self.exitButton.setContent(symbol: nil, title: outcome.title)
                 self.exitButton.isActive = false
                 self.needsLayout = true
             }
@@ -1481,9 +1481,7 @@ final class AgentCardView: NSView {
                 switch row.subject {
                 case .claude(let session, _): meta = "\(ws) · pid \(session.pid)"
                 case .antigravity(let gemini, _):
-                    if gemini.isDetached { meta = "\(ws) · detached on shared server" }
-                    else if let pid = gemini.pid { meta = "\(ws) · pid \(pid)" }
-                    else { meta = ws }
+                    meta = [ws, gemini.processText].compactMap(\.self).joined(separator: " · ")
                 default: meta = ws
                 }
                 lines.append(SessionLine(meta, Palette.detail))

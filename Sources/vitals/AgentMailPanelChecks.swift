@@ -406,6 +406,23 @@ enum AgentMailPanelChecks {
               editor.selectedRange() == NSRange(location: 9, length: 0) else {
             throw CommandError.failure("A window somebody was typing in did not take the keyboard back into its text, at the end: \(String(describing: typed.firstResponder))")
         }
+        // The keyboard stays in the text while the window fills: the agents and the inbox arrive after the
+        // window is up. On 2026-12-26 the installed app had the window in front and key after a restart, and a
+        // letter typed then reached Vitals and not the text.
+        typing.refreshRoster()
+        typing.readInbox()
+        try wait { !typing.listing && !typing.reading }
+        typing.setActivity(recent)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5))
+        guard typed.isKeyWindow, let still = typed.firstResponder as? NSTextView else {
+            throw CommandError.failure("The keyboard left the text of Message agents once the window had filled: \(String(describing: typed.firstResponder))")
+        }
+        still.insertText("!", replacementRange: still.selectedRange())
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        guard typing.draft == "Test body!" else {
+            throw CommandError.failure("A letter typed after the restart did not go to the end of the text: \(typing.draft)")
+        }
+        typing.draft = "Test body"
         shown.orderOut(nil)
         // Text stands in it, but another window had the keyboard when Vitals ended.
         let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled, .nonactivatingPanel],
