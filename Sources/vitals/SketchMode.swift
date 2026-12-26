@@ -176,8 +176,8 @@ final class SketchMode: NSObject {
     }
 
     @objc func settingsPressed(_ sender: Any?) {
-        // macOS has no address for the list itself, only for the page it is on.
-        guard let page = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") else { return }
+        // System & App Protection Override keeps the address that Accessibility had before macOS 27.3.
+        guard let page = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility") else { return }
         NSWorkspace.shared.open(page)
     }
 
@@ -686,7 +686,7 @@ final class SketchBar: NSPanel {
         clear = NSButton(title: "Clear", target: target, action: #selector(SketchMode.clearPressed(_:)))
         done = NSButton(title: "Done", target: target, action: #selector(SketchMode.donePressed(_:)))
         off = NSButton(title: "Off", target: target, action: #selector(SketchMode.offPressed(_:)))
-        settings = NSButton(title: "Open Privacy & Security", target: target, action: #selector(SketchMode.settingsPressed(_:)))
+        settings = NSButton(title: "Open System Settings", target: target, action: #selector(SketchMode.settingsPressed(_:)))
         let size = SketchBar.size
         let area = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         super.init(contentRect: NSRect(x: area.midX - size.width / 2, y: area.minY + 20, width: size.width, height: size.height),

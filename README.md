@@ -548,7 +548,7 @@ The mouse button is taken by a small app of its own, `~/Applications/Vitals Sket
 ([sketch-mouse](sketch-mouse/main.c)). It runs only while Sketch is on. Since macOS 27.3 an app that takes a
 mouse button must be allowed to control the whole Mac. Give that to **Vitals Sketch** and not to Vitals: open
 System Settings, Privacy & Security, **System & App Protection Override**, press **+**, pick **Vitals Sketch**
-in the Applications folder of your home and choose **Bypass System Protections**.
+in the Applications folder of your home and choose **Override System Protections**.
 
 Vitals starts other programs, which could use a right of its own. Vitals Sketch starts none, takes no
 arguments and no commands, never sees a key and only says where the right button drags. The right belongs
