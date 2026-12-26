@@ -56,7 +56,7 @@ final class AgentMailModel: ObservableObject {
     @Published private(set) var rowStatuses: [String: AgentRowStatus] = [:]
     /// Activity and subagents by session, for the filters of "All agents".
     @Published private(set) var activity = AgentMailActivity()
-    /// "Ignore subagents" and "Ignore agents without a response for 60 min or more"; both start on.
+    /// "Ignore subagents" and "Ignore agents on this Mac without a response for 60 min or more"; both start on.
     @Published var skipSubagents = true { didSet { keepSelectionToRecipients() } }
     @Published var skipQuiet = true { didSet { keepSelectionToRecipients() } }
     let questions: AgentQuestionsModel
@@ -121,7 +121,10 @@ final class AgentMailModel: ObservableObject {
     }
 
     func setActivity(_ activity: AgentMailActivity) {
-        if activity != self.activity { self.activity = activity }
+        guard activity != self.activity else { return }
+        self.activity = activity
+        // An agent that has gone quiet meanwhile stands under "Left out" and keeps no tick.
+        keepSelectionToRecipients()
     }
 
     private func keepSelectionToRecipients() {
@@ -203,7 +206,9 @@ final class AgentMailModel: ObservableObject {
             defer { sending = false }
             do {
                 let receipt = try await client.broadcast(text: text)
-                discussionDelivery = receiptSummary(receipt.acceptedByLocalInbox)
+                let names = receipt.acceptedByLocalInbox.map { "@" + $0 }
+                discussionDelivery = names.isEmpty ? "No inbox accepted the message."
+                    : "Accepted by " + names.joined(separator: ", ") + "."
                 if !receipt.acceptedByLocalInbox.isEmpty {
                     discussion = nil
                     discussionDraft = ""
@@ -215,13 +220,15 @@ final class AgentMailModel: ObservableObject {
     var working: [AgentMailPeer] {
         peers.filter { $0.live && $0.name != "human" }
     }
-    /// Who Compose lists and "All agents" writes to: every inbox but `@human`, within the two
-    /// filters. Unlike a broadcast, this reaches idle agents too, one direct mail each.
-    var recipients: [AgentMailPeer] {
-        AgentMailRecipients.select(peers, activity: activity,
-                                   filter: AgentMailRecipientFilter(skipSubagents: skipSubagents, skipQuiet: skipQuiet),
-                                   now: .now)
+    /// Who Compose lists and "All agents" writes to: every inbox but `@human` that agent-mail can deliver to,
+    /// within the two filters, and who is left out and why. Unlike a broadcast, this reaches idle agents too, one
+    /// direct mail each.
+    var audience: AgentMailAudience {
+        AgentMailRecipients.audience(peers, activity: activity,
+                                     filter: AgentMailRecipientFilter(skipSubagents: skipSubagents, skipQuiet: skipQuiet),
+                                     now: .now)
     }
+    var recipients: [AgentMailPeer] { audience.members.map(\.peer) }
     var canSend: Bool {
         !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && draft.utf8.count <= 16_000
@@ -307,71 +314,86 @@ final class AgentMailModel: ObservableObject {
         let reply = replyingTo
         let all = toAll
         let requested = requestReply
-        let targets = reply.map { [$0.message.from] } ?? (all ? recipients.map(\.name) : selection.sorted())
-        // The relay carries no proof, so a hosted chat reads this as peer mail.
-        let hosted = mode == .signed ? peers.filter { $0.harnessKind == .cloud }.map(\.name) : []
+        let audience = self.audience
+        let reachable = audience.members.map(\.peer.name)
+        // A tick can be older than the list: an agent that went quiet or out of reach since gets nothing, and the
+        // receipt names it. Until 2026-12-26 it got the mail while the window showed it under "Left out".
+        let chosen = selection.sorted()
+        let lapsed = reply == nil && !all ? chosen.filter { !reachable.contains($0) } : []
+        let targets = reply.map { [$0.message.from] } ?? (all ? reachable : chosen.filter(reachable.contains))
+        selection.subtract(lapsed)
         let signed = mode == .signed
+        // The receipt names each inbox as the list does, by its number, and not by the address the mail went to.
+        let roster = peers
+        func entry(_ name: String, _ outcome: AgentMailDeliveryReport.Outcome) -> AgentMailDeliveryReport.Entry {
+            let peer = roster.first { $0.name == name } ?? roster.first { $0.answers(to: name) }
+            return .init(name: peer?.messagingName ?? name, hosted: peer?.harnessKind == .cloud, outcome: outcome)
+        }
+        // The receipt says, too, whom the message did not go to: for "All agents" everybody left out, and of the
+        // agents ticked by name those that can't get it any more.
+        let skipped = audience.leftOut.filter { all || lapsed.contains($0.peer.name) }
+        let unlisted = lapsed.filter { name in !skipped.contains { $0.peer.name == name } }
+        var missing = skipped.map { (name: $0.peer.messagingName, reason: $0.reason(now: .now)) }
+        for name in unlisted {
+            missing.append((roster.first { $0.name == name }?.messagingName ?? name, "not reachable any more"))
+        }
+        var report = AgentMailDeliveryReport(signed: signed, leftOut: reply != nil ? [] : missing)
+        guard !targets.isEmpty else {
+            delivery = report.text
+            return
+        }
         sending = true
         delivery = nil
         Task {
             defer { sending = false }
-            var accepted: [String] = []
+            let proof: String?
             do {
-                let proof = signed ? try await sign(text, targets) : nil
-                if let reply {
+                proof = signed ? try await sign(text, targets) : nil
+            } catch {
+                // Without the signature nothing goes out.
+                delivery = error.localizedDescription
+                return
+            }
+            if let reply {
+                do {
                     let receipt: AgentMailReceipt
                     if let key = reply.message.replyID {
                         receipt = try await client.reply(to: key, text: text, proof: proof)
                     } else {
                         receipt = try await client.send(to: reply.message.from, text: text, proof: proof)
                     }
-                    accepted = receipt.acceptedByLocalInbox
-                    if !accepted.isEmpty, let index = inbox.firstIndex(where: { $0.id == reply.id }) {
-                        inbox[index].answered = true
+                    if receipt.acceptedByLocalInbox.isEmpty {
+                        report.entries.append(entry(reply.message.from, .refused("no acceptance")))
+                    } else {
+                        report.entries.append(entry(reply.message.from, .accepted(state: receipt.state, nudge: receipt.nudge)))
+                        if let index = inbox.firstIndex(where: { $0.id == reply.id }) { inbox[index].answered = true }
                         replyingTo = nil
                     }
-                } else if all {
-                    // One direct mail each, so idle agents are reached too. A refusal, such as
-                    // a cold prompt cache, skips that agent and the rest still get the mail.
-                    var skipped: [String] = []
-                    for name in targets {
-                        do {
-                            let receipt = try await client.send(to: name, text: text, requestReply: requested, proof: proof)
-                            if receipt.acceptedByLocalInbox.contains(name) { accepted.append(name) }
-                            else { skipped.append("@\(name)") }
-                        } catch {
-                            let reason = error.localizedDescription.split(separator: ".").first.map(String.init) ?? ""
-                            skipped.append("@\(name) (\(reason.trimmingCharacters(in: .whitespaces)))")
-                        }
-                    }
-                    delivery = receiptSummary(accepted, unproven: hosted) + (skipped.isEmpty ? "" : " Not sent: " + skipped.joined(separator: ", ") + ".")
-                    if !accepted.isEmpty { draft = "" }
-                    return
-                } else {
-                    for name in targets {
+                } catch {
+                    report.entries.append(entry(reply.message.from, .refused(error.localizedDescription)))
+                }
+            } else {
+                // One direct mail each, so idle agents are reached too. A refusal skips that agent, and the rest
+                // still get the mail.
+                for name in targets {
+                    do {
                         let receipt = try await client.send(to: name, text: text, requestReply: requested, proof: proof)
-                        guard receipt.acceptedByLocalInbox.contains(name) else {
-                            delivery = "\(receiptSummary(accepted, unproven: hosted)) No acceptance from @\(name)."
-                            return
+                        if receipt.acceptedByLocalInbox.contains(name) {
+                            report.entries.append(entry(name, .accepted(state: receipt.state, nudge: receipt.nudge)))
+                            if !all { selection.remove(name) }
+                        } else {
+                            report.entries.append(entry(name, .refused("no acceptance")))
                         }
-                        accepted.append(name)
-                        selection.remove(name)
+                    } catch {
+                        report.entries.append(entry(name, .refused(error.localizedDescription)))
                     }
                 }
-                delivery = receiptSummary(accepted, unproven: hosted)
-                if !accepted.isEmpty { draft = "" }
-            } catch {
-                let prior = accepted.isEmpty ? "" : receiptSummary(accepted, unproven: hosted) + " "
-                delivery = prior + error.localizedDescription
             }
+            delivery = report.text
+            // The draft stays while somebody chosen by name has not got it: Send then tries those again.
+            let missed = report.entries.count - report.accepted.count
+            if !report.accepted.isEmpty, all || reply != nil || missed == 0 { draft = "" }
         }
-    }
-
-    private func receiptSummary(_ names: [String], unproven: [String] = []) -> String {
-        if names.isEmpty { return "No inbox accepted the message." }
-        let list = { (names: [String]) in names.map { "@" + $0 }.joined(separator: ", ") }
-        let plain = names.filter(unproven.contains)
-        return "Accepted by " + list(names) + "." + (plain.isEmpty ? "" : " As peer mail only: " + list(plain) + ".")
     }
 }
 
@@ -505,10 +527,12 @@ private struct AgentMailBrowser: View {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
                                 Text("@" + model.shownName(row.message.from)).font(.headline)
-                                Text("Unverified peer message").font(.caption).foregroundStyle(.secondary)
+                                Text(row.message.isRecord ? "agent-mail's own record" : "Unverified peer message")
+                                    .font(.caption).foregroundStyle(.secondary)
                                 Spacer()
                                 if row.answered { Text("Replied").foregroundStyle(.secondary) }
-                                else {
+                                // agent-mail's own line has nobody behind it to answer.
+                                else if !row.message.isRecord {
                                     Button("Reply") { model.beginReply(row); model.showingInbox = false }
                                         .disabled(model.sending)
                                 }
@@ -530,26 +554,49 @@ private struct AgentMailBrowser: View {
                             Toggle("All agents", isOn: $model.toAll)
                             Toggle("Ignore subagents", isOn: $model.skipSubagents)
                                 .font(.callout)
-                            Toggle("Ignore agents without a response for 60 min or more", isOn: $model.skipQuiet)
+                            // A hosted chat is never left out as quiet: its mail waits at the relay.
+                            Toggle("Ignore agents on this Mac without a response for 60 min or more", isOn: $model.skipQuiet)
                                 .font(.callout)
                             if let error = model.listError { Text(error).foregroundStyle(.red) }
-                            if model.recipients.isEmpty {
+                            let audience = model.audience
+                            // Above the list, where it shows without scrolling; the reasons stand in the list's last section.
+                            if !audience.leftOut.isEmpty {
+                                Label("Left out · \(audience.leftOut.count): "
+                                      + audience.leftOut.map { "@" + $0.peer.messagingName }.joined(separator: ", "),
+                                      systemImage: "nosign")
+                                    .font(.callout).lineLimit(3)
+                                    .accessibilityLabel("Left out: " + audience.leftOut.map {
+                                        "@\($0.peer.messagingName), \($0.reason(now: .now))"
+                                    }.joined(separator: "; "))
+                            }
+                            if audience.members.isEmpty, audience.leftOut.isEmpty {
                                 Text(model.listing ? "Loading agents…" : "No agents match.").foregroundStyle(.secondary)
                                 Spacer()
                             } else {
-                                List(model.recipients) { peer in
-                                    Toggle(isOn: Binding(
-                                        get: { model.toAll || model.selection.contains(peer.name) },
-                                        set: { selected in
-                                            if selected { model.selection.insert(peer.name) }
-                                            else { model.selection.remove(peer.name) }
+                                List {
+                                    Section("Can be reached · \(audience.members.count)") {
+                                        ForEach(audience.members) { member in
+                                            let peer = member.peer
+                                            Toggle(isOn: Binding(
+                                                get: { model.toAll || model.selection.contains(peer.name) },
+                                                set: { selected in
+                                                    if selected { model.selection.insert(peer.name) }
+                                                    else { model.selection.remove(peer.name) }
+                                                }
+                                            )) {
+                                                RecipientLabel(peer: peer, status: model.rowStatuses[peer.name], reach: member.reach)
+                                            }.toggleStyle(.checkbox).disabled(model.toAll)
+                                            if model.rowStatuses[peer.name]?.pendingQuestion == true {
+                                                Button("View question") { model.openQuestions(for: peer.name) }
+                                                    .buttonStyle(.link)
+                                            }
                                         }
-                                    )) {
-                                        RecipientLabel(peer: peer, status: model.rowStatuses[peer.name])
-                                    }.toggleStyle(.checkbox).disabled(model.toAll)
-                                    if model.rowStatuses[peer.name]?.pendingQuestion == true {
-                                        Button("View question") { model.openQuestions(for: peer.name) }
-                                            .buttonStyle(.link)
+                                    }
+                                    // Whom "All agents" does not write to, said before the message goes out.
+                                    if !audience.leftOut.isEmpty {
+                                        Section("Left out · \(audience.leftOut.count)") {
+                                            ForEach(audience.leftOut) { LeftOutLabel(entry: $0) }
+                                        }
                                     }
                                 }
                             }
@@ -611,9 +658,28 @@ private struct AgentMailBrowser: View {
     }
 }
 
+/// An agent that gets nothing, with the reason in words and a shape: a filter left it out, or agent-mail has no way to it.
+private struct LeftOutLabel: View {
+    let entry: AgentMailAudience.LeftOut
+
+    var body: some View {
+        let reason = entry.reason(now: .now)
+        VStack(alignment: .leading, spacing: 3) {
+            Text("@" + entry.peer.messagingName).font(.headline)
+            Label(reason.prefix(1).uppercased() + reason.dropFirst(), systemImage: "nosign").font(.caption)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("@\(entry.peer.messagingName), left out: \(reason)")
+    }
+}
+
 private struct RecipientLabel: View {
     let peer: AgentMailPeer
     let status: AgentRowStatus?
+    /// How the mail gets there. A working agent's row says so already.
+    var reach = AgentMailReach.readsNow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -645,6 +711,9 @@ private struct RecipientLabel: View {
                     } else { Text("Cache expiry not reported") }
                 }
             }.font(.caption).foregroundStyle(.secondary)
+            if let phrase = reach.phrase {
+                Label(phrase, systemImage: reach.symbol).font(.caption)
+            }
         }.padding(.vertical, 3)
     }
 }

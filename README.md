@@ -89,13 +89,30 @@ carries the sound, so Do Not Disturb or another Focus silences both. An item you
 to yourself in Vitals stays quiet; one a web chat puts in front of you is announced.
 
 **Message agents…** opens your mailbox, `@human`. Select one or several addresses, or choose
-**All agents**, which mails every listed agent directly, idle ones included. Two filters, both on
-when the window opens, decide who is listed: **Ignore subagents** leaves out agy chats that run
-as another chat's subagent, and **Ignore agents without a response for 60 min or more** leaves
-out agents whose last activity (a Claude Code session's last API request, an agy chat's last
-transcript step) is an hour old or older, and agents without visible activity unless agent-mail
-reports them live. An agent that refuses the mail, for example because its prompt cache is cold,
-is named under "Not sent" and the others still get it.
+**All agents**, which mails every agent under **Can be reached** directly, idle ones included.
+Only an agent that agent-mail can deliver to stands there, and each row says how the mail gets to
+it: a working agent reads it at its next step, **Mail wakes it** for an idle one with a waiter,
+**Reads it with its next message** for an idle one that nothing wakes, such as a session of
+Claude.app, and **Reads it at its next turn there** for a web or cloud chat, whose mail waits at
+the relay. Two filters, both on when the window opens, decide who else is left out:
+**Ignore subagents** leaves out agy chats that run as another chat's subagent, and
+**Ignore agents on this Mac without a response for 60 min or more** leaves out agents whose last
+activity (a Claude Code session's last API request, an agy chat's last transcript step) is an hour
+old or older, and agents without visible activity unless agent-mail reports them live. A web or
+cloud chat is never left out as quiet, because the time of its last call to the relay says nothing
+about whether it still works. Whoever a filter leaves out stands under **Left out** with the
+reason, before you send, and so does an agent that was active within the hour and that agent-mail
+can't reach; agents that ended are not listed.
+
+After **Send** the lines under the message name every recipient once, by the name the list shows:
+who reads it now, who was woken, whose mail waits for their next message or at the relay (where a
+message sent as **Me** arrives as peer mail only, which the same sentence says), who refused it and
+why, and whom the message did not go to. An agent that refuses the mail is named under "Not sent"
+and the others still get it. An agent you ticked that has gone quiet or out of reach since gets
+nothing, loses its tick and is named under "Left out".
+
+In **Inbox**, a line from `@agent-mail` is agent-mail's own word that mail of yours reached nobody,
+for example a request that nobody answered within a day or that its recipient closed.
 
 **Send as** decides what the agents make of it:
 

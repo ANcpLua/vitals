@@ -112,8 +112,9 @@ struct ClaudeSectionModel: Equatable {
     /// False until agent-mail has answered once; until then nobody is known not to be in the mail list.
     var rosterRead = true
     let pendingQuestions: Set<String>
-    /// All hosted relay peers from the roster, kept so `mailActivity` feeds `lastCallAt` to Message agents'
-    /// 60-min quiet filter even after a hosted chat leaves Active Sessions.
+    /// All hosted relay peers from the roster, kept so `mailActivity` feeds `lastCallAt` to Message agents, which
+    /// sorts hosted chats by it, even after a hosted chat leaves Active Sessions. No filter goes by it since
+    /// 2026-12-26: a hosted chat is never left out as quiet.
     private let hostedPeers: [AgentMailPeer]
 
     init(telemetry: ClaudeTelemetrySnapshot, geminiUsage: GeminiUsageSnapshot = .empty,
