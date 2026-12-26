@@ -189,10 +189,9 @@ final class SketchMode: NSObject {
             return
         }
         finishing = true
-        // Bar, sentence and frame go first, so that neither a photo nor the picture of the strokes shows them.
+        // The bar with its sentence goes first, so that neither a photo nor the picture of the strokes shows it.
         for panel in panels {
             panel.bar.isHidden = true
-            panel.canvas.showsFrame = false
             panel.displayIfNeeded()
         }
         let asked = session
@@ -348,16 +347,13 @@ final class SketchPanel: NSPanel {
     }
 }
 
-/// Draws the frame, the strokes and their numbers, and turns the mouse into strokes.
+/// Draws the strokes and their numbers, and turns the mouse into strokes. It has no frame: the bar on each
+/// display shows that the mode is on (Alexander after the first try, 2026-12-26).
 final class SketchCanvas: NSView {
     static let ground = NSColor(srgbRed: 0.09, green: 0.10, blue: 0.12, alpha: 1)
     static let ink = NSColor(srgbRed: 0.69, green: 0.45, blue: 1.00, alpha: 1)
 
     var marks: [SketchMark] = [] {
-        didSet { needsDisplay = true }
-    }
-
-    var showsFrame = true {
         didSet { needsDisplay = true }
     }
 
@@ -422,13 +418,6 @@ final class SketchCanvas: NSView {
             NSColor(white: 1, alpha: 0.01).setFill()
         }
         bounds.fill()
-
-        if showsFrame, !darkGround {
-            let frame = NSBezierPath(rect: bounds.insetBy(dx: 2, dy: 2))
-            frame.lineWidth = 4
-            Palette.amber.setStroke()
-            frame.stroke()
-        }
 
         for mark in marks {
             draw(stroke: mark.points)

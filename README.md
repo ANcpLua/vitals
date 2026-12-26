@@ -497,7 +497,7 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 ## Sketch
 
 Press **Sketch** in the menu to show an agent what you mean on the screen. Every display gets a
-transparent panel with an orange frame, above windows and menus, and a bar above the Dock. The app
+transparent panel, above windows and menus, and a bar above the Dock that shows the mode. The app
 in front stays in front. There is no hot key.
 
 Mouse down, drag and up is a stroke, and each stroke gets a number in a white pill at its start.
