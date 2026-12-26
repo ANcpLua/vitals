@@ -58,8 +58,10 @@ final class MailQueueModel: ObservableObject {
     @Published private(set) var now = Date()
     /// The mail whose **Remove…** was pressed once. The second press removes it.
     @Published private(set) var removalArmed: QueuedMail.ID?
-    /// The mail agent-mail is asked about right now.
+    /// The mail agent-mail is asked about right now, to remove it or to put it back.
     @Published private(set) var removalBusy: QueuedMail.ID?
+    /// agent-mail's store keeps a removed mail for a while, so a removal can be undone.
+    @Published private(set) var keepsRemoved = false
     /// Where the keyboard is in the window. The window says so, and the list and the mail's text
     /// draw a frame from it: macOS draws none for a list with no row selected or for a text that
     /// cannot be edited.
@@ -108,8 +110,12 @@ final class MailQueueModel: ObservableObject {
         lockChanged(lock)
     }
 
-    /// What the window lists: everything, or one chat's mail.
-    var shown: MailQueue { focus.map { queue.only($0.inboxID) } ?? queue }
+    /// What the window lists: everything, or one chat's mail, without the removed mail whose time
+    /// for Undo is over.
+    var shown: MailQueue {
+        let current = queue.current(at: now)
+        return focus.map { current.only($0.inboxID) } ?? current
+    }
 
     func onOpen() {
         guard !isOpen else { return }
@@ -153,6 +159,7 @@ final class MailQueueModel: ObservableObject {
         removalArmed = nil
         readAgain = false
         selection = nil
+        keepsRemoved = false
         queue = .empty
         opened = nil
         openedLeft = false
@@ -193,6 +200,10 @@ final class MailQueueModel: ObservableObject {
         let result = await Task.detached(priority: .utility) { store.read(onlyIfChanged: onlyIfChanged) }.value
         guard isOpen else { return }
         now = Date()
+        // The time for Undo ends without a change in the store: the open mail is out for good then.
+        if let opened, !openedLeft, opened.place == .removed, !MailRemoval.canUndo(opened, now: now) {
+            openedLeft = true
+        }
         guard let result else { return }
         switch result {
         case .success(let snapshot):
@@ -200,6 +211,7 @@ final class MailQueueModel: ObservableObject {
             let fresh = MailQueue(rows: snapshot.rows, peers: snapshot.peers,
                                   removing: remover?.center.underwayKeys ?? [], truncated: snapshot.truncated) { names($0) }
             if fresh != queue { queue = fresh }
+            if keepsRemoved != snapshot.keepsRemoved { keepsRemoved = snapshot.keepsRemoved }
             if problem != nil { problem = nil }
             if storeMissing { storeMissing = false }
         case .failure(let error):
@@ -213,7 +225,7 @@ final class MailQueueModel: ObservableObject {
         }
         if !loaded { loaded = true }
         guard let selection else { return }
-        if let current = queue.mails.first(where: { $0.id == selection }) {
+        if let current = queue.current(at: now).mails.first(where: { $0.id == selection }) {
             if opened != current { opened = current }
             if openedLeft { openedLeft = false }
         } else if opened != nil, !openedLeft {
@@ -225,7 +237,7 @@ final class MailQueueModel: ObservableObject {
         notice = nil
         removalArmed = nil
         openedLeft = false
-        opened = selection.flatMap { id in queue.mails.first { $0.id == id } }
+        opened = selection.flatMap { id in queue.current(at: now).mails.first { $0.id == id } }
     }
 
     /// A long message's mail carries its first line; this is all of it once it was read.
@@ -280,6 +292,30 @@ final class MailQueueModel: ObservableObject {
             await self.reload()
         }
     }
+
+    /// Whether Undo can put this removed mail back now. The store's present row decides, and not
+    /// the copy the window opened earlier.
+    func undoOffered(for mail: QueuedMail) -> Bool {
+        guard remover != nil, let listed = queue.mails.first(where: { $0.id == mail.id }) else { return false }
+        return MailRemoval.canUndo(listed, now: now)
+    }
+
+    /// Undo. agent-mail puts the mail back where it was, and the window stays on it.
+    func undoRemoval(of mail: QueuedMail) {
+        guard let remover, removalBusy == nil, undoOffered(for: mail) else { return }
+        removalBusy = mail.id
+        Task { [weak self] in
+            let restored = await remover.restore(mail)
+            guard let self else { return }
+            self.removalBusy = nil
+            await self.reload()
+            // Mail to a web chat is back under a new ID: the selection follows it there.
+            if let back = restored.back, back != mail.id, self.selection == mail.id,
+               self.queue.mails.contains(where: { $0.id == back }) {
+                self.selection = back
+            }
+        }
+    }
 }
 
 extension QueuedMail.Place {
@@ -295,6 +331,7 @@ extension QueuedMail.Place {
         case .stopped: "stop.circle"
         case .unanswered: "questionmark.bubble"
         case .removing: "arrow.uturn.backward.circle"
+        case .removed: "trash"
         }
     }
 
@@ -302,7 +339,7 @@ extension QueuedMail.Place {
     var tint: Color {
         switch group {
         case .unread: Color(nsColor: .systemBlue)
-        case .unanswered: Color(nsColor: .secondaryLabelColor)
+        case .unanswered, .removed: Color(nsColor: .secondaryLabelColor)
         case .yours: Color(nsColor: .systemOrange)
         }
     }
@@ -985,11 +1022,16 @@ private struct MailQueueDetailView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            // Why it left is known only where this window's own removal took it out.
-            let departure = MailRemoval.departure(after: model.removalOutcome(for: mail))
-            // The text of a mail that was just removed is still here, which few expect: a frame
-            // with a strip on top says so where the text is.
-            let stillShown = left ? model.removalOutcome(for: mail)?.stillShown : nil
+            // Why it left is known only where Alexander's removal took it out.
+            let removed = MailRemoval.wasRemoved(mail, after: model.removalOutcome(for: mail))
+            let departure = MailRemoval.departure(removed: removed)
+            // While agent-mail keeps a removed mail, Undo puts it back, until this time of day.
+            let undoUntil: String? = !left && MailRemoval.canUndo(mail, now: model.now)
+                ? mail.undoUntil?.formatted(date: .omitted, time: .shortened) : nil
+            // The text of a removed mail is still here, which few expect: a frame with a strip on
+            // top says so where the text is, and the strip carries Undo.
+            let stillShown: String? = removed && (left || mail.place == .removed)
+                ? MailRemoval.strip(undoUntil: undoUntil) : nil
             HStack(spacing: 6) {
                 Label(left ? departure.word : mail.place.word, systemImage: left ? departure.symbol : mail.place.symbol)
                     .font(.callout.weight(.medium))
@@ -1011,7 +1053,15 @@ private struct MailQueueDetailView: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 0) {
-                if let stillShown { MailQueueRemovedStrip(words: stillShown) }
+                if let stillShown {
+                    if undoUntil != nil, model.undoOffered(for: mail) {
+                        MailQueueRemovedStrip(words: stillShown, busy: model.removalBusy == mail.id) {
+                            model.undoRemoval(of: mail)
+                        }
+                    } else {
+                        MailQueueRemovedStrip(words: stillShown)
+                    }
+                }
                 MailQueueTextView(text: model.text(of: mail))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .text, inset: -5))
@@ -1062,11 +1112,13 @@ private struct MailQueueDetailView: View {
     private var removal: some View {
         if let outcome = model.removalOutcome(for: mail) {
             Label(outcome.sentence(recipient: mail.recipient),
-                  systemImage: outcome.took ? "trash" : outcome.isFinal ? "exclamationmark.circle" : "hourglass")
+                  systemImage: outcome.took ? "trash" : outcome == .restored ? "arrow.uturn.backward"
+                      : outcome.isFinal ? "exclamationmark.circle" : "hourglass")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if !left, let offer = model.removalOffer(for: mail) {
+        // A removed mail has its Undo on the strip over its text.
+        if !left, mail.place != .removed, let offer = model.removalOffer(for: mail) {
             switch offer {
             case .offered where model.removalBusy == mail.id:
                 ProgressView()
@@ -1074,7 +1126,7 @@ private struct MailQueueDetailView: View {
                     .accessibilityLabel("Asking agent-mail to remove this mail")
             case .offered where model.removalArmed == mail.id:
                 HStack(spacing: 8) {
-                    Text("Remove it before \(mail.recipient) reads it? This cannot be undone.")
+                    Text(MailRemoval.question(for: mail, keepsRemoved: model.keepsRemoved))
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     // The keyboard arrives on Keep, so that a second Space removes nothing.
@@ -1108,27 +1160,44 @@ private struct MailQueueDetailView: View {
     }
 }
 
-/// The strip on top of the text of a mail that was just removed and is still open. With the frame
-/// around the text it shows where the removed mail still stands, so that nobody has to gather it
-/// from a sentence at the window's foot.
+/// The strip on top of the text of a removed mail that is still open. With the frame around the
+/// text it shows where the removed mail still stands, so that nobody has to gather it from a
+/// sentence at the window's foot. While agent-mail keeps the mail, the strip carries Undo.
 struct MailQueueRemovedStrip: View {
     let words: String
+    /// agent-mail is being asked to put the mail back.
+    var busy = false
+    /// Puts the mail back, or nil where that is not possible any more.
+    var undo: (@MainActor () -> Void)?
 
     var body: some View {
-        Label(words, systemImage: "trash")
-            .font(.callout.weight(.medium))
-            .foregroundStyle(Color(nsColor: .labelColor))
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background {
-                UnevenRoundedRectangle(topLeadingRadius: Self.corner, bottomLeadingRadius: 0,
-                                       bottomTrailingRadius: 0, topTrailingRadius: Self.corner, style: .continuous)
-                    .fill(Color(nsColor: .labelColor).opacity(Self.ground))
+        HStack(alignment: .center, spacing: 8) {
+            Label(words, systemImage: "trash")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(Color(nsColor: .labelColor))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            if busy {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Asking agent-mail to put this mail back")
+            } else if let undo {
+                // The strip leaves with the mail's return, and the keyboard goes back to the list.
+                MailQueueButton(Self.undoTitle, help: "Puts the mail back where it was before you removed it.",
+                                keyboardGoesTo: .list, action: undo)
             }
-            .accessibilityElement(children: .combine)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background {
+            UnevenRoundedRectangle(topLeadingRadius: Self.corner, bottomLeadingRadius: 0,
+                                   bottomTrailingRadius: 0, topTrailingRadius: Self.corner, style: .continuous)
+                .fill(Color(nsColor: .labelColor).opacity(Self.ground))
+        }
     }
+
+    static let undoTitle = "Undo"
 
     static let corner: CGFloat = 7
     /// Between the frame and the text, wider than the keyboard's frame around the text reaches.
