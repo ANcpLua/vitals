@@ -350,6 +350,7 @@ extension ChecklistPanel {
             AgentMailPeer(name: "neon-example-5678", label: "px-example", harness: "agy", session: "s2",
                           live: false, cwd: "/work", address: "localOrchestrator-282", aliases: ["garden-agent", "first-gardener"])
         ])
+        panel.model.getHelp = { _ in }
         panel.alphaValue = 0
         panel.attachContentIfNeeded()
         panel.model.startObserving()

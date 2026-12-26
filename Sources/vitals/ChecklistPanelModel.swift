@@ -36,6 +36,8 @@ final class ChecklistPanelModel: ObservableObject {
     var keepSidebarWidth: (@MainActor (Double) -> Void)?
     /// Opens a message with the open lists of a project, or nil for a window that writes to nobody.
     var handOver: (@MainActor (ChecklistHandover) -> Void)?
+    /// Opens a message to an agent that goes through one item with the person, or nil for a window that writes to nobody.
+    var getHelp: (@MainActor (ChecklistHelp) -> Void)?
     /// What goes to one agent together with this list.
     func handover(with list: WorkChecklist) -> ChecklistHandover? {
         guard handOver != nil, let project = groups[list.id] else { return nil }

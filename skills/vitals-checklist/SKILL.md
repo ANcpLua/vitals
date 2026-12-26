@@ -106,6 +106,12 @@ vitals checklist assign "$list_id" "$item_id" human
   `waitingBy`).
 - Agents may also check or edit a `Human:` line (for example, once Alexander confirms in
   chat that it is done).
+- **"I have time now and need your help with this item":** Alexander pressed **Do it with
+  me** on a `Human:` line (since 2026-12-26). Stop what can wait and lead them through it
+  in your own chat: what it is about in plain words, then one step at a time. Tick
+  the line yourself once they say in their own words that it is done, and don't ask them
+  to. Mostly they do a part of it: `add` that part as a line and `check` it, then `edit`
+  the `Human:` line down to what is left. An edit sends no new banner.
 - **Ticks and Hand back:** accept a tick on a `Human:` line (from the app or a web chat)
   as completed work, and an untick as back in scope. Assigning a `Human:` line back to
   `agents` hands it to you; since 2026-12-10 **Hand back** on the line does

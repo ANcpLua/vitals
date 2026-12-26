@@ -501,7 +501,7 @@ public struct WorkChecklist: Codable, Sendable {
         return (actor.label, nil, false)
     }
 
-    private static func peer(of actor: ChecklistActor, among peers: [AgentMailPeer]) -> AgentMailPeer? {
+    static func peer(of actor: ChecklistActor, among peers: [AgentMailPeer]) -> AgentMailPeer? {
         let target = AgentMailPeer.target(actor.name)
         let onWeb = if case .webChat = actor.origin { true } else { false }
         return peers.first { (!onWeb || $0.harnessKind == .cloud) && $0.answers(to: target) }

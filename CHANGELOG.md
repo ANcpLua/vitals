@@ -2,6 +2,11 @@
 
 ## 2026-12-26
 
+- **Checklists: Do it with me.** Alexander ticked items before reading them, or needed no tick once they were done. What helps is somebody who goes through the item with them.
+  - **The button** stands under each open item that waits for them. It opens **Message agents** with the agent that wrote the item, else the list's maker, else a warm agent in its folder, and with the message. Nothing goes out before **Send**, and no cold agent is ticked.
+  - **The agent** leads step by step in its own chat and ticks the item when Alexander says that it is done. After a part of it, it adds that part as a ticked line and shortens the item to the rest.
+  - **Not there** on held and stopped mail, where Alexander's own tick releases or continues the mail.
+  - **Not proven yet:** the click on the installed app.
 - **Waiting for you is gone, and YOU n with it.** Alexander knows from the lists and the agents' cards where to go, and an item in front of them does not always mean that somebody waits.
   - **Removed.** The view on top of the checklists window, the **YOU n** button in the menu bar with its search for a place, and the count on the **Checklists** button, which now says how many lists are open.
   - **Moved.** **Hand back** with a reason was only in that view. It stands on each item under **For you** in its own list now.

@@ -567,7 +567,19 @@ private struct ChecklistDetail: View {
                     .toggleStyle(.checkbox)
                     .disabled(list.finishedAt != nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if list.finishedAt == nil, item.forHuman, !item.done, model.handingBack != item.id {
+                    if list.finishedAt == nil {
+                        ChecklistRemoveButton(item: item) { model.remove(item: item, from: list) }
+                    }
+                }
+                ItemHistoryCaption(item: item, peers: model.peers)
+                if let notices = model.told[item.id], !notices.isEmpty { TickNoticeCaption(notices: notices) }
+                if list.finishedAt == nil, item.forHuman, !item.done, model.handingBack != item.id {
+                    HStack(spacing: 12) {
+                        if let help = ChecklistHelp(with: item, in: list), let getHelp = model.getHelp {
+                            Button("Do it with me") { getHelp(help) }
+                                .help("Opens Message agents with an agent that goes through this item with you. Nothing is sent yet.")
+                                .accessibilityLabel("Do it with me: \(item.text)")
+                        }
                         // The way to say "this did not work" sits on the row, not in a menu behind a right-click.
                         Button("Hand back") {
                             reason = ""
@@ -577,12 +589,8 @@ private struct ChecklistDetail: View {
                         .buttonStyle(.link)
                         .accessibilityLabel("Hand back \(item.text)")
                     }
-                    if list.finishedAt == nil {
-                        ChecklistRemoveButton(item: item) { model.remove(item: item, from: list) }
-                    }
+                    .padding(.leading, 22)
                 }
-                ItemHistoryCaption(item: item, peers: model.peers)
-                if let notices = model.told[item.id], !notices.isEmpty { TickNoticeCaption(notices: notices) }
                 if model.handingBack == item.id {
                     HStack(spacing: 8) {
                         TextField("What did not work?", text: $reason)

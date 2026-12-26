@@ -55,6 +55,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             if open { checklistPanel.updateTitles(claude.model().titlesByPeerName) }
         }
         panel.model.handOver = { [weak self] handover in self?.handOver(handover) }
+        panel.model.getHelp = { [weak self] help in self?.getHelp(help) }
         return panel
     }()
 
@@ -544,6 +545,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             mailWindow().open()
             agentMail.write(to: handover.agent(among: found ?? []), beginning: handover.message, whole: true,
                             nobody: "No warm agent knows these lists, so nobody is ticked. Tick one, or paste the text into a new session.")
+        }
+    }
+
+    /// One item that waits for Alexander, for an agent that goes through it with them in its own chat.
+    private func getHelp(_ help: ChecklistHelp) {
+        Task { [weak self] in
+            let found = try? await self?.contacts.all(where: help.knows)
+            guard let self else { return }
+            let helper = help.agent(among: found ?? [])
+            let title = helper.flatMap { self.claude.model().titlesByPeerName[$0.name] }.map { " (\($0))" } ?? ""
+            mailWindow().open()
+            agentMail.write(to: helper, beginning: help.message, whole: true, asksReply: false,
+                            nobody: "Whoever wrote this item is gone or cold, and no warm agent works in its folder. "
+                                + "Tick any agent, or paste the text into a new session.",
+                            note: helper.map { "After Send, go on in the chat of @\($0.messagingName)\(title)." })
         }
     }
 

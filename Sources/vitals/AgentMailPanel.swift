@@ -294,8 +294,9 @@ final class AgentMailModel: ObservableObject {
     ///   - whole: The text is a message that can go out as it is.
     ///   - asksReply: Whether **Request a reply** is on, nil to leave it as it is.
     ///   - nobody: What the window says when there is no agent to tick.
+    ///   - note: What it says when there is one.
     func write(to peer: AgentMailPeer?, beginning reference: String, whole: Bool = false, asksReply: Bool? = nil,
-               nobody: String = "This mail is from the test queue, so nobody is ticked.") {
+               nobody: String = "This mail is from the test queue, so nobody is ticked.", note: String? = nil) {
         showingInbox = false
         showingQuestions = false
         resumesTyping = true
@@ -304,7 +305,7 @@ final class AgentMailModel: ObservableObject {
             return
         }
         cancelReply()
-        delivery = peer == nil ? nobody : nil
+        delivery = peer == nil ? nobody : note
         toAll = false
         draft = reference
         prefilled = reference

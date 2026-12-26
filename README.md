@@ -104,7 +104,12 @@ does not act on it at once and somebody else made the list, that chat is told as
 writer is, and the line names both, the one that acts first. A change a web chat makes itself is told to the list's maker, not
 back to the chat.
 
-When an item did not work for you, press **Hand back** on its row and
+When you have time for an item and want help, press **Do it with me** under it. **Message agents** opens with the agent
+that wrote the item, or else the one that made the list or a warm one in its folder, and with a message that asks it to
+go through the item with you step by step. You press **Send**, go on in that agent's chat and say what you did. The
+agent ticks the item, or only the part you did and shortens the item to what is left. On held and stopped mail only your own tick counts, so the button is not there.
+
+When an item did not work for you, press **Hand back** under it and
 say why. The item goes back to the agents, and what you wrote lands on its list as an item
 for them: `Handed back "choose the release day": it was a Sunday`. Return sends it, Escape
 or **Cancel** drops it, and an empty reason hands the item back without a note.
