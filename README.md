@@ -133,7 +133,7 @@ Incoming messages appear in **Inbox**. **Keep on top** pins the window above oth
 **Mail queue** shows what the agents wrote to each other and what nobody has read or answered
 yet, and lets you take a mail back while it is unread. Your own mailbox is not in it. The window
 reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists, each with
-its newest mail first:
+its newest mail first, under a heading that stays at the top as a bar while its rows scroll:
 
 - **Not read yet**: mail in a local agent's inbox (`waits`, or `waits quietly` when it does not
   wake the chat), mail a hook has shown while the chat's log has not confirmed that it arrived

@@ -709,17 +709,19 @@ struct MailQueueView: View {
                 ForEach(QueuedMail.Group.allCases, id: \.self) { group in
                     let mails = shown.mails(in: group)
                     if !mails.isEmpty {
-                        Section("\(group.title) · \(mails.count)") {
+                        Section {
                             ForEach(mails) { mail in
                                 MailQueueRowView(mail: mail, now: model.now)
                                     .tag(mail.id)
                             }
+                        } header: {
+                            MailQueueHeading("\(group.title) · \(mails.count)")
                         }
                     }
                 }
                 if !shown.elsewhere.isEmpty {
                     // With its count, the sections add up to the number in the header.
-                    Section("At the relay only · \(shown.elsewhere.reduce(0) { $0 + $1.count })") {
+                    Section {
                         ForEach(shown.elsewhere) { rest in
                             Label(rest.sentence, systemImage: "cloud")
                                 .font(.callout)
@@ -727,6 +729,8 @@ struct MailQueueView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .selectionDisabled()
                         }
+                    } header: {
+                        MailQueueHeading("At the relay only · \(shown.elsewhere.reduce(0) { $0 + $1.count })")
                     }
                 }
             }
@@ -755,6 +759,49 @@ struct MailQueueView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
+
+/// The heading of one list. It stays at the top while its rows scroll under it, so it is a bar
+/// with a ground of its own. With the list's ground and only a hairline below it, a tag that was
+/// cut at the heading looked as if it ran into the heading: Alexander's picture of 2026-12-26,
+/// seen again that day on the installed app with Increase contrast and Reduce transparency on.
+struct MailQueueHeading: View {
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Color(nsColor: .labelColor))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, Self.inset)
+            // The list keeps its own space around a heading. The bar reaches past it to both
+            // edges, and what is too much of it the list cuts off.
+            .background { MailQueueHeadingGround().padding(.horizontal, -Self.reach).padding(.vertical, -Self.overhang) }
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    static let inset: CGFloat = 5
+    static let reach: CGFloat = 40
+    static let overhang: CGFloat = 2
+}
+
+/// The bar under a heading: the list's ground with the label's colour laid over it, and a line
+/// below. A colour of its own with a fixed share of opacity and no system style, so that it is a
+/// step away from the list in dark and light and with Increase contrast (`MailQueueChip`).
+struct MailQueueHeadingGround: View {
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color(nsColor: .textBackgroundColor)
+            Color(nsColor: .labelColor).opacity(Self.step)
+            Color(nsColor: .separatorColor).frame(height: 1)
+        }
+    }
+
+    /// The label colour's share: enough to tell the bar from the list, and less than a tag's
+    /// ground, so that a tag still shows as a tag where the bar cuts it.
+    static let step = 0.12
 }
 
 /// A word in a capsule: where a mail is, what kind it is.

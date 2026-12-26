@@ -93,6 +93,45 @@ enum MailQueuePanelChecks {
         }
     }
 
+    /// The heading of a list is a bar that can be told from the list it stays above, and its words
+    /// can be read on it: dark and light, each also with Increase Contrast. With the list's own
+    /// ground, a tag that the heading cut looked as if it ran into the heading (2026-12-26).
+    static func checkHeading() throws {
+        let blocks = "\u{2588} \u{2588} \u{2588}"
+        let names: [NSAppearance.Name] = [.darkAqua, .aqua, .accessibilityHighContrastDarkAqua, .accessibilityHighContrastAqua]
+        for name in names {
+            guard let appearance = NSAppearance(named: name) else { continue }
+            var list = NSColor.textBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                list = NSColor.textBackgroundColor.usingColorSpace(.sRGB) ?? list
+            }
+            // Half list, half bar: the measure takes one for the ground and the other for the word.
+            let ground = list
+            let halves = HStack(spacing: 0) {
+                Color(nsColor: ground).frame(width: 60, height: 30)
+                MailQueueHeadingGround().frame(width: 60, height: 30)
+            }
+            let step = try tagContrast(halves, on: ground, appearance: appearance)
+            guard step >= 1.15 else {
+                throw CommandError.failure("A mail queue heading cannot be told from its list, \(name.rawValue): their grounds differ by \(String(format: "%.2f", step)) to 1.")
+            }
+            let words = try tagContrast(MailQueueHeading(blocks), on: ground, appearance: appearance)
+            guard words >= 4.5 else {
+                throw CommandError.failure("A mail queue heading cannot be read on its bar, \(name.rawValue): its words and its ground differ by \(String(format: "%.2f", words)) to 1.")
+            }
+        }
+        // The measure itself: a bar in the list's colour counts as no bar.
+        if let appearance = NSAppearance(named: .darkAqua) {
+            let same = HStack(spacing: 0) {
+                Color(nsColor: .textBackgroundColor).frame(width: 60, height: 30)
+                Color(nsColor: .textBackgroundColor).frame(width: 60, height: 30)
+            }
+            guard try tagContrast(same, on: .textBackgroundColor, appearance: appearance) < 1.05 else {
+                throw CommandError.failure("The heading check does not notice a bar in the colour of its list.")
+            }
+        }
+    }
+
     /// Tab's stops in the window: from the list through the mail's text and every button, and
     /// back the other way. It walks the window's key views, which is what Tab does in a key
     /// window; it presses no key, because a key reaches only a key window and a check's is none.
@@ -167,6 +206,7 @@ enum MailQueuePanelChecks {
 
     static func run() throws {
         try checkTags()
+        try checkHeading()
         func wait(_ what: String, until done: () -> Bool) throws {
             let deadline = Date().addingTimeInterval(6)
             while !done(), Date() < deadline {
@@ -600,6 +640,14 @@ enum MailQueuePanelChecks {
         }
         try draw("mail-queue", .darkAqua)
         try draw("mail-queue-light", .aqua)
+        // Scrolled so far that the heading cuts a row: the heading is a bar, and the cut is its edge.
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+        if let table = panel.contentView.map(views(in:))?.first(where: { $0 is NSTableView }) {
+            table.scroll(NSPoint(x: 0, y: 46))
+            try draw("mail-queue-scrolled", .darkAqua)
+            try draw("mail-queue-scrolled-light", .aqua)
+            table.scroll(.zero)
+        }
         // The question after the first press of Remove, and the words when the chat was faster.
         if let first = model.opened {
             model.armRemoval(of: first)

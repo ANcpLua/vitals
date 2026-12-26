@@ -118,7 +118,13 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   then refuses keys ("Vitals" holds keyboard focus while "Finder" is frontmost). Call
   `open_application` for Vitals and send the keys in the next batch. On 2026-12-26 they were
   refused again two batches later in one run and went through for three batches in another, so
-  call it again when a key is refused. Alexander's own keys need no such step.
+  call it again when a key is refused. Alexander's own keys need no such step. Bring the window
+  forward with a click on its title bar before that call: at 04:27 that day, with a Finder window
+  lying over **Mail queue**, the batch after `open_application` sent Tab and Space to Finder,
+  where Space opened Quick Look.
+- The approval for the apps does not last the night. Between two proofs on 2026-12-26 (01:10 and
+  04:22) it was gone, `list_granted_applications` was empty, and only Alexander can approve a new
+  request. Look at the list before you tell anybody when the screen time begins.
 - A background `app_type` in `replace` mode writes over the whole field. On 2026-12-26 it wrote
   over a draft Alexander was typing in **Messages**, so write nothing into a window they are using.
 - A macOS prompt on screen is Alexander's to answer, and the tool refuses clicks on it. **Send** as
@@ -139,7 +145,9 @@ for a list longer than its window), and `defaults write dev.ancplua.vitals MailQ
 with a restart points the installed app at it. The button's state and the window's title say
 **test queue** until `defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart.
 `vitals mail-queue` prints what the window lists, in its order and without mail text, so a proof can
-compare the window with it.
+compare the window with it. On an installed build up to `02eac07` call it by the bundle's path
+(`~/Applications/Vitals.app/Contents/MacOS/vitals`): through `~/.local/bin/vitals` it read the real
+queue while the window showed the test queue.
 On a test queue **Remove…** runs the deployed `agent-mail` against that folder (`AGENT_MAIL_STATE`),
 so the removal there is agent-mail's own; mail to a web chat is refused, because no relay holds it.
 Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours. In
