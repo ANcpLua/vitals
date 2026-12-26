@@ -60,6 +60,9 @@ enum PreviewCommands {
         let windowURL = directory.appendingPathComponent("agents-window.png")
         try SessionsPreview.writeWindow(sampleModel, to: windowURL)
         Printer.out("wrote \(windowURL.path)")
+        let detailsURL = directory.appendingPathComponent("agents-window-details.png")
+        try SessionsPreview.writeWindow(sampleModel, details: true, to: detailsURL)
+        Printer.out("wrote \(detailsURL.path)")
     }
 
     static func placement(_ arguments: [String]) throws {

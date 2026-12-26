@@ -11,9 +11,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
-    private var menuIsOpen = false
+    private var menuOpenedAt: ContinuousClock.Instant?
+    private var menuIsOpen: Bool { menuOpenedAt != nil }
+    private var readingPause: Duration { ScanPace.pause(menuOpenFor: menuOpenedAt.map { $0.duration(to: .now) }) }
     private let claude = ClaudeMonitor()
-    private let agentMail = AgentMailModel()
+    private let agentMail = AgentMailModel(drafts: ComposeDraftStore())
+    private let typing = TypingWatch()
     private var mailPanel: AgentMailPanel?
     private var agentsPanel: AgentsPanel?
     private var mcpDirectories: [String] = []
@@ -94,7 +97,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var activeAgentViewOptions = AgentViewOptions()
 
     /// The menu refreshes faster while it or the System window shows live numbers.
-    private var showsLiveNumbers: Bool { menuIsOpen || system.isVisible }
+    /// Every 2 s instead of 5. A menu that stays open gets there after a glance.
+    private var showsLiveNumbers: Bool { system.isVisible || readingPause == ScanPace.menu }
 
     func start() {
         statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .regular)
@@ -148,7 +152,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.isVisible = { [weak self] in
             self?.menuIsOpen == true || self?.mailPanel?.isInView == true || self?.agentsPanel?.isInView == true
         }
-        claude.isMenuOpen = { [weak self] in self?.menuIsOpen == true }
+        claude.readingPause = { [weak self] in self?.readingPause ?? ScanPace.window }
         NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
         ) { [weak self] notification in
@@ -195,6 +199,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         Task { await agentMail.questions.recoverSavedVotes() }
         claude.start()
+        typing.start()
+        // An update restarts Vitals, which closes every window. Message agents comes back where it was, with
+        // what was begun in it.
+        if AgentMailPanel.wasLeftOpen(in: .standard) { mailWindow().restoreIfLeftOpen() }
         refresh()
         Task { [weak self] in
             while !Task.isCancelled {
@@ -261,7 +269,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        menuIsOpen = true
+        menuOpenedAt = .now
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(true)
         claude.refreshSessions()
@@ -273,7 +281,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
-        menuIsOpen = false
+        menuOpenedAt = nil
         activeAgentViewOptions = AgentViewOptions()
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(false)
@@ -471,18 +479,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.mailPanel == nil {
-                    let panel = AgentMailPanel(model: self.agentMail)
-                    panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
-                    self.mailPanel = panel
-                }
-                self.mailPanel?.open()
+                self.mailWindow().open()
                 self.claude.refreshSessions()
             }
         }
     }
 
+    private func mailWindow() -> AgentMailPanel {
+        if let mailPanel { return mailPanel }
+        let panel = AgentMailPanel(model: agentMail, remembering: .standard)
+        panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
+        mailPanel = panel
+        return panel
+    }
+
     @objc private func quit() {
+        agentMail.keepDraft()
         hostedAgents.control.stop()
         clipboard.stop()
         clipboard.poll()

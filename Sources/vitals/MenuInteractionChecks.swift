@@ -58,6 +58,7 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The board does not list main agents with their helpers below and the nameless last: \(clean).")
         }
         try checkBoardLooks(model, rows: allRows)
+        try checkBoardWindow(model, rows: model.displayedRows(for: AgentViewOptions()))
         // In its own column a helper of another column's agent stands alone.
         guard let agy = model.displayedLanes().first(where: { $0.lane == .antigravity }), model.attachedHelpers(in: agy.rows).isEmpty else {
             throw CommandError.failure("The detached agy chats look like helpers of the agy chat above them.")
@@ -250,6 +251,81 @@ enum MenuInteractionChecks {
         button.layout()
         guard let title = button.subviews.first(where: { $0 is NSTextField }), title.frame.minX >= 0 else {
             throw CommandError.failure("The title of a narrow button stands out on the left.")
+        }
+        // In the narrowest column of the menu, what a click answers is not cut.
+        let resume = PillButton(symbol: "doc.on.doc", title: "claude --resume 00000000-0000-4000-8000-000000000000", accessibility: "Copy")
+        resume.showsWhatIsCut = true
+        resume.frame = NSRect(x: 0, y: 0, width: 240, height: 22)
+        resume.layout()
+        for answer in ["Copied: paste it in a terminal", "Copied"] {
+            resume.flashSuccess(answer)
+            resume.layout()
+            guard let field = resume.subviews.compactMap({ $0 as? NSTextField }).first, let cell = field.cell, field.stringValue == answer,
+                  cell.expansionFrame(withFrame: field.bounds, in: field).isEmpty else {
+                throw CommandError.failure("The answer \(answer) of a button is cut.")
+            }
+        }
+    }
+
+    /// In the Agents window each main agent is one button for VoiceOver and agents, with its name and state, and an open
+    /// card's buttons say different things.
+    private static func checkBoardWindow(_ model: ClaudeSectionModel, rows: [AgentSessionRow]) throws {
+        // On macOS 27.0.1, which GitHub's runner had on 2026-12-26, SwiftUI's own answer to `accessibilityLabel` calls
+        // itself without end when it is asked inside the app. On 27.3 it answers.
+        guard ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)) else {
+            Printer.out("skip  the elements of the Agents window: SwiftUI cannot be asked for them before macOS 27.3")
+            return
+        }
+        let panel = AgentsPanel(initialModel: model, rememberingAutosave: false)
+        panel.setContentSize(NSSize(width: 1_700, height: 900))
+        panel.attachContentIfNeeded()
+        defer { panel.contentView = nil }
+        guard let content = panel.contentView else { throw CommandError.failure("The Agents window has no content.") }
+        // SwiftUI builds these elements only once somebody asks for them the way VoiceOver does. The method returns
+        // nothing, so `perform`, which expects an object back, is not for it.
+        typealias Setter = @convention(c) (AnyObject, Selector, AnyObject, AnyObject) -> Void
+        let set = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        guard let app = NSApp, app.responds(to: set) else { throw CommandError.failure("AppKit no longer takes AXEnhancedUserInterface.") }
+        func assist(_ on: Bool) { unsafeBitCast(app.method(for: set), to: Setter.self)(app, set, NSNumber(value: on), "AXEnhancedUserInterface" as NSString) }
+        assist(true)
+        defer { assist(false) }
+        func ask(_ element: Any, _ question: String) -> String? {
+            let element = element as AnyObject, question = NSSelectorFromString(question)
+            return element.responds(to: question) ? element.perform(question)?.takeUnretainedValue() as? String : nil
+        }
+        // A lazy column names only what is in view. The depth has an end, in case an element names one above it.
+        func elements(_ element: Any, depth: Int = 0) -> [Any] {
+            guard depth < 12 else { return [] }
+            var children = (element as? any NSAccessibilityProtocol)?.accessibilityChildren() ?? []
+            let visible = NSSelectorFromString("accessibilityVisibleChildren")
+            if children.isEmpty, ask(element, "accessibilityRole") == "AXOpaqueProviderGroup", (element as AnyObject).responds(to: visible) {
+                children = (element as AnyObject).perform(visible)?.takeUnretainedValue() as? [Any] ?? []
+            }
+            return [element] + children.flatMap { elements($0, depth: depth + 1) }
+        }
+        func buttons() -> [(label: String, value: String)] {
+            content.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            return elements(content).filter { ask($0, "accessibilityRole") == "AXButton" }
+                .map { (ask($0, "accessibilityLabel") ?? "", ask($0, "accessibilityValue") ?? "") }
+        }
+        let mains = rows.filter { if case .helper = model.place($0) { false } else { true } }
+        let closed = buttons()
+        for row in mains {
+            guard closed.contains(where: { $0.label.hasPrefix("Agent \(model.boardName(row))") && $0.value.hasSuffix(", collapsed") }) else {
+                throw CommandError.failure("\(model.boardName(row)) has no element of its own in the window: \(closed).")
+            }
+        }
+        panel.store.options.expandedIDs = [mains[0].stableID]
+        let open = buttons()
+        guard open.contains(where: { $0.label.hasPrefix("Agent \(model.boardName(mains[0]))") && $0.value.hasSuffix(", expanded") }),
+              ["Copy", "Copy log", "Reveal", "Exit"].allSatisfy({ name in open.contains { $0.label == name } }) else {
+            throw CommandError.failure("An open card in the window offers \(open.map(\.label)).")
+        }
+        // The cache line draws its gauge; the cells that stand for it are for plain text only.
+        let spoken = elements(content).filter { ask($0, "accessibilityRole") == "AXStaticText" }.flatMap { [ask($0, "accessibilityLabel"), ask($0, "accessibilityValue")].compactMap(\.self) }
+        guard spoken.contains(where: { $0.hasPrefix("cache ● ") && $0.contains("left") }), !spoken.contains(where: { $0.contains("▓") || $0.contains("░") }) else {
+            throw CommandError.failure("The cache line of an open card reads \(spoken.filter { $0.hasPrefix("cache") }).")
         }
     }
 
