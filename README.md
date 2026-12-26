@@ -544,11 +544,18 @@ it open, so a picture of a menu is finished with Control+Option+Return. The pen 
 reads best on the dark ground of a picture without a photo, and a stroke keeps the colour it began with.
 A colour has no meaning of its own: the text names it as a word.
 
-macOS lets Vitals take the right mouse button only with the Accessibility right (System Settings,
-Privacy & Security, Accessibility). The first press on **Sketch** asks for it. Vitals uses it only
-while Sketch is on. It then sees the key presses too, takes the four above and keeps none. The right
-is tied to the app's signature. Where the dotfiles' `codesign-local` is installed, `pack.sh` signs
-Vitals with it, so the right survives an update; an ad-hoc signature loses it with every build.
+The mouse button is taken by a small app of its own, `~/Applications/Vitals Sketch.app`
+([sketch-mouse](sketch-mouse/main.c)). It runs only while Sketch is on. Since macOS 27.3 an app that takes a
+mouse button must be allowed to control the whole Mac. Give that to **Vitals Sketch** and not to Vitals: open
+System Settings, Privacy & Security, **System & App Protection Override**, press **+**, pick **Vitals Sketch**
+in the Applications folder of your home and choose **Bypass System Protections**.
+
+Vitals starts other programs, which could use a right of its own. Vitals Sketch starts none, takes no
+arguments and no commands, never sees a key and only says where the right button drags. The right belongs
+to its exact binary, so a changed one does not have it, and `install.sh` replaces the app only when its
+sources change. What remains: any program of yours can open Vitals Sketch, listen in place of Vitals and
+learn where the right button drags, or keep those drags from the apps. It can also connect to Vitals in
+place of Vitals Sketch and put strokes into your picture, so look at a sketch before you send it.
 
 **Done** keeps the sketch in a folder of its own under
 `~/Library/Application Support/Vitals/sketches` (`sketch.json` and a PNG for each display with
@@ -573,8 +580,8 @@ so an old text in a chat cannot point at a newer picture.
 The photo of the screen under the strokes comes from `lootpov still`, because lootpov has the
 right to record the screen and Vitals has not. Where none comes (lootpov is off, macOS does not let it
 record, or it does not answer in two seconds), the picture shows the strokes and their numbers on a
-dark ground, and the text and the bar say so. Nothing of Sketch runs while it is off, apart from the hot
-key, and in no state does it have a timer.
+dark ground, and the text and the bar say so. Nothing of Sketch runs while it is off, apart from the
+one hot key.
 
 ## X Clips
 

@@ -95,7 +95,7 @@ public struct SketchPen: Equatable, Sendable {
 }
 
 /// What a key does while Sketch is on. Every one is held with Control and Option, because the person types in
-/// other apps meanwhile. Control+Option+H, which switches Sketch on and off, is a hot key and not in here.
+/// other apps meanwhile. Control+Option+H, which switches Sketch on and off, is not in here.
 public enum SketchKey: Equatable, Sendable {
     /// R and B pick the colour.
     case pen(SketchPen.Key)
@@ -104,69 +104,11 @@ public enum SketchKey: Equatable, Sendable {
     /// Return and Enter are Done.
     case done
 
-    /// `code` is the key's place on the keyboard. Z and Y change places between an English and a German
+    /// The keys by their places on the keyboard. Z and Y change places between an English and a German
     /// keyboard, so both places are Undo.
-    public static func of(code: Int64, shift: Bool, control: Bool, option: Bool, command: Bool) -> SketchKey? {
-        guard control, option, !shift, !command else { return nil }
-        return switch code {
-        case 15: .pen(.r)
-        case 11: .pen(.b)
-        case 6, 16: .undo
-        case 36, 76: .done
-        default: nil
-        }
-    }
-}
-
-/// What a press of the right mouse button becomes while Sketch is on: a stroke once it is dragged, and
-/// otherwise the right click it was, which goes on to the app under it.
-public struct SketchGesture: Equatable, Sendable {
-    public enum Step: Equatable, Sendable {
-        /// The press is held back until it is clear what it is.
-        case hold
-        case begin(from: SketchPoint, to: SketchPoint)
-        case extend(SketchPoint)
-        case end
-        /// The held press and its release belong to the app.
-        case click
-        /// The button went down before Sketch was on, so its events are not Sketch's.
-        case pass
-    }
-
-    private enum Phase: Equatable, Sendable {
-        case idle
-        case held(SketchPoint)
-        case drawing
-    }
-
-    private var phase = Phase.idle
-
-    public init() {}
-
-    public mutating func down(_ place: SketchPoint) -> Step {
-        phase = .held(place)
-        return .hold
-    }
-
-    public mutating func dragged(_ place: SketchPoint) -> Step {
-        switch phase {
-        case .idle: return .pass
-        case .drawing: return .extend(place)
-        case .held(let start):
-            guard hypot(place.x - start.x, place.y - start.y) > SketchStroke.tremor else { return .hold }
-            phase = .drawing
-            return .begin(from: start, to: place)
-        }
-    }
-
-    public mutating func up() -> Step {
-        defer { phase = .idle }
-        return switch phase {
-        case .idle: .pass
-        case .held: .click
-        case .drawing: .end
-        }
-    }
+    public static let places: [(code: UInt32, key: SketchKey)] = [
+        (15, .pen(.r)), (11, .pen(.b)), (6, .undo), (16, .undo), (36, .done), (76, .done)
+    ]
 }
 
 /// One stroke of a sketch. Its number is drawn at its start and names it in the text.
@@ -235,6 +177,8 @@ public enum SketchPill {
     /// a number never comes up where the pointer just was (Alexander, 2026-12-26).
     public static let clearance = 8.0
     public static let clearanceToEnd = 24.0
+    /// Points that never leave the start by more than this are a dot and no line.
+    static let dot = 3.0
 
     /// A dot has its number beside it, a little above. A stroke has it at the first of a short, fixed list
     /// of places that is clear of the stroke's line and of its end: beside the start, around the start, then
@@ -248,7 +192,7 @@ public enum SketchPill {
         }
         guard let start = points.first, let end = points.last else { return placed(0, 0) }
         let beside = placed(start.x + 8 + width / 2, start.y - 6 - height / 2)
-        guard points.contains(where: { hypot($0.x - start.x, $0.y - start.y) > SketchStroke.tremor }) else { return beside }
+        guard points.contains(where: { hypot($0.x - start.x, $0.y - start.y) > dot }) else { return beside }
 
         // From the pill's middle: half its diagonal and the room, so that no corner comes closer.
         let reach = hypot(width, height) / 2 + clearance
@@ -292,13 +236,6 @@ public enum SketchPill {
         let along = min(max(((point.x - from.x) * dx + (point.y - from.y) * dy) / length, 0), 1)
         return hypot(point.x - (from.x + along * dx), point.y - (from.y + along * dy))
     }
-}
-
-/// What tells a stroke from a click.
-public enum SketchStroke {
-    /// A press that never leaves its place by more than this many points is a click and no stroke, so that a
-    /// trembling hand draws nothing.
-    public static let tremor = 3.0
 }
 
 /// A display as the sketch saw it: its name and its size in points.
@@ -480,23 +417,17 @@ public enum SketchText {
 public enum SketchState: String, Equatable, Sendable, CaseIterable {
     /// No window and no work.
     case off
-    /// macOS does not let Vitals take the right mouse button yet. Only the bar stands there and says so.
+    /// The right mouse button could not be had. Only the bar stands there and says why.
     case blocked
     case on
-
-    /// Control+Option+H and the menu's button switch Sketch off when it is on. From off and from blocked they
-    /// try to switch it on, which macOS allows or not.
-    public func pressed(allowed: Bool) -> SketchState {
-        self == .on ? .off : allowed ? .on : .blocked
-    }
 }
 
 extension SketchText {
     public static let hint = "Drag with the right mouse button to draw, everywhere. With Control+Option: "
         + "Return is Done, Z is Undo, R and B pick the colour, H is off."
 
-    public static let blocked = "Sketch needs the right mouse button. Switch on Vitals in System Settings, "
-        + "Privacy & Security, Accessibility. Then press Control+Option+H."
+    public static let needsRight = "One right is missing. In System & App Protection Override press +, pick "
+        + "Vitals Sketch in the Applications folder of your home, and choose Bypass System Protections."
 }
 
 extension LauncherStatus {
@@ -504,7 +435,7 @@ extension LauncherStatus {
     public static func sketch(_ state: SketchState) -> LauncherStatus {
         switch state {
         case .off: LauncherStatus(.off, "off, draw on the screen")
-        case .blocked: LauncherStatus(.off, "off, needs Accessibility in System Settings")
+        case .blocked: LauncherStatus(.off, "off, could not take the right mouse button")
         case .on: LauncherStatus(.good, "on, the right mouse button draws")
         }
     }

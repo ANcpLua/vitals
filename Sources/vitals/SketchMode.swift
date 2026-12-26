@@ -72,9 +72,9 @@ enum SketchPhotoProcess {
 /// Done puts a picture and the same marks in words on the clipboard, so that a paste into a chat gives the
 /// picture and a paste into a terminal the text.
 ///
-/// While Sketch is on, the panels with the strokes let every event through, and `SketchTap` takes only the
-/// right mouse button and a few keys held with Control and Option. So every app, and the open Vitals menu,
-/// can be used and drawn on. Nothing runs while Sketch is off, and in no state does it have a timer.
+/// The panels with the strokes let every event through. Only the right mouse button is taken, by a program of
+/// its own (`SketchMouse`). So every app, and the open Vitals menu, can be used and drawn on. Nothing runs while
+/// Sketch is off.
 @MainActor
 final class SketchMode: NSObject {
     private let store: SketchStore
@@ -83,7 +83,9 @@ final class SketchMode: NSObject {
         didSet { if state != oldValue { onStatusChange?() } }
     }
     var onStatusChange: (@MainActor () -> Void)?
-    private var tap: SketchTap?
+    private var mouse: SketchMouse?
+    private var menuKeys: (any DispatchSourceTimer)?
+    private var keys: [HotKey] = []
     private var panels: [SketchPanel] = []
     private var screens: [NSScreen] = []
     private var bar: SketchBar?
@@ -112,34 +114,71 @@ final class SketchMode: NSObject {
 
     /// The Sketch button in the Vitals menu, and Control+Option+H.
     func toggle() {
-        let started = state == .on ? nil : SketchTap.start { [weak self] event in self?.take(event) }
-        state = state.pressed(allowed: started != nil)
-        tap?.stop()
-        tap = started
-        close()
-        switch state {
-        case .off:
-            bar?.close()
-            bar = nil
-        case .blocked:
-            // macOS shows its own question once. It opens System Settings, where only the person can answer.
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-            showBar().say(SketchText.blocked)
-        case .on:
-            pen = SketchPen()
-            open()
-            showBar().say(SketchText.hint)
+        guard state != .on else {
+            offPressed(nil)
+            return
         }
+        offPressed(nil)
+        state = .on
+        pen = SketchPen()
+        open()
+        keys = SketchKey.places.enumerated().compactMap { index, place in
+            HotKey(keyCode: place.code, modifiers: [.control, .option], id: UInt32(10 + index)) { [weak self] in
+                self?.press(place.key)
+            }
+        }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(menuOpened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
+        center.addObserver(self, selector: #selector(menuClosed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
+        // The menu may be open already: that is where the button is.
+        if RunLoop.current.currentMode == .eventTracking { menuOpened(nil) }
+        let pointer = NSEvent.mouseLocation
+        let shown = SketchBar(target: self, screen: NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) })
+        bar = shown
+        shown.say(SketchText.hint)
         refresh()
+        shown.orderFrontRegardless()
+        mouse = SketchMouse { [weak self] event in self?.take(event) }
     }
 
     @objc func offPressed(_ sender: Any?) {
-        state = .off
-        tap?.stop()
-        tap = nil
-        close()
+        leave(to: .off)
         bar?.close()
         bar = nil
+    }
+
+    private func leave(to next: SketchState) {
+        state = next
+        mouse?.stop()
+        mouse = nil
+        for key in keys { key.remove() }
+        keys = []
+        NotificationCenter.default.removeObserver(self, name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSMenu.didEndTrackingNotification, object: nil)
+        menuClosed(nil)
+        close()
+    }
+
+    /// While a menu of Vitals is open it takes the events from the queue by itself and would keep a hot key
+    /// until it closes, so the hot keys are fetched meanwhile.
+    @objc private func menuOpened(_ note: Notification?) {
+        menuClosed(nil)
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
+        timer.setEventHandler { MainActor.assumeIsolated { HotKey.deliverPending() } }
+        menuKeys = timer
+        timer.activate()
+    }
+
+    @objc private func menuClosed(_ note: Notification?) {
+        menuKeys?.cancel()
+        menuKeys = nil
+    }
+
+    @objc func settingsPressed(_ sender: Any?) {
+        // macOS has no address for the list itself, only for the page it is on.
+        guard let page = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") else { return }
+        NSWorkspace.shared.open(page)
     }
 
     @objc func clearPressed(_ sender: Any?) {
@@ -164,12 +203,17 @@ final class SketchMode: NSObject {
         refresh()
     }
 
-    private func take(_ event: SketchTap.Event) {
+    private func take(_ event: SketchMouse.Event) {
         guard state == .on else { return }
         switch event {
-        case .begin(let from, let to):
-            guard !finishing, let index = panels.firstIndex(where: { $0.holds(from) }) else { return }
-            stroke = (index, [panels[index].local(from), panels[index].local(to)], pen.color)
+        case .failed(let words):
+            leave(to: .blocked)
+            bar?.say(words)
+            refresh()
+            bar?.orderFrontRegardless()
+        case .begin(let place):
+            guard !finishing, let index = panels.firstIndex(where: { $0.holds(place) }) else { return }
+            stroke = (index, [panels[index].local(place)], pen.color)
             bar?.say(SketchText.hint)
             refresh()
         case .extend(let place):
@@ -177,19 +221,27 @@ final class SketchMode: NSObject {
             stroke?.points.append(panels[screen].local(place))
             panels[screen].canvas.live = stroke.map { ($0.points, $0.color) }
         case .end:
-            guard let stroke else { return }
-            self.stroke = nil
-            board.add(points: stroke.points, screen: stroke.screen, color: stroke.color)
-            pen.strokeDrawn()
+            endStroke()
+        }
+    }
+
+    private func endStroke() {
+        guard let stroke else { return }
+        self.stroke = nil
+        board.add(points: stroke.points, screen: stroke.screen, color: stroke.color)
+        pen.strokeDrawn()
+        refresh()
+    }
+
+    private func press(_ key: SketchKey) {
+        guard state == .on else { return }
+        endStroke()   // the key counts for a stroke that is still being drawn
+        switch key {
+        case .done: finish()
+        case .undo: undoPressed(nil)
+        case .pen(let key):
+            pen.press(key, isRepeat: false)
             refresh()
-        case .key(let key, let isRepeat):
-            switch key {
-            case .done: if !isRepeat { finish() }
-            case .undo: undoPressed(nil)
-            case .pen(let key):
-                pen.press(key, isRepeat: isRepeat)
-                refresh()
-            }
         }
     }
 
@@ -226,14 +278,6 @@ final class SketchMode: NSObject {
         stroke = nil
         finishing = false
         session += 1
-    }
-
-    private func showBar() -> SketchBar {
-        let pointer = NSEvent.mouseLocation
-        let shown = bar ?? SketchBar(target: self, screen: NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) })
-        bar = shown
-        shown.orderFrontRegardless()
-        return shown
     }
 
     private func refresh() {
@@ -322,111 +366,150 @@ final class SketchMode: NSObject {
     }
 }
 
-/// Takes the right mouse button and Sketch's keys before any app gets them, also while a menu is open. macOS
-/// allows it only with the Accessibility right. The tap has a thread of its own, so that a busy main thread
-/// never holds up the mouse or the keyboard of the other apps. Of a key it looks at the place and at the
-/// modifiers, takes the few that are Sketch's, and keeps nothing.
-///
-/// `@unchecked Sendable`: `gesture` and `held` belong to the tap's thread, and the rest is set before it runs.
-final class SketchTap: @unchecked Sendable {
-    /// Places are points from the top left corner of the main display.
-    enum Event: Sendable {
-        case begin(SketchPoint, SketchPoint)
+/// The right mouse button while Sketch is on. `Vitals Sketch.app` (sketch-mouse/) takes it and says over a socket
+/// where it drags. It is an app of its own and is opened like one, because macOS counts the programs that an app
+/// starts itself as that app, and Vitals must not have the right that taking a mouse button needs.
+@MainActor
+final class SketchMouse {
+    enum Event {
+        /// Places are counted from the bottom left of the main display, as AppKit does.
+        case begin(SketchPoint)
         case extend(SketchPoint)
         case end
-        case key(SketchKey, isRepeat: Bool)
+        /// Why there is no mouse button, for the bar.
+        case failed(String)
     }
 
-    private let handler: @MainActor @Sendable (Event) -> Void
-    private var port: CFMachPort?
-    private var loop: CFRunLoop?
-    private var gesture = SketchGesture()
-    private var held: CGEvent?
+    static let app = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Vitals Sketch.app")
+    private static let address = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Vitals/sketch.sock").path
 
-    private init(handler: @escaping @MainActor @Sendable (Event) -> Void) {
+    private let handler: (Event) -> Void
+    private var listening: (any DispatchSourceRead)?
+    private var reading: (any DispatchSourceRead)?
+    private var bytes: [UInt8] = []
+    private var ready = false
+    private var stopped = false
+
+    init(handler: @escaping (Event) -> Void) {
         self.handler = handler
-    }
-
-    /// Nil when macOS does not let Vitals take events.
-    static func start(handler: @escaping @MainActor @Sendable (Event) -> Void) -> SketchTap? {
-        let tap = SketchTap(handler: handler)
-        let types: [CGEventType] = [.rightMouseDown, .rightMouseDragged, .rightMouseUp, .keyDown]
-        let mask = types.reduce(CGEventMask(0)) { $0 | (1 << CGEventMask($1.rawValue)) }
-        guard let port = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
-            callback: { proxy, type, event, info in
-                guard let info else { return Unmanaged.passUnretained(event) }
-                return Unmanaged<SketchTap>.fromOpaque(info).takeUnretainedValue().take(proxy, type, event)
-            },
-            userInfo: Unmanaged.passUnretained(tap).toOpaque()
-        ) else { return nil }
-        tap.port = port
-        // The thread holds the tap for as long as events can come.
-        let running = DispatchSemaphore(value: 0)
-        let thread = Thread {
-            tap.loop = CFRunLoopGetCurrent()
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap.port, 0), .commonModes)
-            running.signal()
-            CFRunLoopRun()
+        guard FileManager.default.fileExists(atPath: Self.app.path) else {
+            fail("Vitals Sketch is not in the Applications folder of your home. The next update of Vitals puts it there.")
+            return
         }
-        thread.name = "Sketch"
-        thread.qualityOfService = .userInteractive
-        thread.start()
-        running.wait()
-        return tap
+        guard listen() else {
+            fail("Sketch could not open its connection.")
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Self.app, configuration: configuration) { @Sendable [weak self] _, error in
+            guard let words = error?.localizedDescription else { return }
+            DispatchQueue.main.async { self?.fail("Vitals Sketch did not start: \(words)") }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, !self.ready else { return }
+            self.fail("Vitals Sketch did not answer. Press Control+Option+H to try again.")
+        }
     }
 
+    /// Closing the connection ends the program, and with it its hold on the mouse button.
     func stop() {
-        guard let port, let loop else { return }
-        CGEvent.tapEnable(tap: port, enable: false)
-        CFMachPortInvalidate(port)
-        CFRunLoopStop(loop)
+        stopped = true
+        listening?.cancel()
+        listening = nil
+        reading?.cancel()
+        reading = nil
+        unlink(Self.address)
     }
 
-    private func report(_ event: Event) {
-        let handler = handler
+    /// Not at once, because the first failure comes while the owner still makes this.
+    private func fail(_ words: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.stop()
+            self.handler(.failed(words))
+        }
+    }
+
+    private func listen() -> Bool {
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return false }
+        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        try? FileManager.default.createDirectory(atPath: (Self.address as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        unlink(Self.address)
+        var name = sockaddr_un()
+        name.sun_family = sa_family_t(AF_UNIX)
+        let path = Array(Self.address.utf8) + [0]
+        guard path.count <= MemoryLayout.size(ofValue: name.sun_path) else {
+            Darwin.close(descriptor)
+            return false
+        }
+        withUnsafeMutableBytes(of: &name.sun_path) { $0.copyBytes(from: path) }
+        let bound = withUnsafePointer(to: &name) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard bound == 0, chmod(Self.address, 0o600) == 0, Darwin.listen(descriptor, 1) == 0 else {
+            Darwin.close(descriptor)
+            return false
+        }
         // The main queue also runs while a menu of Vitals is open.
-        DispatchQueue.main.async { handler(event) }
+        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)
+        source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.accept(descriptor) } }
+        source.setCancelHandler { Darwin.close(descriptor) }
+        source.activate()
+        listening = source
+        return true
     }
 
-    private func take(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
-        let place = SketchPoint(x: Double(event.location.x), y: Double(event.location.y))
-        let step: SketchGesture.Step
-        switch type {
-        case .rightMouseDown:
-            held = event.copy()
-            step = gesture.down(place)
-        case .rightMouseDragged: step = gesture.dragged(place)
-        case .rightMouseUp: step = gesture.up()
-        case .keyDown:
-            let flags = event.flags
-            guard let key = SketchKey.of(code: event.getIntegerValueField(.keyboardEventKeycode),
-                                         shift: flags.contains(.maskShift), control: flags.contains(.maskControl),
-                                         option: flags.contains(.maskAlternate), command: flags.contains(.maskCommand))
-            else { return Unmanaged.passUnretained(event) }
-            report(.key(key, isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0))
-            return nil
-        default:
-            // macOS switches a tap off that it found too slow. The next press begins afresh.
-            if let port, type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                if case .end = gesture.up() { report(.end) }
-                CGEvent.tapEnable(tap: port, enable: true)
+    private func accept(_ descriptor: Int32) {
+        let connection = Darwin.accept(descriptor, nil, nil)
+        guard connection >= 0 else { return }
+        guard reading == nil else {
+            Darwin.close(connection)
+            return
+        }
+        _ = fcntl(connection, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(connection, F_SETFL, O_NONBLOCK)
+        let source = DispatchSource.makeReadSource(fileDescriptor: connection, queue: .main)
+        source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.read(connection) } }
+        source.setCancelHandler { Darwin.close(connection) }
+        source.activate()
+        reading = source
+    }
+
+    private func read(_ connection: Int32) {
+        var chunk = [UInt8](repeating: 0, count: 6_144)
+        let count = Darwin.read(connection, &chunk, chunk.count)
+        if count < 0, errno == EAGAIN || errno == EINTR { return }
+        guard count > 0 else {
+            fail("Vitals Sketch ended. Press Control+Option+H to start it again.")
+            return
+        }
+        bytes += chunk[0..<count]
+        // A record is three doubles: the kind and the place from the top left of the main display.
+        let size = 3 * MemoryLayout<Double>.size
+        let whole = bytes.count / size
+        let values = bytes.withUnsafeBytes { raw in
+            (0..<whole * 3).map { raw.loadUnaligned(fromByteOffset: $0 * MemoryLayout<Double>.size, as: Double.self) }
+        }
+        bytes.removeFirst(whole * size)
+        let top = Double(NSScreen.screens.first?.frame.maxY ?? 0)
+        for record in 0..<whole where !stopped {
+            let place = SketchPoint(x: values[record * 3 + 1], y: top - values[record * 3 + 2])
+            switch values[record * 3] {
+            case 0:
+                stop()
+                handler(.failed(SketchText.needsRight))
+            case 1: ready = true
+            case 2: handler(.begin(place))
+            case 3: handler(.extend(place))
+            case 4: handler(.end)
+            default: break
             }
-            return Unmanaged.passUnretained(event)
         }
-        switch step {
-        case .hold: return nil
-        case .begin(let from, let to): report(.begin(from, to))
-        case .extend(let place): report(.extend(place))
-        case .end: report(.end)
-        case .click:
-            // The press that was held back goes on now, just before its release.
-            held?.timestamp = event.timestamp
-            held?.tapPostEvent(proxy)
-            return Unmanaged.passUnretained(event)
-        case .pass: return Unmanaged.passUnretained(event)
-        }
-        return nil
     }
 }
 
@@ -436,13 +519,9 @@ final class SketchPanel: NSPanel {
     static let levelAboveMenus = 102
 
     let canvas: SketchCanvas
-    /// The display as the events count: from the top left corner of the main display.
-    private let area: CGRect
 
     init(screen: NSScreen, index: Int) {
         canvas = SketchCanvas(frame: NSRect(origin: .zero, size: screen.frame.size))
-        let top = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
-        area = CGRect(x: screen.frame.minX, y: top - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "Sketch"
         isOpaque = false
@@ -464,12 +543,14 @@ final class SketchPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// Whether the pointer, counted from the bottom left as AppKit does, is on this display.
     func holds(_ place: SketchPoint) -> Bool {
-        area.contains(CGPoint(x: place.x, y: place.y))
+        NSMouseInRect(NSPoint(x: place.x, y: place.y), frame, false)
     }
 
+    /// The same place from the top left corner of this display.
     func local(_ place: SketchPoint) -> SketchPoint {
-        SketchPoint(x: place.x - Double(area.minX), y: place.y - Double(area.minY))
+        SketchPoint(x: place.x - Double(frame.minX), y: Double(frame.maxY) - place.y)
     }
 }
 
@@ -583,8 +664,8 @@ final class SketchSurface: NSView {
 }
 
 /// The one bar of Sketch, above the Dock of the display with the pointer: what the keys do or what the last
-/// Done did, the count, the colour and the buttons. It takes no keyboard from the app in front, has no timer,
-/// and can be dragged by its ground.
+/// Done did, the count, the colour and the buttons. It takes no keyboard from the app in front and can be
+/// dragged by its ground.
 final class SketchBar: NSPanel {
     static let size = NSSize(width: 700, height: 100)
 
@@ -596,6 +677,8 @@ final class SketchBar: NSPanel {
     private let clear: NSButton
     private let done: NSButton
     private let off: NSButton
+    /// Only while the mouse button could not be had.
+    private let settings: NSButton
 
     init(target: SketchMode, screen: NSScreen?) {
         color = NSButton(title: SketchColor.pink.word, target: target, action: #selector(SketchMode.colorPressed(_:)))
@@ -603,6 +686,7 @@ final class SketchBar: NSPanel {
         clear = NSButton(title: "Clear", target: target, action: #selector(SketchMode.clearPressed(_:)))
         done = NSButton(title: "Done", target: target, action: #selector(SketchMode.donePressed(_:)))
         off = NSButton(title: "Off", target: target, action: #selector(SketchMode.offPressed(_:)))
+        settings = NSButton(title: "Open Privacy & Security", target: target, action: #selector(SketchMode.settingsPressed(_:)))
         let size = SketchBar.size
         let area = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         super.init(contentRect: NSRect(x: area.midX - size.width / 2, y: area.minY + 20, width: size.width, height: size.height),
@@ -640,7 +724,8 @@ final class SketchBar: NSPanel {
             button.frame = NSRect(x: right - 84, y: 10, width: 84, height: 32)
             right -= 92
         }
-        for button in [color, undo, clear, done, off] {
+        settings.frame = NSRect(x: 14, y: 10, width: 200, height: 32)
+        for button in [color, undo, clear, done, off, settings] {
             button.bezelStyle = .rounded
             surface.addSubview(button)
         }
@@ -663,5 +748,6 @@ final class SketchBar: NSPanel {
         count.stringValue = text
         for button in [undo, clear, done] { button.isEnabled = !empty }
         for view in [count, color, undo, clear, done] { view.isHidden = !on }
+        settings.isHidden = on
     }
 }

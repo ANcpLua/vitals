@@ -7,7 +7,7 @@ source_digest() {
 import hashlib
 from pathlib import Path
 inputs = [Path(name) for name in ('Package.swift', 'Package.resolved', 'Info.plist', 'PrivacyInfo.xcprivacy', 'pack.sh')]
-inputs.extend(path for folder in ('Sources', 'core', 'adapters') for path in Path(folder).rglob('*')
+inputs.extend(path for folder in ('Sources', 'core', 'adapters', 'sketch-mouse') for path in Path(folder).rglob('*')
               if '__pycache__' not in path.parts and not any(part.startswith('.') for part in path.parts))
 digest = hashlib.sha256()
 for path in sorted(inputs):
@@ -93,6 +93,9 @@ pack() (
     cp PrivacyInfo.xcprivacy "$app/Contents/Resources/"
     cp "$stage/core/vitals-host" "$app/Contents/MacOS/vitals-host"
     adapters/build.sh "$app/Contents/Resources/adapters"
+    # Carried along under a name that is no app's, so that LaunchServices does not list a second one.
+    sketch-mouse/build.sh "$stage"
+    cp -R "$stage/Vitals Sketch.app" "$app/Contents/Resources/sketch-mouse"
     plutil -insert VitalsSourceDigest -string "$digest" -o "$app/Contents/Info.plist" Info.plist
     seal=$("$stage/core/vitals-guard" --seal)
     plutil -insert VitalsCoreSeal -string "$seal" "$app/Contents/Info.plist"
@@ -101,14 +104,9 @@ pack() (
         return 1
     fi
     codesign --force --sign - "$app/Contents/MacOS/vitals-host"
-    # macOS ties a right such as Accessibility to the signature. An ad-hoc one is new with every build, so the
-    # right would be gone after each update. codesign-local (dotfiles) has one identity that stays on this Mac.
-    # Where it is missing, as in CI, or fails, the ad-hoc signature serves.
-    local signer="$HOME/.local/bin/codesign-local"
-    if ! { [[ -x $signer ]] && "$signer" sign "$app" dev.ancplua.vitals; }; then
-        [[ -x $signer ]] && echo 'codesign-local failed: signed ad hoc, so Sketch needs its Accessibility right again.' >&2
-        codesign --force --sign - "$app"
-    fi
+    # Ad hoc on purpose. Every program of this user can sign with codesign-local, so it could pass for Vitals and
+    # use any right that macOS gave a Vitals signed that way.
+    codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
     if [[ $checks == yes ]]; then
         export PYTHONDONTWRITEBYTECODE=1
