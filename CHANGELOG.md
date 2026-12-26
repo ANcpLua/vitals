@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- **YOU n is gone from the menu bar.** An item in front of Alexander does not always mean that somebody waits, and a count that asks for ticks did not help.
+  - **Removed.** The button in the menu bar with its search for a place, and the count on the **Checklists** button, which now says how many lists are open.
+  - **Kept.** **Waiting for you** in the checklists window, the banner for a new item, `Human:` lines and `vitals checklist waiting`.
 - **Checklists: the blocks are twice as wide, with larger words.** Alexander asked for the left side twice as large; at 290 points at most it cut titles and names off.
   - **520 points** in place of 190 to 290, titles in 20 points in place of 13, badges and names in 15 in place of 10. A title has up to three lines and the names two.
   - **The window** opens with 1120 x 720 points in place of 720 x 470. A window kept from before grows to that once, as far as the screen has room.

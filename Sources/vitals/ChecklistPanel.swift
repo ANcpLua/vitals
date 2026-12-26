@@ -17,11 +17,11 @@ final class ChecklistPanel: NSPanel {
         defaults.bool(forKey: openKey)
     }
 
-    /// The launcher button: its badge counts what waits for the person.
-    static func slice(waiting: @escaping @MainActor () -> Int, open: @escaping @MainActor () -> Void) -> LauncherSlice {
+    /// The launcher button: it says how many lists are open, and counts nothing at the person.
+    static func slice(openLists: @escaping @MainActor () -> Int, open: @escaping @MainActor () -> Void) -> LauncherSlice {
         LauncherSlice(id: "checklists") {
             LauncherEntry(id: "checklists", name: "Progress checklists", caption: "Checklists", face: .symbol("checklist"),
-                          status: .checklists(waiting: waiting()), open: open)
+                          status: .checklists(open: openLists()), open: open)
         }
     }
 

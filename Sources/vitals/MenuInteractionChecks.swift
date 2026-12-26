@@ -416,7 +416,7 @@ enum MenuInteractionChecks {
             entry("relay", .pill(LauncherStatus.RelayLink.connected.word), .relay(.connected, label: "Connected since 21:52")),
             entry("system", .pill("YELLOW"), .system(pressure: .yellow, networkPerProcess: false)),
             entry("placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
-            entry("checklists", .symbol("checklist"), .checklists(waiting: 2)),
+            entry("checklists", .symbol("checklist"), .checklists(open: 2)),
             entry("keys", .symbol("key.fill"), LauncherStatus(.attention, "3 missing · 6 need attention", count: 9)),
             entry("transcripts", .symbol("doc.text.fill"), .transcripts(files: 0))
         ]
@@ -441,7 +441,7 @@ enum MenuInteractionChecks {
                 throw CommandError.failure("The launcher button \(entry.id) is not one accessibility element with its name, state and role.")
             }
         }
-        guard launcher.buttons[3].accessibilityValue() as? String == "2 for you",
+        guard launcher.buttons[3].accessibilityValue() as? String == "2 open lists",
               launcher.buttons[3].accessibilityPerformPress(), log.events == ["dismiss", "open checklists"] else {
             throw CommandError.failure("A press on a launcher button did not close the menu and then open its feature: \(log.events).")
         }
@@ -465,8 +465,8 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Left and Return did not press the fifth launcher button: \(log.events).")
         }
         var changed = entries
-        changed[3] = entry("checklists", .symbol("checklist"), .checklists(waiting: 0))
-        guard launcher.update(changed), launcher.buttons[3].accessibilityValue() as? String == "nothing waits for you",
+        changed[3] = entry("checklists", .symbol("checklist"), .checklists(open: 1))
+        guard launcher.update(changed), launcher.buttons[3].accessibilityValue() as? String == "1 open list",
               !launcher.update(Array(changed.dropLast())) else {
             throw CommandError.failure("The launcher did not update a button in place, or kept its buttons when a feature left.")
         }

@@ -64,7 +64,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         hostedAgents.slice,
         system.slice,
         PlacementPanel.slice(toggle: { [weak self] in self?.placementPanel.toggle() }),
-        ChecklistPanel.slice(waiting: { [weak self] in self?.checklistsWaiting ?? 0 },
+        ChecklistPanel.slice(openLists: { [weak self] in self?.openChecklists ?? 0 },
                              open: { [weak self] in self?.checklistPanel.open() }),
         clipboard.slice(hotkey: { [weak self] in self?.clipboardHotKey == nil ? nil : "⌃⇧V" },
                         open: { [weak self] in self?.clipboardPanel.toggle() }),
@@ -83,20 +83,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// The features above, then a button for each adapter (`adapters/README.md`).
     private var launcherEntries: [LauncherEntry] { (slices + adapters.slices).compactMap { $0.entry() } }
 
-    /// Kept current by a watch on the checklist folder, for the menu bar, the launcher and the banner.
-    private var checklistsWaiting = 0
+    /// Kept current by a watch on the checklist folder, for the launcher and the banner.
+    private var openChecklists = 0
     private let checklistStore = ChecklistStore()
     private var checklistWatch: DispatchSourceFileSystemObject?
     private var checklistReloadTask: Task<Void, Never>?
     private var checklistReloadDirty = false
-    private lazy var waitingItem: WaitingStatusItem = {
-        let item = WaitingStatusItem { [weak self] in self?.checklistPanel.openForYou() }
-        item.readings = { [weak self] in
-            guard let window = self?.statusItem.button?.window, let screen = window.screen ?? NSScreen.main else { return nil }
-            return (Double(screen.frame.maxX - window.frame.minX), window.occlusionState.contains(.visible))
-        }
-        return item
-    }()
     private var waitingWatch = WaitingWatch(
         known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
     private let humanEventDispatcher = ChecklistHumanEventDispatcher()
@@ -277,10 +269,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     if self.waitingWatch.known != previousKnown {
                         UserDefaults.standard.set(self.waitingWatch.known.map(Array.init), forKey: WaitingAlert.knownKey)
                     }
-                    let waiting = lists.reduce(0) { $0 + $1.waitingForHuman.count }
-                    if waiting != self.checklistsWaiting {
-                        self.checklistsWaiting = waiting
-                        self.waitingItem.update(waiting: waiting)
+                    let open = lists.filter { $0.finishedAt == nil && !$0.allTicked }.count
+                    if open != self.openChecklists {
+                        self.openChecklists = open
                         self.updateLauncher()
                     }
                     if let notice = WaitingWatch.notice(for: new) {

@@ -47,9 +47,8 @@ public struct LauncherStatus: Equatable, Sendable {
 }
 
 extension LauncherStatus {
-    public static func checklists(waiting: Int) -> LauncherStatus {
-        waiting > 0 ? LauncherStatus(.attention, "\(waiting) for you", count: waiting)
-            : LauncherStatus(.neutral, "nothing waits for you")
+    public static func checklists(open: Int) -> LauncherStatus {
+        LauncherStatus(.neutral, open == 1 ? "1 open list" : "\(open) open lists")
     }
 
     /// The clipboard row's words without its name: counts, the hotkey, then what is wrong.
