@@ -180,10 +180,46 @@ func runSketchChecks() {
     pen.buttonPressed()
     expect(pen.color == .pink && SketchColor.pink.next == .red && SketchColor.red.next == .blue && SketchColor.blue.next == .pink,
            "the button must go through pink, red and blue")
-    expect(SketchPen.key("R", shift: true, otherModifiers: false) == .r && SketchPen.key("b", shift: true, otherModifiers: false) == .b
-        && SketchPen.key("r", shift: false, otherModifiers: false) == nil && SketchPen.key("r", shift: true, otherModifiers: true) == nil
-        && SketchPen.key("s", shift: true, otherModifiers: false) == nil && SketchPen.key("\r", shift: true, otherModifiers: false) == nil,
+    // The keys of a picture, read from the key without Control, Option and Command.
+    func key(_ character: String, shift: Bool = false, control: Bool = false, option: Bool = false, command: Bool = false) -> SketchKey? {
+        SketchKey.of(character, shift: shift, control: control, option: option, command: command)
+    }
+    expect(key("R", shift: true) == .pen(.r) && key("b", shift: true) == .pen(.b) && key("r") == nil
+        && key("r", shift: true, command: true) == nil && key("r", shift: true, control: true) == nil && key("s", shift: true) == nil,
            "only Shift+R and Shift+B are colour keys")
+    expect(key("h", control: true, option: true) == .bar && key("H", control: true, option: true) == .bar,
+           "Control+Option+H must hide and show the bar")
+    expect(key("h", shift: true) == nil && key("h") == nil && key("h", control: true) == nil && key("h", option: true) == nil
+        && key("h", shift: true, control: true, option: true) == nil && key("h", control: true, option: true, command: true) == nil,
+           "Shift+H, H alone and H with one or with more modifiers must be nothing")
+    expect(key("z", command: true) == .undo && key("z") == nil && key("z", shift: true, command: true) == nil && key("z", control: true) == nil,
+           "only Command+Z is Undo")
+    expect(key("\r") == .done && key("\u{3}") == .done && key("\u{1b}") == .cancel && key("\r", shift: true) == nil
+        && key("\r", command: true) == nil && key("\u{1b}", option: true) == nil && key("\t") == nil && key(" ") == nil && key("") == nil,
+           "Return and Enter are Done and Esc is Cancel, and Tab and Space stay what they were")
+
+    // The bar can be hidden while Sketch is on: it holds from picture to picture, and Off brings it back.
+    var bar = SketchBarSwitch()
+    expect(!bar.hidden, "the bar must be there when Sketch is switched on")
+    bar.press(isRepeat: false)
+    bar.press(isRepeat: true)
+    expect(bar.hidden, "a key that repeats because it is held brought the bar back at once")
+    for state in [SketchState.ready, .drawing, .ready, .drawing] { bar.moved(to: state) }
+    expect(bar.hidden, "the bar must stay hidden for the next pictures")
+    bar.press(isRepeat: false)
+    expect(!bar.hidden, "the second press must bring the bar back")
+    bar.press(isRepeat: false)
+    bar.moved(to: .off)
+    expect(!bar.hidden && SketchBarSwitch() == bar, "Off must bring a hidden bar back, as a restart does")
+    expect(SketchText.ready(barHidden: false) == "Sketch is on. Draw starts a picture, Off ends Sketch."
+        && SketchText.ready(barHidden: true) == "Sketch is on. Draw starts a picture, Off ends Sketch. The bar is hidden while you draw: Control+Option+H shows it."
+        && SketchText.ready("Sketch and screen photo are on the clipboard.", barHidden: true)
+            == "Sketch and screen photo are on the clipboard. The bar is hidden while you draw: Control+Option+H shows it."
+        && SketchText.ready("Sketch and screen photo are on the clipboard.", barHidden: false) == "Sketch and screen photo are on the clipboard.",
+           "the small bar must name the way back while the bar is hidden, and only then")
+    expect(SketchText.keys.contains("Control+Option+H") && SketchText.keys.contains("Command+Z") && SketchText.keys.contains("Return")
+        && SketchText.keys.contains("Esc") && !SketchText.keys.contains("Shift+H"),
+           "the surface's help must name the keys of a picture")
     var coloured = SketchBoard()
     expect(coloured.add(points: [point(1, 1)], screen: 0, color: .blue)?.color == .blue, "a stroke lost the pen's colour")
 
@@ -220,10 +256,14 @@ func runSketchChecks() {
          "Draw with the mouse. A screen photo may not be possible right now. Done saves at least the strokes, Esc cancels.")
     ]
     for (answer, availability, sentence) in answers {
-        expect(SketchPhotoAvailability(answer) == availability && SketchText.hint(availability) == sentence,
-               "the answer \(answer) reads \(SketchPhotoAvailability(answer)): \(SketchText.hint(SketchPhotoAvailability(answer)))")
+        // Every sentence ends with the key that hides the bar. At 158 characters the longest still takes
+        // two lines of the bar (measured with the bar's font and width, 2026-12-26).
+        let whole = SketchText.hint(availability)
+        expect(SketchPhotoAvailability(answer) == availability && whole == sentence + " Control+Option+H hides this bar." && whole.count <= 160,
+               "the answer \(answer) reads \(SketchPhotoAvailability(answer)) in \(whole.count) characters: \(whole)")
     }
-    expect(SketchText.hint(.unknown) == "Draw with the mouse. Esc cancels.", "before the answer the sentence must promise nothing about a photo")
+    expect(SketchText.hint(.unknown) == "Draw with the mouse. Esc cancels. Control+Option+H hides this bar.",
+           "before the answer the sentence must promise nothing about a photo")
     expect(SketchPhotoAvailability.available.triesPhoto && SketchPhotoAvailability.unsure.triesPhoto
         && SketchPhotoAvailability.unknown.triesPhoto && !SketchPhotoAvailability.missing.triesPhoto
         && !SketchPhotoAvailability.off(reason: "lootpov is off").triesPhoto,
@@ -284,6 +324,7 @@ func runSketchChecks() {
         fail("sketch: the store could not save: \(error)")
     }
     print("ok    sketch: numbers without gaps, Undo, empty is Cancel, a click on a number is nothing, a number clear of its stroke, "
-        + "the pen's keys, on and off, text in points with colour and photo reason, photo sentences, one folder each")
+        + "the keys of a picture, a bar that hides until Off, on and off, text in points with colour and photo reason, photo sentences, "
+        + "one folder each")
     print("ok    sketch colours: " + contrasts.joined(separator: "; ") + "; pink and red \(Int(apart)) steps apart")
 }

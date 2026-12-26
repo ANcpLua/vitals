@@ -64,16 +64,6 @@ public struct SketchPen: Equatable, Sendable {
 
     public init() {}
 
-    /// Shift+R and Shift+B are the colour keys. Nothing else is, so Return, Esc, Tab and Space do what they did.
-    public static func key(_ character: String, shift: Bool, otherModifiers: Bool) -> Key? {
-        guard shift, !otherModifiers else { return nil }
-        switch character.lowercased() {
-        case "r": return .r
-        case "b": return .b
-        default: return nil
-        }
-    }
-
     /// Shift+R is pink, the colour a sketch starts with. A second Shift+R right after it is red, and a third
     /// starts at pink again, from whatever colour the pen had. Shift+B is blue. A key that repeats because it
     /// is held is no second press.
@@ -102,6 +92,35 @@ public struct SketchPen: Equatable, Sendable {
 
     /// What the button's help says.
     public static let help = "Shift+R is pink, Shift+R twice is red, Shift+B is blue. A click goes to the next colour."
+}
+
+/// What a key does while a picture is drawn. These are keys in Sketch's own panels, none is a system-wide
+/// hot key, and they do the same while the bar is hidden (Alexander, 2026-12-26: "sketch werd ich 100%
+/// hotkeys usen").
+public enum SketchKey: Equatable, Sendable {
+    /// Shift+R and Shift+B pick the colour.
+    case pen(SketchPen.Key)
+    /// Control+Option+H hides the bar, and shows it again.
+    case bar
+    /// Command+Z takes the last stroke away, as Undo does.
+    case undo
+    /// Return and Enter are Done and Esc is Cancel, without the bar's buttons: a hidden button takes no key.
+    case done, cancel
+
+    /// `character` is the key as it reads without Control, Option and Command, since Option makes another
+    /// character of it. Shift+H is nothing, and so is every key that is not named here: Tab and Space do
+    /// what they did.
+    public static func of(_ character: String, shift: Bool, control: Bool, option: Bool, command: Bool) -> SketchKey? {
+        switch (character.lowercased(), shift, control, option, command) {
+        case ("r", true, false, false, false): .pen(.r)
+        case ("b", true, false, false, false): .pen(.b)
+        case ("h", false, true, true, false): .bar
+        case ("z", false, false, false, true): .undo
+        case ("\r", false, false, false, false), ("\u{3}", false, false, false, false): .done
+        case ("\u{1b}", false, false, false, false): .cancel
+        default: nil
+        }
+    }
 }
 
 /// One stroke of a sketch. Its number is drawn at its start and names it in the text.
@@ -419,14 +438,16 @@ public enum SketchText {
 
     /// The sentence above the bar. It says before the first stroke whether Done will have a photo of the
     /// display under the strokes.
+    /// It ends with the key that hides the bar, which is also the key that brings it back.
     public static func hint(_ photo: SketchPhotoAvailability) -> String {
-        switch photo {
+        let photoWords = switch photo {
         case .unknown: "Draw with the mouse. Esc cancels."
         case .available: "Draw with the mouse. Done puts the sketch and a screen photo on the clipboard, Esc cancels."
         case .off(let reason): "Draw with the mouse. No screen photo: \(reason). Done saves the strokes only, Esc cancels."
         case .missing: "Draw with the mouse. Done saves the strokes only for now, Esc cancels."
         case .unsure: "Draw with the mouse. A screen photo may not be possible right now. Done saves at least the strokes, Esc cancels."
         }
+        return photoWords + " Control+Option+H hides this bar."
     }
 
     /// What the mode says once Done has put a sketch on the clipboard. Without a photo it says why.
@@ -519,9 +540,36 @@ public enum SketchState: String, Equatable, Sendable, CaseIterable {
     }
 }
 
+/// Whether the bar is hidden while a picture is drawn. Control+Option+H switches it, and a key that repeats
+/// because it is held is no second press. It holds for the next pictures while Sketch is on. Off ends it,
+/// and so does a restart of Vitals, so that nobody is left without a way out.
+public struct SketchBarSwitch: Equatable, Sendable {
+    public private(set) var hidden = false
+
+    public init() {}
+
+    public mutating func press(isRepeat: Bool) {
+        guard !isRepeat else { return }
+        hidden.toggle()
+    }
+
+    public mutating func moved(to state: SketchState) {
+        guard state == .off else { return }
+        hidden = false
+    }
+}
+
 extension SketchText {
-    /// What the small bar says while nothing else is to say.
-    public static let ready = "Sketch is on. Draw starts a picture, Off ends Sketch."
+    /// What the small bar says: what Done did, or that Sketch is on. While the drawing bar is hidden it names
+    /// the key that brings it back, so that the way back is in sight and needs no timer.
+    public static func ready(_ done: String? = nil, barHidden: Bool) -> String {
+        let words = done ?? "Sketch is on. Draw starts a picture, Off ends Sketch."
+        return barHidden ? words + " The bar is hidden while you draw: Control+Option+H shows it." : words
+    }
+
+    /// The keys of a picture, for the drawing surface's accessibility help.
+    public static let keys = "Return is Done, Esc cancels, Command+Z takes the last stroke away, "
+        + "Shift+R and Shift+B pick the colour, Control+Option+H hides or shows the bar."
 }
 
 extension LauncherStatus {

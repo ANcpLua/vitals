@@ -92,6 +92,7 @@ final class SketchMode: NSObject {
     private var readyBar: SketchReadyBar?
     private var board = SketchBoard()
     private var pen = SketchPen()
+    private var barSwitch = SketchBarSwitch()
     private var photoAvailability = SketchPhotoAvailability.unknown
     /// Counts the pictures begun, so that an answer meant for an earlier one is dropped.
     private var session = 0
@@ -145,10 +146,11 @@ final class SketchMode: NSObject {
     }
 
     /// Moves to the state the core names for this control, and shows what belongs to that state.
-    private func go(_ event: SketchState.Event, saying words: String = SketchText.ready) {
+    private func go(_ event: SketchState.Event, saying words: String? = nil) {
         let before = state
         state = state.after(event)
         guard state != before else { return }
+        barSwitch.moved(to: state)   // Off brings a hidden bar back
         switch state {
         case .drawing:
             if before == .off { pen = SketchPen() }   // pink each time Sketch is switched on
@@ -158,7 +160,7 @@ final class SketchMode: NSObject {
             let screen = close()
             let bar = readyBar ?? SketchReadyBar(target: self, screen: screen)
             readyBar = bar
-            bar.say(words)
+            bar.say(SketchText.ready(words, barHidden: barSwitch.hidden))
             bar.orderFrontRegardless()
         case .off:
             close()
@@ -214,10 +216,24 @@ final class SketchMode: NSObject {
         return screen
     }
 
-    private func press(_ key: SketchPen.Key, isRepeat: Bool) {
-        guard !finishing else { return }
-        pen.press(key, isRepeat: isRepeat)
-        refresh()
+    /// The keys of a picture. They do not go through the bar's buttons, so they work while the bar is hidden.
+    private func press(_ key: SketchKey, isRepeat: Bool) {
+        switch key {
+        case .cancel:
+            go(.cancel)
+        case .done:
+            if !isRepeat { finish() }
+        case .undo:
+            undoPressed(nil)
+        case .pen(let key):
+            guard !finishing else { return }
+            pen.press(key, isRepeat: isRepeat)
+            refresh()
+        case .bar:
+            guard !finishing else { return }
+            barSwitch.press(isRepeat: isRepeat)
+            refresh()
+        }
     }
 
     private func add(_ points: [SketchPoint], screen: Int, color: SketchColor) {
@@ -235,6 +251,9 @@ final class SketchMode: NSObject {
             panel.bar.hint.stringValue = SketchText.hint(photoAvailability)
             panel.bar.count.stringValue = board.countText
             panel.bar.undo.isEnabled = !board.isEmpty
+            panel.bar.isHidden = barSwitch.hidden
+            // A hidden button is gone for Tab and for accessibility, and the surface takes the keyboard.
+            if barSwitch.hidden, panel.firstResponder !== panel.canvas { panel.makeFirstResponder(panel.canvas) }
         }
     }
 
@@ -320,7 +339,7 @@ final class SketchMode: NSObject {
 /// Sketch is on and the screen is the person's: a small bar above the Dock with Draw and Off, and what the
 /// last Done did. It takes no keyboard from the app in front, has no timer, and can be dragged by its ground.
 final class SketchReadyBar: NSPanel {
-    static let size = NSSize(width: 560, height: 64)
+    static let size = NSSize(width: 560, height: 72)
 
     private let words = NSTextField(wrappingLabelWithString: "")
     let draw: SketchKeyButton
@@ -353,15 +372,15 @@ final class SketchReadyBar: NSPanel {
         words.textColor = .white
         words.isSelectable = false
         words.lineBreakMode = .byWordWrapping
-        words.maximumNumberOfLines = 2
-        words.frame = NSRect(x: 18, y: 12, width: size.width - 36 - 176, height: 40)
+        words.maximumNumberOfLines = 3
+        words.frame = NSRect(x: 18, y: 12, width: size.width - 36 - 176, height: 48)
         surface.addSubview(words)
         draw.bezelStyle = .rounded
         draw.keyEquivalent = "\r"
-        draw.frame = NSRect(x: size.width - 16 - 76 - 8 - 84, y: 16, width: 84, height: 32)
+        draw.frame = NSRect(x: size.width - 16 - 76 - 8 - 84, y: 20, width: 84, height: 32)
         surface.addSubview(draw)
         off.bezelStyle = .rounded
-        off.frame = NSRect(x: size.width - 16 - 76, y: 16, width: 76, height: 32)
+        off.frame = NSRect(x: size.width - 16 - 76, y: 20, width: 76, height: 32)
         surface.addSubview(off)
         contentView = surface
         setAccessibilityLabel("Sketch is on")
@@ -374,8 +393,13 @@ final class SketchReadyBar: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// One to three lines, in the middle of the bar's height.
     func say(_ text: String) {
         words.stringValue = text
+        let width = words.frame.width
+        let needed = words.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 200)).height ?? 48
+        let height = min(needed, SketchReadyBar.size.height - 16)
+        words.frame = NSRect(x: 18, y: (SketchReadyBar.size.height - height) / 2, width: width, height: height)
     }
 }
 
@@ -439,7 +463,7 @@ final class SketchCanvas: NSView {
     /// The pen's colour. A stroke keeps the colour it began with.
     var color = SketchColor.pink
     private var currentColor = SketchColor.pink
-    var onKey: ((SketchPen.Key, Bool) -> Void)?
+    var onKey: ((SketchKey, Bool) -> Void)?
 
     var marks: [SketchMark] = [] {
         didSet { needsDisplay = true }
@@ -454,6 +478,7 @@ final class SketchCanvas: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Sketch drawing surface")
+        setAccessibilityHelp(SketchText.keys)
     }
 
     required init?(coder: NSCoder) {
@@ -464,16 +489,24 @@ final class SketchCanvas: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Shift+R and Shift+B pick the colour while this panel has the keyboard, also when Tab has put it on a
+    /// The keys of a picture come here while this panel has the keyboard, also when Tab has put it on a
     /// button: a key that the button does not take comes up here. Every other key goes on as before.
     override func keyDown(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
-        let others = !flags.subtracting(.shift).isEmpty
-        guard let key = SketchPen.key(event.charactersIgnoringModifiers ?? "", shift: flags.contains(.shift), otherModifiers: others) else {
-            super.keyDown(with: event)
-            return
-        }
+        if !take(event) { super.keyDown(with: event) }
+    }
+
+    /// Command+Z and Control+Option+H can be offered as key equivalents before they are keys.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        (window?.isKeyWindow == true && take(event)) || super.performKeyEquivalent(with: event)
+    }
+
+    private func take(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags
+        guard event.type == .keyDown,
+              let key = SketchKey.of(event.charactersIgnoringModifiers ?? "", shift: flags.contains(.shift), control: flags.contains(.control),
+                                     option: flags.contains(.option), command: flags.contains(.command)) else { return false }
         onKey?(key, event.isARepeat)
+        return true
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -674,6 +707,8 @@ final class SketchBar: SketchSurface {
             addSubview(button)
         }
         undo.isEnabled = false
+        undo.toolTip = "Command+Z"
+        undo.setAccessibilityHelp("Command+Z")
 
         color.bezelStyle = .rounded
         color.frame = NSRect(x: 232, y: 11, width: 96, height: 32)

@@ -518,6 +518,14 @@ bar shows the colour as a dot and a word and goes to the next one on a click. A 
 colour it began with, and every sketch starts with pink. A colour has no meaning of its own: the
 text names it as a word.
 
+Once Sketch is on, a picture needs no button. While it is drawn, Return is **Done**, Escape is
+**Cancel**, Command+Z is **Undo**, and Control+Option+H hides the bar on every display and shows it
+again. A hidden bar stays hidden for the next pictures, its buttons are gone for Tab and for
+VoiceOver, and the keys go on as before. The sentence in the bar names the key, and while the bar is
+hidden the small bar between pictures says that Control+Option+H brings it back. **Off** and a
+restart of Vitals bring it back by themselves. These are keys in Sketch's own panels, not
+system-wide hot keys.
+
 **Done** keeps the sketch in a folder of its own under
 `~/Library/Application Support/Vitals/sketches` (`sketch.json` and a PNG for each display with
 marks) and puts the picture and a text on the clipboard, so that a paste into a chat gives the
