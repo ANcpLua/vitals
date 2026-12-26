@@ -159,8 +159,8 @@ so the removal there is agent-mail's own; mail to a web chat is refused, because
 Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours;
 **Progress checklists** and **Message agents** come back, the latter with the text begun in it. Before
 it swaps a running app, `./install.sh` waits until no key has gone to a window of Vitals for 30
-seconds, five minutes at most, so an install right after a proof that typed there sits for that
-long (since 2026-12-26, `vitals typing-pause`). In
+seconds, five minutes at most, so an install right after a proof that typed there sits for up to
+30 seconds (since 2026-12-26, `vitals typing-pause`). In
 the real queue computer use cannot pick one mail without opening others: a row is named by sender,
 recipient and place, a search by title in the background tools found no row, and only the rows on
 screen are in the tree (2026-12-26). A test there is two clicks for Alexander on the `Human:` line.
