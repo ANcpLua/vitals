@@ -179,7 +179,7 @@ func runMailRemovalChecks() async {
     expect(offer(1, relay: false) == .offered, "local mail waits for the relay")
     expect(refused(offer(3), naming: "shown"), "a mail its chat was shown offers removal")
     expect(refused(offer(4), naming: "read"), "a read request offers removal")
-    expect(refused(offer(5), naming: "Agent mail: held") && refused(offer(6), naming: "Agent mail: dead letters"),
+    expect(refused(offer(5), naming: "Waiting for you") && refused(offer(6), naming: "Waiting for you"),
            "held or stopped mail got a second way to drop it")
     expect(offer(7) == .offered && offer(8) == .offered, "unread mail to a web chat cannot be taken back")
     expect(refused(offer(7, relay: false), naming: "relay") && refused(offer(8, relay: false), naming: "relay"),

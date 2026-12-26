@@ -1,14 +1,12 @@
 ---
 type: spec
-status: superseded
+status: agreed
 date: "2026-11-30"
 ---
 
 # Waiting for you
 
-**Taken out on 2026-12-26.** Alexander no longer needed one place for all items that wait for them. The view and
-**YOU n** in the menu bar are gone. `Human:` lines, `vitals checklist waiting`, the banner and **Hand back** stay, and the
-banner opens the item's own list. What follows describes the state before.
+**YOU n in the menu bar was taken out on 2026-12-26**, with the count on the **Checklists** button.
 
 **Built, and in use since 2026-11-30** (`74d6c14`, `bbc89ef`). Three things came after this spec: the
 count is a menu bar button of its own (`330ebf2`, 2026-12-09), **Hand back** returns an item to the

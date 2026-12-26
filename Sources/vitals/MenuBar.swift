@@ -126,7 +126,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if ChecklistPanel.wasLeftOpen(in: .standard) { checklistPanel.restoreIfLeftOpen() }
         AppNotifications.shared.onOpen = { [weak self] target in
             switch target {
-            case .checklist(let list): self?.checklistPanel.open(list: list)
+            case .waiting: self?.checklistPanel.openForYou()
             case .menu: self?.statusItem.button?.performClick(nil)
             }
         }
@@ -274,8 +274,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                         self.openChecklists = open
                         self.updateLauncher()
                     }
-                    if let notice = WaitingWatch.notice(for: new), let list = new.first?.list {
-                        WaitingAlert.announce(title: notice.title, message: notice.message, list: list)
+                    if let notice = WaitingWatch.notice(for: new) {
+                        WaitingAlert.announce(title: notice.title, message: notice.message)
                     }
                     let told = await self.humanEventDispatcher.dispatch(lists: lists)
                     if !told.isEmpty, self.checklistPanelLoaded { self.checklistPanel.noteTold(told) }

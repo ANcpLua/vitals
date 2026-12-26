@@ -765,11 +765,11 @@ public struct WaitingWatch: Sendable {
             // Not the list's creator: on a list of the person's own that would put their name to
             // a line somebody else wrote.
             if let author = first.waitingBy?.label, !author.isEmpty {
-                return ("New item for you", "\(text) · \(author) · \(first.title)")
+                return ("Waiting for you", "\(text) · \(author) · \(first.title)")
             }
-            return ("New item for you", "\(text) · \(first.title)")
+            return ("Waiting for you", "\(text) · \(first.title)")
         }
-        return ("\(items.count) new items for you", "\(text), and \(items.count - 1) more")
+        return ("\(items.count) new items wait for you", "\(text), and \(items.count - 1) more")
     }
 }
 

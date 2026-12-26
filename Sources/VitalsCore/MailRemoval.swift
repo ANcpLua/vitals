@@ -132,9 +132,9 @@ public enum MailRemoval {
         case .removed:
             return .refused("You removed this mail already. Undo puts it back.")
         case .held:
-            return .refused("Held mail is dropped in the checklist Agent mail: held.")
+            return .refused("Held mail is dropped in Waiting for you.")
         case .stopped:
-            return .refused("Stopped mail is dismissed in the checklist Agent mail: dead letters.")
+            return .refused("Stopped mail is dismissed in Waiting for you.")
         case .shown:
             return .refused("\(mail.recipient) was shown this mail already. If its prompt is taken back, "
                 + "the mail counts as unread again and can be removed.")

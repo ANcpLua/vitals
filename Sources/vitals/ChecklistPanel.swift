@@ -17,7 +17,7 @@ final class ChecklistPanel: NSPanel {
         defaults.bool(forKey: openKey)
     }
 
-    /// The launcher button. What waits for the person has a banner and stands in its own list.
+    /// The launcher button: it says how many lists are open, and counts nothing at the person.
     static func slice(openLists: @escaping @MainActor () -> Int, open: @escaping @MainActor () -> Void) -> LauncherSlice {
         LauncherSlice(id: "checklists") {
             LauncherEntry(id: "checklists", name: "Progress checklists", caption: "Checklists", face: .symbol("checklist"),
@@ -30,9 +30,9 @@ final class ChecklistPanel: NSPanel {
          remembering defaults: UserDefaults? = nil) {
         self.defaults = defaults
         model = ChecklistPanelModel(store: store, archive: archive)
-        model.selection = defaults?.string(forKey: Self.selectionKey)
+        model.selection = ChecklistSelection(persisted: defaults?.string(forKey: Self.selectionKey))
         model.selectionChanged = { [defaults] selection in
-            defaults?.set(selection, forKey: Self.selectionKey)
+            defaults?.set(selection?.persistedValue, forKey: Self.selectionKey)
         }
         model.sidebarWidth = defaults?.object(forKey: Self.sidebarKey) as? Double
         model.keepSidebarWidth = { [defaults] in defaults?.set($0, forKey: Self.sidebarKey) }
@@ -110,10 +110,10 @@ final class ChecklistPanel: NSPanel {
         orderFrontRegardless()
     }
 
-    /// A click on the banner for a new item lands on its list.
-    func open(list: String) {
+    /// A click on the banner for a new item lands on the block, or on the first list once nothing waits.
+    func openForYou() {
         open()
-        model.select(list)
+        model.select(.forYou)
     }
 
     /// An update restarts Vitals, which closes every window. Show the panel again

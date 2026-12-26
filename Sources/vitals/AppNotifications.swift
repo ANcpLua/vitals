@@ -7,16 +7,16 @@ import UserNotifications
 @MainActor
 final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// What a click on the banner opens.
-    enum Target: Equatable, Sendable {
-        /// The checklist that has the new item, by its ID.
-        case checklist(String)
+    enum Target: String {
+        /// The checklist window on the items that wait for the person.
+        case waiting
         /// The Vitals menu, for a reading that crossed a limit.
         case menu
     }
 
     static let shared = AppNotifications()
     private static let log = Logger(subsystem: "dev.ancplua.vitals", category: "notifications")
-    private nonisolated static let listKey = "checklist"
+    private nonisolated static let targetKey = "target"
 
     /// Called on the main actor when the person clicks a banner.
     var onOpen: ((Target) -> Void)?
@@ -25,7 +25,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) var active = false
 
     nonisolated static func target(of userInfo: [AnyHashable: Any]) -> Target {
-        (userInfo[listKey] as? String).map(Target.checklist) ?? .menu
+        (userInfo[targetKey] as? String).flatMap(Target.init(rawValue:)) ?? .menu
     }
 
     /// The notification center needs an application bundle; the self-tests run the bare executable.
@@ -55,12 +55,12 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
                 let content = UNMutableNotificationContent()
                 content.title = title
                 content.body = message
-                if case .checklist(let list) = target { content.userInfo = [Self.listKey: list] }
+                content.userInfo = [Self.targetKey: target.rawValue]
                 if let sound {
                     content.sound = UNNotificationSound(named: UNNotificationSoundName(Self.soundFile(sound)))
                 }
                 try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-                Self.log.notice("Sent a banner")
+                Self.log.notice("Sent a banner that opens \(target.rawValue, privacy: .public)")
             } catch {
                 Self.log.error("Notification failed: \(error.localizedDescription, privacy: .public)")
             }
