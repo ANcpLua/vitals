@@ -62,7 +62,11 @@ with other work: `Human: Wir brauchen 5 min Full Control zum E2E-Testen: <window
 tick means that the five minutes begin: Alexander is ready and then tells all agents that computer
 use has the screen (since 2026-12-26). So have the build installed and the clicks written down
 before you add the line, stay within the five minutes, and note on the checklist when the screen
-is free again.
+is free again. The tick goes to the chat that wrote the line, and the checklist window says under
+the line whether that chat acts on it now. A chat that no tick wakes, which `agent-mail list` shows
+as `(parked)` and which a web chat always is, loses those minutes: on 2026-12-26 a session of
+Claude.app saw its tick 12.5 minutes late. Such a chat hands the line to a session that is woken
+and lets that one write it.
 
 The tick itself wakes a terminal session that waits for mail. It woke neither a cloud chat nor a
 Claude.app session on 2026-12-26: the session on the Mac saw the tick 12.5 minutes later, with its
