@@ -32,12 +32,17 @@ func runMailRosterChecks() {
     expect(state(hosted).live && !state(hosted, at: now + 1).live && !state(hosted).reachable,
            "a hosted chat does not work for ten minutes after its last call, or stands on the relay's own list")
     expect(!state(MailInboxRow(id: "cloud:new", name: "cloud-new", until: now + 9_000)).live, "a hosted chat without a call works")
+    // agent-mail keeps the chat that no rule touches in row 0 of `names`. The row names a session, so
+    // a new name changes nothing, and the old name alone gives another chat nothing.
     var kept = claude("k")
     kept.address = "Cordinator"
-    kept.holdsUntouchedName = true
-    expect(state(kept).untouched && !state(kept).reachable, "@cordinator is not known by its row")
-    kept.address = "other"
-    expect(!state(kept).untouched, "a chat that gave the name up keeps its rights")
+    kept.isUntouched = true
+    expect(state(kept).untouched && !state(kept).reachable, "the chat that no rule touches is not known by its row")
+    kept.address = "renamed"
+    expect(state(kept).untouched, "the chat that no rule touches lost its place with a new name")
+    kept.isUntouched = false
+    kept.address = "cordinator"
+    expect(!state(kept).untouched, "a chat that only has the name counts as the one no rule touches")
 
     // What starts agent-mail.
     func reading(_ rows: [MailInboxRow], at time: Double = now) -> MailRosterReading { MailRosterReading(rows, now: time, runs: alive) }
@@ -52,7 +57,7 @@ func runMailRosterChecks() {
     expect(change { $0.active = true } == .states && change { $0.waiter = nil } == .states, "a turn starts agent-mail")
     expect(change { $0.lastCall = now } == .states && change { $0.unreadCount = 1 } == .states, "a call or unread mail starts agent-mail")
     expect(change { $0.naming = ["localWorker-45"] } == .names && change { $0.address = "x" } == .names
-           && change { $0.oneshot = true } == .names && change { $0.holdsUntouchedName = true } == .names,
+           && change { $0.oneshot = true } == .names && change { $0.isUntouched = true } == .names,
            "a new name or role does not start agent-mail")
     expect(reading([claude(), agy]).change(since: reading([claude()])) == .names, "a new inbox does not start agent-mail")
     expect(reading([claude()], at: now + 60).change(since: reading([claude(waiter: 77)])) == .states, "a lapse starts agent-mail")
@@ -93,10 +98,11 @@ func runMailRosterChecks() {
     expect(rested?.map(\.address) == ["neon-b"], "an inbox that reads no mail stays on the relay's list")
     expect(relay.current(reading(both).states)?.first?.folder == "work", "an inbox that came back has to be named again")
     expect(relay.current(reading(both + [claude("new", active: true)]).states) == nil, "a new inbox goes out without a name")
-    var cordinator = claude()
-    cordinator.address = "cordinator"
-    cordinator.holdsUntouchedName = true
-    expect(relay.current(reading([cordinator]).states)?.map(\.state) == ["waiting"], "@cordinator fell off the relay's list")
+    var apart = claude()
+    apart.address = "renamed"
+    apart.isUntouched = true
+    expect(relay.current(reading([apart]).states)?.map(\.state) == ["waiting"],
+           "the chat that no rule touches fell off the relay's list under a new name")
 
     // Seventeen agents that start and end a turn each second, for a minute.
     var asked = 0

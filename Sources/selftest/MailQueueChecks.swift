@@ -329,9 +329,11 @@ func runMailQueueChecks() {
         }
         let chats = [MailQueueFixture.builder, MailQueueFixture.reviewer, MailQueueFixture.docs,
                      MailQueueFixture.webChat, "human:local"].map(called)
+        // The docs chat holds row 0 of `names` beside its number 9: it is the chat that no rule
+        // touches, under a name that is not `cordinator`, and is called by that name.
         expect(chats == ["localWorker-12 (builder)", "localOrchestrator-07 (reviewer)", "neon-docs",
                          "cloud-07 (sample-web-7k2p)", "human"],
-               "the store's chats are not named by their numbers: \(chats)")
+               "the store's chats are not named by their numbers, or the chat in row 0 is: \(chats)")
         let numberedQueue = MailQueue(rows: numberedShot.rows, peers: numberedShot.peers)
         let manyUnread = numberedQueue.mails(in: .unread)
         expect(manyUnread.count == 37 && manyUnread.first?.place == .leaving
