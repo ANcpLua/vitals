@@ -858,9 +858,12 @@ struct MailQueueChip: View {
     }
 
     /// The ground's share of the label colour on a plain row, and of white on the selection's
-    /// blue, where the white word needs the darker ground to stand out.
+    /// blue, where the white word needs the darker ground to stand out. With 0.16 the word and
+    /// its ground measured 2.80 to 1 on the built-in display with the lid open (2026-12-26), under
+    /// the 3 to 1 a control needs, and 3 or more with the lid closed and on a Mac without a
+    /// display; with 0.08 it is 3.19 there.
     static let ground = 0.3
-    static let selectedGround = 0.16
+    static let selectedGround = 0.08
 }
 
 /// The symbol of the place a mail is in, in the place's colour. On the selection's blue that
