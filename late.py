@@ -33,10 +33,12 @@ def one(kind):
         rows = table()
         parts = [round(rows[p][1], 2) for p in descendants(app, rows) if p != app]
         waited = scene.close()
+        words = [l for l in scene.words().splitlines() if l.startswith('T ')]
+        print(f'{kind} app {app}\n' + '\n'.join(kind + ' ' + l for l in words[:90] + words[-6:]), flush=True)
         used = sum(parts) + waited
         print(f'{kind:6} stopped {times} times: used {used:.2f}, guard itself {own:.2f}, booked {booked:.2f}, too much {booked - used - own:+.2f}, waited for {waited:.2f}, still there {parts}', flush=True)
 
 import concurrent.futures
-kinds = ['plain', 'long', 'rest'] * int(os.environ.get('TIMES', '3'))
+kinds = ['rest', 'tool']
 with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('AT_ONCE', '3'))) as pool: list(pool.map(one, kinds))
 control.kill()
