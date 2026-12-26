@@ -92,6 +92,7 @@ enum AgentMailPanelChecks {
         try checkSignedMail(model, signer: signer, directory: directory, sent: lines.count)
         try checkLapsedTick(model, signer: signer, directory: directory)
         panel.close()
+        try checkDraftKept(executable: executable, directory: directory)
         try checkObservation(in: directory)
         try checkBridgeObservation(in: directory)
         try AgentQuestionChecks.run(directory: directory)
@@ -283,6 +284,129 @@ enum AgentMailPanelChecks {
               model.delivery == "Accepted: @first.\nLeft out: @closed (not reachable any more)." else {
             throw CommandError.failure("One of two ticked agents was out of reach, and the other did not get the mail alone: \(model.delivery ?? "nothing")")
         }
+    }
+
+    /// What is begun in Compose is in a file half a second later, a new start of Vitals takes it over with its
+    /// recipients, and sending it removes the file. A reply finds its request again, and the window that was open
+    /// returns. On 2026-12-26 an update restarted Vitals while Alexander was typing, and the text was gone.
+    private static func checkDraftKept(executable: URL, directory: URL) throws {
+        let store = ComposeDraftStore(url: directory.appendingPathComponent("draft/message-draft.json"))
+        func start() -> AgentMailModel {
+            AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory, drafts: store)
+        }
+        func sends() throws -> [[String]] {
+            try String(contentsOf: directory.appendingPathComponent("sends"), encoding: .utf8)
+                .split(separator: "\n").map { try JSONDecoder().decode([String].self, from: Data($0.utf8)) }
+        }
+        let recent = AgentMailActivity(lastActive: ["idle": Date().addingTimeInterval(-5 * 60)])
+        let before = start()
+        before.refreshRoster()
+        try wait { !before.listing }
+        before.setActivity(recent)
+        before.mode = .mail
+        before.requestReply = true
+        before.skipSubagents = false
+        before.selection = ["first", "idle"]
+        before.draft = "Test body"
+        let begun = ComposeDraft(text: "Test body", recipients: ["first", "idle"], requestReply: true,
+                                 skipSubagents: false, signed: false)
+        // Nothing asks for the file: typing writes it.
+        try wait { store.load() != nil }
+        guard store.load() == begun else {
+            throw CommandError.failure("Typing did not put the draft with its recipients into its file: \(String(describing: store.load()))")
+        }
+
+        // The process ends here in a real restart. The new one knows no agent yet, then the agents, then what they did.
+        let after = start()
+        guard after.draft == "Test body", after.mode == .mail, after.requestReply, !after.skipSubagents, !after.toAll,
+              after.selection.isEmpty, !after.canSend, after.composed == begun else {
+            throw CommandError.failure("A new start did not take over the draft: \(after.composed)")
+        }
+        after.refreshRoster()
+        try wait { !after.listing }
+        guard after.selection == ["first"], after.composed == begun else {
+            throw CommandError.failure("The tick of an agent that the list did not offer yet was dropped: \(after.selection) \(after.composed)")
+        }
+        after.setActivity(recent)
+        guard after.selection == ["first", "idle"], after.canSend else {
+            throw CommandError.failure("A tick did not come back when its agent was offered: \(after.selection)")
+        }
+        let sent = try sends().count
+        after.send()
+        try wait { !after.sending }
+        guard after.draft.isEmpty, store.load() == nil, !FileManager.default.fileExists(atPath: store.url.path),
+              try sends().dropFirst(sent) == [["--human", "send", "--request-reply", "--", "@first"],
+                                               ["--human", "send", "--request-reply", "--", "@idle"]] else {
+            throw CommandError.failure("The draft from before the restart did not go to its recipients, or stayed in its file once sent.")
+        }
+        guard start().draft.isEmpty else { throw CommandError.failure("A sent draft came back after another start.") }
+
+        // A reply keeps its request and nobody else, though "All agents" was on before it.
+        let replying = start()
+        replying.readInbox()
+        try wait { !replying.reading && !replying.inbox.isEmpty }
+        replying.toAll = true
+        replying.beginReply(replying.inbox[0])
+        replying.draft = "Test body"
+        replying.setPanelOpen(true)
+        replying.setPanelOpen(false)    // closing the window writes at once
+        guard store.load() == ComposeDraft(text: "Test body", replyID: "request") else {
+            throw CommandError.failure("Closing the window did not keep the reply for its request alone: \(String(describing: store.load()))")
+        }
+        let resumed = start()
+        guard resumed.draft == "Test body", !resumed.toAll, resumed.replyingTo == nil, !resumed.canSend else {
+            throw CommandError.failure("A reply from before a restart could go out before its request was found.")
+        }
+        resumed.readInbox()
+        try wait { !resumed.reading && resumed.replyingTo != nil }
+        guard resumed.replyingTo?.message.replyID == "request", resumed.canSend else {
+            throw CommandError.failure("A reply from before a restart did not find its request again.")
+        }
+        // A request that was answered or closed meanwhile leaves the text in Compose with nobody chosen.
+        try store.save(ComposeDraft(text: "Test body", replyID: "closed-meanwhile"))
+        let orphan = start()
+        orphan.readInbox()
+        try wait { !orphan.reading && orphan.composed.replyID == nil }
+        guard orphan.replyingTo == nil, orphan.draft == "Test body", !orphan.canSend else {
+            throw CommandError.failure("A reply whose request is gone chose a recipient by itself, or lost its text.")
+        }
+        orphan.draft = ""
+        guard !FileManager.default.fileExists(atPath: store.url.path) else {
+            throw CommandError.failure("Deleting the text left the draft in its file.")
+        }
+
+        // The window that was open returns after a restart, without taking the keyboard, and a closed one stays closed.
+        guard let scratch = ScratchDefaults() else { throw CommandError.failure("The self-test could not create its settings.") }
+        defer { scratch.remove() }
+        let shown = AgentMailPanel(model: orphan, remembering: scratch.defaults)
+        shown.restoreIfLeftOpen()
+        guard !shown.isVisible else { throw CommandError.failure("Message agents appeared on start though it was never opened.") }
+        shown.open()
+        // The process ends here in a real restart: no close() runs.
+        shown.orderOut(nil)
+        let back = AgentMailPanel(model: orphan, remembering: scratch.defaults)
+        back.restoreIfLeftOpen()
+        guard back.isVisible, !back.isKeyWindow, back.contentView != nil else {
+            throw CommandError.failure("Message agents did not return after a restart, or took the keyboard.")
+        }
+        back.close()
+        let closed = AgentMailPanel(model: orphan, remembering: scratch.defaults)
+        closed.restoreIfLeftOpen()
+        guard !closed.isVisible else { throw CommandError.failure("A Message agents window that was closed returned after a restart.") }
+
+        // The mark of the last key moves every two seconds at most.
+        let mark = TypingMark(url: directory.appendingPathComponent("draft/last-key"))
+        let watch = TypingWatch(mark: mark)
+        let first = Date(timeIntervalSince1970: 1_800_000_000)
+        func marked(_ seconds: TimeInterval) -> Bool {
+            mark.last.map { abs($0.timeIntervalSince(first) - seconds) < 0.001 } == true
+        }
+        watch.keyWentDown(at: first)
+        guard marked(0) else { throw CommandError.failure("A key left no mark.") }
+        watch.keyWentDown(at: first.addingTimeInterval(1.9))
+        guard marked(0) else { throw CommandError.failure("Two keys within two seconds wrote the mark twice.") }
+        watch.keyWentDown(at: first.addingTimeInterval(2))
+        guard marked(2) else { throw CommandError.failure("A later key did not move the mark.") }
     }
 
     /// "All agents" lists every inbox but @human that agent-mail can deliver to; "Ignore subagents" drops agy child

@@ -27,7 +27,12 @@ a write returns a short receipt with `revision` and, for an item, its `itemID`. 
    to include finished lists, `--workspace PATH` to filter to one workspace, or both).
 2. Resume a matching title and workspace with `vitals checklist show "$list_id"`. `show`
    omits the `audit` log by default; pass `--audit` when you need recent activity (last
-   128 events).
+   128 events) or what an item said before it was reworded: each item's `wordings`
+   (`number`, `text`, `date`, `actor`, since 2026-12-26) outlast those 128 events. The
+   list is empty until the item is reworded and then holds its first wording and its
+   newest 31, the current text last. `date` and `actor` are left out on a wording where
+   nobody knows them, and an item from before 2026-12-26 has no `wordings` until it is
+   reworded.
 3. For new work, create a list with a short outcome as its title. The default workspace
    is the current directory; pass `--workspace PATH` when the work belongs elsewhere.
 
@@ -106,6 +111,15 @@ vitals checklist assign "$list_id" "$item_id" human
   that and adds Alexander's reason to the list as an agent item,
   `Handed back "<start of the line>": <reason>` — read it as what failed for them,
   reproduce it on their path, and answer on the list.
+- **Removed lines:** a line Alexander removed in the window is closed and needs no
+  reason: they take off what should not stay on a list, a proposal that drifted included.
+  Go on without that step, and neither ask why nor add the line again; where the work
+  can't go on without it, say so once in your report. Since 2026-12-26 such a removal
+  moves the line with every wording it kept to Alexander's folder
+  (`~/Downloads/vitalschecklist`, one subfolder per line), which is theirs to read. Its
+  events in `changes` and the `[vitals]` line then carry no text
+  (`[vitals] <list8> rev <N>: You removed <item8>`), so tell the line by its `itemID`.
+  Your own `remove` and a web chat's keep the text in the activity, as before.
 - If `historyPruned` is true, reconcile against the full current list and take its
   revision as the new cursor.
 
@@ -119,17 +133,25 @@ hosted write or CLI write has `human: false`.
 
 As of 2026-12-09 Alexander edits only `Human:` lines in the menu, while since 2026-12-21
 a web chat can change any line on their behalf. Since 2026-12-20 every change Alexander
-makes (except `created` and edits on the two agent-mail lists) also wakes the local
-session whose actor name added the line (falling back to the list creator) with one line
-per change:
+makes (except `created` and edits on the two agent-mail lists) is also told to the
+session whose actor name added the line (falling back to the list creator), since
+2026-12-26 a hosted chat included, with one line per change:
 
 `[vitals] <list8> rev <N>: You <action> <item8> ("<excerpt>")`
 
-`<item8>` is omitted when the whole list is finished or reopened, and `cloud-<chat> (<platform>)`
-replaces `You` for web-chat edits. With a resolvable actor name you do not need a watch
-loop: an idle `agy:` session without a waiter sees the line on its next turn, and events
-for names that do not resolve to one reachable `claude:` or `agy:` session are dropped
-without retry. Use `vitals checklist changes "$list_id" "$revision" --human` for a
+`<item8>` is omitted when the whole list is finished or reopened, `("<excerpt>")` is
+omitted for events of a line Alexander removed in the window (Removed lines, above), and
+`cloud-<chat> (<platform>)` replaces `You` for web-chat edits. With a resolvable actor
+name you do not need a watch loop. What the line does depends on the chat: one in a turn reads it at its next step, an
+idle one with a waiter is woken, and one that nothing wakes (`(parked)` in `agent-mail
+list`: an idle `agy:` session without a waiter, a session of Claude.app unless
+agent-mail's switch gives it one) sees it on its next turn. A hosted chat gets it through
+the relay with the list's whole ID: a Claude Code cloud session whose ID agent-mail knows
+is woken, a web chat reads it at its next turn, and there the line is a hint that
+`checklist_changes` proves. Events for names agent-mail can't reach are dropped without
+retry. Vitals shows under the clicked line which of these it was. So a chat that no click
+wakes does not write the five-minute line of Vitals' `CLAUDE.md` itself: it hands it to a
+session that is woken. Use `vitals checklist changes "$list_id" "$revision" --human` for a
 point-in-time check, or `vitals checklist watch` with the same arguments in scripts or
 without a resolvable actor name.
 

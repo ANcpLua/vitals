@@ -65,6 +65,22 @@ also reword an item (`vitals checklist edit ID ITEM TEXT`) or take a wrong one o
 (`vitals checklist remove ID ITEM`), and **Activity** names both with the item's text.
 Finish a list once everything is checked. You can reopen it later.
 
+The **x** on an item's row removes it, and moves it to `~/Downloads/vitalschecklist` first: a
+folder per item, named by the day, the start of its text and its ID, with one Markdown file for
+every wording the item kept (`1-2026-12-26-NAME.md` and so on, each with who wrote it, when, and
+whether that was an agent, a web chat or your click) and `removed.md`, which says which list
+the item stood on, who removed it and when. **Activity** then still says who did what to the
+item and when, and no longer what it said; the copy the relay holds for web chats follows with
+the next push. From then on the folder tells the item's text, and the list does not. What
+quoted the text before stays where it is: a **Hand back** note, which is an item of its own on
+the list, the `[vitals]` lines that told an agent about an earlier click or web chat's write on
+the item, the banner that announced it, and the log of a chat that read the list; the first
+three quote the text, or its start when it is long.
+That folder is written only by your own removal, so it holds what you took off and nothing else. An item keeps its wordings itself (since 2026-12-26),
+so they outlast the 128 changes of **Activity**: its first wording and its newest 31. Agents
+read them with `vitals checklist show ID --audit`. Of an item reworded before that day the
+folder has what **Activity** still told, and a wording nobody can date or name any more says so.
+
 **Waiting for you** at the top of the window collects the open items that need you from
 every checklist: a decision, a sign-in, a check only you can make. The badge on the
 **Checklists** button shows their number. A tick there is saved in the item's own list, and the item stays visible
@@ -72,6 +88,16 @@ until you select something else, so a slip can be taken back. Inside a list thes
 are grouped under **For you**, the rest under **For agents**. Right-click an item to
 assign it to yourself or to hand it back. Agents mark such an item by starting its text
 with `Human:`.
+
+A click on an item is told to the chat that wrote the line, or else to the one that made the list,
+a web or cloud chat included, and a line under the item says what came of it before you wait for
+that chat: **@name reads it now**, **@name was woken**, **@name is woken through the relay** for a
+Claude Code cloud session, **Nothing wakes @name: it reads this with its next turn** for an idle
+chat without a waiter, such as most sessions of Claude.app, or **at its next turn there** for a web
+chat, and **@name can't be reached**, with **nobody was told** when no chat has it. When the writer
+does not act on it at once and somebody else made the list, that chat is told as well, with who the
+writer is, and the line names both, the one that acts first. A change a web chat makes itself is told to the list's maker, not
+back to the chat.
 
 When an item did not work for you, press **Hand back** on its row in **Waiting for you** and
 say why. The item goes back to the agents, and what you wrote lands on its list as an item
@@ -111,12 +137,23 @@ why, and whom the message did not go to. An agent that refuses the mail is named
 and the others still get it. An agent you ticked that has gone quiet or out of reach since gets
 nothing, loses its tick and is named under "Left out".
 
+What you begin in **Compose** is kept. Half a second after a change, while there is text, the
+text, the agents you ticked, **All agents**, **Request a reply**, the two filters and **Send as** are in a file on this
+Mac that only you can read (`~/Library/Application Support/Vitals/message-draft.json`). Closing the
+window keeps them, and so does a restart of Vitals: a window that was open comes back where it
+was, behind the app you are working in, with the text in it. A tick comes back when its agent
+stands under **Can be reached** again, which can take a moment right after a restart. A reply comes
+back as a reply while its request is still open in the inbox; otherwise its text stands in
+**Compose** with nobody chosen. The file is removed when the message has gone out or you delete its
+text, and nothing of it leaves the Mac. It stays, like the draft in the window, when you cancel the
+prompt, a reply fails, or an agent you ticked by name refuses the mail. The text of **Chat about this** is not kept.
+
 In **Inbox**, a line from `@agent-mail` is agent-mail's own word that mail of yours reached nobody,
 for example a request that nobody answered within a day or that its recipient closed.
 
 **Send as** decides what the agents make of it:
 
-- **Me**, chosen when Vitals starts, asks for Touch ID or your login password when you press **Send**. macOS shows that
+- **Me**, chosen when Vitals starts without a draft, asks for Touch ID or your login password when you press **Send**. macOS shows that
   prompt; it shows how your message begins and the recipient, or how many there are. Your confirmation lets the Mac's Secure Enclave sign the text,
   the recipients and the time, once for all recipients. agent-mail checks the signature when an agent reads the
   mail and then tells it that this is your own word, as if you had typed it in its chat. An agent can press the
@@ -276,7 +313,7 @@ read 2026-12-22). Vitals can't see that setting, so leave it on **Always ask**. 
 `{"name": "cloud-NAME", "human": true, "via": "claude.ai"}`, where `via` is the platform the
 relay read from the chat's sign-in. Any other platform, or none as from an older relay, stays
 `human: false`. Such a write wakes the session that owns the line, as your click does. A removed
-line leaves no file in Downloads; **Activity** keeps its text.
+line leaves no folder in Downloads; **Activity** keeps its text.
 
 On the two lists Vitals keeps for agent mail, **Agent mail: held** and **Agent mail: dead
 letters**, a hosted chat can only tick or remove a dead letter, which closes a notice; removing

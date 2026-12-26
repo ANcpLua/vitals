@@ -122,6 +122,7 @@ func runAgentMailChecks() async throws {
     } catch AgentMailError.invalidMessage {}
     print("ok    agent-mail roster, human delivery, tracked replies and error feedback")
     try checkAudienceAndReceipt()
+    try checkTickNotice()
 }
 
 /// Who a message from the window goes to, who is left out and what the receipt says. On 2026-12-26 "All agents"
@@ -229,6 +230,48 @@ private func checkAudienceAndReceipt() throws {
         throw MailCheckFailure("the receipt:\n\(report.text)\n\(single.text)\n\(nobody.text)")
     }
     print("ok    Message agents: who is reached and how, who is left out, and a receipt for every recipient")
+}
+
+/// What Vitals says under a checklist line after Alexander's click, from agent-mail's answer to `_vitals-event`.
+/// Until 2026-12-26 the answer was thrown away: a tick for a chat that nothing wakes looked like any other.
+func checkTickNotice() throws {
+    func notice(_ delivered: Bool, _ state: String?, nudge: String? = nil) -> ChecklistTickNotice {
+        ChecklistTickNotice(recipient: "localWorker-07", reach: ChecklistTickReach(delivered: delivered, state: state, nudge: nudge))
+    }
+    let said = [
+        notice(true, "delivered"), notice(true, "woke"), notice(true, "parked"),
+        notice(true, "queuedForRelay", nudge: "session_01, once the relay has the mail"),
+        notice(true, "queuedForRelay", nudge: "none: agent-mail knows no cloud session for this chat"),
+        notice(true, "queuedForRelay"), notice(false, "notReachable"), notice(true, "held"),
+    ]
+    guard said.map(\.text) == [
+        "@localWorker-07 reads it now",
+        "@localWorker-07 was woken",
+        "Nothing wakes @localWorker-07: it reads this with its next turn",
+        "@localWorker-07 is woken through the relay",
+        "Nothing wakes @localWorker-07: it reads this at its next turn there",
+        "Nothing wakes @localWorker-07: it reads this at its next turn there",
+        "@localWorker-07 can't be reached",
+        "@localWorker-07 was not told: agent-mail answered held",
+    ], said.map(\.reach.actsNow) == [true, true, false, true, false, false, false, false],
+       said[2].reach.symbol == "moon.zzz", said[6].reach.symbol == "exclamationmark.triangle" else {
+        throw MailCheckFailure("what a click's notice says: \(said.map(\.text))")
+    }
+    // The writer does not act at once and the list's maker was told too: who acts now stands first.
+    let both = [said[4], ChecklistTickNotice(recipient: "coord1", reach: .woken)]
+    guard ChecklistTickNotice.line(both) == "@coord1 was woken; Nothing wakes @localWorker-07: it reads this at its next turn there",
+          ChecklistTickNotice.symbol(both) == "bell.fill", ChecklistTickNotice.symbol([said[6]]) == "exclamationmark.triangle",
+          ChecklistTickNotice.line([said[0]]) == said[0].text,
+          // "nobody was told" only when no chat has the click.
+          ChecklistTickNotice.line([said[6]]) == "@localWorker-07 can't be reached, nobody was told",
+          ChecklistTickNotice.line([said[6], ChecklistTickNotice(recipient: "coord1", reach: .readsNow)])
+              == "@coord1 reads it now; @localWorker-07 can't be reached",
+          ChecklistTickNotice.line([said[6], ChecklistTickNotice(recipient: "coord1", reach: .nextTurn)])
+              == "@localWorker-07 can't be reached; Nothing wakes @coord1: it reads this with its next turn",
+          ChecklistTickNotice.line([said[7]]) == said[7].text else {
+        throw MailCheckFailure("the line for two who were told: \(ChecklistTickNotice.line(both))")
+    }
+    print("ok    checklist click: the line under it says whom Vitals told and whether that chat acts on it now")
 }
 
 /// The open checklist window looks up the author of each list among all inboxes with every drawing. On

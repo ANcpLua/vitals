@@ -62,7 +62,11 @@ with other work: `Human: Wir brauchen 5 min Full Control zum E2E-Testen: <window
 tick means that the five minutes begin: Alexander is ready and then tells all agents that computer
 use has the screen (since 2026-12-26). So have the build installed and the clicks written down
 before you add the line, stay within the five minutes, and note on the checklist when the screen
-is free again.
+is free again. The tick goes to the chat that wrote the line, and the checklist window says under
+the line whether that chat acts on it now. A chat that no tick wakes, which `agent-mail list` shows
+as `(parked)` and which a web chat always is, loses those minutes: on 2026-12-26 a session of
+Claude.app saw its tick 12.5 minutes late. Such a chat hands the line to a session that is woken
+and lets that one write it.
 
 The tick itself wakes a terminal session that waits for mail. It woke neither a cloud chat nor a
 Claude.app session on 2026-12-26: the session on the Mac saw the tick 12.5 minutes later, with its
@@ -102,7 +106,9 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   it lets a click through, the window's title read through accessibility is the proof, with no
   screenshot while the window is open; a refused click goes to Alexander on the `Human:` line.
   **Clipboard** is proven on a test history and **Mail queue** on a test queue (both below). A tick
-  in the checklist window is recorded as Alexander's. Screenshots of the menu show the agents' names and stay out of the repository.
+  in the checklist window is recorded as Alexander's. So is a removal with **x** there, which moves the item to
+  `~/Downloads/vitalschecklist` and takes its text out of the list's activity (since 2026-12-26), so press it on a
+  line of a list made for the proof. Screenshots of the menu show the agents' names and stay out of the repository.
 - A feature window opens with no row in keyboard focus. Click its title bar, then Tab reaches the
   first row and Shift-Tab the last. The clipboard panel closes when Vitals stops being active, so
   what a proof does in it belongs in the batch that opened it.
@@ -150,7 +156,11 @@ compare the window with it. On an installed build up to `02eac07` call it by the
 queue while the window showed the test queue.
 On a test queue **Remove…** runs the deployed `agent-mail` against that folder (`AGENT_MAIL_STATE`),
 so the removal there is agent-mail's own; mail to a web chat is refused, because no relay holds it.
-Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours. In
+Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours;
+**Progress checklists** and **Message agents** come back, the latter with the text begun in it. Before
+it swaps a running app, `./install.sh` waits until no key has gone to a window of Vitals for 30
+seconds, five minutes at most, so an install right after a proof that typed there sits for up to
+30 seconds (since 2026-12-26, `vitals typing-pause`). In
 the real queue computer use cannot pick one mail without opening others: a row is named by sender,
 recipient and place, a search by title in the background tools found no row, and only the rows on
 screen are in the tree (2026-12-26). A test there is two clicks for Alexander on the `Human:` line.

@@ -137,6 +137,8 @@ pack() (
         "$products/mcp-selftest"
         "$app/Contents/MacOS/vitals" snapshot >/dev/null
         "$app/Contents/MacOS/vitals" numbers-selftest
+        # What install.sh asks before it swaps the app, here on a mark that no key has moved.
+        "$app/Contents/MacOS/vitals" typing-pause "$stage/no-key"
         # The packed app, its host and its adapters together, called through a link as in ~/.local/bin. Then
         # adapters from outside of it.
         ln -s "$app/Contents/MacOS/vitals" "$stage/vitals"

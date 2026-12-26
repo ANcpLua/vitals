@@ -103,6 +103,24 @@ public enum HostedChecklistChange: Sendable, Equatable {
     case assign(String, toHuman: Bool)
 }
 
+/// One wording an item had: what it said, and who gave it that wording when. Date and author are nil
+/// where nobody knows any more, as for a wording from before 2026-12-26 that the activity has forgotten.
+public struct ChecklistWording: Codable, Sendable, Equatable {
+    /// Counted from 1 for the oldest wording that is known. A gap after 1 means that wordings in
+    /// between were let go (``WorkChecklist/wordingLimit``).
+    public let number: Int
+    public let text: String
+    public let date: Date?
+    public let actor: ChecklistActor?
+
+    public init(number: Int, text: String, date: Date?, actor: ChecklistActor?) {
+        self.number = number
+        self.text = text
+        self.date = date
+        self.actor = actor
+    }
+}
+
 public struct ChecklistItem: Codable, Sendable, Equatable {
     public let id: String
     public fileprivate(set) var text: String
@@ -115,6 +133,11 @@ public struct ChecklistItem: Codable, Sendable, Equatable {
     public fileprivate(set) var addedAt: Date?
     public fileprivate(set) var addedBy: ChecklistActor?
     public fileprivate(set) var changedAt: Date?
+    /// Every wording the item had, the current one last, once it was reworded (since 2026-12-26). Empty
+    /// while the item still says what it was added with, and nil on an item from before, whose earlier
+    /// wordings only the activity may still tell. They stand on the item for the same reason as the
+    /// dates and leave the list with it; ``WorkChecklist/wordings(of:)`` reads them.
+    public fileprivate(set) var wordings: [ChecklistWording]?
 
     /// The text convention agents use on every channel, the hosted connector included:
     /// `Human: …`, `Human (optional): …`, `Human, tomorrow: …`, and the same with `Mensch`.
@@ -135,7 +158,7 @@ public struct ChecklistItem: Codable, Sendable, Equatable {
 }
 
 extension ChecklistItem {
-    private enum CodingKeys: String, CodingKey { case id, text, done, forHuman, addedAt, addedBy, changedAt }
+    private enum CodingKeys: String, CodingKey { case id, text, done, forHuman, addedAt, addedBy, changedAt, wordings }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -144,11 +167,12 @@ extension ChecklistItem {
         done = try values.decode(Bool.self, forKey: .done)
         // A list written before the field existed marks the person's items only in their text.
         forHuman = try values.decodeIfPresent(Bool.self, forKey: .forHuman) ?? Self.addressesHuman(text)
-        // These three are only shown. A value in another form counts as unknown, because one list that
+        // These four are only shown. A value in another form counts as unknown, because one list that
         // cannot be read keeps the window and the relay from all of them.
         addedAt = try? values.decodeIfPresent(Date.self, forKey: .addedAt)
         addedBy = try? values.decodeIfPresent(ChecklistActor.self, forKey: .addedBy)
         changedAt = try? values.decodeIfPresent(Date.self, forKey: .changedAt)
+        wordings = try? values.decodeIfPresent([ChecklistWording].self, forKey: .wordings)
     }
 
     /// Keeps what an event of the list's activity says about this item.
@@ -218,7 +242,13 @@ public struct ChecklistEvent: Codable, Sendable, Equatable {
     public let actor: ChecklistActor
     public let action: String
     public let itemID: String?
+    /// What the item said, or the list's title. Nil on every event of an item that the person removed
+    /// in the window: its wording went to their folder (``WorkChecklist/remove(item:actor:date:keepingText:)``).
     public let text: String?
+
+    fileprivate var withoutText: ChecklistEvent {
+        ChecklistEvent(revision: revision, date: date, actor: actor, action: action, itemID: itemID, text: nil)
+    }
 }
 
 public struct ChecklistChanges: Codable, Sendable {
@@ -373,6 +403,9 @@ public enum ChecklistError: String, LocalizedError, Sendable {
 
 public struct WorkChecklist: Codable, Sendable {
     public static let auditLimit = 128
+    /// An item keeps its first wording and its newest ones, this many in all. An agent that rewords a
+    /// status line in a loop would otherwise grow the file with every turn.
+    public static let wordingLimit = 32
 
     public let formatVersion: Int
     public let id: String
@@ -495,7 +528,7 @@ public struct WorkChecklist: Codable, Sendable {
         try requireOpen(actor)
         let clean = try Self.cleaned(text)
         let item = ChecklistItem(id: UUID().uuidString.lowercased(), text: clean, done: false,
-                                 forHuman: forHuman ?? ChecklistItem.addressesHuman(clean))
+                                 forHuman: forHuman ?? ChecklistItem.addressesHuman(clean), wordings: [])
         items.append(item)
         record("added", text: item.text, itemID: item.id, actor: actor, date: date)
     }
@@ -529,6 +562,10 @@ public struct WorkChecklist: Codable, Sendable {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
         let before = items[index].text
         guard before != clean else { return }
+        var kept = wordings(of: items[index])
+        kept.append(ChecklistWording(number: (kept.last?.number ?? 0) + 1, text: clean, date: date, actor: actor))
+        if kept.count > Self.wordingLimit { kept.removeSubrange(1...(kept.count - Self.wordingLimit)) }
+        items[index].wordings = kept
         items[index].text = clean
         record("edited", text: clean, itemID: itemID, actor: actor, date: date)
         let addressed = ChecklistItem.addressesHuman(clean)
@@ -537,11 +574,40 @@ public struct WorkChecklist: Codable, Sendable {
         }
     }
 
+    /// Takes an item off the list. The activity records it with what the item said, unless
+    /// `keepingText` is false: that is the person's removal in the window, which has moved the item
+    /// with every wording to their folder first. The activity then keeps who did what to the item
+    /// and when, on this event and on the earlier ones, and no longer what it said (since
+    /// 2026-12-26: text that should never have stood on a list is not kept in the shared history).
     @discardableResult
-    public mutating func remove(item itemID: String, actor: ChecklistActor, date: Date = Date()) throws -> ChecklistItem {
+    public mutating func remove(item itemID: String, actor: ChecklistActor, date: Date = Date(),
+                                keepingText: Bool = true) throws -> ChecklistItem {
         try requireOpen(actor)
         try requireOwnItems(actor)
-        return try take(item: itemID, actor: actor, date: date)
+        return try take(item: itemID, actor: actor, date: date, keepingText: keepingText)
+    }
+
+    /// Every wording of an item that is still known, oldest first and the current one last. An item
+    /// from before 2026-12-26 kept none itself: the activity fills in what it still tells, and a
+    /// wording nobody can date or name any more stands there without date and author.
+    public func wordings(of item: ChecklistItem) -> [ChecklistWording] {
+        var known = item.wordings ?? []
+        if item.wordings == nil {
+            known = audit.filter { $0.itemID == item.id && ["added", "edited"].contains($0.action) }
+                .compactMap { event in event.text.map { (text: $0, date: event.date, actor: event.actor) } }
+                .enumerated()
+                .map { ChecklistWording(number: $0.offset + 1, text: $0.element.text, date: $0.element.date,
+                                        actor: $0.element.actor) }
+        }
+        // Nothing reworded it, or nothing but a tick or a new owner ever changed it: it says what it was added with.
+        if known.isEmpty, item.wordings != nil || item.changedAt == nil {
+            known = [ChecklistWording(number: 1, text: item.text, date: item.addedAt, actor: item.addedBy)]
+        }
+        // A program that wrote the file itself may have changed the text without a word about it.
+        if known.last?.text != item.text {
+            known.append(ChecklistWording(number: (known.last?.number ?? 0) + 1, text: item.text, date: nil, actor: nil))
+        }
+        return known
     }
 
     /// A hosted chat's change. On the two agent-mail lists it may only tick or remove a dead
@@ -567,15 +633,19 @@ public struct WorkChecklist: Codable, Sendable {
         case .assign(let itemID, let toHuman): try assign(item: itemID, toHuman: toHuman, actor: actor, date: date)
         case .remove(let itemID):
             try requireOpen(actor)
-            try take(item: itemID, actor: actor, date: date)
+            try take(item: itemID, actor: actor, date: date, keepingText: true)
         }
     }
 
     @discardableResult
-    private mutating func take(item itemID: String, actor: ChecklistActor, date: Date) throws -> ChecklistItem {
+    private mutating func take(item itemID: String, actor: ChecklistActor, date: Date,
+                               keepingText: Bool) throws -> ChecklistItem {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
         let removed = items.remove(at: index)
-        record("removed", text: removed.text, itemID: itemID, actor: actor, date: date)
+        if !keepingText {
+            for place in audit.indices where audit[place].itemID == itemID { audit[place] = audit[place].withoutText }
+        }
+        record("removed", text: keepingText ? removed.text : nil, itemID: itemID, actor: actor, date: date)
         return removed
     }
 
@@ -626,7 +696,7 @@ public struct WorkChecklist: Codable, Sendable {
         guard actor.origin == .click || !isKeptForAgentMail else { throw ChecklistError.mailList }
     }
 
-    private mutating func record(_ action: String, text: String, itemID: String? = nil,
+    private mutating func record(_ action: String, text: String?, itemID: String? = nil,
                                  actor: ChecklistActor, date: Date) {
         revision += 1
         updatedAt = date
@@ -705,15 +775,64 @@ public enum ChecklistHandBack {
     }
 }
 
-/// Pure filename and Markdown formatting for checklist items archived on removal.
+/// What the person's folder gets when they remove an item in the window: one subfolder per item,
+/// with every wording the item had as a file of its own and `removed.md`, which says where the item
+/// stood, who removed it and when. Names and Markdown only; ``ChecklistArchiveWriter`` writes them.
 public enum ChecklistArchive {
-    public static func filename(for item: ChecklistItem, date: Date = Date(), suffix: Int = 0) -> String {
+    public struct File: Sendable, Equatable {
+        public let name: String
+        public let content: String
+    }
+
+    /// The file that says where the item stood and who removed it.
+    public static let recordName = "removed.md"
+
+    public static func folderName(for item: ChecklistItem, date: Date = Date(), suffix: Int = 0) -> String {
         let day = utcDateString(date)
         let slug = makeSlug(from: stripHumanPrefix(item.text))
         let shortID = String(item.id.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8))
         let idPart = shortID.isEmpty ? "" : "-\(shortID)"
         let extra = suffix > 1 ? "-\(suffix)" : ""
-        return "\(day)-\(slug)\(idPart)\(extra).md"
+        return "\(day)-\(slug)\(idPart)\(extra)"
+    }
+
+    /// A wording's file: its number, then the day it was written and who wrote it, as far as known.
+    /// The number alone tells the files apart, so the folder lists them oldest first.
+    public static func wordingName(_ wording: ChecklistWording) -> String {
+        let day = wording.date.map(utcDateString)
+        let author = wording.actor.map { makeSlug(from: $0.name, maxLength: 24) }
+        return ([String(wording.number), day, author].compactMap(\.self)).joined(separator: "-") + ".md"
+    }
+
+    /// Every file of the item's folder: the wordings, oldest first, then the record.
+    public static func files(
+        item: ChecklistItem,
+        in list: WorkChecklist,
+        removedBy actor: ChecklistActor,
+        at date: Date = Date(),
+        creatorDisplay: String? = nil
+    ) -> [File] {
+        let wordings = list.wordings(of: item)
+        let last = wordings.last?.number ?? 1
+        return wordings.map { File(name: wordingName($0), content: markdown(wording: $0, of: last, item: item, in: list)) }
+            + [File(name: recordName, content: markdown(item: item, in: list, removedBy: actor, at: date,
+                                                        creatorDisplay: creatorDisplay))]
+    }
+
+    static func markdown(wording: ChecklistWording, of last: Int, item: ChecklistItem, in list: WorkChecklist) -> String {
+        [
+            "# Wording \(wording.number) of \(last)",
+            "",
+            "- **Checklist:** \(list.title) (`\(list.id)`)",
+            "- **Item ID:** `\(item.id)`",
+            "- **Written at:** \(wording.date.map(utcTimestampString) ?? "not known")",
+            "- **Written by:** \(wording.actor.map(author) ?? "not known")",
+            "",
+            "## Text",
+            "",
+            wording.text,
+            "",
+        ].joined(separator: "\n")
     }
 
     public static func markdown(
@@ -740,6 +859,10 @@ public enum ChecklistArchive {
             "- **Item ID:** `\(item.id)`",
             "- **Assigned to:** \(item.forHuman ? "human" : "agents")",
             "- **Status when removed:** \(item.done ? "done" : "open")",
+        ])
+        if let added = item.addedAt { lines.append("- **Added at:** \(utcTimestampString(added))") }
+        if let adder = item.addedBy { lines.append("- **Added by:** \(author(adder))") }
+        lines.append(contentsOf: [
             "- **Removed at:** \(utcTimestampString(date))",
             "- **Removed by:** \(actor.name)",
             "",
@@ -747,8 +870,26 @@ public enum ChecklistArchive {
             "",
             "- [\(item.done ? "x" : " ")] \(item.text)",
             "",
+            "## Wordings",
+            "",
         ])
+        let wordings = list.wordings(of: item)
+        for (place, wording) in wordings.enumerated() {
+            if place > 0, wording.number > wordings[place - 1].number + 1 {
+                lines.append("- \(wordings[place - 1].number + 1) to \(wording.number - 1): not kept. "
+                             + "An item keeps its first wording and its newest \(WorkChecklist.wordingLimit - 1).")
+            }
+            let name = wordingName(wording)
+            let facts = [wording.date.map(utcTimestampString), wording.actor.map(author)].compactMap(\.self)
+            lines.append("- \(wording.number): [\(name)](\(name))" + facts.map { ", " + $0 }.joined())
+        }
+        lines.append("")
         return lines.joined(separator: "\n")
+    }
+
+    /// The name as it was written down, and whether that was a click, a web chat or an agent.
+    private static func author(_ actor: ChecklistActor) -> String {
+        "\(actor.name) · \(actor.origin.caption)"
     }
 
     static func stripHumanPrefix(_ text: String) -> String {

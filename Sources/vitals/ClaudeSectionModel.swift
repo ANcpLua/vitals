@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import VitalsClaude
 import VitalsCore
 import VitalsKernel
@@ -1103,6 +1104,21 @@ struct SessionLine: Equatable {
     }
 
     var plain: String { segments.map(\.text).joined() }
+
+    /// Without the cells that stand for the gauge.
+    var spoken: String { segments.filter { $0.gauge == nil }.map(\.text).joined().replacing("  ", with: " ") }
+
+    /// The same line for a SwiftUI window. What has no colour of its own takes the one around it.
+    @MainActor
+    var text: Text {
+        segments.reduce(Text(verbatim: "")) { line, segment in
+            guard let gauge = segment.gauge, let drawn = Self.gauge(gauge, color: segment.color, font: .systemFont(ofSize: 11)).image else {
+                let part = Text(verbatim: segment.text)
+                return Text("\(line)\(segment.color == Palette.detail ? part : part.foregroundStyle(Color(nsColor: segment.color)))")
+            }
+            return Text("\(line)\(Text(Image(nsImage: drawn)).baselineOffset(1))")
+        }
+    }
 
     @MainActor
     func attributed(_ font: NSFont) -> NSAttributedString {

@@ -62,7 +62,7 @@ final class DotfilesMenu: NSObject, NSMenuDelegate {
         checking = true
         render()
         Task {
-            results = await Task.detached(priority: .utility) { DotfilesStatus.read() }.value
+            results = await OneAtATime.largePrograms.run { DotfilesStatus.read() }
             checkedAt = Date()
             checking = false
             render()

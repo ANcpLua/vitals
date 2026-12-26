@@ -622,11 +622,7 @@ private struct AgentSwiftUICard: View {
                               style: StrokeStyle(lineWidth: 1, dash: isListed ? [] : [5, 4]))
         )
         .contentShape(RoundedRectangle(cornerRadius: 10))
-        .onTapGesture {
-            withAnimation(.easeInOut(duration: 0.14)) {
-                store.options.toggleExpanded(row.stableID)
-            }
-        }
+        .onTapGesture(perform: toggle)
         .onHover { hovered = $0 }
     }
 
@@ -663,10 +659,23 @@ private struct AgentSwiftUICard: View {
                 .padding(.vertical, 2)
                 .background(Capsule().fill(accentColor.opacity(0.16)))
 
-            Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 14)
+            // A click anywhere on the card does the same; this is the card for the keyboard, VoiceOver and agents.
+            Button(action: toggle) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(["Agent \(model.boardName(row))", model.chatTitle(row)].compactMap(\.self).joined(separator: ", "))
+            .accessibilityValue("\(rowStatus.turnText), \(expanded ? "expanded" : "collapsed")")
+        }
+    }
+
+    private func toggle() {
+        withAnimation(.easeInOut(duration: 0.14)) {
+            store.options.toggleExpanded(row.stableID)
         }
     }
 
@@ -786,10 +795,11 @@ private struct AgentDrawer: View {
             }
 
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                Text(line.plain)
+                line.text
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+                    .accessibilityLabel(line.spoken)
             }
 
             if let resume = model.resumeCommand(row) {
@@ -809,63 +819,71 @@ private struct AgentDrawer: View {
                 .accessibilityLabel("Copy the command that resumes this session")
             }
 
-            HStack(spacing: 8) {
+            // In a narrow column the symbols go before the words do: two buttons that both say "Copy…" are no choice.
+            ViewThatFits(in: .horizontal) {
+                actions(logPath: logPath, exitKey: exitKey).labelStyle(.titleAndIcon)
+                actions(logPath: logPath, exitKey: exitKey).labelStyle(.titleOnly)
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func actions(logPath: String?, exitKey: String?) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                store.copyText(model.copyText(for: row))
+                copiedFlash = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedFlash = false }
+            } label: {
+                Label(copiedFlash ? "Copied" : "Copy", systemImage: copiedFlash ? "checkmark" : "doc.on.doc")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            if let logPath {
                 Button {
-                    store.copyText(model.copyText(for: row))
-                    copiedFlash = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedFlash = false }
+                    store.copyText(logPath)
+                    copiedLogFlash = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedLogFlash = false }
                 } label: {
-                    Label(copiedFlash ? "Copied" : "Copy details", systemImage: copiedFlash ? "checkmark" : "doc.on.doc")
+                    Label(copiedLogFlash ? "Copied" : "Copy log", systemImage: copiedLogFlash ? "checkmark" : "doc.text")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                if let logPath {
-                    Button {
-                        store.copyText(logPath)
-                        copiedLogFlash = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedLogFlash = false }
-                    } label: {
-                        Label(copiedLogFlash ? "Copied" : "Copy log", systemImage: copiedLogFlash ? "checkmark" : "doc.text")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button {
-                        store.revealInFinder([URL(fileURLWithPath: logPath)])
-                    } label: {
-                        Label("Reveal", systemImage: "folder")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                Button {
+                    store.revealInFinder([URL(fileURLWithPath: logPath)])
+                } label: {
+                    Label("Reveal", systemImage: "folder")
                 }
-
-                Spacer()
-
-                if let exitKey {
-                    let exiting = store.exitingKeys.contains(exitKey)
-                    let armed = store.isExitArmed(for: exitKey)
-                    let result = store.exitedMessages[exitKey]
-                    Button {
-                        store.exitClicked(for: row)
-                    } label: {
-                        Label(exiting ? "Exiting…" : armed ? "Exit?" : (result ?? "Exit"), systemImage: "xmark.circle")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(armed ? .orange : .red)
-                    .disabled(exiting)
-                } else if let shadowKey = row.shadowKey {
-                    Button {
-                        store.hideRow(shadowKey)
-                    } label: {
-                        Label("Hide today", systemImage: "eye.slash")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
-            .padding(.top, 4)
+
+            Spacer()
+
+            if let exitKey {
+                let exiting = store.exitingKeys.contains(exitKey)
+                let armed = store.isExitArmed(for: exitKey)
+                let result = store.exitedMessages[exitKey]
+                Button {
+                    store.exitClicked(for: row)
+                } label: {
+                    Label(exiting ? "Exiting…" : armed ? "Exit?" : (result ?? "Exit"), systemImage: "xmark.circle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(armed ? .orange : .red)
+                .disabled(exiting)
+            } else if let shadowKey = row.shadowKey {
+                Button {
+                    store.hideRow(shadowKey)
+                } label: {
+                    Label("Hide today", systemImage: "eye.slash")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
         }
     }
 }

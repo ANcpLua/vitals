@@ -539,7 +539,8 @@ class ChecklistTests(unittest.TestCase):
 
         # Agents pay for every field, so only --audit and --full give the dates.
         shown, dates = with_dates()
-        self.assertEqual(shown, plain | {'addedAt': dates['added'], 'addedBy': {'name': 'Named contributor', 'human': False}})
+        self.assertEqual(shown, plain | {'addedAt': dates['added'], 'addedBy': {'name': 'Named contributor', 'human': False},
+                                         'wordings': []})
         self.assertEqual(self.read('show', key)['items'], [plain])
         # A write in the window, or by a program that leaves the dates alone, counts as the last change.
         self.simulate_ui_human_edit(key, action='checked', item_id=item)
@@ -557,15 +558,72 @@ class ChecklistTests(unittest.TestCase):
         # activity still tells is said, also after the next write.
         file = self.store / f'{key}.json'
         stored = json.loads(file.read_text())
-        self.assertEqual(set(stored['items'][0]), {'id', 'text', 'done', 'forHuman', 'addedAt', 'addedBy', 'changedAt'})
+        self.assertEqual(set(stored['items'][0]),
+                         {'id', 'text', 'done', 'forHuman', 'addedAt', 'addedBy', 'changedAt', 'wordings'})
         for entry in stored['items']:
-            for field in ('addedAt', 'addedBy', 'changedAt'):
+            for field in ('addedAt', 'addedBy', 'changedAt', 'wordings'):
                 entry.pop(field, None)
         file.write_text(json.dumps(stored))
         for written in (self.read('show', key, '--audit'), self.read('add', key, 'Write the notes', '--full')):
             self.assertEqual(written['items'][0], plain | {'done': True})
             self.assertEqual(written['items'][1], {'id': other, 'text': 'Watch the build', 'done': False, 'forHuman': False,
                                                    'changedAt': last['items'][1]['changedAt']})
+
+    def test_an_item_keeps_every_wording(self):
+        key = self.read('create', 'Wordings')['id']
+        item = self.read('add', key, 'Human: choose the day', '--actor', 'First agent')['itemID']
+        plain = {'id': item, 'text': 'Human: choose the day', 'done': False, 'forHuman': True}
+
+        def shown():
+            listed = self.read('show', key, '--audit')
+            return listed['items'][0], {event['text']: event['date'] for event in listed['audit']
+                                         if event.get('itemID') == item and event['action'] in ('added', 'edited')}
+
+        # A tick is no wording, an edit is, and the same text again is not.
+        self.read('check', key, item)
+        self.read('uncheck', key, item)
+        self.assertEqual(shown()[0]['wordings'], [])
+        self.read('edit', key, item, 'Human: choose the release day', '--actor', 'Second agent')
+        self.read('edit', key, item, ' Human: choose the release day ', '--actor', 'Third agent')
+        reworded, dates = shown()
+        first = {'number': 1, 'text': 'Human: choose the day', 'date': dates['Human: choose the day'],
+                 'actor': {'name': 'First agent', 'human': False}}
+        second = {'number': 2, 'text': 'Human: choose the release day', 'date': dates['Human: choose the release day'],
+                  'actor': {'name': 'Second agent', 'human': False}}
+        self.assertEqual(reworded['wordings'], [first, second])
+        # Agents pay for every field, so only --audit and --full give the wordings.
+        self.assertEqual(self.read('show', key)['items'], [plain | {'text': 'Human: choose the release day'}])
+
+        # The activity forgets what the item first said and who reworded it, the item does not.
+        other = self.read('add', key, 'Watch the build')['itemID']
+        for turn in range(128):
+            last = self.read('uncheck' if turn % 2 else 'check', key, other, '--full')
+        self.assertNotIn(item, [event.get('itemID') for event in last['audit']])
+        self.assertEqual(last['items'][0]['wordings'], [first, second])
+        third = self.read('edit', key, item, 'Human: choose the release day, not a Sunday', '--full')['items'][0]['wordings']
+        self.assertEqual([(entry['number'], entry['actor']['name']) for entry in third],
+                         [(1, 'First agent'), (2, 'Second agent'), (3, 'Test agent')])
+
+        # A Vitals from before 2026-12-26 kept no wordings. Once the activity has forgotten them too, the
+        # next edit writes down the text as it found it, without an author, and never under the adder's name.
+        for turn in range(128):
+            last = self.read('uncheck' if turn % 2 else 'check', key, other, '--full')
+        self.assertNotIn(item, [event.get('itemID') for event in last['audit']])
+        file = self.store / f'{key}.json'
+        stored = json.loads(file.read_text())
+        stored['items'][0].pop('wordings')
+        file.write_text(json.dumps(stored))
+        self.assertNotIn('wordings', self.read('show', key, '--audit')['items'][0])
+        late = self.read('edit', key, item, 'Human: choose the release day, a Monday', '--full')['items'][0]
+        self.assertEqual(late['addedBy'], {'name': 'First agent', 'human': False})
+        self.assertEqual(late['wordings'][0], {'number': 1, 'text': 'Human: choose the release day, not a Sunday'})
+        self.assertEqual((late['wordings'][1]['number'], late['wordings'][1]['actor']['name']), (2, 'Test agent'))
+
+        # An agent's removal moves nothing to a folder, so the activity keeps the text, as before.
+        removed = self.read('remove', key, item, '--full')
+        self.assertEqual((removed['audit'][-1]['action'], removed['audit'][-1]['text']),
+                         ('removed', 'Human: choose the release day, a Monday'))
+        self.assertFalse((Path(self.env['HOME']) / 'Downloads').exists())
 
     def test_readers_reject_invalid_cursors(self):
         made = self.read('create', 'Validate revision')

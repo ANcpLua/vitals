@@ -42,7 +42,7 @@ public actor GeminiUsageClient {
         guard let executable = executableOverride ?? Self.resolveExecutable() else {
             return GeminiUsageSnapshot(usage: .notInstalled, capturedAt: now)
         }
-        let result = await Self.runUsageCommand(executable: executable, timeout: timeout)
+        let result = await OneAtATime.largePrograms.run { [timeout] in await Self.runUsageCommand(executable: executable, timeout: timeout) }
         switch result {
         case let .success(data):
             do {
