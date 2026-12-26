@@ -108,6 +108,13 @@ public enum MailRemoval {
     ///   - underway: The keys of mail to web chats whose answer from the relay is out.
     public static func offer(for mail: QueuedMail, relayTakesRetract: Bool, underway: Set<String> = []) -> Offer {
         if mail.isHosted && underway.contains(mail.messageID) { return .underway }
+        // The archive is Alexander's to clear: every mail in it can go, also a record that
+        // agent-mail wrote itself (`queue_drop` in its `mail_bridge.py`, dotfiles c0f8e29).
+        if mail.place == .neverRead || mail.place == .maybeRead {
+            return mail.messageID.isEmpty
+                ? .refused("This mail has no ID, so agent-mail cannot be told which one to remove.")
+                : .offered
+        }
         guard mail.kind.isPeerMail else {
             return .refused("agent-mail wrote this record itself. Only a chat's own mail can be taken back.")
         }
@@ -137,6 +144,8 @@ public enum MailRemoval {
             guard mail.isHosted else { return .offered }
             return relayTakesRetract ? .offered
                 : .refused("Mail to a web chat can be taken back only while the relay link is on and its relay knows how.")
+        case .neverRead, .maybeRead:
+            return .offered
         }
     }
 
@@ -254,9 +263,11 @@ public enum MailRemoval {
     /// - Parameter keepsRemoved: agent-mail on this Mac keeps a removed mail for Undo: its store
     ///   has the column for it. An agent-mail from before 2026-12-26 deletes the mail at once.
     public static func question(for mail: QueuedMail, keepsRemoved: Bool) -> String {
-        let ask = "Remove it before \(mail.recipient) reads it?"
+        let ask = mail.isArchived ? "Remove it from your archive?" : "Remove it before \(mail.recipient) reads it?"
         guard keepsRemoved else { return ask + " This cannot be undone." }
         let undo = " You can undo it for \(undoMinutes) minutes."
+        // Nobody waits for mail in the archive: agent-mail told its asker when it archived it.
+        if mail.isArchived { return ask + undo + " Nobody is told." }
         // Alexander's own request tells nobody: they see the removal themselves.
         guard mail.kind == .request, mail.senderID != "human:local" else { return ask + undo + " Nobody is told." }
         return ask + undo + " After that \(mail.sender), which asked for an answer, is told if its chat is still there."
@@ -264,13 +275,33 @@ public enum MailRemoval {
 
     /// What the window says of an opened mail that is no longer in the queue. Vitals knows why
     /// only where Alexander's removal took the mail out.
-    /// - Parameter removed: `wasRemoved` of that mail.
-    public static func departure(removed: Bool) -> (word: String, symbol: String, sentence: String) {
-        removed
+    /// - Parameters:
+    ///   - removed: `wasRemoved` of that mail.
+    ///   - archived: The mail was in the archive, which no chat reads and only Alexander clears.
+    public static func departure(removed: Bool, archived: Bool = false) -> (word: String, symbol: String, sentence: String) {
+        if archived {
+            return removed
+                ? ("removed", "trash", "No longer in your archive: you removed it.")
+                : ("not listed now", "ellipsis.circle",
+                   "Not among the archived mail that is listed now. This is the text as Vitals last saw it.")
+        }
+        return removed
             ? ("removed", "trash", "No longer in the queue: you removed it.")
             : ("left the queue", "checkmark.circle",
                "No longer in the queue: its chat has read it, or it was answered or taken back. "
                    + "This is the text as Vitals last saw it.")
+    }
+
+    /// What the window says after an attempt on this mail. Mail in the archive has no chat that
+    /// could still read it, so its sentences name the archive.
+    public static func sentence(of outcome: Outcome, for mail: QueuedMail) -> String {
+        guard mail.isArchived else { return outcome.sentence(recipient: mail.recipient) }
+        switch outcome {
+        case .removed: return "Removed from your archive."
+        case .restored: return "Put back into your archive."
+        case .gone: return "This mail is no longer in your archive. Nothing was removed now."
+        default: return outcome.sentence(recipient: mail.recipient)
+        }
     }
 
     public static func departure(after outcome: Outcome?) -> (word: String, symbol: String, sentence: String) {

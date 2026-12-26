@@ -234,6 +234,26 @@ press with Space replaces the button, the keyboard goes on to what follows: from
 **Keep**, so that a second Space removes nothing, from **Keep** back to **Remove…**, from
 **Show the whole long message** to the text, and from **Undo** to the list.
 
+**Show the archive** in the window's head turns the window to your archive, and **Show the
+queue** turns it back. A day after a chat ended, agent-mail moves the mail it had not read into
+the archive (since 2026-12-26). No chat reads it there, and nothing but you removes it. The line
+beside the button says how many mails the archive holds and how many of them were never read.
+The archive has three lists, each with the mail archived last first:
+
+- **Never read**: messages that were never put before their chat. The row says `never read`
+  beside a closed envelope with a dot.
+- **Shown, maybe read**: messages that were put before their chat at least once, while the
+  chat's log shows no trace of them. The row says `maybe read` beside an eye.
+- **Automatic notes**: agent-mail's own records, and notes that wake nobody, such as a start
+  note. Each says `never read` or `maybe read` as well.
+
+**Remove…** works there as in the queue, and on every mail, also on a record agent-mail wrote:
+the mail stands under **Removed, can be put back** for 10 minutes, **Undo** puts it back into
+the archive, and nobody is told. The window reads the archive's mail only while it shows the
+archive, and at most the 500 mails archived last; the count beside the button is of all of
+them. Nothing of the archive is in `vitals mail-queue` or reaches the relay, so no agent and no
+web chat can list it. `agent-mail _archive` in your own terminal prints the same mail.
+
 An agent reads the same list with `vitals mail-queue`: the lists in the window's order, both
 names of each chat, the words on each row and the sentence that says where the mail is, as
 JSON. A mail you removed is in the group `removed` with `undoUntil`, the time until which Undo
@@ -248,7 +268,8 @@ anything was written and reads again only then; a covered or closed window does 
 To try the window without the agents' mail, point Vitals at a test queue and restart it. The
 button's state and the window's title say **test queue** while it is set. **Remove…** and
 **Undo** then run agent-mail on that folder alone, and mail to a web chat cannot be taken back
-there, because the test queue has no relay.
+there, because the test queue has no relay. Its archive holds five invented mails of a chat
+that ended.
 
 ```sh
 swift run selftest mail-queue-fixture /absolute/folder      # add a number for so many more unread notes
