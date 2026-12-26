@@ -152,7 +152,11 @@ final class LauncherView: NSView {
 @MainActor
 final class LauncherButton: NSView {
     var entry: LauncherEntry {
-        didSet { apply() }
+        didSet {
+            // The open menu hands the same entries in with every reading, and drawing a symbol is the dear part.
+            if (entry.id, entry.name, entry.caption) != (oldValue.id, oldValue.name, oldValue.caption)
+                || entry.face != oldValue.face || entry.status != oldValue.status { apply() }
+        }
     }
 
     /// Runs before the feature opens: the menu closes.

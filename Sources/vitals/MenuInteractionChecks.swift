@@ -174,6 +174,15 @@ enum MenuInteractionChecks {
                 if let title = titles[name], !shown.contains(where: { $0.hasPrefix(title) && !$0.hasPrefix(name) }) {
                     throw CommandError.failure("\(name) does not say what it is about: \(shown).")
                 }
+                // A reading that changes nothing about a closed card leaves its layers alone.
+                if !expanded {
+                    let before = card.drawings
+                    card.update(row, model: model, expanded: false, attached: attached.contains(row.stableID))
+                    guard card.drawings == before else { throw CommandError.failure("\(name) is drawn again although nothing changed.") }
+                    card.update(row, model: model, expanded: false, attached: !attached.contains(row.stableID))
+                    guard card.drawings == before + 1 else { throw CommandError.failure("\(name) looks as before although it changed.") }
+                    card.update(row, model: model, expanded: false, attached: attached.contains(row.stableID))
+                }
                 // The command that opens the conversation again carries the ID of the running session.
                 if let session = row.session {
                     var copied: String?
