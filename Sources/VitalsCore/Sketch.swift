@@ -216,14 +216,23 @@ public enum SketchText {
         hasScreenshot ? "Sketch and screen photo are on the clipboard." : "Sketch is on the clipboard (strokes only: \(reason))."
     }
 
-    /// One block for each display that has marks: a head line, where the numbers are measured from, a line
-    /// for each mark and the path of the picture.
-    public static func text(_ record: SketchRecord, folder: String, timeZone: TimeZone = .current) -> String {
+    /// One line for a list of the kept sketches.
+    public static func line(_ record: SketchRecord, folder: String, timeZone: TimeZone = .current) -> String {
+        "Sketch \(record.number) · \(stamp(record.date, timeZone)) · \(count(record.marks.count)) · \(folder)"
+    }
+
+    private static func stamp(_ date: Date, _ timeZone: TimeZone) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        let when = formatter.string(from: record.date)
+        return formatter.string(from: date)
+    }
+
+    /// One block for each display that has marks: a head line, where the numbers are measured from, a line
+    /// for each mark and the path of the picture.
+    public static func text(_ record: SketchRecord, folder: String, timeZone: TimeZone = .current) -> String {
+        let when = stamp(record.date, timeZone)
         func whole(_ value: Double) -> Int { Int(value.rounded()) }
 
         var blocks: [String] = []

@@ -64,6 +64,8 @@ func runSketchChecks() {
         """
     let text = SketchText.text(strokesOnly, folder: "/tmp/sketch", timeZone: utc)
     expect(text == expected, "the text of a sketch on two displays reads\n\(text)")
+    expect(SketchText.line(strokesOnly, folder: "/tmp/sketch", timeZone: utc) == "Sketch 7 · 2026-12-26 06:45 · 2 marks · /tmp/sketch",
+           "the line of a kept sketch reads \(SketchText.line(strokesOnly, folder: "/tmp/sketch", timeZone: utc))")
     let photographed = SketchRecord(number: 8, date: date, screens: screens, marks: [marks[0]], images: [images[0]], hasScreenshot: true)
     let withPhoto = SketchText.text(photographed, folder: "/tmp/sketch", timeZone: utc)
     expect(withPhoto.hasSuffix("Image: /tmp/sketch/display-1.png") && !withPhoto.contains("Display 2"),
