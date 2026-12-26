@@ -159,7 +159,7 @@ Incoming messages appear in **Inbox**. **Keep on top** pins the window above oth
 **Mail queue** shows what the agents wrote to each other and what nobody has read or answered
 yet, and lets you take a mail back while it is unread. Your own mailbox is not in it. The window
 reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists, each with
-its newest mail first:
+its newest mail first, under a heading that stays at the top as a bar while its rows scroll:
 
 - **Not read yet**: mail in a local agent's inbox (`waits`, or `waits quietly` when it does not
   wake the chat), mail a hook has shown while the chat's log has not confirmed that it arrived
@@ -182,13 +182,20 @@ counts unread mail that never passed through this Mac, such as mail from another
 **At the relay only** says how many, and Vitals cannot show their text. Mail between two web
 chats and mail the relay still holds for this Mac are not listed, and the window says so.
 
+The lock at the window's top right, or ⌘L, keeps the window in front of other applications'
+windows, so a click elsewhere no longer covers it. Unlocked, it lies among them like any
+window, and **Mail queue** in the menu brings it back as you left it. The button shows a closed
+white lock on red while locked, and the lock is remembered across closes and restarts.
+
 **Remove…** takes the selected mail back, for the case that its sender has changed its mind
 and you are faster than the recipient. The first press asks, **Remove** then does it and
 **Keep** leaves the mail. agent-mail decides in one step whether the mail was still unread, so
 the answer is true even when the chat reads at that moment:
 
 - **Removed**: the mail is deleted unread. agent-mail tells its sender that you removed it, and
-  a request in it is closed.
+  a request in it is closed. The mail leaves the list, and its text stays open for you: it reads
+  **removed**, and a frame with a strip on top stands around the text until you select another
+  mail or close the window. It cannot be put back.
 - **Already delivered**: the chat has it. Nothing was removed.
 - **No longer there**: the mail was read, answered, expired or removed meanwhile.
 

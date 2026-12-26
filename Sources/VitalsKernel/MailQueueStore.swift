@@ -73,6 +73,15 @@ public final class MailQueueStore: @unchecked Sendable {
         return directory.appendingPathComponent("mail.sqlite")
     }
 
+    /// The app's preferences, for a `vitals` that is not the app. Started through the link in
+    /// `~/.local/bin`, the command is a tool without a bundle, and its `.standard` is the domain
+    /// `vitals`, which lacks what `defaults write dev.ancplua.vitals` set: on 2026-12-26
+    /// `vitals mail-queue` read the real queue there while the window showed the test queue.
+    /// Inside the bundle that domain is `.standard`, and `UserDefaults` makes no second object
+    /// for it by name.
+    public static let appDomain = "dev.ancplua.vitals"
+    public static var appDefaults: UserDefaults { UserDefaults(suiteName: appDomain) ?? .standard }
+
     /// The store the app reads: agent-mail's, or the invented one that `MailQueueStoreDirectory` names.
     public static func configured(_ defaults: UserDefaults = .standard) -> (url: URL, isTest: Bool) {
         guard let path = defaults.string(forKey: directoryKey), path.hasPrefix("/") else {

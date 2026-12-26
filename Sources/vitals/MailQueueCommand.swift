@@ -45,7 +45,7 @@ enum MailQueueCommand {
             return
         }
         guard arguments.isEmpty else { throw CommandError.usage("mail-queue") }
-        let configuration = MailQueueStore.configured()
+        let configuration = MailQueueStore.configured(MailQueueStore.appDefaults)
         // The window takes what Alexander took back and the relay has not answered for from this file.
         let waiting = configuration.isTest
             ? MailRetractionStore(url: configuration.url.deletingLastPathComponent().appendingPathComponent("mail-retractions.json"))
