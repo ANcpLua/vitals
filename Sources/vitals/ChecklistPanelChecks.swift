@@ -519,7 +519,7 @@ extension ChecklistPanel {
         // A second project, a list without one, one that is all ticked and one that is finished.
         let gardener = ChecklistActor(name: "garden-agent", human: false)
         var others = try [("Example: water the beds", "~/Projects/garden"), ("Example: order the seeds", "~/Projects/garden"),
-                          ("Example: buy stamps", ""), ("Example: mend the fence", "~/Projects/garden"),
+                          ("Buy stamps", ""), ("Example: mend the fence", "~/Projects/garden"),
                           ("Example: last year's harvest", "~/Projects/garden")].enumerated().map { number, list -> WorkChecklist in
             var made = try WorkChecklist(title: list.0, workspace: list.1, actor: list.1.isEmpty ? helper : gardener,
                                          date: ago(days: Double(400 + number)))

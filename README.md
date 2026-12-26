@@ -22,9 +22,8 @@ can list it and an agent operates the same menu and windows as you
 
 A click on the readings in the menu bar opens the menu. It holds three things: the launcher grid of
 buttons, the Claude and Gemini usage block with the **Agents** board, and **Quit Vitals**.
-When two or more platforms have visible agents matching the active filter (**Claude Code**, **agy**, **claude.ai**, **gemini.google.com**),
-**Agents** groups them into side-by-side platform columns (with the 352pt launcher grid beside the quota panel at the top);
-switching to single-column list mode or having only one visible platform uses the 388pt single-column layout, with no **Show n more sessions** fold button.
+The launcher stands on the left, the quotas beside it, and below them **Agents** has a column for each platform
+with agents that match the filter (**Claude Code**, **agy**, **claude.ai**, **gemini.google.com**). This is the only layout.
 
 Each button opens its feature in a window of its own and shows the feature's state without
 opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! wants a look,
@@ -121,7 +120,8 @@ or a banner with one of the system sounds, which plays when you choose it. The b
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
 to yourself in Vitals stays quiet; one a web chat puts in front of you is announced.
 
-**Message agents…** opens your mailbox, `@human`. Select one or several addresses, or choose
+**Message agents…** opens your mailbox, `@human`. The recipients are the cards of the **Agents** window, grouped
+like there; a card's **›** shows its long address and folder. Select one or several, or choose
 **All agents**, which mails every agent under **Can be reached** directly, idle ones included.
 Only an agent that agent-mail can deliver to stands there, and each row says how the mail gets to
 it: a working agent reads it at its next step, **Mail wakes it** for an idle one with a waiter,
@@ -237,6 +237,10 @@ while the relay link is on and its relay takes mail back. There is no button for
 chat was shown, for held and stopped mail, which **Waiting for you** decides, and for
 agent-mail's own records such as a dead letter; the window says why in each case.
 
+**Message** on an agent's card, in the menu and in the **Agents** window, opens **Message agents** with that agent
+ticked and a text that asks for a single dot, which keeps its cache warm. Nothing goes out before **Send**, and a
+text you had begun there stays. For a helper the button is among its details.
+
 **Message @agent** writes to the recipient about the selected mail (since 2026-12-26). It opens
 **Message agents** with that agent ticked and a line that names the mail by sender, time and ID.
 The line quotes nothing, because under your signature another agent's words would read as yours.
@@ -346,7 +350,7 @@ A main agent, one that nobody stands above, is a card: a semantic left accent ba
 
 The **Clean** default scope keeps the list calm while keeping everything reachable in one click:
 - Non-detached Claude Code sessions waiting on a cold prompt cache sit behind **`+N cold`** with a two-click **`Close N`** pill beside it: the first click asks, the second ends those sessions and copies the handoff prompt (how many were closed and why, each one's name, folder, log files and resume line, and the task to read the logs, find what is unfinished or forgotten, and remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it). **Exit** on a cold Claude card copies the same prompt for that session.
-- Switching to **`All N`** shows every agent; the layout toggle (**`List`** with a list icon in wide multi-column mode, switching to an icon-only columns toggle at 388pt in single-column list mode, and hidden when fewer than two platforms are visible) switches between side-by-side platform columns (**Claude Code**, **agy**, **claude.ai**, **gemini.google.com**) and a single vertical list; **`Details` / `Compact`** toggles every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, an icon-only columns/list segmented picker, the same filters and cards, plus **Reveal** to jump to a transcript `.jsonl` in Finder.
+- Switching to **`All N`** shows every agent; **`Details`** opens and closes every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, the same filters and cards, plus **Reveal** to jump to a transcript `.jsonl` in Finder.
 - **`Copy all`** always exports **every** agent (cold sessions too) with full labeled headers (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). The quick **Copy** icon gives the same full record for that one agent.
 
 **Needs you** marks a blocked turn. **Asks you** marks a pending question
