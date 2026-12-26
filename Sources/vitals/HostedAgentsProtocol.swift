@@ -30,9 +30,40 @@ enum HostedAgentsProtocol {
     }
 
     static func json(_ value: some Encodable) throws -> Any {
+        try JSONSerialization.jsonObject(with: data(value))
+    }
+
+    private static func data(_ value: some Encodable) throws -> Data {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        return try JSONSerialization.jsonObject(with: encoder.encode(value))
+        return try encoder.encode(value)
+    }
+
+    /// The frame with every checklist. It goes out after each write to one of them, and they were 116
+    /// lists with 2 MB of JSON on 2026-12-10, so a list is encoded again only when it has a new revision.
+    struct ChecklistsFrame {
+        private var encoded: [String: (revision: Int, json: Data)] = [:]
+        private(set) var encodings = 0
+
+        mutating func text(_ lists: [WorkChecklist]) throws -> String {
+            var kept: [String: (revision: Int, json: Data)] = [:]
+            var frame = Data(#"{"type":"checklists","checklists":["#.utf8)
+            for (index, list) in lists.enumerated() {
+                var entry = encoded[list.id]
+                if entry?.revision != list.revision {
+                    entry = (list.revision, try HostedAgentsProtocol.data(mirror(list)))
+                    encodings += 1
+                }
+                guard let entry else { continue }
+                kept[list.id] = entry
+                if index > 0 { frame.append(44) }
+                frame.append(entry.json)
+            }
+            encoded = kept
+            frame.append(Data("]}".utf8))
+            guard frame.count <= maxFrameBytes else { throw RelayError.frameTooLarge }
+            return String(decoding: frame, as: UTF8.self)
+        }
     }
 
     /// A checklist as the relay mirrors it: with the activity, from which it answers a web chat's

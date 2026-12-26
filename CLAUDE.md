@@ -11,6 +11,14 @@ registry entries, clipboard contents, transcripts and checklist data on the Mac.
 | Install on a new Mac, restore a registry or configure provider checks | [Setup and recovery](docs/agent-setup.md) |
 | Change shell tools, agent settings, skill discovery or machine deployment | `~/.local/share/chezmoi/home/.chezmoitemplates/mac.md` in the dotfiles source, which renders `~/.claude/CLAUDE.md` and `~/.gemini/GEMINI.md` |
 
+## The core is sealed
+
+Vitals may cost 5 % of one CPU core and 500 MB, for all of it, whatever anybody builds into it
+([Definition of Done](docs/definition-of-done.md)). `core/` holds that limit and is sealed: a changed
+byte there stops the build with "THE VITALS CORE IS SEALED". Do not edit `core/`, and do not write a new
+seal. Undo the change with `git restore --source=origin/main --staged --worktree -- core/`. A new feature
+is an adapter, a folder with two small files: [adapters/README.md](adapters/README.md).
+
 ## Code
 
 [Package.swift](Package.swift) defines the modules and dependencies. Keep decisions in
@@ -43,7 +51,8 @@ Vitals needs macOS 27.0 (since 2026-12-09), so the code uses its API without ava
 checks. The [public CI workflow](.github/workflows/ci.yml) runs `./pack.sh check` on
 GitHub's `xcode-27` runner (macOS 27 on arm64) for each pushed revision. Use that command
 for a local release check. For a runtime or installer change, `./install.sh` runs the same
-full gate before installing the signed bundle. Exercise the changed surface through the
+full gate before installing the signed bundle. Both leave out the core's four minutes of real processes
+when the core is the installed one. Exercise the changed surface through the
 installed app. For docs-only changes, verify the paths, commands and examples against source.
 
 A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.

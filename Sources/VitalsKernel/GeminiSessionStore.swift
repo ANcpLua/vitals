@@ -463,7 +463,8 @@ public enum GeminiSessionStore {
         return directories
     }
 
-    /// Reads currently open Antigravity CLI conversations via `presence/<uuid>.lock` `flock` state,
+    /// Reads currently open Antigravity CLI conversations via the `presence/<uuid>.lock` files that a
+    /// running agy has open and holds an `flock` on,
     /// plus active or agent-mail-tracked detached conversations hosted by a live shared local CLI server.
     public static func loadAntigravity(
         home: GeminiHome = GeminiHome(),
@@ -476,23 +477,21 @@ public enum GeminiSessionStore {
     ) -> [GeminiSession] {
         let fm = FileManager.default
         let sharedServer = liveSharedServer(home: home, agyPIDs: agyPIDs)
-        let entries = (try? fm.contentsOfDirectory(
-            at: home.presenceDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        )) ?? []
-
-        let lockFiles = entries.filter { $0.pathExtension == "lock" }
+        // A lock is held through an open file, so only what a running agy has open can be a conversation.
+        // agy leaves the files of ended ones behind: 361 on the Mac on 2026-12-24, and opening each of them
+        // in every scan was an eighth of all that Vitals cost.
+        let owners = agyPIDs.isEmpty ? [:] : pidsByLockPath(agyPIDs, home.presenceDirectory)
         var activeIDs: [String] = []
         var lockedLower = Set<String>()
         var lockDates: [String: Date] = [:]
         var lockPaths: [String: String] = [:]
-        for file in lockFiles {
+        for path in owners.keys.sorted() {
+            let file = URL(fileURLWithPath: path)
             let id = file.deletingPathExtension().lastPathComponent
-            guard !id.isEmpty, isLockHeld(file) else { continue }
+            guard !id.isEmpty, !id.hasPrefix("."), isLockHeld(file) else { continue }
             activeIDs.append(id)
             lockedLower.insert(id.lowercased())
-            lockPaths[id] = canonicalPath(file)
+            lockPaths[id] = path
             if let mtime = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
                 lockDates[id] = mtime
             }
@@ -570,7 +569,6 @@ public enum GeminiSessionStore {
         let childrenByRoot = summaryState.childrenByRoot
         guard !topLevelIDs.isEmpty else { return [] }
 
-        let owners = agyPIDs.isEmpty ? [:] : pidsByLockPath(agyPIDs, home.presenceDirectory)
         let settingsModel = (try? Data(contentsOf: home.settingsURL)).flatMap(GeminiSessionParser.parseSettingsModel)
 
         var sessions: [GeminiSession] = []

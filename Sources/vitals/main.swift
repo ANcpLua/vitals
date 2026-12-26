@@ -72,6 +72,14 @@ do {
             catch { Printer.err(error.localizedDescription); exit(1) }
         }
         dispatchMain()
+    case "adapters":
+        Task { @MainActor in
+            do { try await AdaptersCommand.run(arguments); exit(0) }
+            catch let CommandError.usage(syntax) { Printer.err("usage: vitals " + syntax); exit(2) }
+            catch let CommandError.failure(reason) { Printer.err(reason); exit(1) }
+            catch { Printer.err(error.localizedDescription); exit(1) }
+        }
+        dispatchMain()
     case "dotfiles": exit(DotfilesCLI.run(arguments: arguments))
     case "placement": try PlacementCommand.run(arguments)
     case "sessions-preview": try PreviewCommands.sessions(arguments)
@@ -124,7 +132,7 @@ do {
         controller.start()
         withExtendedLifetime(controller) { application.run() }
     default:
-        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
+        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | adapters [DIRECTORY] | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | bar]")
     }
 } catch let CommandError.usage(syntax) {
     Printer.err("usage: vitals \(syntax)")

@@ -57,16 +57,19 @@ final class ClaudeMonitor {
     private var usageSuspended = false
 
     private var lastScan: Scan?
+    private var recent: (until: ContinuousClock.Instant, model: ClaudeSectionModel)?
     private var peers: [AgentMailPeer] = []
     /// The mail roster, nil until agent-mail has answered once.
-    private(set) var roster: [AgentMailPeer]?
+    private(set) var roster: [AgentMailPeer]? { didSet { recent = nil } }
     /// Signed in, but in no reading yet.
-    private var awaited: Set<String> = []
+    private var awaited: Set<String> = [] { didSet { recent = nil } }
     private var pendingQuestions: Set<String> = []
     private let observer = SessionRegistryObserver()
     private var registryDirty = true
     private var registryEvent: Task<Void, Never>?
     private var lastScanStarted: ContinuousClock.Instant?
+    /// The guard outside of the app asks Vitals to use less, so what can wait does.
+    var isSlowed = false
     private var soughtInVain: Set<String> = []
     private var cacheReleaseTask: Task<Void, Never>?
     private var detailsDirty = true
@@ -95,7 +98,7 @@ final class ClaudeMonitor {
             awaited = missing.subtracting(soughtInVain)
             if !awaited.isEmpty { hurry() }
         }
-        onChange?()
+        changed()
     }
 
     /// Who signed in, by session, and is in no reading.
@@ -114,7 +117,7 @@ final class ClaudeMonitor {
     func setPendingQuestions(_ names: Set<String>) {
         guard pendingQuestions != names else { return }
         pendingQuestions = names
-        onChange?()
+        changed()
     }
 
     var refreshHint: String {
@@ -148,14 +151,14 @@ final class ClaudeMonitor {
     /// What **+** or **×** changed in Active Sessions: draws the block again from local data, without
     /// asking the usage endpoint.
     func shadowChanged() {
-        onChange?()
+        changed()
     }
 
     func manualRefresh() {
         usageSuspended = false
         refreshTelemetry(forceCredentialReload: true)
         refreshGeminiUsage(force: true)
-        onChange?()
+        changed()
     }
 
     private func refreshGeminiUsage(force: Bool) {
@@ -173,7 +176,7 @@ final class ClaudeMonitor {
             let decision = GeminiUsageAlerts.evaluate(snapshot: snapshot, previous: geminiAlertState)
             geminiAlertState = decision.state
             for alert in decision.triggered { Notifier.deliver(alert) }
-            onChange?()
+            changed()
         }
     }
 
@@ -196,14 +199,28 @@ final class ClaudeMonitor {
             for alert in decision.triggered { Notifier.deliver(alert) }
             // Refresh can re-enable usage while a status-only poll is in flight.
             if !includeUsage && !usageSuspended { refreshTelemetry() }
-            onChange?()
+            changed()
         }
     }
 
     var statusByPeerName: [String: AgentRowStatus] { model().statusByPeerName }
     var mailActivity: AgentMailActivity { model().mailActivity }
 
+    private func changed() {
+        recent = nil
+        onChange?()
+    }
+
+    /// One change asks for the model up to six times, for agent-mail, the windows and the menu. They
+    /// get the same one; the ages in it are at most a tenth of a second old.
     func model() -> ClaudeSectionModel {
+        if let recent, ContinuousClock.now < recent.until { return recent.model }
+        let model = buildModel()
+        recent = (ContinuousClock.now + .milliseconds(100), model)
+        return model
+    }
+
+    private func buildModel() -> ClaudeSectionModel {
         let telemetry = telemetry ?? ClaudeTelemetrySnapshot(
             health: ClaudeHealth(level: .unavailable, label: "PENDING", detail: ""),
             usage: .unavailable("Fetching usage…"), capturedAt: .distantPast)
@@ -274,6 +291,7 @@ final class ClaudeMonitor {
             do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(10)) } catch { return }
             guard let self, !self.isVisible() else { return }
             self.transcriptScanner.clearCache()
+            Task.detached(priority: .utility) { [transcriptLedger = self.transcriptLedger] in transcriptLedger.release() }
             GeminiSessionStore.clearCaches()
             self.detailsDirty = true
             self.cacheReleaseTask = nil
@@ -285,7 +303,7 @@ final class ClaudeMonitor {
         detailsDirty = true
         guard isVisible(), registryEvent == nil else { return }
         let delay = ScanPace.delay(pause: isMenuOpen() ? ScanPace.menu : ScanPace.window,
-                                   sinceLast: lastScanStarted.map { $0.duration(to: .now) })
+                                   sinceLast: lastScanStarted.map { $0.duration(to: .now) }, slowed: isSlowed)
         registryEvent = Task { [weak self] in
             do { try await Task.sleep(for: delay, tolerance: delay / 10) } catch { return }
             self?.registryEvent = nil
@@ -345,7 +363,7 @@ final class ClaudeMonitor {
                 registryDirty = true
                 detailsDirty = true
             }
-            onChange?()
+            changed()
             if !awaited.isEmpty { hurry() } else if detailsDirty && isVisible() { invalidate(discovery: registryDirty) }
         }
     }
@@ -515,7 +533,7 @@ final class ClaudeMonitor {
             guard let self else { return }
             pullRequestFetchInFlight = false
             pullRequests.merge(statuses) { _, new in new }
-            onChange?()
+            changed()
         }
     }
 }

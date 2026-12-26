@@ -70,6 +70,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         static let roster = Self(rawValue: 2)
         static let mailBridge = Self(rawValue: 4)
         static let rules = Self(rawValue: 8)
+        static let states = Self(rawValue: 16)
     }
 
     /// How often one connection hands the relay's answer about a mail taken back to agent-mail
@@ -109,7 +110,11 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         database: database, includeInbox: false, includeBridgeChanges: true, coalesce: .milliseconds(250)
     ) { [weak self] roster, bridgeChanged in
         guard let self else { return }
-        if roster { self.rosterPace.request() }
+        switch roster {
+        case .names: self.namesPace.request()
+        case .states: self.statesPace.request()
+        case nil: break
+        }
         guard bridgeChanged else { return }
         if let connection = self.connection {
             connection.mark(.mailBridge)
@@ -117,8 +122,12 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
             self.scheduleOfflineBridgeSync()
         }
     }
-    /// Runs all day, and each push runs agent-mail once. Mail does not wait for it.
-    private lazy var rosterPace = Paced { [rosterPause] in rosterPause } action: { [weak self] in self?.connection?.mark(.roster) }
+    /// Both run all day. agent-mail is started for a name, a role or a sign-out only; who works and who waits is read
+    /// from its database. Mail does not wait for either.
+    private lazy var namesPace = Paced { [rosterPause] in min(ScanPace.names, rosterPause) } action: { [weak self] in
+        self?.connection?.mark(.roster)
+    }
+    private lazy var statesPace = Paced { [rosterPause] in rosterPause } action: { [weak self] in self?.connection?.mark(.states) }
     private let rosterPause: Duration
     private var loop: Task<Void, Never>?
     private var backoff: Task<Void, Never>?
@@ -171,7 +180,8 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         retracts.linkSaid(retract: false)
         monitor.cancel()
         rosterWatch.stop()
-        rosterPace.reset()
+        namesPace.reset()
+        statesPace.reset()
         checklistWatch?.cancel()
         checklistWatch = nil
         backoff?.cancel()
@@ -252,7 +262,9 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
                 request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
                 let connected = HostedAgentsConnection(request: request, store: store, mail: mail,
                                                        bridge: bridge, linkStore: linkStore, database: database,
-                                                       retracts: retracts, onReady: { onStatus($0) })
+                                                       retracts: retracts,
+                                                       states: { [weak self] in self?.rosterWatch.states },
+                                                       onReady: { onStatus($0) })
                 connection = connected
                 let activeSince = ContinuousClock.now
                 await connected.run()
@@ -305,10 +317,13 @@ private final class HostedAgentsConnection {
     /// nil before that frame and for a relay that names none.
     private var relayBlobMax: Int?
     private var lastRoster: [AgentMailReachablePeer]?
+    private var roster = MailReachableRoster()
+    private let states: () -> [MailInboxState]?
     private var lastRules: HostedRules?
     private var rulesSignature: [String] = []
     private var lastInbound = ContinuousClock.now
     private var sentRevisions: [String: Int] = [:]
+    private var checklistsFrame = Wire.ChecklistsFrame()
     private var onReady: ((Date) -> Void)?
     private var mailWaits: [String: Task<Void, Never>] = [:]
     private var closed = false
@@ -318,7 +333,8 @@ private final class HostedAgentsConnection {
 
     init(request: URLRequest, store: ChecklistStore, mail: AgentMailClient,
          bridge: AgentMailBridge, linkStore: AgentMailLinkStore, database: MailDatabase,
-         retracts: MailRetractCenter, onReady: @escaping (Date) -> Void) {
+         retracts: MailRetractCenter, states: @escaping () -> [MailInboxState]?,
+         onReady: @escaping (Date) -> Void) {
         self.retracts = retracts
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
@@ -331,6 +347,7 @@ private final class HostedAgentsConnection {
         self.bridge = bridge
         self.linkStore = linkStore
         outboundReader = MailDatabaseReader(url: database.url)
+        self.states = states
         self.onReady = onReady
     }
 
@@ -415,6 +432,13 @@ private final class HostedAgentsConnection {
         try await Task.detached(priority: .utility) { [store] in try store.lists() }.value
     }
 
+    /// The inboxes that read mail now. agent-mail runs for `named`, and when one reads mail that it has not named yet.
+    private func reachablePeers(named: Bool) async throws -> [AgentMailReachablePeer] {
+        if !named, let peers = states().flatMap(roster.current) { return peers }
+        let answer = try await mail.reachableRoster()
+        return roster.learn(answer)
+    }
+
     private func writeFrames() async {
         do {
             let initialLists = try await loadChecklists()
@@ -426,7 +450,7 @@ private final class HostedAgentsConnection {
                 HostedAgentsLink.log.error("Initial checklist bridge replay failed: \(error.localizedDescription, privacy: .public)")
             }
             let lists = (try? await loadChecklists()) ?? initialLists
-            let peers = try await mail.reachableRoster()
+            let peers = try await reachablePeers(named: true)
             // The relay serves the Mac's rules to hosted chats (`mac_rules`). They ride in the
             // snapshot, which a relay build without that tool ignores.
             rulesSignature = HostedRules.signature()
@@ -460,12 +484,12 @@ private final class HostedAgentsConnection {
                     let refreshed = (try? await loadChecklists()) ?? lists
                     let revisions = Dictionary(uniqueKeysWithValues: refreshed.map { ($0.id, $0.revision) })
                     if revisions != sentRevisions {
-                        try await send(Wire.encode("checklists", fields: ["checklists": try Wire.json(refreshed.map(Wire.mirror))]))
+                        try await send(checklistsFrame.text(refreshed))
                         sentRevisions = revisions
                     }
                 }
-                if changes.contains(.roster) {
-                    let peers = try await mail.reachableRoster()
+                if !changes.isDisjoint(with: [.roster, .states]) {
+                    let peers = try await reachablePeers(named: changes.contains(.roster))
                     if peers != lastRoster {
                         try await send(Wire.encode("roster", fields: ["roster": try Wire.json(peers)]))
                         lastRoster = peers

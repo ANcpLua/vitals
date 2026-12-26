@@ -213,6 +213,22 @@ enum HostedAgentsChecks {
             throw CommandError.failure("The snapshot does not name blob_max 262144: \(snapshot)")
         }
 
+        // The frame with every checklist says what encoding all of them says, and encodes only what changed.
+        let agent = ChecklistActor(name: "Test agent", human: false)
+        var lists = try (1...4).map { try WorkChecklist(title: "List \($0) \"ä/b\"", workspace: "/example", actor: agent) }
+        var frame = Wire.ChecklistsFrame()
+        for change in 0..<3 {
+            if change > 0 { try lists[change].add("Step \(change)", actor: agent) }
+            if change == 2 { lists.remove(at: 0) }
+            let whole = try object(Wire.encode("checklists", fields: ["checklists": Wire.json(lists.map(Wire.mirror))]))
+            guard try object(frame.text(lists)) as NSDictionary == whole as NSDictionary, frame.encodings == 4 + change else {
+                throw CommandError.failure("The checklists frame after \(change) changes differs, or encoded \(frame.encodings) lists.")
+            }
+        }
+        guard try object(frame.text([]))["checklists"] as? [String] == [] else {
+            throw CommandError.failure("The checklists frame without a list is not an empty one.")
+        }
+
         // hosted_roster with and without the relay's blob_max (a relay before 2026-12-11 sends none).
         let inbox = #"{"name":"opus-web","address":"cloud-opus-web","via":"claude.ai","last_call_at":"2026-12-04T17:15:00Z"}"#
         let newRoster = try JSONDecoder().decode(Wire.Frame.self, from: Data(

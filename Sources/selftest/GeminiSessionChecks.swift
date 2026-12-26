@@ -550,6 +550,25 @@ private func checkGeminiSessionStoreEndToEnd() {
             fail("end-to-end agy discovery mismatch: \(cliOnly.sessions)")
         }
 
+        // Only a file that a running agy has open is asked for its lock, however many old ones there are.
+        // One that is open and not locked is no conversation either.
+        for old in 0..<50 { try Data().write(to: gHome.presenceDirectory.appendingPathComponent("old-\(old).lock")) }
+        let staleFD = Darwin.open(staleLock.path, O_RDONLY | O_CLOEXEC)
+        var asked: [String] = []
+        let few = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now,
+            isLockHeld: { asked.append($0.lastPathComponent); return GeminiSessionStore.fileIsFlocked($0) },
+            lostTerminal: { _ in false }
+        )
+        close(staleFD)
+        guard staleFD >= 0, few.sessions == cliOnly.sessions,
+              asked.sorted() == [liveLock, staleLock, childLock].map(\.lastPathComponent).sorted() else {
+            fail("agy lock files: asked \(asked), found \(few.sessions)")
+        }
+        guard GeminiSessionStore.load(home: gHome, browsers: [browser], agyPIDs: [], runningProcessNames: [], now: now).sessions.isEmpty else {
+            fail("a conversation without a running agy")
+        }
+
         // When Chrome is running, both agy and gemini.app sessions are returned.
         let both = GeminiSessionStore.load(
             home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy", "Google Chrome"], now: now,
@@ -590,6 +609,41 @@ private func checkGeminiSessionStoreEndToEnd() {
               updated.cache?.requests == 2 else {
             fail("incremental agy transcript read mismatch: count \(beforeIncremental)->\(afterIncremental), inc=\(incremental.sessions), cold=\(cold.sessions)")
         }
+
+        // A transcript above the 4 MiB of a first reading is read on as well, also across a line that
+        // arrives in two halves. One that is written anew at a greater length is read from its tail.
+        let growing = gHome.transcriptURL(for: liveID)
+        let small = try Data(contentsOf: growing)
+        func step(_ minute: Int, _ cached: Int, _ content: String) -> String {
+            #"{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:\#(minute):00Z","model":"gemini-4-neon-xhigh","input_tokens":5000,"cache_read_tokens":\#(cached),"content":"\#(content)"}"# + "\n"
+        }
+        let filler = #"{"type":"SYSTEM_MESSAGE","content":""# + String(repeating: "x", count: 1_000) + "\"}\n"
+        try Data((String(repeating: filler, count: 5_000) + step(50, 45_000, "Done.")).utf8).write(to: growing)
+        let cut = step(52, 50_000, "Half a line").utf8.count / 2
+        let halves = (Data(step(52, 50_000, "Half a line").utf8.prefix(cut)), Data(step(52, 50_000, "Half a line").utf8.dropFirst(cut)))
+        func read() -> [GeminiSession] {
+            GeminiSessionStore.load(home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now,
+                                    lostTerminal: { _ in false }).sessions
+        }
+        _ = read()
+        let anew = Data((String(repeating: filler, count: 5_100) + step(58, 60_000, "Written anew?")).utf8)
+        for (name, more, readsOn) in [("a line", Data(step(51, 50_000, "Next.").utf8), true), ("half a line", halves.0, true),
+                                      ("its other half", halves.1 + Data(step(53, 55_000, "All done?").utf8), true), ("a new text", anew, false)] {
+            let before = GeminiSessionStore.incrementalTranscriptReads.withLock { $0 }
+            let writer = try FileHandle(forUpdating: growing)
+            if readsOn { try writer.seekToEnd() }
+            try writer.write(contentsOf: more)
+            try writer.close()
+            let warm = read()
+            let readOn = GeminiSessionStore.incrementalTranscriptReads.withLock { $0 } - before
+            GeminiSessionStore.clearCaches()
+            let fresh = read()
+            guard warm == fresh, readOn == (readsOn ? 1 : 0) else {
+                fail("a long agy transcript after \(name): read on \(readOn) times, \(warm), a fresh reading says \(fresh)")
+            }
+        }
+        try small.write(to: growing)
+        GeminiSessionStore.clearCaches()
 
         // Transcripts larger than the 4 MiB initial tail window must still parse appended lines incrementally.
         let largeURL = gHome.transcriptURL(for: liveID)
