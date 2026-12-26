@@ -395,8 +395,11 @@ public struct MailQueue: Equatable, Sendable {
         self.truncated = truncated
     }
 
+    /// A group as the window lists it: the newest mail first, so that what just arrived is at the
+    /// top and not below everything that has waited for days. `mails` itself stays in the order
+    /// agent-mail stored it, oldest first.
     public func mails(in group: QueuedMail.Group) -> [QueuedMail] {
-        mails.filter { $0.place.group == group }
+        mails.filter { $0.place.group == group }.reversed()
     }
 
     /// The mail of one inbox: what waits for it and what it sent.

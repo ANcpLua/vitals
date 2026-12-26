@@ -196,10 +196,12 @@ func runMailQueueChecks() {
         expect(!snapshot.rows.contains { $0.recipientID == "human:local" },
                "Alexander's own mailbox was read; Messages shows it")
         let queue = MailQueue(rows: snapshot.rows, peers: snapshot.peers)
-        expect(queue.mails(in: .unread).map(\.place) == [.waiting, .parked, .shown, .leaving, .atRelay, .atRelay, .leaving]
-               && queue.mails(in: .yours).map(\.place) == [.held, .stopped]
-               && queue.mails(in: .unanswered).map(\.sender) == ["@cloud-07"],
-               "the invented store's mail is in other places: \(queue.mails.map(\.place))")
+        // A group lists its newest mail first; `mails` keeps the store's order.
+        expect(queue.mails(in: .unread).map(\.place) == [.leaving, .atRelay, .atRelay, .leaving, .shown, .parked, .waiting]
+               && queue.mails(in: .yours).map(\.place) == [.stopped, .held]
+               && queue.mails(in: .unanswered).map(\.sender) == ["@cloud-07"]
+               && queue.mails.first?.place == .waiting,
+               "the invented store's mail is in other places or another order: \(queue.mails.map(\.place))")
         expect(queue.summary == MailQueueSummary(unread: 8, unanswered: 1, yours: 2)
                && queue.elsewhere.map(\.count) == [1] && queue.elsewhere.first?.recipient == "@cloud-07",
                "the invented store counts \(queue.summary.text), elsewhere \(queue.elsewhere)")
