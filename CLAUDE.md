@@ -48,6 +48,13 @@ installed app. For docs-only changes, verify the paths, commands and examples ag
 
 A selftest proves logic; only a real click or key proves an interaction. A changed click, key, menu choice or control counts as proven once it was done on the app installed by `./install.sh`, on the visible element, by computer use or by hand, with a screenshot before and after, and reached with VoiceOver where the element is new. `performClick`, a direct method call, an injected `NSEvent` or a CI run does not prove it: on 2026-11-30 the **YOU n** click passed `checklist-menu-selftest` on a synthetic button and had never opened anything on the Mac. A harness without computer use hands this step to a Claude Code session on the Mac through agent-mail with a `Report to:` line. End the change with one `Human:` line on its checklist that lists the clicks to try; Alexander accepts by ticking it. If they hand it back, the click failed for them: reproduce it on their path first, then fix it.
 
+Before an agent takes the screen for that proof, it adds one line to its checklist and goes on
+with other work: `Human: Wir brauchen 5 min Full Control zum E2E-Testen: <window or button>`. The
+tick means that the five minutes begin: Alexander is ready and then tells all agents that computer
+use has the screen (since 2026-12-26). So have the build installed and the clicks written down
+before you add the line, stay within the five minutes, and note on the checklist when the screen
+is free again.
+
 Since 2026-12-09 Claude's computer use can do that proof on Vitals (done on the installed
 `bd4ad2b`, and on the launcher of `46fd194` on 2026-12-10). The tool offers an app for approval
 only when its `Info.plist` has no `LSUIElement`, so the bundle leaves the key out and the code
