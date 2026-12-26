@@ -79,8 +79,14 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     public let via: String?
     /// Most recent MCP call timestamp for hosted relay peers (`lastCallAt` in `agent-mail list --json`).
     public let lastCallAt: Date?
-    /// Whether this inbox reads mail now (working, or idle with a waiter / active agy lease).
+    /// Whether mail to this inbox gets read: by a chat in a turn, by one that mail wakes, or by one that reads it
+    /// with its next turn (`parked`).
     public let reachable: Bool
+    /// A reachable chat that nothing wakes: mail to it waits for its next turn. agent-mail reports it since
+    /// 2026-12-26, for every idle session of Claude.app; an older agent-mail refuses mail to such a chat.
+    public let parked: Bool
+    /// A one-shot run (`claude -p`, `agy -p`, the SDK), which reads no mail after its last turn.
+    public let oneshot: Bool
     /// When the local session explicitly signed out (`SessionEnd`, `agent-mail leave`, or released agy lock).
     public let signedOut: Date?
     /// Unread messages queued on the relay for hosted peers (`unreadCount` from `_sync-hosted`).
@@ -114,7 +120,8 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
                 address: String = "", ref: String = "", aliases: [String] = [],
                 via: String? = nil, lastCallAt: Date? = nil,
                 reachable: Bool? = nil, signedOut: Date? = nil,
-                unreadCount: Int = 0, openRequests: Int = 0, reportTo: String? = nil, chain: [String] = []) {
+                unreadCount: Int = 0, openRequests: Int = 0, reportTo: String? = nil, chain: [String] = [],
+                parked: Bool = false, oneshot: Bool = false) {
         self.name = name
         self.label = label
         self.harness = harness
@@ -128,6 +135,8 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         self.via = (trimmedVia?.isEmpty == false) ? trimmedVia : nil
         self.lastCallAt = lastCallAt
         self.reachable = reachable ?? live
+        self.parked = parked
+        self.oneshot = oneshot
         self.signedOut = signedOut
         self.unreadCount = max(0, unreadCount)
         self.openRequests = max(0, openRequests)
@@ -138,7 +147,7 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case name, label, harness, session, live, cwd, address, ref, aliases, via, lastCallAt
-        case reachable, signedOut, unreadCount, openRequests, reportTo, chain
+        case reachable, signedOut, unreadCount, openRequests, reportTo, chain, parked, oneshot
     }
 
     public init(from decoder: Decoder) throws {
@@ -163,7 +172,9 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
                   unreadCount: try values.decodeIfPresent(Int.self, forKey: .unreadCount) ?? 0,
                   openRequests: try values.decodeIfPresent(Int.self, forKey: .openRequests) ?? 0,
                   reportTo: try values.decodeIfPresent(String.self, forKey: .reportTo),
-                  chain: try values.decodeIfPresent([String].self, forKey: .chain) ?? [])
+                  chain: try values.decodeIfPresent([String].self, forKey: .chain) ?? [],
+                  parked: try values.decodeIfPresent(Bool.self, forKey: .parked) ?? false,
+                  oneshot: try values.decodeIfPresent(Bool.self, forKey: .oneshot) ?? false)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -189,6 +200,8 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         if openRequests > 0 { try container.encode(openRequests, forKey: .openRequests) }
         try container.encodeIfPresent(reportTo, forKey: .reportTo)
         if !chain.isEmpty { try container.encode(chain, forKey: .chain) }
+        if parked { try container.encode(parked, forKey: .parked) }
+        if oneshot { try container.encode(oneshot, forKey: .oneshot) }
     }
 
     /// Whether a name such as a message's `from` (`@name`, `name [ref]`) names this inbox.
@@ -247,4 +260,18 @@ public struct AgentMailReceipt: Codable, Equatable, Sendable {
     public let acceptedByLocalInbox: [String]
     public let inReplyTo: String?
     public let requestID: String?
+    /// `delivered`, `woke`, `parked`, `queuedForRelay` and the other states agent-mail's sending.md lists; nil in a
+    /// receipt replayed from before agent-mail stored them.
+    public let state: String?
+    /// For mail to a hosted chat: the cloud session agent-mail wakes once the relay has the mail, or `none: …`.
+    public let nudge: String?
+
+    public init(acceptedByLocalInbox: [String], inReplyTo: String? = nil, requestID: String? = nil,
+                state: String? = nil, nudge: String? = nil) {
+        self.acceptedByLocalInbox = acceptedByLocalInbox
+        self.inReplyTo = inReplyTo
+        self.requestID = requestID
+        self.state = state
+        self.nudge = nudge
+    }
 }

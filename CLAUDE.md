@@ -29,8 +29,8 @@ button that opens a window, and nothing that runs while the window is closed. Wh
 reports is decided in `VitalsCore` (`LauncherStatus`) and tested with sample data; a feature
 whose content is a list of rows shows it in a `MenuListPanel` behind a `WindowSlot`, which
 holds the window only while it is open. `vitals launcher-preview DIRECTORY` draws the
-launcher and both window kinds, and **Waiting for you**, one checklist and **Mail queue** in dark
-and light, from invented states.
+launcher and both window kinds, and **Waiting for you**, one checklist, **Mail queue** and
+**Message agents** in dark and light, from invented states.
 
 Keep changes to registry fields or provider checks aligned with the
 [schema](schema/keys.schema.json), [example](examples/keys.example.json) and setup guide.

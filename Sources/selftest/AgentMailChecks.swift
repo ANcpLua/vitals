@@ -29,6 +29,7 @@ func runAgentMailChecks() async throws {
                   {"address":"human","harness":"human","state":"working"}]
     elif args == ["--human","read"] and not body:
         result = [{"from":"fixture-one","text":"plain"},
+                  {"kind":"dead_letter","dead":"request expired","id":"sample-letter","recipient":"fixture-one","preview":"status?"},
                   {"from":"fixture-two","text":"question","reply_id":"sample-id"}]
     elif args == ["--human","send","--request-reply","--","@fixture-one"]:
         assert body == "-option 📡\n'quote' $(fixture)\n"
@@ -115,6 +116,101 @@ func runAgentMailChecks() async throws {
         throw MailCheckFailure("expected UTF-8 byte limit")
     } catch AgentMailError.invalidMessage {}
     print("ok    agent-mail roster, human delivery, tracked replies and error feedback")
+    try checkAudienceAndReceipt()
+}
+
+/// Who a message from the window goes to, who is left out and what the receipt says. On 2026-12-26 "All agents"
+/// offered a session of Claude.app whose address agent-mail had closed, left the project's hosted coordinator out
+/// as quiet without a word, and named the recipients by addresses the list does not show.
+private func checkAudienceAndReceipt() throws {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+    func chat(_ name: String, harness: String = "claude", live: Bool = false, reachable: Bool = false, parked: Bool = false,
+              oneshot: Bool = false, signedOut: Date? = nil, lastCall: Date? = nil) -> AgentMailPeer {
+        AgentMailPeer(name: name, label: name, harness: harness, session: name, live: live, cwd: "/example",
+                      address: "local-" + name, lastCallAt: lastCall, reachable: reachable, signedOut: signedOut,
+                      parked: parked, oneshot: oneshot)
+    }
+    let roster = [
+        chat("working", live: true, reachable: true),
+        chat("waiter", reachable: true),
+        chat("desktop", reachable: true, parked: true),
+        chat("closed"),
+        chat("ended", signedOut: ago(30)),
+        chat("run-over", oneshot: true),
+        chat("run", live: true, oneshot: true),
+        chat("child", harness: "agy", live: true, reachable: true),
+        chat("sleeper", reachable: true),
+        chat("coordinator", harness: "cloud", lastCall: ago(90)),
+        chat("human", harness: "human", live: true),
+    ]
+    let reach = Dictionary(uniqueKeysWithValues: roster.map { ($0.name, AgentMailReach($0)) })
+    guard reach["working"] == .readsNow, reach["waiter"] == .wakes, reach["desktop"] == .nextTurn,
+          reach["closed"] == AgentMailReach.none(.closed), reach["ended"] == AgentMailReach.none(.ended),
+          reach["run-over"] == AgentMailReach.none(.oneShot), reach["run"] == .readsNow,
+          reach["coordinator"] == .hosted, reach["working"]?.phrase == nil,
+          reach["desktop"]?.phrase == "Reads it with its next message", reach["closed"]?.takesMail == false else {
+        throw MailCheckFailure("how mail reaches an inbox: \(reach)")
+    }
+    // A roster from an agent-mail before 2026-12-26 has no `parked`: an idle session of Claude.app is out of reach there.
+    let older = try JSONDecoder().decode(AgentMailPeer.self, from: Data(
+        #"{"name":"claude-x","label":"x","harness":"claude","session":"s","live":false,"cwd":"/x","reachable":false}"#.utf8))
+    let newer = try JSONDecoder().decode(AgentMailPeer.self, from: Data(
+        #"{"name":"claude-x","label":"x","harness":"claude","session":"s","live":false,"cwd":"/x","reachable":true,"parked":true}"#.utf8))
+    guard AgentMailReach(older) == AgentMailReach.none(.closed), AgentMailReach(newer) == .nextTurn,
+          try JSONDecoder().decode(AgentMailPeer.self, from: JSONEncoder().encode(newer)) == newer else {
+        throw MailCheckFailure("the roster's parked field")
+    }
+
+    let activity = AgentMailActivity(subagentSessions: ["child"], lastActive: [
+        "working": ago(1), "waiter": ago(10), "desktop": ago(20), "closed": ago(5), "ended": ago(31),
+        "child": ago(2), "sleeper": ago(200), "coordinator": ago(90),
+    ])
+    func audience(_ filter: AgentMailRecipientFilter) -> (to: [String], out: [String]) {
+        let found = AgentMailRecipients.audience(roster, activity: activity, filter: filter, now: now)
+        return (found.members.map(\.peer.name), found.leftOut.map { "\($0.peer.name): \($0.reason(now: now))" })
+    }
+    let filtered = audience(AgentMailRecipientFilter())
+    let unfiltered = audience(AgentMailRecipientFilter(skipSubagents: false, skipQuiet: false))
+    // Nobody is offered whom agent-mail can't reach, with or without filters; the hosted chat, 90 minutes after its
+    // last call, is no quiet agent; an agent out of reach that worked five minutes ago is named, an ended one is not.
+    guard filtered.to == ["working", "run", "waiter", "desktop", "coordinator"],
+          filtered.out == ["child: subagent", "closed: idle, and agent-mail has closed its address", "sleeper: quiet for 3 h"],
+          unfiltered.to == ["working", "child", "run", "waiter", "desktop", "coordinator", "sleeper"],
+          unfiltered.out == ["closed: idle, and agent-mail has closed its address"],
+          AgentMailRecipients.select(roster, activity: activity, filter: AgentMailRecipientFilter(), now: now).map(\.name) == filtered.to else {
+        throw MailCheckFailure("who gets a message and who is left out: \(filtered) \(unfiltered)")
+    }
+
+    let report = AgentMailDeliveryReport(entries: [
+        .init(name: "localOrchestrator-01", outcome: .accepted(state: "delivered", nudge: nil)),
+        .init(name: "cordinator", outcome: .accepted(state: "woke", nudge: nil)),
+        .init(name: "localOrchestrator-03", outcome: .accepted(state: "parked", nudge: nil)),
+        .init(name: "cloud-01", hosted: true, outcome: .accepted(state: "queuedForRelay", nudge: "none: no session known")),
+        .init(name: "cloud-12", hosted: true, outcome: .accepted(state: "queuedForRelay", nudge: "session_01, once the relay has the mail")),
+        .init(name: "localWorker-35", outcome: .refused("agent-mail: no unique live recipient; use an address from agent-mail list")),
+        .init(name: "localWorker-36", outcome: .accepted(state: "delivered", nudge: nil)),
+    ], signed: true, leftOut: [("localOrchestrator-09", "quiet for 3 h")])
+    let expected = """
+        Sent to 6 of 7.
+        Reads it now: @localOrchestrator-01, @localWorker-36.
+        Woken for it: @cordinator.
+        Waits for their next message: @localOrchestrator-03.
+        Waits at the relay for their next turn there: @cloud-01.
+        At the relay, and agent-mail wakes their cloud session: @cloud-12.
+        As peer mail only, because the relay carries no signature: @cloud-01, @cloud-12.
+        Not sent: @localWorker-35 (no unique live recipient).
+        Left out: @localOrchestrator-09 (quiet for 3 h).
+        """
+    let single = AgentMailDeliveryReport(entries: [.init(name: "localOrchestrator-01", outcome: .accepted(state: nil, nudge: nil))])
+    let nobody = AgentMailDeliveryReport(entries: [.init(name: "gone", outcome: .refused("The agent left.\nTry again."))])
+    guard report.text == expected, single.text == "Accepted: @localOrchestrator-01.",
+          nobody.text == "No inbox accepted the message.\nNot sent: @gone (The agent left).",
+          AgentMailDeliveryReport().text == "No inbox accepted the message.",
+          AgentMailDeliveryReport.reason("Cannot launch executable at /x.") == "Cannot launch executable at /x" else {
+        throw MailCheckFailure("the receipt:\n\(report.text)\n\(single.text)\n\(nobody.text)")
+    }
+    print("ok    Message agents: who is reached and how, who is left out, and a receipt for every recipient")
 }
 
 /// The open checklist window looks up the author of each list among all inboxes with every drawing. On

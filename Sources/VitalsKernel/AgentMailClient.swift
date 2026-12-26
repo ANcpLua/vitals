@@ -32,11 +32,33 @@ public struct AgentMailClient: Sendable {
     }
 
     public func read(retainingReplies: Bool = false) async throws -> [AgentMailMessage] {
-        try await call(retainingReplies ? ["--human", "read", "--retain-replies"] : ["--human", "read"])
+        let inbox: Inbox = try await call(retainingReplies ? ["--human", "read", "--retain-replies"] : ["--human", "read"])
+        return inbox.messages
     }
 
     public func pollReplies() async throws -> [AgentMailMessage] {
-        try await call(["--human", "read", "--replies-only"])
+        let inbox: Inbox = try await call(["--human", "read", "--replies-only"])
+        return inbox.messages
+    }
+
+    /// What a read of `@human` returns. Beside messages it can hold agent-mail's own records, such as the dead
+    /// letter for a request that nobody answered within a day, which have neither `from` nor `text`. One of them
+    /// made the whole read unreadable; Vitals shows those on its "Agent mail: dead letters" list, so here they
+    /// are passed over (2026-12-26).
+    private struct Inbox: Decodable {
+        let messages: [AgentMailMessage]
+
+        private struct Record: Decodable {}
+
+        init(from decoder: Decoder) throws {
+            var list = try decoder.unkeyedContainer()
+            var found: [AgentMailMessage] = []
+            while !list.isAtEnd {
+                if let message = try? list.decode(AgentMailMessage.self) { found.append(message) }
+                else { _ = try list.decode(Record.self) }
+            }
+            messages = found
+        }
     }
 
     public func send(to address: String, text: String, requestReply: Bool = false,
