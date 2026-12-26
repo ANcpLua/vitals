@@ -196,12 +196,14 @@ final class ClaudeSectionView: NSView {
     private let coldFilterButton = PillButton(symbol: nil, title: "", accessibility: "Toggle cold sessions")
     private let closeColdButton = PillButton(symbol: nil, title: "", accessibility: "Close cold sessions")
     private let layoutButton = PillButton(symbol: "rectangle.split.3x1", title: "Lanes", accessibility: "Toggle platform columns or single list")
-    private let densityButton = PillButton(symbol: "rectangle.expand.vertical", title: "Details", accessibility: "Toggle detailed agent cards")
+    private let densityButton = PillButton(symbol: "rectangle.expand.vertical", title: "Details", accessibility: "Details of every agent")
 
     /// Asks for fresh usage numbers and sessions. The caption says when they were last read.
     var onRefresh: (@MainActor () -> Void)?
     /// Draws the block again after **+** or **Hide**, without asking for usage numbers.
     var onShadowChange: (@MainActor () -> Void)?
+    /// Closes the menu and opens Message agents for the agent of a card.
+    var onMessage: (@MainActor (AgentMailPeer) -> Void)?
     /// Closes the menu and opens the standalone SwiftUI Agents window.
     var onOpenWindow: (@MainActor () -> Void)?
     /// Called whenever the user toggles filter/layout/density/expanded state so the menu controller remembers it while open.
@@ -306,7 +308,7 @@ final class ClaudeSectionView: NSView {
             self.viewOptions.showAllDetails.toggle()
             self.optionsChanged(mayChangeWidth: false)
         }
-        densityButton.toolTip = "Switch between compact cards and full details for every agent"
+        densityButton.toolTip = "Show or hide the details of every agent"
 
         addButton.toolTip = "Copy a claude.ai or gemini.google.com chat address, then click + to list that chat"
         addButton.onClick = { [weak self] in self?.addWebChat() }
@@ -598,10 +600,9 @@ final class ClaudeSectionView: NSView {
             layoutButton.accentTone = .blue
         }
 
-        densityButton.setContent(
-            symbol: viewOptions.showAllDetails ? "rectangle.compress.vertical" : "rectangle.expand.vertical",
-            title: viewOptions.showAllDetails ? "Compact" : "Details"
-        )
+        // One word, on or off: a second one for the way back read like compacting.
+        densityButton.setContent(symbol: viewOptions.showAllDetails ? "checkmark" : "rectangle.expand.vertical", title: "Details")
+        densityButton.setAccessibilityValue(viewOptions.showAllDetails ? "on" : "off")
         densityButton.isActive = viewOptions.showAllDetails
         densityButton.accentTone = .blue
     }
@@ -655,6 +656,7 @@ final class ClaudeSectionView: NSView {
         let card = AgentCardView(width: width, outerHorizontalInset: outerHorizontalInset)
         card.copyText = { [weak self] text in self?.copyText(text) }
         card.onHide = { [weak self] key in self?.hideRow(key) }
+        card.onMessage = { [weak self] peer in self?.onMessage?(peer) }
         card.onToggleExpand = { [weak self] id in
             guard let self else { return }
             self.viewOptions.toggleExpanded(id)
@@ -988,6 +990,8 @@ final class AgentCardView: NSView {
     private var resumeCommand: String?
     let copyLogButton = PillButton(symbol: "doc.text", title: "Copy log", accessibility: "Copy transcript path")
     let exitButton = PillButton(symbol: "xmark.circle", title: "Exit", accessibility: "Exit session")
+    /// Beside the title of a card, and in a row of its own among a helper's details, whose line has no room for it.
+    let messageButton = PillButton(symbol: "bubble.left", title: "Message", accessibility: "Message")
     let hideButton = PillButton(symbol: "eye.slash", title: "Hide today", accessibility: "Hide for today")
     private let dashedEdge = CAShapeLayer()
     private var place: AgentPlace = .unlisted
@@ -1007,7 +1011,7 @@ final class AgentCardView: NSView {
         let context: String, contextTone: AgentTone
         /// The gauge moves in steps of a point, not with every second.
         let chip: CompactCacheChip?, detached: Bool?
-        let alert: AgentCardAlert?, dimmed: Bool, contrast: Bool
+        let alert: AgentCardAlert?, dimmed: Bool, contrast: Bool, message: String?
         let width: CGFloat
     }
     private var look: Look?
@@ -1026,6 +1030,7 @@ final class AgentCardView: NSView {
 
     var onToggleExpand: (@MainActor (String) -> Void)?
     var onHide: (@MainActor (String) -> Void)?
+    var onMessage: (@MainActor (AgentMailPeer) -> Void)?
     var copyText: @MainActor (String) -> Void = Clipboard.copy
     var endSession: @MainActor (ClaudeSession, @escaping @MainActor @Sendable (ClaudeSessionExit.Outcome) -> Void) -> Void = { session, finished in
         Clipboard.copy(ClaudeSessionExit.resumeCommand(session))
@@ -1142,6 +1147,10 @@ final class AgentCardView: NSView {
             self.resumeButton.flashSuccess("Copied: paste it in a terminal")
         }
         exitButton.onClick = { [weak self] in self?.exitClicked() }
+        messageButton.onClick = { [weak self] in
+            guard let self, let peer = self.row?.messagePeer else { return }
+            self.onMessage?(peer)
+        }
         hideButton.onClick = { [weak self] in self?.hideClicked() }
         dashedEdge.fillColor = nil
         dashedEdge.lineWidth = 1
@@ -1167,6 +1176,7 @@ final class AgentCardView: NSView {
         cardSurface.addSubview(copyLogButton)
         cardSurface.addSubview(exitButton)
         cardSurface.addSubview(hideButton)
+        cardSurface.addSubview(messageButton)
 
         let click = NSClickGestureRecognizer(target: self, action: #selector(cardClicked))
         click.delegate = self
@@ -1286,7 +1296,7 @@ final class AgentCardView: NSView {
         needsLayout = true
     }
 
-    private var buttons: [PillButton] { [copyButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton] }
+    private var buttons: [PillButton] { [copyButton, messageButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton] }
 
     override func accessibilityChildren() -> [Any]? { buttons.filter { !$0.isHidden } }
 
@@ -1337,7 +1347,8 @@ final class AgentCardView: NSView {
         return Look(name: model.boardName(row), title: model.chatTitle(row), subtitle: model.cardSubtitle(row), harness: row.harnessBadge,
                     workspace: row.shortWorkspace, place: model.place(row), attached: attached, turn: status.turn, state: status.boardText,
                     context: context.text, contextTone: context.tone, chip: chip, detached: row.isDetachedSurface ? model.isDetachedCold(row) : nil,
-                    alert: model.cardAlert(row), dimmed: isDimmed(row, model: model), contrast: Palette.increaseContrast, width: frame.width)
+                    alert: model.cardAlert(row), dimmed: isDimmed(row, model: model), contrast: Palette.increaseContrast,
+                    message: row.messagePeer?.messagingName, width: frame.width)
     }
 
     private func isDimmed(_ row: AgentSessionRow, model: ClaudeSectionModel) -> Bool {
@@ -1413,6 +1424,9 @@ final class AgentCardView: NSView {
             subtitleLabel.isHidden = true
             hasSubtitle = false
         }
+
+        messageButton.isHidden = row.messagePeer == nil || helper && !expanded
+        messageButton.setAccessibilityLabel("Message @\(row.messagePeer?.messagingName ?? "")")
 
         harnessPill.stringValue = row.harnessBadge
         if row.isDetachedSurface {
@@ -1551,16 +1565,23 @@ final class AgentCardView: NSView {
     /// The state as it is spoken, without the mark.
     private var statusWord = ""
 
+    /// The row under the name, with the title and **Message**. A helper has none.
+    private var titleRowHeight: CGFloat {
+        if place.isHelper { return 0 }
+        return messageButton.isHidden ? (hasSubtitle ? Self.subtitleHeight + 1 : 0) : Self.subtitleHeight + 4
+    }
+
     private func computedHeight() -> CGFloat {
         var h = Self.cardTopPadding + Self.topRowHeight + 4 + Self.telemetryRowHeight + Self.cardBottomPadding
         if place.isHelper { h = Self.topRowHeight + 2 }
-        if hasSubtitle { h += Self.subtitleHeight + 1 }
+        h += titleRowHeight
         if hasAlert { h += Self.alertRowHeight + 5 }
         if isExpanded {
             h += 6 + 1 + 6
             h += CGFloat(detailLines.reduce(0) { $0 + $1.rows }) * ClaudeSectionModel.detailLineHeight
             h += 8 + Self.actionBarHeight
             if !resumeButton.isHidden { h += 6 + Self.actionBarHeight }
+            if place.isHelper, !messageButton.isHidden { h += 6 + Self.actionBarHeight }
         }
         return h + Self.outerVerticalInset * 2
     }
@@ -1606,9 +1627,16 @@ final class AgentCardView: NSView {
                 if ceil((nameLabel.stringValue as NSString).size(withAttributes: [.font: font]).width) + 4 <= nameLabel.frame.width { break }
             }
         }
+        y -= titleRowHeight
+        var titleEnd = rightEdge
+        if !helper, !messageButton.isHidden {
+            let width = messageButton.fittingWidth
+            messageButton.frame = NSRect(x: rightEdge - width, y: y, width: width, height: 18)
+            titleEnd = messageButton.frame.minX - 6
+        }
         if hasSubtitle {
-            y -= (Self.subtitleHeight + 1)
-            subtitleLabel.frame = NSRect(x: leftX, y: y, width: innerW, height: Self.subtitleHeight)
+            subtitleLabel.frame = NSRect(x: leftX, y: y + (messageButton.isHidden ? 0 : 2), width: max(0, titleEnd - leftX),
+                                         height: Self.subtitleHeight)
         }
 
         if !helper { y -= (4 + Self.telemetryRowHeight) }
@@ -1664,6 +1692,10 @@ final class AgentCardView: NSView {
             y -= (8 + Self.actionBarHeight)
             if !resumeButton.isHidden {
                 resumeButton.frame = NSRect(x: leftX, y: y, width: innerW, height: Self.actionBarHeight)
+                y -= (6 + Self.actionBarHeight)
+            }
+            if helper, !messageButton.isHidden {
+                messageButton.frame = NSRect(x: leftX, y: y, width: innerW, height: Self.actionBarHeight)
                 y -= (6 + Self.actionBarHeight)
             }
             var actionLeft = leftX

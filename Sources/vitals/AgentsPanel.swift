@@ -26,6 +26,8 @@ final class AgentsPanelModel: ObservableObject {
     @Published var exitedMessages: [String: String] = [:]
 
     var onShadowChange: (@MainActor () -> Void)?
+    /// Opens Message agents for the agent of a card, with the text that keeps its cache warm.
+    var onMessage: (@MainActor (AgentMailPeer) -> Void)?
     var updateShadow: @MainActor (@escaping (inout WebChatShadow) -> Void) -> Void = { change in
         _ = try? WebChatShadowStore().update(change)
     }
@@ -347,15 +349,13 @@ private struct AgentsBrowser: View {
                 .frame(width: 68)
                 .help("Switch between platform lanes and single-column list")
 
-                Button {
-                    store.options.showAllDetails.toggle()
-                } label: {
-                    Label(store.options.showAllDetails ? "Compact" : "Details",
-                          systemImage: store.options.showAllDetails ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
+                Toggle(isOn: $store.options.showAllDetails) {
+                    Label("Details", systemImage: store.options.showAllDetails ? "checkmark" : "rectangle.expand.vertical")
                 }
-                .buttonStyle(.bordered)
+                .toggleStyle(.button)
                 .controlSize(.small)
-                .tint(store.options.showAllDetails ? .blue : nil)
+                .tint(.blue)
+                .help("Show or hide the details of every agent")
             }
 
             let coldCount = store.section.coldRows.count
@@ -547,18 +547,6 @@ private struct AgentHelperLine: View {
     }
 }
 
-private extension ClaudeSessionsSnapshot.Turn {
-    @MainActor var boardColor: Color {
-        switch self {
-        case .working: Color(nsColor: Palette.blue)
-        case .needsYou, .asksYou: Color(nsColor: Palette.amber)
-        case .done: Color(nsColor: Palette.mint)
-        case .terminalClosed: Color(nsColor: Palette.coral)
-        case .open, .unknown: Color(nsColor: Palette.secondary)
-        }
-    }
-}
-
 private struct AgentSwiftUICard: View {
     let row: AgentSessionRow
     @ObservedObject var store: AgentsPanelModel
@@ -567,68 +555,10 @@ private struct AgentSwiftUICard: View {
 
     private var model: ClaudeSectionModel { store.section }
     private var expanded: Bool { store.options.isExpanded(row.stableID) }
-    private var rowStatus: AgentRowStatus { model.status(row) }
-    private var accentColor: Color { rowStatus.turn.boardColor }
-    private var isListed: Bool { model.place(row) != .unlisted }
 
     var body: some View {
-        HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(rowStatus.turn == .open || rowStatus.turn == .unknown ? accentColor.opacity(0.45) : accentColor)
-                .frame(width: 3)
-                .padding(.vertical, 8)
-                .padding(.leading, 4)
-
-            VStack(alignment: .leading, spacing: 5) {
-                headerRow
-                if let subtitle = model.cardSubtitle(row) {
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                telemetryRow
-                if let alert = model.cardAlert(row) {
-                    Text(alert.text)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color(nsColor: alert.tone.color))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: alert.tone.color).opacity(0.14)))
-                }
-                if expanded {
-                    AgentDrawer(row: row, store: store)
-                }
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 12)
-            .padding(.vertical, 10)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(.white.opacity(hovered ? 0.09 : expanded ? 0.07 : 0.05))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(.white.opacity(isListed ? (hovered || expanded ? 0.17 : 0.09) : 0.3),
-                              style: StrokeStyle(lineWidth: 1, dash: isListed ? [] : [5, 4]))
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 10))
-        .onTapGesture(perform: toggle)
-        .onHover { hovered = $0 }
-    }
-
-    private var headerRow: some View {
-        HStack(spacing: 6) {
-            Text(model.boardName(row))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                // Before the empty space beside it, which would otherwise take half.
-                .layoutPriority(1)
-            Spacer(minLength: 6)
+        AgentCardFace(row: row, model: model, raised: hovered, open: expanded) {
+        } beforeState: {
             Button {
                 store.copyText(model.copyText(for: row))
                 copiedFlash = true
@@ -643,111 +573,34 @@ private struct AgentSwiftUICard: View {
             .buttonStyle(.plain)
             .help("Copy agent summary and transcript paths")
             .accessibilityLabel("Copy agent details")
-
-            Text(rowStatus.boardText)
-                .font(.system(size: 10, weight: .bold))
-                .fixedSize()
-                .foregroundStyle(accentColor)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(accentColor.opacity(0.16)))
-
+        } afterState: {
             // A click anywhere on the card does the same; this is the card for the keyboard, VoiceOver and agents.
-            Button(action: toggle) {
-                Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14, height: 20)
-                    .contentShape(Rectangle())
+            AgentCardChevron(expanded: expanded, action: toggle)
+                .accessibilityLabel(["Agent \(model.boardName(row))", model.chatTitle(row)].compactMap(\.self).joined(separator: ", "))
+                .accessibilityValue("\(model.status(row).turnText), \(expanded ? "expanded" : "collapsed")")
+        } besideTitle: {
+            if let peer = row.messagePeer, let write = store.onMessage {
+                Button { write(peer) } label: {
+                    Label("Message", systemImage: "bubble.left")
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.09)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Message @\(peer.messagingName)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(["Agent \(model.boardName(row))", model.chatTitle(row)].compactMap(\.self).joined(separator: ", "))
-            .accessibilityValue("\(rowStatus.turnText), \(expanded ? "expanded" : "collapsed")")
+        } details: {
+            if expanded { AgentDrawer(row: row, store: store) }
         }
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onTapGesture(perform: toggle)
+        .onHover { hovered = $0 }
     }
 
     private func toggle() {
         withAnimation(.easeInOut(duration: 0.14)) {
             store.options.toggleExpanded(row.stableID)
-        }
-    }
-
-    private var telemetryRow: some View {
-        let ctx = model.compactContext(row)
-        let chip = model.compactCacheChip(row)
-        return HStack(spacing: 6) {
-            Text(row.harnessBadge)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.primary.opacity(0.85))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.09)))
-
-            if row.isDetachedSurface {
-                let isCold = model.isDetachedCold(row)
-                Text("detached")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(isCold ? Color(nsColor: Palette.amber) : .secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(isCold ? Color(nsColor: Palette.amber).opacity(0.18) : .white.opacity(0.08))
-                    )
-            }
-
-            if let ws = row.shortWorkspace {
-                Text(ws)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer(minLength: 8)
-
-            if !ctx.text.isEmpty {
-                Text(ctx.text)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(ctx.tone == .neutral ? .secondary : Color(nsColor: ctx.tone.color))
-            }
-
-            if let chip {
-                cacheChipView(chip)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func cacheChipView(_ chip: CompactCacheChip) -> some View {
-        let color = Color(nsColor: chip.tone.color)
-        switch chip.kind {
-        case .gauge(let fraction):
-            HStack(spacing: 4) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(color.opacity(0.24))
-                        Capsule().fill(color).frame(width: max(4, geo.size.width * min(max(fraction, 0), 1)))
-                    }
-                }
-                .frame(width: 28, height: 5)
-                Text(chip.text)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(color)
-            }
-        case .dot(let symbol):
-            Text("\(symbol) \(chip.text)")
-                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(color)
-        case .pill:
-            Text(chip.text)
-                .font(.system(size: 9.5, weight: .bold))
-                .foregroundStyle(color)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(Capsule().fill(color.opacity(0.16)))
         }
     }
 }
@@ -857,6 +710,14 @@ private struct AgentDrawer: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+            }
+
+            // A card has it beside its title, a helper's line has no room for it.
+            if model.place(row).isHelper, let peer = row.messagePeer, let write = store.onMessage {
+                Button { write(peer) } label: { Label("Message", systemImage: "bubble.left") }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel("Message @\(peer.messagingName)")
             }
 
             Spacer()

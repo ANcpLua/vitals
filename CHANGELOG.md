@@ -2,6 +2,11 @@
 
 ## 2026-12-26
 
+- **Message agents shows the cards of the Agents window.** Alexander knew an agent as px-tako and could not find it under its number in the list of recipients.
+  - **The cards.** A recipient is drawn by the same view as the card in the **Agents** window (`AgentCardFace`): state, name, title, model, project, context and cache, under **Claude Code**, **agy** and **claude.ai**. The box to tick and how the mail gets there are added. The long address and the folder moved behind **›**.
+  - **Message on a card.** Every card in the menu and in the **Agents** window has it, a helper among its details. It opens **Message agents** with that agent ticked and Alexander's text: "Just reply with a dot like so "." no summary, no tool calls, to keep your cache warm." **Request a reply** is off for it, because a reply through agent-mail is a tool call. Only **Send** sends, and a text that was begun stays.
+  - **Details** keeps its name when it is on, with a tick and in blue. It read **Compact** then, which sounded like compacting.
+  - **Checks.** The menu's and the message window's selftests hold whom **Message** writes to and with what. **Not proven yet:** both on the installed app.
 - **Checklists: blocks you can move.** Alexander asked for coloured blocks in place of the tags, to rearrange like Lego.
   - **The blocks.** Under **In progress** each list is a block in its project's colour, and the blocks of a project stand together under its name. Grey blocks under **No project** belong to none. The selected block has a thick white edge.
   - **Moving.** A dragged block stays where it is put, and in another stack it belongs to that project, also for **Hand ... open lists of ...**. A dragged name takes its whole stack along. ⌥↑ and ⌥↓ move the selected block; a right-click and VoiceOver's actions do the same.

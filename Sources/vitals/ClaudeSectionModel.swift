@@ -151,6 +151,12 @@ struct ClaudeSectionModel: Equatable {
         self.above = orderers()
     }
 
+    /// The board's row for an address, or for an agent that is not on the board one with what agent-mail says of it.
+    func row(for peer: AgentMailPeer) -> AgentSessionRow {
+        rows.first { $0.peer?.name == peer.name }
+            ?? AgentSessionRow(subject: peer.harnessKind == .cloud ? .hosted(peer) : .peerOnly(peer))
+    }
+
     func transcriptGroup(for row: AgentSessionRow) -> AgentTranscriptGroup? {
         guard !row.addressOnly, let key = row.transcriptKey else { return nil }
         return transcripts[key]

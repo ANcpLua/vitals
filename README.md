@@ -121,7 +121,8 @@ or a banner with one of the system sounds, which plays when you choose it. The b
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
 to yourself in Vitals stays quiet; one a web chat puts in front of you is announced.
 
-**Message agents…** opens your mailbox, `@human`. Select one or several addresses, or choose
+**Message agents…** opens your mailbox, `@human`. The recipients are the cards of the **Agents** window, grouped
+like there; a card's **›** shows its long address and folder. Select one or several, or choose
 **All agents**, which mails every agent under **Can be reached** directly, idle ones included.
 Only an agent that agent-mail can deliver to stands there, and each row says how the mail gets to
 it: a working agent reads it at its next step, **Mail wakes it** for an idle one with a waiter,
@@ -236,6 +237,10 @@ restart and asks again until the answer comes. The button is there for mail to a
 while the relay link is on and its relay takes mail back. There is no button for a mail its
 chat was shown, for held and stopped mail, which **Waiting for you** decides, and for
 agent-mail's own records such as a dead letter; the window says why in each case.
+
+**Message** on an agent's card, in the menu and in the **Agents** window, opens **Message agents** with that agent
+ticked and a text that asks for a single dot, which keeps its cache warm. Nothing goes out before **Send**, and a
+text you had begun there stays. For a helper the button is among its details.
 
 **Message @agent** writes to the recipient about the selected mail (since 2026-12-26). It opens
 **Message agents** with that agent ticked and a line that names the mail by sender, time and ID.

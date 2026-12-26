@@ -195,6 +195,16 @@ enum MenuInteractionChecks {
                         throw CommandError.failure("The details of \(name) copy \(copied ?? "nothing") to resume it.")
                     }
                 }
+                // Message writes to this agent, on the card or among a helper's details, and lies inside the card.
+                var written: String?
+                card.onMessage = { written = $0.name }
+                card.messageButton.press()
+                let offered = row.messagePeer != nil && (expanded || !place.isHelper)
+                guard card.messageButton.isHidden != offered, written == row.messagePeer?.name,
+                      !offered || (card.messageButton.superview?.bounds.contains(card.messageButton.frame) == true
+                                   && card.messageButton.accessibilityLabel() == "Message @\(row.messagePeer?.messagingName ?? "")") else {
+                    throw CommandError.failure("Message on \(name) writes to \(written ?? "nobody") from \(card.messageButton.frame).")
+                }
                 switch place {
                 case .main(let name):
                     if !expanded { heights["main", default: []].insert(card.frame.height) }
@@ -819,8 +829,8 @@ enum MenuInteractionChecks {
               expandedValue.contains("Cache expiry not reported") else {
             throw CommandError.failure("Expanding a card in place did not reveal its detail drawer.")
         }
-        // Details toggle expands every card and Compact restores compact cards.
-        guard let density = section.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Toggle detailed agent cards" }) else {
+        // Details expands every card, says that it is on, and pressed again closes them.
+        guard let density = section.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Details of every agent" }) else {
             throw CommandError.failure("Missing Details density toggle button.")
         }
         density.press()
@@ -831,7 +841,7 @@ enum MenuInteractionChecks {
         }
         density.press()
         guard !section.viewOptions.showAllDetails else {
-            throw CommandError.failure("Compact toggle did not restore compact cards.")
+            throw CommandError.failure("Details did not close the cards again.")
         }
 
         // Verify the standalone SwiftUI AgentsPanel model (search, scope, Copy all).

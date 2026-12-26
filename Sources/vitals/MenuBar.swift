@@ -187,8 +187,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.onChange = { [weak self] in
             guard let self else { return }
             let current = claude.model()
-            agentMail.setRowStatuses(current.statusByPeerName)
-            agentMail.setActivity(current.mailActivity)
+            agentMail.setSection(current)
             transcripts.refreshWindow()
             if self.agentsPanel?.isInView == true {
                 self.agentsPanel?.update(current)
@@ -445,6 +444,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let view = ClaudeSectionView(model: model, width: targetWidth, options: options, showsUsageSection: !wide)
         view.onRefresh = { [weak self] in self?.claude.manualRefresh() }
         view.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
+        view.onMessage = { [weak self] peer in
+            self?.menu.cancelTracking()
+            self?.keepWarm(peer)
+        }
         view.onOptionsChange = { [weak self] updated in self?.activeAgentViewOptions = updated }
         view.onRequestRebuild = { [weak self] in self?.render() }
         view.onOpenWindow = { [weak self] in
@@ -497,6 +500,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 if self.agentsPanel == nil {
                     let panel = AgentsPanel(initialModel: snapshot)
                     panel.store.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
+                    panel.store.onMessage = { [weak self] peer in self?.keepWarm(peer) }
                     panel.onVisibilityChange = { [weak self] visible in
                         guard let self else { return }
                         self.agentMail.setAgentsOpen(visible)
@@ -536,6 +540,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.mailWindow().open()
+                self.claude.refreshSessions()
+            }
+        }
+    }
+
+    /// Message agents for one agent, with the text that keeps its cache warm. Only **Send** sends it.
+    private func keepWarm(_ peer: AgentMailPeer) {
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.mailWindow().open()
+                self.agentMail.write(to: peer, beginning: AgentMailModel.keepWarm, whole: true, asksReply: false)
                 self.claude.refreshSessions()
             }
         }

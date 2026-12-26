@@ -78,6 +78,11 @@ final class AgentMailModel: ObservableObject {
     private var awaitedReply: String?
     var onRoster: (([AgentMailPeer]) -> Void)?
     @Published private(set) var rowStatuses: [String: AgentRowStatus] = [:]
+    /// What the Agents window draws its cards from. The recipients are the same cards.
+    @Published private(set) var section = ClaudeSectionModel(
+        telemetry: ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .unavailable, label: "", detail: ""),
+                                           usage: .unavailable(""), capturedAt: .distantPast),
+        sessions: .empty, now: .now)
     /// Activity and subagents by session, for the filters of "All agents".
     @Published private(set) var activity = AgentMailActivity()
     /// "Ignore subagents" and "Ignore agents on this Mac without a response for 60 min or more"; both start on.
@@ -207,6 +212,12 @@ final class AgentMailModel: ObservableObject {
         updateObservation(opening: open)
     }
 
+    func setSection(_ section: ClaudeSectionModel) {
+        if section != self.section { self.section = section }
+        setRowStatuses(section.statusByPeerName)
+        setActivity(section.mailActivity)
+    }
+
     func setRowStatuses(_ statuses: [String: AgentRowStatus]) {
         if statuses != rowStatuses { rowStatuses = statuses }
     }
@@ -281,8 +292,9 @@ final class AgentMailModel: ObservableObject {
     /// - Parameters:
     ///   - peer: The agent, or nil for one of the invented queue, whom no real mail may reach.
     ///   - whole: The text is a message that can go out as it is.
+    ///   - asksReply: Whether **Request a reply** is on, nil to leave it as it is.
     ///   - nobody: What the window says when there is no agent to tick.
-    func write(to peer: AgentMailPeer?, beginning reference: String, whole: Bool = false,
+    func write(to peer: AgentMailPeer?, beginning reference: String, whole: Bool = false, asksReply: Bool? = nil,
                nobody: String = "This mail is from the test queue, so nobody is ticked.") {
         showingInbox = false
         showingQuestions = false
@@ -297,12 +309,17 @@ final class AgentMailModel: ObservableObject {
         draft = reference
         prefilled = reference
         prefilledIsWhole = whole
+        if let asksReply { requestReply = asksReply }
         chosen = peer?.name
         selection = []
         // The list may not offer the agent yet: its tick comes with the roster.
         awaited = Set([peer?.name].compactMap(\.self))
         keepSelectionToRecipients()
     }
+
+    /// The text that **Message** on an agent's card begins with, in Alexander's words. The agent answers in its own
+    /// chat: a reply through agent-mail would be a tool call.
+    static let keepWarm = "Just reply with a dot like so \".\" no summary, no tool calls, to keep your cache warm."
 
     /// What the message meets, while it goes to one agent.
     var contact: (name: String, state: MailContact)? {
@@ -768,23 +785,26 @@ private struct AgentMailBrowser: View {
                                 Text(model.listing ? "Loading agents…" : "No agents match.").foregroundStyle(.secondary)
                                 Spacer()
                             } else {
+                                Text("Can be reached · \(audience.members.count)").font(.callout).foregroundStyle(.secondary)
+                                let section = model.section
                                 List {
-                                    Section("Can be reached · \(audience.members.count)") {
-                                        ForEach(audience.members) { member in
-                                            let peer = member.peer
-                                            Toggle(isOn: Binding(
-                                                get: { model.toAll || model.selection.contains(peer.name) },
-                                                set: { selected in
-                                                    if selected { model.selection.insert(peer.name) }
-                                                    else { model.selection.remove(peer.name) }
-                                                }
-                                            )) {
-                                                RecipientLabel(peer: peer, status: model.rowStatuses[peer.name], reach: member.reach)
-                                            }.toggleStyle(.checkbox).disabled(model.toAll)
-                                            if model.rowStatuses[peer.name]?.pendingQuestion == true {
-                                                Button("View question") { model.openQuestions(for: peer.name) }
-                                                    .buttonStyle(.link)
+                                    // In the order of the Agents window, with its names.
+                                    let lanes = Dictionary(grouping: audience.members) { section.row(for: $0.peer).platformLane }
+                                    ForEach(AgentPlatformLane.allCases.filter { lanes[$0] != nil }) { lane in
+                                        Section {
+                                            ForEach(lanes[lane] ?? []) { member in
+                                                let name = member.peer.name
+                                                RecipientCard(row: section.row(for: member.peer), section: section, member: member,
+                                                              ticked: Binding(
+                                                                  get: { model.toAll || model.selection.contains(name) },
+                                                                  set: { selected in
+                                                                      if selected { model.selection.insert(name) }
+                                                                      else { model.selection.remove(name) }
+                                                                  }
+                                                              ), locked: model.toAll) { model.openQuestions(for: name) }
                                             }
+                                        } header: {
+                                            Label("\(lane.title) · \(lanes[lane]?.count ?? 0)", systemImage: lane.symbol)
                                         }
                                     }
                                     // Whom "All agents" does not write to, said before the message goes out.
@@ -796,7 +816,7 @@ private struct AgentMailBrowser: View {
                                 }
                             }
                         }
-                    }.frame(minWidth: 245, idealWidth: 320).padding(.trailing, 8)
+                    }.frame(minWidth: 300, idealWidth: 350).padding(.trailing, 8)
                     VStack(alignment: .leading, spacing: 8) {
                         Picker("Send as", selection: $model.mode) {
                             Text("Me").tag(AgentMailModel.ComposeMode.signed)
@@ -882,45 +902,63 @@ private struct LeftOutLabel: View {
     }
 }
 
-private struct RecipientLabel: View {
-    let peer: AgentMailPeer
-    let status: AgentRowStatus?
-    /// How the mail gets there. A working agent's row says so already.
-    var reach = AgentMailReach.readsNow
+/// A recipient: the agent's card from the Agents window with a box to tick. How the mail gets there stands below
+/// it; the long address and the folder show when the card is opened.
+private struct RecipientCard: View {
+    let row: AgentSessionRow
+    let section: ClaudeSectionModel
+    let member: AgentMailAudience.Member
+    @Binding var ticked: Bool
+    let locked: Bool
+    let viewQuestion: () -> Void
+    @MailViewState private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("@" + peer.messagingName).font(.headline)
-            if peer.harnessKind != .app {
-                let original = peer.messagingName == peer.name ? "" : "@" + peer.name
-                let label = (peer.hasRedundantCloudLabel || [peer.name, peer.messagingName].contains(peer.label)) ? "" : peer.label
-                let platform = peer.harnessKind == .cloud ? (peer.via ?? "") : ""
-                let context = [platform, peer.harness, label, peer.displayFolder, original]
-                    .filter { !$0.isEmpty }.joined(separator: " · ")
-                Text(context).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle).help(context)
+        let peer = member.peer
+        AgentCardFace(row: row, model: section, raised: ticked, open: open) {
+            Toggle("", isOn: $ticked)
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .disabled(locked)
+                .accessibilityLabel(spoken)
+                .padding(.leading, 9)
+        } beforeState: {
+        } afterState: {
+            AgentCardChevron(expanded: open) { open.toggle() }
+                .accessibilityLabel("Details of @\(peer.messagingName)")
+                .accessibilityValue(open ? "expanded" : "collapsed")
+        } besideTitle: {
+        } details: {
+            if let phrase = member.reach.phrase {
+                Label(phrase, systemImage: member.reach.symbol).font(.system(size: 11))
             }
-            HStack(spacing: 6) {
-                if peer.harnessKind == .cloud {
-                    Text(status?.pendingQuestion == true ? "asks you" : "hosted")
-                    if let at = peer.lastCallAt {
-                        let age = Format.age(since: at, now: .now)
-                        Text("·")
-                        Text("last call \(age == "just now" ? age : "\(age) ago")")
-                    }
-                } else {
-                    Text(status?.turnText ?? "no question seen")
-                    Text("·")
-                    if let cache = status?.cache {
-                        // Once a minute, for all rows together: a countdown in seconds laid the whole list out again
-                        // with every tick.
-                        TimelineView(.everyMinute) { clock in Text(PromptCacheText.brief(cache, now: clock.date)) }
-                    } else { Text("Cache expiry not reported") }
+            if section.status(row).pendingQuestion {
+                Button("View question", action: viewQuestion).buttonStyle(.link)
+            }
+            if open {
+                VStack(alignment: .leading, spacing: 2) {
+                    if peer.messagingName != peer.name { Text("@" + peer.name) }
+                    if let folder = row.fullWorkspace { Text(folder) }
+                    if let at = peer.lastCallAt { Text("last call \(Format.age(since: at, now: .now))") }
                 }
-            }.font(.caption).foregroundStyle(.secondary)
-            if let phrase = reach.phrase {
-                Label(phrase, systemImage: reach.symbol).font(.caption)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
             }
-        }.padding(.vertical, 3)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onTapGesture { if !locked { ticked.toggle() } }
+        // The card's colours are made for a dark ground, so it brings its own into a light window.
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.sRGB, white: 0.13)))
+        .environment(\.colorScheme, .dark)
+        .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
+        .listRowSeparator(.hidden)
+    }
+
+    private var spoken: String {
+        let status = section.status(row)
+        return [section.boardName(row), section.cardSubtitle(row), status.turnText, row.harnessBadge, row.shortWorkspace,
+                status.cache.map { PromptCacheText.brief($0, now: .now) }, member.reach.phrase]
+            .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

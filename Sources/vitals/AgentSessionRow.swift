@@ -175,6 +175,11 @@ struct AgentSessionRow: Equatable, Identifiable {
         }
     }
 
+    /// Whom **Message** on the card writes to: an agent that agent-mail takes mail for.
+    var messagePeer: AgentMailPeer? {
+        peer.flatMap { $0.name != "human" && AgentMailReach($0).takesMail ? $0 : nil }
+    }
+
     /// The one place that says whether a card offers **Exit**, and for which process or chat.
     var exitKey: String? {
         switch subject {
