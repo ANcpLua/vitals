@@ -26,11 +26,15 @@ public struct MailQueueSnapshot: Equatable, Sendable {
     public let peers: [MailQueuePeer]
     /// The store holds more such rows than one read takes, and `rows` are the newest of them.
     public let truncated: Bool
+    /// The store has the column in which agent-mail keeps the moment of a removal (since
+    /// 2026-12-26): a mail Alexander removes stays there for a while and can be put back.
+    public let keepsRemoved: Bool
 
-    public init(rows: [MailQueueRow], peers: [MailQueuePeer], truncated: Bool = false) {
+    public init(rows: [MailQueueRow], peers: [MailQueuePeer], truncated: Bool = false, keepsRemoved: Bool = false) {
         self.rows = rows
         self.peers = peers
         self.truncated = truncated
+        self.keepsRemoved = keepsRemoved
     }
 }
 
@@ -38,7 +42,8 @@ public struct MailQueueSnapshot: Equatable, Sendable {
 /// and every read rolls back, so agent-mail's writes and WAL checkpoints are never held up. Vitals
 /// changes nothing here: taking a mail back is agent-mail's and the relay's decision.
 ///
-/// The columns are agent-mail's (`mail_schema.py` in the dotfiles, read at d59de0c on 2026-12-24).
+/// The columns are agent-mail's (`mail_schema.py` in the dotfiles, read at d59de0c on 2026-12-24,
+/// and `removed_at` at 22d1dae on 2026-12-26).
 /// A column that a store from before it lacks reads as its default; one this reader cannot do
 /// without is reported by name.
 public final class MailQueueStore: @unchecked Sendable {
@@ -183,15 +188,18 @@ public final class MailQueueStore: @unchecked Sendable {
             mail.contains(name) ? "COALESCE(\(name),\(fallback))" : fallback
         }
         let shownAt = column("shown_at", or: "0")
+        // A removed mail is unread, so the first condition takes it too; the state names it for
+        // whoever reads this.
         let sql = """
             SELECT n, msg_id, recipient, \(column("addressed", or: "''")), sender, \(column("sender_id", or: "''")),
                    \(includeText ? "body" : "''"), timestamp, state, seen, \(shownAt), reply_to IS NOT NULL,
                    \(column("in_reply_to", or: "''")), \(column("urgent", or: "0")), \(column("kind", or: "'message'")),
-                   \(column("blob", or: "''")), \(column("quiet", or: "0")), \(column("dead", or: "''"))
+                   \(column("blob", or: "''")), \(column("quiet", or: "0")), \(column("dead", or: "''")),
+                   \(column("removed_at", or: "0"))
             FROM mail
             WHERE recipient <> 'human:local'
               AND (seen = 0 OR reply_to IS NOT NULL OR \(shownAt) > 0
-                   OR state IN ('held', 'stopped', 'outbound', 'outbound_blob', 'retracting'))
+                   OR state IN ('held', 'stopped', 'outbound', 'outbound_blob', 'retracting', 'removed'))
             ORDER BY n DESC LIMIT \(Self.rowLimit + 1)
             """
         guard let newestFirst = Self.rows(db, sql, { statement -> MailQueueRow in
@@ -214,7 +222,8 @@ public final class MailQueueStore: @unchecked Sendable {
                 kind: text(statement, 14),
                 blob: text(statement, 15),
                 quiet: sqlite3_column_int64(statement, 16) != 0,
-                reason: text(statement, 17)
+                reason: text(statement, 17),
+                removedAt: sqlite3_column_double(statement, 18)
             )
         }) else {
             return .failure(.unreadable(String(cString: sqlite3_errmsg(db))))
@@ -257,7 +266,8 @@ public final class MailQueueStore: @unchecked Sendable {
         }
         // One row more than the limit was asked for: it says that older rows were left out.
         let rows = Array(newestFirst.prefix(Self.rowLimit).reversed())
-        return .success(MailQueueSnapshot(rows: rows, peers: peers, truncated: newestFirst.count > Self.rowLimit))
+        return .success(MailQueueSnapshot(rows: rows, peers: peers, truncated: newestFirst.count > Self.rowLimit,
+                                          keepsRemoved: mail.contains("removed_at")))
     }
 
     /// The table's columns, empty for a table the store does not have, or nil when the file
@@ -318,7 +328,7 @@ public enum MailQueueFixture {
     /// Writes `mail.sqlite` into the directory, replacing one that is there, and returns its URL.
     /// - Parameters:
     ///   - legacy: True leaves out the columns agent-mail added after 2026-12-10, as an older
-    ///     store has them.
+    ///     store has them. Such a store keeps no removed mail, so nothing in it can be put back.
     ///   - numbered: True gives the two Claude sessions a number, as agent-mail does since
     ///     2026-12-24: the builder is `localWorker-12` and the reviewer `localOrchestrator-07`.
     ///   - more: So many further unread notes, for a list that is longer than its window.
@@ -361,7 +371,7 @@ public enum MailQueueFixture {
                 msg_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'active',
                 via TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'message',
                 sender_id TEXT NOT NULL DEFAULT '', dead TEXT NOT NULL DEFAULT ''
-                \(newer ? ", blob TEXT NOT NULL DEFAULT '', shown_at REAL NOT NULL DEFAULT 0, quiet INTEGER NOT NULL DEFAULT 0" : ""),
+                \(newer ? ", blob TEXT NOT NULL DEFAULT '', shown_at REAL NOT NULL DEFAULT 0, quiet INTEGER NOT NULL DEFAULT 0, removed_at REAL NOT NULL DEFAULT 0, removed_from TEXT NOT NULL DEFAULT ''" : ""),
                 UNIQUE(recipient,tag));
             CREATE TABLE blobs (
                 sha256 TEXT PRIMARY KEY, body TEXT NOT NULL, bytes INTEGER NOT NULL, created_at REAL NOT NULL);

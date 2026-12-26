@@ -10,10 +10,12 @@ enum MailQueueCommand {
 
     Prints the mail between agents that is on its way, as the Mail queue window lists it, as JSON:
       summary, unread, unanswered, heldForYou   the counts in the window's header
-      groups[]                                  id (unread, unanswered, yours), title, count and
-                                                mails[], newest first, in the window's order
+      groups[]                                  id (unread, unanswered, yours, removed), title,
+                                                count and mails[], newest first, in the window's
+                                                order
       mails[]                                   id, from and to (address, also, inbox), sentAt,
-                                                age, tags (the words on the row), state, note
+                                                age, tags (the words on the row), state, note,
+                                                and undoUntil on a mail Alexander removed
       atRelayOnly[]                             mail the relay counts for a web chat that did not
                                                 pass through this Mac
       testQueue, store                          whether this is the invented queue, and its file
@@ -21,7 +23,9 @@ enum MailQueueCommand {
     `address` is the name agents write to, such as @localWorker-35. `also` is the chat's other
     name: its session's on this Mac, or a web chat's own. No mail text is printed. The window
     shows it, and a chat reads its own mail with agent-mail. A dead letter's note names its
-    reason where agent-mail wrote it, and not where a chat wrote it.
+    reason where agent-mail wrote it, and not where a chat wrote it. The group `removed` holds
+    the mail Alexander took out of an inbox, until `undoUntil`: so long Undo in the window puts
+    it back, and no count includes it.
     """
 
     private struct Output: Encodable {

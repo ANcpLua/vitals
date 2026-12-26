@@ -1,9 +1,12 @@
 import Foundation
 
 /// What `agent-mail _queue-drop MSG_ID RECIPIENT_ID` answered. agent-mail decides inside the
-/// transaction that deletes, so it never says `removed` of a mail its chat was shown.
+/// transaction that removes, so it never says `removed` of a mail its chat was shown.
 public enum QueueDropAnswer: Equatable, Sendable {
-    /// Deleted unread. agent-mail tells the sender and closes a request in it.
+    /// Out of its inbox unread. Since 2026-12-26 agent-mail keeps the mail for 10 minutes, in which
+    /// `_queue-restore` puts it back, and tells nobody at once (dotfiles 22d1dae). The answer names
+    /// the end of that time as `undoUntil`; the window takes it from the store, where the row
+    /// stays with the moment of the removal, so that it also knows after a restart.
     case removed
     /// The chat has it. A prompt that is taken back makes the mail unread again, so this can change.
     case delivered
@@ -24,6 +27,36 @@ public enum QueueDropAnswer: Equatable, Sendable {
             guard let chat = object["chat"] as? String, !chat.isEmpty,
                   let key = object["key"] as? String, !key.isEmpty else { return nil }
             self = .atRelay(chat: chat, key: key)
+        default: return nil
+        }
+    }
+}
+
+/// What `agent-mail _queue-restore MSG_ID RECIPIENT_ID` answered (agent-mail since 2026-12-26,
+/// dotfiles 22d1dae).
+public enum QueueRestoreAnswer: Equatable, Sendable {
+    /// Back where it was. `id` is the message ID it has from now on: mail to a web chat gets a new
+    /// one, because the relay keeps refusing the one it retracted. `recipientID` is its inbox now,
+    /// which is another one after its chat's `/clear`.
+    case restored(id: String, recipientID: String)
+    /// The time for it is over, or no such mail is there.
+    case gone
+    /// The relay has not said yet whether the web chat fetched the mail, so it is not removed yet.
+    case atRelay
+    /// The mail is there and not removed.
+    case notRemoved
+
+    public init?(json data: Data) {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let state = object["state"] as? String else { return nil }
+        switch state {
+        case "restored":
+            guard let id = object["id"] as? String, !id.isEmpty,
+                  let recipient = object["recipient"] as? String, !recipient.isEmpty else { return nil }
+            self = .restored(id: id, recipientID: recipient)
+        case "gone": self = .gone
+        case "atRelay": self = .atRelay
+        case "notRemoved": self = .notRemoved
         default: return nil
         }
     }
@@ -89,6 +122,8 @@ public enum MailRemoval {
             return relayTakesRetract ? .offered
                 : .refused("agent-mail holds this mail back and the relay has not been asked. "
                     + "It can be asked once the relay link is on and its relay knows how.")
+        case .removed:
+            return .refused("You removed this mail already. Undo puts it back.")
         case .held:
             return .refused("Held mail is dropped in Waiting for you.")
         case .stopped:
@@ -116,6 +151,11 @@ public enum MailRemoval {
         /// The relay answered, and agent-mail could not record the answer. The question stays.
         case unrecorded(RelayRetractStatus, String)
         case failed(String)
+        /// Undo put the mail back where it was.
+        case restored
+        /// Undo came after the time agent-mail keeps a removed mail.
+        case undoOver
+        case undoFailed(String)
 
         public var word: String {
             switch self {
@@ -127,13 +167,17 @@ public enum MailRemoval {
             case .goneAtRelay: "no longer at the relay"
             case .unrecorded: "answer not recorded"
             case .failed: "not removed"
+            case .restored: "put back"
+            case .undoOver, .undoFailed: "not put back"
             }
         }
 
         public func sentence(recipient: String) -> String {
             switch self {
             case .removed:
-                "Removed before \(recipient) read it. agent-mail tells the sender, and a request in it is closed."
+                // Who is told, and when, depends on the mail and on agent-mail's version: the
+                // opened mail says it while Undo can put it back.
+                "Removed before \(recipient) read it."
             case .delivered:
                 "Too late: \(recipient) already has this mail. Nothing was removed."
             case .gone:
@@ -152,6 +196,12 @@ public enum MailRemoval {
                     + "record it: \(detail) Vitals asks again when the relay link connects anew."
             case .failed(let detail):
                 "Not removed: \(detail)"
+            case .restored:
+                "Put back: it is on its way to \(recipient) again, as before the removal."
+            case .undoOver:
+                "Too late to undo: the time for it is over, and agent-mail no longer keeps the mail."
+            case .undoFailed(let detail):
+                "Not put back: \(detail)"
             }
         }
 
@@ -169,18 +219,62 @@ public enum MailRemoval {
         /// still open. Few expect to read once more what they just removed, so the window puts a
         /// frame around that text and says until when it stays.
         public var stillShown: String? {
-            took ? "Removed. Still here to read until you select another mail or close the window." : nil
+            took ? MailRemoval.strip(undoUntil: nil) : nil
         }
     }
 
+    /// How long agent-mail keeps a mail Alexander removed, in which `_queue-restore` puts it back:
+    /// its `UNDO_TTL` (dotfiles `mail.py` at 22d1dae, read 2026-12-26). The store keeps the moment
+    /// of the removal and not the end of this time, so the window adds it. If agent-mail changes
+    /// it, Undo here ends too early or answers that the time is over, until this follows.
+    public static let undoWindow: TimeInterval = 600
+    public static var undoMinutes: Int { Int(undoWindow / 60) }
+
+    /// Whether Undo can still put a removed mail back.
+    public static func canUndo(_ mail: QueuedMail, now: Date) -> Bool {
+        guard mail.place == .removed, let until = mail.undoUntil else { return false }
+        return now < until
+    }
+
+    /// Whether Alexander removed the opened mail, as far as the window knows: the store says so
+    /// while agent-mail keeps the mail, and after that only this window's own removal does.
+    public static func wasRemoved(_ mail: QueuedMail, after outcome: Outcome?) -> Bool {
+        mail.place == .removed || outcome?.took == true
+    }
+
+    /// The words on the strip over a removed mail's text.
+    /// - Parameter clock: The time of day until which Undo puts the mail back, or nil when that
+    ///   time is over or agent-mail kept no copy.
+    public static func strip(undoUntil clock: String?) -> String {
+        clock.map { "Removed. Undo puts it back until \($0)." }
+            ?? "Removed. Still here to read until you select another mail or close the window."
+    }
+
+    /// The question after the first press of Remove.
+    /// - Parameter keepsRemoved: agent-mail on this Mac keeps a removed mail for Undo: its store
+    ///   has the column for it. An agent-mail from before 2026-12-26 deletes the mail at once.
+    public static func question(for mail: QueuedMail, keepsRemoved: Bool) -> String {
+        let ask = "Remove it before \(mail.recipient) reads it?"
+        guard keepsRemoved else { return ask + " This cannot be undone." }
+        let undo = " You can undo it for \(undoMinutes) minutes."
+        // Alexander's own request tells nobody: they see the removal themselves.
+        guard mail.kind == .request, mail.senderID != "human:local" else { return ask + undo + " Nobody is told." }
+        return ask + undo + " After that \(mail.sender), which asked for an answer, is told if its chat is still there."
+    }
+
     /// What the window says of an opened mail that is no longer in the queue. Vitals knows why
-    /// only where its own removal took the mail out.
-    public static func departure(after outcome: Outcome?) -> (word: String, symbol: String, sentence: String) {
-        outcome?.took == true
+    /// only where Alexander's removal took the mail out.
+    /// - Parameter removed: `wasRemoved` of that mail.
+    public static func departure(removed: Bool) -> (word: String, symbol: String, sentence: String) {
+        removed
             ? ("removed", "trash", "No longer in the queue: you removed it.")
             : ("left the queue", "checkmark.circle",
                "No longer in the queue: its chat has read it, or it was answered or taken back. "
                    + "This is the text as Vitals last saw it.")
+    }
+
+    public static func departure(after outcome: Outcome?) -> (word: String, symbol: String, sentence: String) {
+        departure(removed: outcome?.took == true)
     }
 
     public static func outcome(of answer: QueueDropAnswer) -> Outcome {
@@ -200,6 +294,20 @@ public enum MailRemoval {
         }
     }
 
+    public static func outcome(of answer: QueueRestoreAnswer) -> Outcome {
+        switch answer {
+        case .restored: .restored
+        case .gone: .undoOver
+        case .atRelay: .undoFailed("the relay has not said yet whether its chat fetched it, so it is not removed yet.")
+        case .notRemoved: .undoFailed("agent-mail does not hold it as removed.")
+        }
+    }
+
+    /// What to say when agent-mail refused the Undo or could not be run.
+    public static func undoFailure(_ detail: String) -> Outcome {
+        .undoFailed(reason(detail))
+    }
+
     /// What to say when agent-mail refused or could not be run. An agent-mail from before
     /// 2026-12-24 does not know the command and names it as an invalid choice.
     public static func failure(_ detail: String) -> Outcome {
@@ -208,6 +316,11 @@ public enum MailRemoval {
 
     /// agent-mail's reason in one sentence: the last line of what it wrote.
     public static func reason(_ detail: String) -> String {
+        // The refusal names the command it does not know and then lists the ones it knows, so
+        // an agent-mail without Undo names `_queue-drop` too.
+        if detail.contains("invalid choice: '_queue-restore'") {
+            return "agent-mail on this Mac cannot put mail back yet."
+        }
         if detail.contains("_queue-drop") && detail.contains("invalid choice") {
             return "agent-mail on this Mac cannot take mail back yet."
         }
