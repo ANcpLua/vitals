@@ -137,7 +137,9 @@ static bool runs(pid_t pid, const char *ending) {
 }
 
 static bool is_menu_bar(pid_t pid, const vp_usage *use) {
-    return !use->ended && (any_parent || use->parent == 1) && runs(pid, program);
+    /* A copy that a menu bar has forked is one of its helpers. With any parent it would be a menu bar of its own, noted
+     * before the parent it hands its time to. */
+    return !use->ended && (any_parent ? !runs(use->parent, program) : use->parent == 1) && runs(pid, program);
 }
 
 /* The app runs without an argument or with "bar". Every other use of the program is a command, as in
