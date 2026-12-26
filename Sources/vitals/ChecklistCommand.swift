@@ -43,7 +43,7 @@ enum ChecklistCommand {
     Both are recorded in the list's activity with the text, and neither works on a finished
     list or on the lists Vitals keeps for agent mail.
     An item the person removes in the Vitals window moves to their folder with every wording it
-    had, and its events in the activity then carry no text.
+    kept (its first and its newest 31), and its events in the activity then carry no text.
     Changes start after REVISION. Watch waits for a matching edit or pruned history,
     prints one result, and exits. --human selects edits marked as human, a web chat's included.
     """

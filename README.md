@@ -67,12 +67,16 @@ Finish a list once everything is checked. You can reopen it later.
 
 The **x** on an item's row removes it, and moves it to `~/Downloads/vitalschecklist` first: a
 folder per item, named by the day, the start of its text and its ID, with one Markdown file for
-every wording the item had (`1-2026-12-26-NAME.md` and so on, each with who wrote it, when, and
+every wording the item kept (`1-2026-12-26-NAME.md` and so on, each with who wrote it, when, and
 whether that was an agent, a web chat or your click) and `removed.md`, which says which list
 the item stood on, who removed it and when. **Activity** then still says who did what to the
-item and when, and no longer what it said, here and in the copy the relay holds for web chats:
-delete the folder and the text is gone. That folder is written only by your own removal, so it
-holds what you took off and nothing else. An item keeps its wordings itself (since 2026-12-26),
+item and when, and no longer what it said; the copy the relay holds for web chats follows with
+the next push. From then on the folder tells the item's text, and the list does not. What
+quoted the text before stays where it is: a **Hand back** note, which is an item of its own on
+the list, the `[vitals]` lines that told an agent about an earlier click or web chat's write on
+the item, the banner that announced it, and the log of a chat that read the list; the first
+three quote the text, or its start when it is long.
+That folder is written only by your own removal, so it holds what you took off and nothing else. An item keeps its wordings itself (since 2026-12-26),
 so they outlast the 128 changes of **Activity**: its first wording and its newest 31. Agents
 read them with `vitals checklist show ID --audit`. Of an item reworded before that day the
 folder has what **Activity** still told, and a wording nobody can date or name any more says so.
@@ -281,7 +285,7 @@ read 2026-12-22). Vitals can't see that setting, so leave it on **Always ask**. 
 `{"name": "cloud-NAME", "human": true, "via": "claude.ai"}`, where `via` is the platform the
 relay read from the chat's sign-in. Any other platform, or none as from an older relay, stays
 `human: false`. Such a write wakes the session that owns the line, as your click does. A removed
-line leaves no file in Downloads; **Activity** keeps its text.
+line leaves no folder in Downloads; **Activity** keeps its text.
 
 On the two lists Vitals keeps for agent mail, **Agent mail: held** and **Agent mail: dead
 letters**, a hosted chat can only tick or remove a dead letter, which closes a notice; removing
