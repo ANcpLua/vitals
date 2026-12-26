@@ -46,8 +46,9 @@ enum SessionsPreview {
     }
 
     /// The Agents window with the same rows, drawn without showing it.
-    static func writeWindow(_ model: ClaudeSectionModel, to url: URL) throws {
+    static func writeWindow(_ model: ClaudeSectionModel, details: Bool = false, to url: URL) throws {
         let panel = AgentsPanel(initialModel: model, rememberingAutosave: false)
+        panel.store.options.showAllDetails = details
         panel.setContentSize(NSSize(width: 1_180, height: 620))
         panel.attachContentIfNeeded()
         guard let content = panel.contentView else { throw CocoaError(.fileWriteUnknown) }
@@ -185,6 +186,11 @@ enum SessionsPreview {
             processes: [failing.pid: ProcessUsage(cpuPercent: 0.3, footprintBytes: 274_726_912)],
             gemini: [neon, detachedWarm, detachedCold, geminiWeb],
             peers: [claudeWebPeer, geminiWebPeer] + localPeers,
+            transcripts: Dictionary(uniqueKeysWithValues: [warm, helper].map { session in
+                let file = TranscriptLink(sessionId: session.sessionId, path: home + "/.claude/projects/example/\(session.sessionId).jsonl",
+                                          firstSeenAt: now, isCurrent: true)
+                return ("claude:\(session.pid)", AgentTranscriptGroup(entityKey: "claude:\(session.pid)", files: [file]))
+            }),
             starters: [helper.pid: .agent(warm.pid), unlisted.pid: .tmux]
         )
         return model

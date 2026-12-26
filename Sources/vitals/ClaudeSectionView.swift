@@ -1904,16 +1904,17 @@ final class PillButton: NSView {
         let hasTitle = !titleLabel.isHidden
         let iconSize: CGFloat = 11
         let rawW = rawTextWidth
-        let fieldW = hasTitle ? rawW + 6 : 0
+        // A label that shows what is cut needs 8 points beside its text; with 6 it cut one that had room.
+        let fieldW = hasTitle ? rawW + 8 : 0
         let gap: CGFloat = (hasIcon && hasTitle) ? 3 : 0
         let contentW = (hasIcon ? iconSize : 0) + gap + rawW
-        var x = max(3, floor((bounds.width - contentW) / 2))
+        var x = max(4, floor((bounds.width - contentW) / 2))
         if hasIcon {
             iconView.frame = NSRect(x: x, y: floor((bounds.height - iconSize) / 2), width: iconSize, height: iconSize)
             x += iconSize + gap
         }
         if hasTitle {
-            titleLabel.frame = NSRect(x: x - 3, y: floor((bounds.height - 14) / 2), width: max(0, min(fieldW, bounds.width - x)), height: 14)
+            titleLabel.frame = NSRect(x: x - 4, y: floor((bounds.height - 14) / 2), width: max(0, min(fieldW, bounds.width - x)), height: 14)
         }
     }
 }
