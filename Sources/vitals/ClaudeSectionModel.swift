@@ -961,7 +961,7 @@ struct ClaudeSectionModel: Equatable {
                 modelLabel = displayModel
                 hasEffort = AgentSessionCopy.hasEffort(forDisplayModel: displayModel)
             }
-            pid = gemini.pid
+            pid = gemini.ownPID
             let baseState: String
             if gemini.terminalClosed {
                 baseState = gemini.statusText
@@ -970,7 +970,8 @@ struct ClaudeSectionModel: Equatable {
             } else {
                 baseState = gemini.statusText
             }
-            state = gemini.isDetached ? "\(baseState) (detached)" : baseState
+            state = gemini.isDetached ? "\(baseState) (detached on shared server)"
+                : gemini.isSharedServer ? "\(baseState) (shared server)" : baseState
             workspace = gemini.cwd ?? (peer?.cwd.isEmpty == false ? peer?.cwd : nil)
             conversationId = gemini.sessionId
             if !gemini.shortBurn.isEmpty { contextBurn = gemini.shortBurn }

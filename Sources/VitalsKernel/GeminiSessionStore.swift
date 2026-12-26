@@ -36,6 +36,8 @@ public struct GeminiHome: Sendable, Equatable {
     public var presenceDirectory: URL { root.appendingPathComponent("presence", isDirectory: true) }
     public var daemonDirectory: URL { root.appendingPathComponent("daemon", isDirectory: true) }
     public var sharedServerURL: URL { daemonDirectory.appendingPathComponent("cli-server.json") }
+    /// Every `agy` process writes a log of its own here.
+    public var logDirectory: URL { root.appendingPathComponent("log", isDirectory: true) }
     public var annotationsDirectory: URL { root.appendingPathComponent("annotations", isDirectory: true) }
     public var brainDirectory: URL { root.appendingPathComponent("brain", isDirectory: true) }
     public var summariesDatabaseURL: URL { root.appendingPathComponent("conversation_summaries.db") }
@@ -129,6 +131,8 @@ public enum GeminiSessionStore {
     }
 
     private static let transcriptCache = OSAllocatedUnfairLock(initialState: [String: CachedTranscript]())
+    /// How far each window's log was read, and what it said up to there.
+    private static let windowLogCache = OSAllocatedUnfairLock(initialState: [String: (inode: ino_t, end: Int, log: AgyWindow.Log)]())
     private static let annotationCache = OSAllocatedUnfairLock(initialState: [String: CachedAnnotation]())
     private static let chromiumTabsCache = OSAllocatedUnfairLock(initialState: [String: CachedTabs]())
     package static let incrementalTranscriptReads = OSAllocatedUnfairLock(initialState: 0)
@@ -136,6 +140,7 @@ public enum GeminiSessionStore {
     /// Releases cached transcripts, annotation titles and Chromium session tabs when no UI is open.
     public static func clearCaches() {
         transcriptCache.withLock { $0.removeAll() }
+        windowLogCache.withLock { $0.removeAll() }
         annotationCache.withLock { $0.removeAll() }
         chromiumTabsCache.withLock { $0.removeAll() }
     }
@@ -314,59 +319,27 @@ public enum GeminiSessionStore {
         return parsed
     }
 
-    /// Live metadata for the shared local CLI server (`~/.gemini/antigravity-cli/daemon/cli-server.json`).
-    public struct SharedServerInfo: Equatable, Sendable {
-        public let pid: Int32
-        public let port: Int
-        public let startedAt: Date
-        public let version: String?
-
-        public init(pid: Int32, port: Int, startedAt: Date, version: String? = nil) {
-            self.pid = pid
-            self.port = port
-            self.startedAt = startedAt
-            self.version = version
+    /// The shared local servers among the running `agy` processes, by pid: those whose command says so, and the one
+    /// that `daemon/cli-server.json` names, which comes first. The file alone is not enough: it can be gone or old
+    /// while the server lives, and a second home can have a server of its own.
+    private static func sharedServers(home: GeminiHome, agyPIDs: [Int32]) -> [(pid: Int32, startedAt: Date)] {
+        var servers: [(pid: Int32, startedAt: Date)] = []
+        if let data = try? Data(contentsOf: home.sharedServerURL),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let pid = (object["pid"] as? NSNumber)?.int32Value, agyPIDs.contains(pid) {
+            let started = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
+            servers.append((pid, started > 0 ? Date(timeIntervalSince1970: started) : .distantPast))
         }
-    }
-
-    /// Reads `daemon/cli-server.json` and verifies its PID belongs to a live `agy` process.
-    public static func liveSharedServer(
-        home: GeminiHome = GeminiHome(),
-        agyPIDs: [Int32]? = nil
-    ) -> SharedServerInfo? {
-        guard let data = try? Data(contentsOf: home.sharedServerURL),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rawPID = object["pid"] as? NSNumber,
-              let rawPort = object["port"] as? NSNumber else {
-            return nil
+        for pid in agyPIDs where pid != servers.first?.pid {
+            let arguments = ProcessArguments.read(pid) ?? []
+            // `--hub` and `acp` are no server for windows, but they host many chats in one process as well.
+            guard arguments.contains(where: { $0.hasPrefix("--hub") || $0 == "acp" })
+                    || zip(arguments, arguments.dropFirst()).contains(where: {
+                        $0 == ("server", "run") || $0 == ("remote-control", "serve")
+                    }) else { continue }
+            servers.append((pid, processStartedAt(pid) ?? .distantPast))
         }
-        let pid = rawPID.int32Value
-        let port = rawPort.intValue
-        guard pid > 1, port > 0 else { return nil }
-        if let agyPIDs {
-            guard agyPIDs.contains(pid) else { return nil }
-        } else {
-            guard isLiveAgyProcess(pid) else { return nil }
-        }
-        let startedEpoch = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
-        let startedAt = startedEpoch > 0 ? Date(timeIntervalSince1970: startedEpoch) : .distantPast
-        let version = (object["version"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        return SharedServerInfo(pid: pid, port: port, startedAt: startedAt, version: version)
-    }
-
-    public static func isLiveAgyProcess(_ pid: Int32) -> Bool {
-        guard pid > 1 else { return false }
-        if kill(pid, 0) != 0 && errno != EPERM { return false }
-        var nameBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        let len = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
-        if len > 0 {
-            let raw = nameBuf.prefix(Int(len)).map { UInt8(bitPattern: $0) }
-            if String(decoding: raw, as: UTF8.self) == "agy" { return true }
-        }
-        if let exe = Sampler.executablePath(pid) {
-            return URL(fileURLWithPath: exe).lastPathComponent == "agy"
-        }
-        return false
+        return servers
     }
 
     public static func load(
@@ -476,7 +449,8 @@ public enum GeminiSessionStore {
         lostTerminal: (Int32) -> Bool = hasLostTerminal
     ) -> [GeminiSession] {
         let fm = FileManager.default
-        let sharedServer = liveSharedServer(home: home, agyPIDs: agyPIDs)
+        let servers = sharedServers(home: home, agyPIDs: agyPIDs)
+        let sharedServer = servers.first
         // A lock is held through an open file, so only what a running agy has open can be a conversation.
         // agy leaves the files of ended ones behind: 361 on the Mac on 2026-12-24, and opening each of them
         // in every scan was an eighth of all that Vitals cost.
@@ -570,6 +544,10 @@ public enum GeminiSessionStore {
         guard !topLevelIDs.isEmpty else { return [] }
 
         let settingsModel = (try? Data(contentsOf: home.settingsURL)).flatMap(GeminiSessionParser.parseSettingsModel)
+        let windows = servers.isEmpty ? [:] : windowPIDs(home: home, agyPIDs: agyPIDs.filter { pid in !servers.contains { $0.pid == pid } })
+        // Subagents have locks too (agy 1.6.4), so only several main chats tell a server. A lock whose chat agy's list
+        // does not know counts as one: a window without Exit costs less than a server that is ended.
+        let mainChats = Dictionary(grouping: topLevelIDs.compactMap { lockPaths[$0].flatMap { owners[$0] } }, by: \.self)
 
         var sessions: [GeminiSession] = []
         var liveTranscriptPaths: Set<String> = []
@@ -590,7 +568,9 @@ public enum GeminiSessionStore {
                 summaryUpdatedAt: summary?.lastModifiedAt
             )
             let pid: Int32? = isDetached ? sharedServer?.pid : lockPaths[id].flatMap { owners[$0] }
-            let isShared = isDetached || (sharedServer != nil && pid == sharedServer?.pid)
+            let isShared = isDetached || pid.map { pid in
+                servers.contains { $0.pid == pid } || mainChats[pid, default: []].count > 1
+            } == true
             let procStart = pid.flatMap(processStartedAt)
             // A shared-server process intentionally runs headless in the background without a tty.
             let closed = isShared ? false : (pid.map(lostTerminal) ?? false)
@@ -646,7 +626,8 @@ public enum GeminiSessionStore {
                 fullTranscriptPath: fullExists ? fullTranscriptURL.path : nil,
                 subagents: subagents,
                 isSharedServer: isShared,
-                isDetached: isDetached
+                isDetached: isDetached,
+                windowPID: windows[id.lowercased()]
             ))
         }
         let keptTranscripts = liveTranscriptPaths
@@ -718,14 +699,7 @@ public enum GeminiSessionStore {
             guard actual > 0 else { continue }
             let count = Int(actual) / stride
             for i in 0..<count where descriptors[i].proc_fdtype == PROX_FDTYPE_VNODE {
-                var info = vnode_fdinfowithpath()
-                let infoSize = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
-                guard proc_pidfdinfo(pid, descriptors[i].proc_fd, PROC_PIDFDVNODEPATHINFO, &info, infoSize) == infoSize else {
-                    continue
-                }
-                let path = withUnsafeBytes(of: info.pvip.vip_path) {
-                    String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-                }
+                guard let path = openPath(pid, descriptors[i].proc_fd) else { continue }
                 if path.hasPrefix(prefix), path.hasSuffix(".lock"), map[path] == nil {
                     map[path] = pid
                 }
@@ -734,21 +708,47 @@ public enum GeminiSessionStore {
         return map
     }
 
+    /// The windows of the chats on the shared server, by conversation ID in lower case.
+    private static func windowPIDs(home: GeminiHome, agyPIDs: [Int32]) -> [String: Int32] {
+        let logs = canonicalPath(home.logDirectory) + "/"
+        // An agy sends its standard error to its own log. It opens other windows' logs too, but only to read them.
+        let paths = agyPIDs.compactMap { pid in openPath(pid, STDERR_FILENO).map { (pid, $0) } }.filter { $0.1.hasPrefix(logs) }
+        windowLogCache.withLock { cache in cache = cache.filter { known in paths.contains { $0.1 == known.key } } }
+        return AgyWindow.byConversation(paths.map { AgyWindow(pid: $0.0, log: windowLog(at: $0.1)) })
+    }
+
+    /// Reads only what the log has gained since the last look, up to its last whole line.
+    private static func windowLog(at path: String) -> AgyWindow.Log {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return AgyWindow.Log() }
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0 else { return AgyWindow.Log() }
+        var known = windowLogCache.withLock { $0[path] } ?? (info.st_ino, 0, AgyWindow.Log())
+        if known.inode != info.st_ino || known.end > info.st_size { known = (info.st_ino, 0, AgyWindow.Log()) }
+        guard known.end < info.st_size, (try? handle.seek(toOffset: UInt64(known.end))) != nil,
+              let data = try? handle.readToEnd(), let newline = data.lastIndex(of: 10) else { return known.log }
+        known.log.append(String(decoding: data[...newline], as: UTF8.self))
+        known.end += newline + 1
+        let result = known
+        windowLogCache.withLock { $0[path] = result }
+        return result.log
+    }
+
+    /// The path behind one open file of a process.
+    private static func openPath(_ pid: Int32, _ descriptor: Int32) -> String? {
+        var info = vnode_fdinfowithpath()
+        let size = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
+        guard proc_pidfdinfo(pid, descriptor, PROC_PIDFDVNODEPATHINFO, &info, size) == size else { return nil }
+        return withUnsafeBytes(of: info.pvip.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+
     /// Path of the detached `/dev/ttys*` held on stdin when `e_tdev` is detached, or nil.
     public static func lostTerminalPath(_ pid: Int32) -> String? {
         var info = proc_bsdinfo()
         let infoSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
         guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, infoSize) == infoSize,
               info.e_tdev == UInt32.max else { return nil }
-        var input = vnode_fdinfowithpath()
-        let inputSize = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
-        guard proc_pidfdinfo(pid, STDIN_FILENO, PROC_PIDFDVNODEPATHINFO, &input, inputSize) == inputSize else {
-            return nil
-        }
-        let path = withUnsafeBytes(of: input.pvip.vip_path) {
-            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-        }
-        return path.hasPrefix("/dev/ttys") ? path : nil
+        return openPath(pid, STDIN_FILENO).flatMap { $0.hasPrefix("/dev/ttys") ? $0 : nil }
     }
 
     /// Mirrors `ClaudeSessionStore.hasLostTerminal`: stdin is a `/dev/ttys*` while `e_tdev` is detached.
@@ -763,6 +763,8 @@ public enum GeminiSessionStore {
         guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec))
     }
+
+    public static func runningAgyPIDs() -> [Int32] { runningProcesses().agy }
 
     private static func runningProcesses() -> (agy: [Int32], names: Set<String>) {
         let count = proc_listallpids(nil, 0)

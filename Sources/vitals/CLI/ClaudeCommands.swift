@@ -49,10 +49,10 @@ enum ClaudeCommands {
             return
         }
         let agySessions = GeminiSessionStore.load(home: GeminiHome()).sessions
-            .filter { $0.environment == .antigravity && $0.pid == pid }
+            .filter { $0.environment == .antigravity && ($0.pid == pid || $0.windowPID == pid) }
         if let agy = agySessions.first {
-            guard !agy.isSharedServer else {
-                throw CommandError.failure("PID \(pid) is the shared agy CLI server; use `agy server stop` instead.")
+            guard agy.ownPID == pid else {
+                throw CommandError.failure("PID \(pid) is the shared agy server with all of its chats. `vitals gemini` shows a chat's own window pid; `agy server stop` ends the server.")
             }
             Printer.out("resume    \(AgySessionExit.resumeCommand(agy))")
             let outcome = AgySessionExit.end(agy)
