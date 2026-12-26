@@ -78,4 +78,14 @@ public struct ChecklistTickNotice: Equatable, Sendable {
     }
 
     public var text: String { reach.phrase(for: recipient) }
+
+    /// The line under an item for everybody Vitals told about the click: who acts on it now comes first.
+    public static func line(_ notices: [ChecklistTickNotice]) -> String {
+        (notices.filter(\.reach.actsNow) + notices.filter { !$0.reach.actsNow }).map(\.text).joined(separator: "; ")
+    }
+
+    /// The symbol for that line: of the first who acts now, else of the first told.
+    public static func symbol(_ notices: [ChecklistTickNotice]) -> String {
+        (notices.first(where: \.reach.actsNow) ?? notices.first)?.reach.symbol ?? "exclamationmark.triangle"
+    }
 }

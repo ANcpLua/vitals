@@ -78,8 +78,10 @@ a web or cloud chat included, and a line under the item says what came of it bef
 that chat: **@name reads it now**, **@name was woken**, **@name is woken through the relay** for a
 Claude Code cloud session, **Nothing wakes @name: it reads this with its next turn** for an idle
 chat without a waiter, such as most sessions of Claude.app, or **at its next turn there** for a web
-chat, and **@name can't be reached, nobody was told**. A change a web chat makes itself is told to
-the list's maker, not back to the chat.
+chat, and **@name can't be reached, nobody was told**. When the writer does not act on it at once and
+somebody else made the list, that chat is told as well, with who the writer is, and the line names
+both, the one that acts first. A change a web chat makes itself is told to the list's maker, not
+back to the chat.
 
 When an item did not work for you, press **Hand back** on its row in **Waiting for you** and
 say why. The item goes back to the agents, and what you wrote lands on its list as an item

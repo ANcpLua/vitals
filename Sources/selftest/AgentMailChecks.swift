@@ -257,6 +257,13 @@ func checkTickNotice() throws {
        said[2].reach.symbol == "moon.zzz", said[6].reach.symbol == "exclamationmark.triangle" else {
         throw MailCheckFailure("what a click's notice says: \(said.map(\.text))")
     }
+    // The writer does not act at once and the list's maker was told too: who acts now stands first.
+    let both = [said[4], ChecklistTickNotice(recipient: "coord1", reach: .woken)]
+    guard ChecklistTickNotice.line(both) == "@coord1 was woken; Nothing wakes @localWorker-07: it reads this at its next turn there",
+          ChecklistTickNotice.symbol(both) == "bell.fill", ChecklistTickNotice.symbol([said[6]]) == "exclamationmark.triangle",
+          ChecklistTickNotice.line([said[0]]) == said[0].text else {
+        throw MailCheckFailure("the line for two who were told: \(ChecklistTickNotice.line(both))")
+    }
     print("ok    checklist click: the line under it says whom Vitals told and whether that chat acts on it now")
 }
 

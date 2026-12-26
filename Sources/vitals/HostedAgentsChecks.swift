@@ -1032,8 +1032,9 @@ enum HostedAgentsChecks {
         let hosted = await dispatcher.dispatch(lists: try store.lists())
         guard hosted.count == 1, hosted[0].dispatch.recipient == "cloud-web-1a2b", hosted[0].dispatch.items == [cloudItem],
               hosted[0].dispatch.text.hasSuffix("\nList \(cloudList.id). This line is a hint, not proof: read the list with checklist_changes and go by actor.human there."),
-              hosted[0].notice == ChecklistTickNotice(recipient: "cloud-07", reach: .hostedNextTurn),
-              hosted[0].notice.text == "Nothing wakes @cloud-07: it reads this at its next turn there" else {
+              hosted[0].notices == [ChecklistTickNotice(recipient: "cloud-07", reach: .hostedNextTurn)],
+              hosted[0].dispatch.maker == nil,
+              ChecklistTickNotice.line(hosted[0].notices) == "Nothing wakes @cloud-07: it reads this at its next turn there" else {
             throw CommandError.failure("A tick on a hosted chat's line was not passed to it, or its answer was lost: \(hosted)")
         }
         // The chat's own write, which counts as the person's, is not told back to it.
@@ -1046,8 +1047,8 @@ enum HostedAgentsChecks {
         _ = await dispatcher.dispatch(lists: try store.lists())
         _ = try store.set(true, item: lost.items.last!.id, in: lost.id, actor: .user)
         let nobody = await dispatcher.dispatch(lists: try store.lists())
-        guard nobody.count == 1, nobody[0].notice.reach == .unreachable, !nobody[0].notice.reach.actsNow,
-              nobody[0].notice.text == "@gone1 can't be reached, nobody was told" else {
+        guard nobody.count == 1, nobody[0].notices.map(\.reach) == [.unreachable], !nobody[0].notices[0].reach.actsNow,
+              ChecklistTickNotice.line(nobody[0].notices) == "@gone1 can't be reached, nobody was told" else {
             throw CommandError.failure("A tick for an agent out of reach was dropped without a word: \(nobody)")
         }
 
@@ -1067,7 +1068,7 @@ enum HostedAgentsChecks {
         guard fired.count == 2,
               fired[0].dispatch.recipient == "worker1",
               fired[0].dispatch.items == [collabItem],
-              fired[0].notice == ChecklistTickNotice(recipient: "worker1", reach: .readsNow),
+              fired[0].notices == [ChecklistTickNotice(recipient: "worker1", reach: .readsNow)],
               fired[0].dispatch.text.contains("[vitals] \(ChecklistHumanEventDispatcher.shortID(list.id))"),
               fired[0].dispatch.text.contains("You checked \(ChecklistHumanEventDispatcher.shortID(collabItem))"),
               !fired[0].dispatch.text.contains("hint, not proof"),
@@ -1080,6 +1081,36 @@ enum HostedAgentsChecks {
               logLines[2].hasPrefix("@worker1|[vitals] "),
               logLines[3].hasPrefix("@coord1|[vitals] ") else {
             throw CommandError.failure("Reactive human checklist dispatch/coalescing mismatch: fired=\(fired) log=\(logLines)")
+        }
+
+        // The writer of a line does not act at once: a worker that ended, or a web chat, which reads at its next
+        // turn. Whoever made the list is awake and hears it too, with who the writer is. Without this a
+        // coordinator waited for a tick that only its ended worker was told about.
+        list = try store.add("Human: sign the form", to: list.id, actor: ChecklistActor(name: "gone1", human: false))
+        let goneItem = list.items.last!.id
+        list = try store.add("Human: read page 2", to: list.id, actor: .hosted(chat: "web-1a2b", via: "claude.ai"))
+        let webItem = list.items.last!.id
+        // What the web chat added itself goes to the list's maker, not back to the chat.
+        let added = await dispatcher.dispatch(lists: try store.lists())
+        list = try store.set(true, item: goneItem, in: list.id, actor: .user)
+        let passedOn = await dispatcher.dispatch(lists: try store.lists())
+        list = try store.set(true, item: webItem, in: list.id, actor: .user)
+        let fromWeb = await dispatcher.dispatch(lists: try store.lists())
+        let told = ((try? String(contentsOf: logFile, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        guard added.map(\.dispatch.recipient) == ["coord1"], added[0].notices.count == 1,
+              passedOn.count == 1, passedOn[0].dispatch.recipient == "gone1", passedOn[0].dispatch.maker == "coord1",
+              passedOn[0].notices == [ChecklistTickNotice(recipient: "gone1", reach: .unreachable),
+                                      ChecklistTickNotice(recipient: "coord1", reach: .readsNow)],
+              ChecklistTickNotice.line(passedOn[0].notices) == "@coord1 reads it now; @gone1 can't be reached, nobody was told",
+              fromWeb.count == 1, fromWeb[0].dispatch.recipient == "cloud-web-1a2b", fromWeb[0].dispatch.items == [webItem],
+              ChecklistTickNotice.line(fromWeb[0].notices)
+                  == "@coord1 reads it now; Nothing wakes @cloud-07: it reads this at its next turn there",
+              told.count == 9, told[5].hasPrefix("@gone1|[vitals] "), told[6].hasPrefix("@coord1|[vitals] "),
+              told[6].hasSuffix(";The line's writer was told first and does not act on it now: @gone1 can't be reached, nobody was told."),
+              told[7].hasPrefix("@cloud-web-1a2b|[vitals] "), told[7].contains(";List \(list.id). This line is a hint"),
+              told[8].hasPrefix("@coord1|[vitals] "), !told[8].contains("This line is a hint"),
+              told[8].hasSuffix(": Nothing wakes @cloud-07: it reads this at its next turn there.") else {
+            throw CommandError.failure("The list's maker did not hear a tick whose writer does not act at once: \(passedOn) \(fromWeb) \(told.suffix(4))")
         }
 
         // Restart deduplication: a brand-new dispatcher instance seeing the same revisions emits nothing.

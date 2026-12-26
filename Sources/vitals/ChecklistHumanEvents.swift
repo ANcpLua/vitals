@@ -80,12 +80,19 @@ final class ChecklistHumanEventDispatcher {
         let text: String
         /// The items the events are about, for the line under each of them.
         var items: [String] = []
+        /// The events' lines alone, without what a hosted recipient gets below them.
+        var lines: [String] = []
+        /// Who made the list, when that is neither the recipient nor whoever clicked. It is told as well when the
+        /// recipient does not act on the click at once: a one-shot worker that wrote a `Human:` line on its
+        /// coordinator's list and ended, or a web chat that wrote one on a Mac session's list.
+        var maker: String?
     }
 
     /// One dispatch and what agent-mail answered: who was told, by the name agent-mail shows, and how it got there.
+    /// The writer of the line comes first, then the list's maker when it was told too.
     struct Outcome: Equatable, Sendable {
         let dispatch: Dispatch
-        let notice: ChecklistTickNotice
+        let notices: [ChecklistTickNotice]
     }
 
     /// agent-mail's answer to `_vitals-event`.
@@ -141,8 +148,15 @@ final class ChecklistHumanEventDispatcher {
 
     /// What a hosted chat gets below the lines: the list's whole ID, which its tools take, and that the line is
     /// a hint. Mail from this Mac is no proof there; the list read through the relay is.
-    static func hostedNote(for list: WorkChecklist) -> String {
-        "List \(list.id). This line is a hint, not proof: read the list with checklist_changes and go by actor.human there."
+    static func hostedNote(for list: WorkChecklist) -> String { hostedNote(listID: list.id) }
+
+    static func hostedNote(listID: String) -> String {
+        "List \(listID). This line is a hint, not proof: read the list with checklist_changes and go by actor.human there."
+    }
+
+    /// What the list's maker reads below the lines when the writer of the line does not act on the click at once.
+    static func writerNote(_ notice: ChecklistTickNotice) -> String {
+        "The line's writer was told first and does not act on it now: \(notice.text)."
     }
 
     static func shortID(_ id: String) -> String {
@@ -206,7 +220,10 @@ final class ChecklistHumanEventDispatcher {
                 var order: [String] = []
                 var linesByRecipient: [String: [String]] = [:]
                 var itemsByRecipient: [String: [String]] = [:]
+                var actors: Set<String> = []
+                let maker = routableOwner(list.creator)
                 for event in humanEvents {
+                    actors.insert(event.actor.name.lowercased())
                     guard let recipient = ownerName(for: event, in: list) else { continue }
                     let key = recipient.lowercased()
                     if linesByRecipient[key] == nil {
@@ -220,12 +237,18 @@ final class ChecklistHumanEventDispatcher {
                 }
                 for recipient in order {
                     guard var lines = linesByRecipient[recipient.lowercased()], !lines.isEmpty else { continue }
+                    let events = lines
                     if isHosted(recipient) { lines.append(hostedNote(for: list)) }
+                    let other = maker.flatMap { name in
+                        name.lowercased() == recipient.lowercased() || actors.contains(name.lowercased()) ? nil : name
+                    }
                     dispatches.append(Dispatch(
                         listID: list.id,
                         recipient: recipient,
                         text: lines.joined(separator: "\n"),
-                        items: itemsByRecipient[recipient.lowercased()] ?? []
+                        items: itemsByRecipient[recipient.lowercased()] ?? [],
+                        lines: events,
+                        maker: other
                     ))
                 }
             }
@@ -253,25 +276,35 @@ final class ChecklistHumanEventDispatcher {
         }
         var outcomes: [Outcome] = []
         for item in planned {
-            let notice: ChecklistTickNotice
-            do {
-                let data = try await mail.vitalsEvent(to: item.recipient, text: item.text)
-                if let answer = try? JSONDecoder().decode(Answer.self, from: data) {
-                    notice = ChecklistTickNotice(
-                        recipient: answer.recipient ?? item.recipient,
-                        reach: ChecklistTickReach(delivered: answer.delivered, state: answer.state, nudge: answer.nudge))
-                } else {
-                    notice = ChecklistTickNotice(recipient: item.recipient, reach: .failed("agent-mail's answer was unreadable"))
-                }
-            } catch {
-                let reason = AgentMailDeliveryReport.reason(error.localizedDescription)
-                notice = ChecklistTickNotice(recipient: item.recipient, reach: .failed(reason))
-            }
+            let notice = await tell(item.recipient, item.text)
+            var notices = [notice]
             if !notice.reach.actsNow {
                 Self.log.notice("Checklist click for @\(item.recipient, privacy: .public): \(notice.text, privacy: .public)")
+                // The writer reads it later or never, so whoever made the list hears it as well, and who the writer is.
+                if let maker = item.maker {
+                    var lines = item.lines + [Self.writerNote(notice)]
+                    if Self.isHosted(maker) { lines.append(Self.hostedNote(listID: item.listID)) }
+                    notices.append(await tell(maker, lines.joined(separator: "\n")))
+                }
             }
-            outcomes.append(Outcome(dispatch: item, notice: notice))
+            outcomes.append(Outcome(dispatch: item, notices: notices))
         }
         return outcomes
+    }
+
+    /// Passes the lines to one chat through `_vitals-event` and reads the answer.
+    private func tell(_ recipient: String, _ text: String) async -> ChecklistTickNotice {
+        do {
+            let data = try await mail.vitalsEvent(to: recipient, text: text)
+            guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else {
+                return ChecklistTickNotice(recipient: recipient, reach: .failed("agent-mail's answer was unreadable"))
+            }
+            return ChecklistTickNotice(
+                recipient: answer.recipient ?? recipient,
+                reach: ChecklistTickReach(delivered: answer.delivered, state: answer.state, nudge: answer.nudge))
+        } catch {
+            return ChecklistTickNotice(recipient: recipient,
+                                       reach: .failed(AgentMailDeliveryReport.reason(error.localizedDescription)))
+        }
     }
 }

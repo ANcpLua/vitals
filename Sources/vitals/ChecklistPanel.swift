@@ -58,9 +58,9 @@ final class ChecklistPanel: NSPanel {
 
     /// Passes on what agent-mail answered when Vitals told the agents about clicks in a list.
     func noteTold(_ outcomes: [ChecklistHumanEventDispatcher.Outcome]) {
-        var notices: [String: ChecklistTickNotice] = [:]
+        var notices: [String: [ChecklistTickNotice]] = [:]
         for outcome in outcomes {
-            for item in outcome.dispatch.items { notices[item] = outcome.notice }
+            for item in outcome.dispatch.items { notices[item] = outcome.notices }
         }
         model.noteTold(notices)
     }

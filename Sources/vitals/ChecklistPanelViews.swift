@@ -330,7 +330,7 @@ private struct ChecklistDetail: View {
                     }
                 }
                 ItemHistoryCaption(item: item, peers: model.peers)
-                if let notice = model.told[item.id] { TickNoticeCaption(notice: notice) }
+                if let notices = model.told[item.id], !notices.isEmpty { TickNoticeCaption(notices: notices) }
             }
             // Keep rows on Toggle checkboxes rather than `.textSelection(.enabled)` so clicking
             // the label still toggles the item; full item text copies via right-click Copy below.
@@ -422,7 +422,7 @@ private struct ForYouDetail: View {
                                     }
                                 }
                                 ItemHistoryCaption(item: item, peers: model.peers)
-                                if let notice = model.told[item.id] { TickNoticeCaption(notice: notice) }
+                                if let notices = model.told[item.id], !notices.isEmpty { TickNoticeCaption(notices: notices) }
                                 if model.handingBack == item.id {
                                     HStack(spacing: 8) {
                                         TextField("What did not work?", text: $reason)
@@ -494,24 +494,25 @@ private struct ChecklistRemoveButton: View {
     }
 }
 
-/// When and by whom an item was added and when it last changed, so that no agent has to write it
-/// into the text. It stands on every row, in a colour of its own.
-/// Under an item Alexander clicked: whom Vitals told and whether that chat acts on it now. A chat that nothing
-/// wakes stands out by its symbol and by words in the text's own colour, not by a colour alone.
+/// Under an item Alexander clicked: whom Vitals told and whether somebody acts on it now. When nobody does, the
+/// line stands out by its symbol and by words in the text's own colour, not by a colour alone.
 private struct TickNoticeCaption: View {
-    let notice: ChecklistTickNotice
+    let notices: [ChecklistTickNotice]
 
     var body: some View {
-        Label(notice.text, systemImage: notice.reach.symbol)
+        let text = ChecklistTickNotice.line(notices)
+        Label(text, systemImage: ChecklistTickNotice.symbol(notices))
             .font(.caption)
-            .foregroundStyle(notice.reach.actsNow ? .secondary : .primary)
+            .foregroundStyle(notices.contains(where: \.reach.actsNow) ? .secondary : .primary)
             .padding(.leading, 22)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isStaticText)
-            .accessibilityLabel(notice.text)
+            .accessibilityLabel(text)
     }
 }
 
+/// When and by whom an item was added and when it last changed, so that no agent has to write it
+/// into the text. It stands on every row, in a colour of its own.
 private struct ItemHistoryCaption: View {
     let item: ChecklistItem
     let peers: [AgentMailPeer]

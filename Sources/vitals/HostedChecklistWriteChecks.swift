@@ -266,6 +266,7 @@ extension HostedAgentsChecks {
                    && lines[0].hasSuffix("cloud-opus-web-7k2p (claude.ai) added \(step.prefix(8)) (\"\(quoted)\")")
                    && lines[1].contains(": cloud-opus-web-7k2p (gemini-web) checked ")
                    && toWriter.count == 2 && toWriter[0].contains(": You checked ") && sent.last?.items == [step]
+                   && sent.last?.maker == "coord1" && sent.first?.maker == nil
                    && toWriter[1] == ChecklistHumanEventDispatcher.hostedNote(for: try store.load(work.id)),
                    "the owner's session reads \(lines), the chat that wrote the line \(toWriter).")
     }
