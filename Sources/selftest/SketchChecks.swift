@@ -31,6 +31,70 @@ func runSketchChecks() {
     expect(box.x == 10.4 && box.y == 5.2 && abs(box.width - 99.6) < 0.001 && abs(box.height - 34.8) < 0.001,
            "the box must be the smallest rectangle around all points of the stroke, it is \(box)")
 
+    // Where a number stands. A dot has it beside it; a stroke has it clear of its own line and of its end,
+    // so that it never comes up where the pointer just was.
+    /// The least distance between a rectangle and a point.
+    func gap(_ rect: SketchRect, _ place: SketchPoint) -> Double {
+        let dx = max(rect.x - place.x, 0, place.x - (rect.x + rect.width))
+        let dy = max(rect.y - place.y, 0, place.y - (rect.y + rect.height))
+        return hypot(dx, dy)
+    }
+    /// The least distance between a rectangle and a line through points, measured along the line.
+    func gapToLine(_ rect: SketchRect, _ line: [SketchPoint]) -> Double {
+        var least = Double.infinity
+        for (from, to) in zip(line, line.dropFirst()) {
+            let steps = max(1, Int(hypot(to.x - from.x, to.y - from.y)))
+            for step in 0...steps {
+                let along = Double(step) / Double(steps)
+                least = min(least, gap(rect, point(from.x + (to.x - from.x) * along, from.y + (to.y - from.y) * along)))
+            }
+        }
+        return least
+    }
+    func number(of line: [SketchPoint], width: Double = 1470, height: Double = 956) -> SketchRect {
+        SketchPill.rect(points: line, textWidth: 8, displayWidth: width, displayHeight: height)
+    }
+    func expectClear(_ line: [SketchPoint], _ what: String) {
+        let place = number(of: line)
+        expect(gapToLine(place, line) >= SketchPill.clearance - 0.01 && gap(place, line[line.count - 1]) >= SketchPill.clearanceToEnd - 0.01,
+               "\(what): the number stands at \(place), \(gapToLine(place, line)) points from its own line and "
+                   + "\(gap(place, line[line.count - 1])) from its end")
+        expect(place.x >= 2 && place.y >= 2 && place.x + place.width <= 1470 - 2 && place.y + place.height <= 956 - 2,
+               "\(what): the number at \(place) left the display")
+        expect(place == number(of: line), "\(what): the same points gave two places")
+    }
+    let pill = number(of: [point(100, 100)])
+    expect(pill == SketchRect(x: 108, y: 74, width: 22, height: 20), "the number of a dot at (100, 100) stands at \(pill)")
+    let corner = SketchPill.rect(points: [point(1465, 4)], textWidth: 30, displayWidth: 1470, displayHeight: 956)
+    expect(corner == SketchRect(x: 1426, y: 2, width: 42, height: 20), "a number at the display's corner must stay inside it, it stands at \(corner)")
+    // A shape whose end comes back near its start, as a 3 drawn the wrong way round: not in the gap between them.
+    let hook = [point(300, 300), point(360, 300), point(380, 330), point(360, 360), point(300, 345), point(300, 330)]
+    expectClear(hook, "a hook that ends near its start")
+    expect(gap(number(of: hook), point(300, 315)) >= SketchPill.clearance, "the number stands in the gap between the hook's start and its end")
+    let circle = (0...34).map { step -> SketchPoint in
+        let angle = Double(step) * 10 * Double.pi / 180
+        return point(600 + 60 * cos(angle), 400 + 60 * sin(angle))
+    }
+    expectClear(circle, "a circle that is almost closed")
+    expectClear([point(6, 6), point(200, 6)], "a stroke along the display's edge")
+    expectClear([point(300, 300), point(360, 300), point(360, 340), point(310, 310)], "a stroke that curls back to its start")
+    expectClear([point(300, 300), point(340, 260)], "a stroke that leaves towards the place beside its start")
+
+    // A click on a number is nothing, a click beside it is a dot, and a press on a number that is dragged away is a stroke.
+    let onPill = point(118, 84)
+    for _ in 0..<15 {
+        expect(!SketchStroke.counts([onPill, onPill], pills: [pill]), "a click on a number became a mark")
+    }
+    expect(!SketchStroke.counts([onPill, point(120, 85.5), point(117, 83), onPill], pills: [pill]),
+           "a trembling press on a number became a mark")
+    expect(SketchStroke.counts([onPill, point(119, 85), point(140, 120)], pills: [pill]),
+           "a press on a number that is dragged away must be a stroke")
+    expect(SketchStroke.counts([point(300, 300), point(200, 150), onPill], pills: [pill]),
+           "a stroke that begins elsewhere and ends on a number must be a stroke")
+    expect(SketchStroke.counts([point(300, 300), point(300, 300)], pills: [pill]), "a click on a free spot must be a dot with a number")
+    expect(!SketchStroke.counts([], pills: [pill]) && SketchStroke.counts([point(300, 300)], pills: []),
+           "nothing is no stroke, and a single point on a free spot is a dot")
+
     var components = DateComponents()
     components.year = 2026
     components.month = 12
@@ -43,7 +107,7 @@ func runSketchChecks() {
     }
     let marks = [
         SketchMark(number: 1, screen: 0, points: [point(10.4, 20.6), point(110, 40), point(60, 5.2)]),
-        SketchMark(number: 2, screen: 1, points: [point(5, 5)])
+        SketchMark(number: 2, screen: 1, points: [point(5, 5)], color: .red)
     ]
     let screens = [SketchScreen(name: "Built-in", width: 1470, height: 956), SketchScreen(name: "Side", width: 2048, height: 1152)]
     let images = [
@@ -54,12 +118,12 @@ func runSketchChecks() {
     let expected = """
         Sketch 7 · 2026-12-26 06:45 · Display 1 (1470×956 points, image 2940×1912 px) · 1 mark
         Numbers are points from the top left corner of the display.
-        1 · stroke from (10, 21) to (60, 5), box (10, 5, 100, 35)
+        1 · pink · stroke from (10, 21) to (60, 5), box (10, 5, 100, 35)
         Image: /tmp/sketch/display-1.png (strokes only, no screen photo)
 
         Sketch 7 · 2026-12-26 06:45 · Display 2 (2048×1152 points, image 2048×1152 px) · 1 mark
         Numbers are points from the top left corner of the display.
-        2 · stroke from (5, 5) to (5, 5), box (5, 5, 0, 0)
+        2 · red · stroke from (5, 5) to (5, 5), box (5, 5, 0, 0)
         Image: /tmp/sketch/display-2.png (strokes only, no screen photo)
         """
     let text = SketchText.text(strokesOnly, folder: "/tmp/sketch", timeZone: utc)
@@ -70,6 +134,72 @@ func runSketchChecks() {
     let withPhoto = SketchText.text(photographed, folder: "/tmp/sketch", timeZone: utc)
     expect(withPhoto.hasSuffix("Image: /tmp/sketch/display-1.png") && !withPhoto.contains("Display 2"),
            "a sketch with a screen photo must name the image without a remark, and a display without marks has no block:\n\(withPhoto)")
+
+    // Without a photo the last line says why, where the sketch kept the reason. One kept before has none.
+    let noted = SketchRecord(number: 9, date: date, screens: screens, marks: [marks[0]], images: [images[0]], hasScreenshot: false,
+                             photoNote: SketchPhotoAnswer.exit(3).failure)
+    expect(SketchText.text(noted, folder: "/tmp/sketch", timeZone: utc).hasSuffix("Image: /tmp/sketch/display-1.png (strokes only: lootpov is off)"),
+           "a sketch without a photo must say why:\n\(SketchText.text(noted, folder: "/tmp/sketch", timeZone: utc))")
+    let old = #"{"number":3,"date":"2026-12-26T06:45:00Z","screens":[{"name":"Built-in","width":1470,"height":956}],"marks":[{"number":1,"screen":0,"points":[{"x":1,"y":2}]}],"images":[{"screen":0,"file":"display-1.png","pixelWidth":2940,"pixelHeight":1912}],"hasScreenshot":false}"#
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    guard let before = try? decoder.decode(SketchRecord.self, from: Data(old.utf8)) else { fail("sketch: a sketch.json without photoNote no longer reads") }
+    expect(before.photoNote == nil && SketchText.text(before, folder: "/tmp/sketch", timeZone: utc).hasSuffix("(strokes only, no screen photo)"),
+           "a sketch kept without a reason must read as before")
+    expect(before.marks.first?.color == .purple && SketchText.text(before, folder: "/tmp/sketch", timeZone: utc).contains("1 · purple · stroke from"),
+           "a mark kept before there were colours must read as purple")
+
+    // The one pen: pink first, Shift+R twice is red, Shift+B is blue, from whatever colour it had.
+    var pen = SketchPen()
+    expect(pen.color == .pink, "a sketch must start with pink")
+    func after(_ keys: [SketchPen.Key], from start: SketchColor) -> SketchColor {
+        var pen = SketchPen()
+        while pen.color != start { pen.buttonPressed() }
+        for key in keys { pen.press(key, isRepeat: false) }
+        return pen.color
+    }
+    for start in SketchColor.choices {
+        expect(after([.r], from: start) == .pink && after([.r, .r], from: start) == .red && after([.r, .r, .r], from: start) == .pink,
+               "from \(start.rawValue), Shift+R must be pink, twice red and three times pink again")
+        expect(after([.b], from: start) == .blue && after([.r, .b, .r], from: start) == .pink,
+               "from \(start.rawValue), Shift+B must be blue, and a Shift+R after it starts at pink")
+    }
+    pen.press(.r, isRepeat: false)
+    pen.press(.r, isRepeat: true)
+    expect(pen.color == .pink, "a key that repeats because it is held counted as a second press")
+    pen.press(.r, isRepeat: false)
+    expect(pen.color == .red, "the second press after a held key must still make red")
+    pen.strokeDrawn()
+    pen.press(.r, isRepeat: false)
+    expect(pen.color == .pink, "after a stroke in red, Shift+R must be pink")
+    pen.buttonPressed()
+    pen.press(.r, isRepeat: false)
+    expect(pen.color == .pink, "after a click on the button, Shift+R must start at pink")
+    pen.buttonPressed()
+    pen.buttonPressed()
+    pen.buttonPressed()
+    expect(pen.color == .pink && SketchColor.pink.next == .red && SketchColor.red.next == .blue && SketchColor.blue.next == .pink,
+           "the button must go through pink, red and blue")
+    expect(SketchPen.key("R", shift: true, otherModifiers: false) == .r && SketchPen.key("b", shift: true, otherModifiers: false) == .b
+        && SketchPen.key("r", shift: false, otherModifiers: false) == nil && SketchPen.key("r", shift: true, otherModifiers: true) == nil
+        && SketchPen.key("s", shift: true, otherModifiers: false) == nil && SketchPen.key("\r", shift: true, otherModifiers: false) == nil,
+           "only Shift+R and Shift+B are colour keys")
+    var coloured = SketchBoard()
+    expect(coloured.add(points: [point(1, 1)], screen: 0, color: .blue)?.color == .blue, "a stroke lost the pen's colour")
+
+    // Each colour can be told from white and from the dark ground of a picture without a photo.
+    let white = (red: 1.0, green: 1.0, blue: 1.0)
+    var contrasts: [String] = []
+    for color in SketchColor.choices {
+        let onWhite = SketchColor.contrast(color.components, white), onGround = SketchColor.contrast(color.components, SketchColor.ground)
+        contrasts.append("\(color.rawValue) \(String(format: "%.2f", onWhite)) on white and \(String(format: "%.2f", onGround)) on the dark ground")
+        expect(onWhite >= 3 && onGround >= 3, "\(color.rawValue) reaches \(onWhite) to 1 on white and \(onGround) to 1 on the dark ground, under 3")
+    }
+    let pink = SketchColor.pink.components, red = SketchColor.red.components
+    let apart = (abs(pink.red - red.red) + abs(pink.green - red.green) + abs(pink.blue - red.blue)) * 255
+    expect(apart >= 80, "pink and red differ by \(apart) of 765 steps only, they must be easy to tell apart")
+    expect(SketchColor.pink.word == "Pink" && SketchColor.red.word == "Red" && SketchColor.blue.word == "Blue", "the button's words changed")
+
 
     // The sentence above the bar, from what `lootpov still --check` answers.
     let answers: [(SketchPhotoAnswer, SketchPhotoAvailability, String)] = [
@@ -129,5 +259,7 @@ func runSketchChecks() {
     } catch {
         fail("sketch: the store could not save: \(error)")
     }
-    print("ok    sketch: numbers without gaps, Undo, empty is Cancel, text in points, photo sentences, one folder each")
+    print("ok    sketch: numbers without gaps, Undo, empty is Cancel, a click on a number is nothing, a number clear of its stroke, "
+        + "the pen's keys, text in points with colour and photo reason, photo sentences, one folder each")
+    print("ok    sketch colours: " + contrasts.joined(separator: "; ") + "; pink and red \(Int(apart)) steps apart")
 }

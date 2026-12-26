@@ -87,6 +87,7 @@ final class SketchMode: NSObject {
     private var panels: [SketchPanel] = []
     private var screens: [NSScreen] = []
     private var board = SketchBoard()
+    private var pen = SketchPen()
     private var photoAvailability = SketchPhotoAvailability.unknown
     /// Counts how often the mode was opened, so that an answer meant for an earlier opening is dropped.
     private var session = 0
@@ -115,11 +116,13 @@ final class SketchMode: NSObject {
         session += 1
         finishing = false
         board = SketchBoard()
+        pen = SketchPen()   // every sketch starts with pink
         photoAvailability = .unknown
         screens = NSScreen.screens
         for (index, screen) in screens.enumerated() {
             let panel = SketchPanel(screen: screen, index: index, hint: SketchText.hint(photoAvailability), target: self)
-            panel.canvas.onStroke = { [weak self] points in self?.add(points, screen: index) }
+            panel.canvas.onStroke = { [weak self] points, color in self?.add(points, screen: index, color: color) }
+            panel.canvas.onKey = { [weak self] key, isRepeat in self?.press(key, isRepeat: isRepeat) }
             panel.onCancel = { [weak self] in self?.close() }
             panels.append(panel)
             panel.orderFrontRegardless()
@@ -155,15 +158,30 @@ final class SketchMode: NSObject {
         finish()
     }
 
-    private func add(_ points: [SketchPoint], screen: Int) {
+    @objc func colorPressed(_ sender: Any?) {
         guard !finishing else { return }
-        board.add(points: points, screen: screen)
+        pen.buttonPressed()
+        refresh()
+    }
+
+    private func press(_ key: SketchPen.Key, isRepeat: Bool) {
+        guard !finishing else { return }
+        pen.press(key, isRepeat: isRepeat)
+        refresh()
+    }
+
+    private func add(_ points: [SketchPoint], screen: Int, color: SketchColor) {
+        guard !finishing else { return }
+        board.add(points: points, screen: screen, color: color)
+        pen.strokeDrawn()
         refresh()
     }
 
     private func refresh() {
         for (index, panel) in panels.enumerated() {
             panel.canvas.marks = board.marks.filter { $0.screen == index }
+            panel.canvas.color = pen.color
+            panel.bar.show(pen.color)
             panel.bar.hint.stringValue = SketchText.hint(photoAvailability)
             panel.bar.count.stringValue = board.countText
             panel.bar.undo.isEnabled = !board.isEmpty
@@ -189,10 +207,9 @@ final class SketchMode: NSObject {
             return
         }
         finishing = true
-        // Bar, sentence and frame go first, so that neither a photo nor the picture of the strokes shows them.
+        // The bar with its sentence goes first, so that neither a photo nor the picture of the strokes shows it.
         for panel in panels {
             panel.bar.isHidden = true
-            panel.canvas.showsFrame = false
             panel.displayIfNeeded()
         }
         let asked = session
@@ -243,7 +260,7 @@ final class SketchMode: NSObject {
             images.append(SketchImage(screen: index, file: file, pixelWidth: rep.pixelsWide, pixelHeight: rep.pixelsHigh))
         }
         let record = SketchRecord(number: store.nextNumber(), date: Date(), screens: displays, marks: marks,
-                                  images: images, hasScreenshot: photographed)
+                                  images: images, hasScreenshot: photographed, photoNote: photographed ? nil : reason)
         let anchor = (panels.first { $0.isKeyWindow } ?? panels.first)?.screen
         close()
         do {
@@ -333,7 +350,8 @@ final class SketchPanel: NSPanel {
         setAccessibilityLabel("Sketch mode, drawing surface of display \(index + 1)")
         // Tab goes from the surface through the three buttons and back, with Keyboard navigation off too.
         autorecalculatesKeyViewLoop = false
-        canvas.nextKeyView = bar.undo
+        canvas.nextKeyView = bar.color
+        bar.color.nextKeyView = bar.undo
         bar.undo.nextKeyView = bar.cancel
         bar.cancel.nextKeyView = bar.done
         bar.done.nextKeyView = canvas
@@ -348,20 +366,21 @@ final class SketchPanel: NSPanel {
     }
 }
 
-/// Draws the frame, the strokes and their numbers, and turns the mouse into strokes.
+/// Draws the strokes and their numbers, and turns the mouse into strokes. It has no frame: the bar on each
+/// display shows that the mode is on (Alexander after the first try, 2026-12-26).
 final class SketchCanvas: NSView {
-    static let ground = NSColor(srgbRed: 0.09, green: 0.10, blue: 0.12, alpha: 1)
-    static let ink = NSColor(srgbRed: 0.69, green: 0.45, blue: 1.00, alpha: 1)
+    static let ground = NSColor(srgbRed: SketchColor.ground.red, green: SketchColor.ground.green, blue: SketchColor.ground.blue, alpha: 1)
+
+    /// The pen's colour. A stroke keeps the colour it began with.
+    var color = SketchColor.pink
+    private var currentColor = SketchColor.pink
+    var onKey: ((SketchPen.Key, Bool) -> Void)?
 
     var marks: [SketchMark] = [] {
         didSet { needsDisplay = true }
     }
 
-    var showsFrame = true {
-        didSet { needsDisplay = true }
-    }
-
-    var onStroke: (([SketchPoint]) -> Void)?
+    var onStroke: (([SketchPoint], SketchColor) -> Void)?
     private var current: [SketchPoint] = []
     private var darkGround = false
 
@@ -380,7 +399,20 @@ final class SketchCanvas: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// Shift+R and Shift+B pick the colour while this panel has the keyboard, also when Tab has put it on a
+    /// button: a key that the button does not take comes up here. Every other key goes on as before.
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        let others = !flags.subtracting(.shift).isEmpty
+        guard let key = SketchPen.key(event.charactersIgnoringModifiers ?? "", shift: flags.contains(.shift), otherModifiers: others) else {
+            super.keyDown(with: event)
+            return
+        }
+        onKey?(key, event.isARepeat)
+    }
+
     override func mouseDown(with event: NSEvent) {
+        currentColor = color
         current = [point(of: event)]
         needsDisplay = true
     }
@@ -397,7 +429,9 @@ final class SketchCanvas: NSView {
         let stroke = current
         current = []
         needsDisplay = true
-        onStroke?(stroke)
+        // A bare click on a number is no stroke and no new number.
+        guard SketchStroke.counts(stroke, pills: pills) else { return }
+        onStroke?(stroke, currentColor)
     }
 
     private func point(of event: NSEvent) -> SketchPoint {
@@ -423,28 +457,36 @@ final class SketchCanvas: NSView {
         }
         bounds.fill()
 
-        if showsFrame, !darkGround {
-            let frame = NSBezierPath(rect: bounds.insetBy(dx: 2, dy: 2))
-            frame.lineWidth = 4
-            Palette.amber.setStroke()
-            frame.stroke()
-        }
-
         for mark in marks {
-            draw(stroke: mark.points)
+            draw(stroke: mark.points, color: mark.color)
         }
-        if !current.isEmpty {
-            draw(stroke: current)
+        // A press on a number shows nothing until it is dragged away: no dot flashes up.
+        if SketchStroke.counts(current, pills: pills) {
+            draw(stroke: current, color: currentColor)
         }
         for mark in marks {
-            drawNumber(mark.number, at: mark.start)
+            drawNumber(mark)
         }
     }
 
-    private func draw(stroke points: [SketchPoint]) {
+    private static let numberAttributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+        .foregroundColor: NSColor(white: 0.08, alpha: 1)
+    ]
+
+    /// Where a mark's number stands. The core works it out, so that drawing and the click on it agree.
+    private func pill(of mark: SketchMark) -> SketchRect {
+        let textWidth = ("\(mark.number)" as NSString).size(withAttributes: SketchCanvas.numberAttributes).width
+        return SketchPill.rect(points: mark.points, textWidth: Double(textWidth),
+                               displayWidth: Double(bounds.width), displayHeight: Double(bounds.height))
+    }
+
+    private var pills: [SketchRect] { marks.map(pill(of:)) }
+
+    private func draw(stroke points: [SketchPoint], color: SketchColor) {
         guard let first = points.first else { return }
-        SketchCanvas.ink.setStroke()
-        SketchCanvas.ink.setFill()
+        color.nsColor.setStroke()
+        color.nsColor.setFill()
         let start = NSPoint(x: first.x, y: first.y)
         guard points.count > 1 else {
             NSBezierPath(ovalIn: NSRect(x: start.x - 2.5, y: start.y - 2.5, width: 5, height: 5)).fill()
@@ -461,25 +503,27 @@ final class SketchCanvas: NSView {
         path.stroke()
     }
 
-    /// A small white pill beside the stroke's start. The number is the mark's name in the text.
-    private func drawNumber(_ number: Int, at start: SketchPoint) {
-        let text = "\(number)" as NSString
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .bold),
-            .foregroundColor: NSColor(white: 0.08, alpha: 1)
-        ]
-        let size = text.size(withAttributes: attributes)
-        let width = max(22, size.width + 12)
-        let height: CGFloat = 20
-        let x = min(max(start.x + 8, 2), bounds.width - width - 2)
-        let y = min(max(start.y - height - 6, 2), bounds.height - height - 2)
-        let pill = NSBezierPath(roundedRect: NSRect(x: x, y: y, width: width, height: height), xRadius: height / 2, yRadius: height / 2)
+    /// A small white pill near the stroke's start, clear of the stroke's own line. The number is the mark's
+    /// name in the text.
+    private func drawNumber(_ mark: SketchMark) {
+        let text = "\(mark.number)" as NSString
+        let size = text.size(withAttributes: SketchCanvas.numberAttributes)
+        let place = pill(of: mark)
+        let rect = NSRect(x: place.x, y: place.y, width: place.width, height: place.height)
+        let shape = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
         NSColor.white.setFill()
-        pill.fill()
-        SketchCanvas.ink.setStroke()
-        pill.lineWidth = 1.5
-        pill.stroke()
-        text.draw(at: NSPoint(x: x + (width - size.width) / 2, y: y + (height - size.height) / 2), withAttributes: attributes)
+        shape.fill()
+        mark.color.nsColor.setStroke()
+        shape.lineWidth = 1.5
+        shape.stroke()
+        text.draw(at: NSPoint(x: rect.minX + (rect.width - size.width) / 2, y: rect.minY + (rect.height - size.height) / 2),
+                  withAttributes: SketchCanvas.numberAttributes)
+    }
+}
+
+extension SketchColor {
+    var nsColor: NSColor {
+        NSColor(srgbRed: components.red, green: components.green, blue: components.blue, alpha: 1)
     }
 }
 
@@ -512,12 +556,15 @@ final class SketchBar: SketchSurface {
     let hint: NSTextField
     let title = NSTextField(labelWithString: "Sketch mode")
     let count = NSTextField(labelWithString: SketchText.count(0))
+    /// One button for the pen's colour: a dot in the colour and its word, never the colour alone.
+    let color: SketchKeyButton
     let undo: SketchKeyButton
     let cancel: SketchKeyButton
     let done: SketchKeyButton
 
     init(hint text: String, target: SketchMode) {
         hint = NSTextField(wrappingLabelWithString: text)
+        color = SketchKeyButton(title: SketchColor.pink.word, target: target, action: #selector(SketchMode.colorPressed(_:)))
         undo = SketchKeyButton(title: "Undo", target: target, action: #selector(SketchMode.undoPressed(_:)))
         cancel = SketchKeyButton(title: "Cancel", target: target, action: #selector(SketchMode.cancelPressed(_:)))
         done = SketchKeyButton(title: "Done", target: target, action: #selector(SketchMode.donePressed(_:)))
@@ -556,9 +603,25 @@ final class SketchBar: SketchSurface {
             addSubview(button)
         }
         undo.isEnabled = false
+
+        color.bezelStyle = .rounded
+        color.frame = NSRect(x: 232, y: 11, width: 96, height: 32)
+        color.setAccessibilityLabel("Color")
+        color.setAccessibilityHelp(SketchPen.help)
+        color.toolTip = SketchPen.help
+        addSubview(color)
+        show(.pink)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Sketch mode")
+    }
+
+    /// The button says the colour as a word, with a dot in that colour before it.
+    func show(_ pen: SketchColor) {
+        let title = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: pen.nsColor, .font: NSFont.systemFont(ofSize: 13)])
+        title.append(NSAttributedString(string: pen.word, attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13)]))
+        color.attributedTitle = title
+        color.setAccessibilityValue(pen.word)
     }
 
     required init?(coder: NSCoder) {
