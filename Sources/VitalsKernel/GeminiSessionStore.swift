@@ -319,19 +319,25 @@ public enum GeminiSessionStore {
         return parsed
     }
 
-    /// The shared local server among the running `agy` processes: the one started as `agy server run`, or the one that
-    /// `daemon/cli-server.json` names. Its file alone is not enough: it can be gone or old while the server lives.
-    private static func sharedServer(home: GeminiHome, agyPIDs: [Int32]) -> (pid: Int32, startedAt: Date)? {
-        let running = agyPIDs.first { pid in
-            let arguments = ProcessArguments.read(pid) ?? []
-            return zip(arguments, arguments.dropFirst()).contains { $0 == ("server", "run") }
+    /// The shared local servers among the running `agy` processes, by pid: those whose command says so, and the one
+    /// that `daemon/cli-server.json` names, which comes first. The file alone is not enough: it can be gone or old
+    /// while the server lives, and a second home can have a server of its own.
+    private static func sharedServers(home: GeminiHome, agyPIDs: [Int32]) -> [(pid: Int32, startedAt: Date)] {
+        var servers: [(pid: Int32, startedAt: Date)] = []
+        if let data = try? Data(contentsOf: home.sharedServerURL),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let pid = (object["pid"] as? NSNumber)?.int32Value, agyPIDs.contains(pid) {
+            let started = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
+            servers.append((pid, started > 0 ? Date(timeIntervalSince1970: started) : .distantPast))
         }
-        if let running { return (running, processStartedAt(running) ?? .distantPast) }
-        guard let data = try? Data(contentsOf: home.sharedServerURL),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let pid = (object["pid"] as? NSNumber)?.int32Value, agyPIDs.contains(pid) else { return nil }
-        let started = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
-        return (pid, started > 0 ? Date(timeIntervalSince1970: started) : .distantPast)
+        for pid in agyPIDs where pid != servers.first?.pid {
+            let arguments = ProcessArguments.read(pid) ?? []
+            guard zip(arguments, arguments.dropFirst()).contains(where: {
+                $0 == ("server", "run") || $0 == ("remote-control", "serve")
+            }) else { continue }
+            servers.append((pid, processStartedAt(pid) ?? .distantPast))
+        }
+        return servers
     }
 
     public static func load(
@@ -441,7 +447,8 @@ public enum GeminiSessionStore {
         lostTerminal: (Int32) -> Bool = hasLostTerminal
     ) -> [GeminiSession] {
         let fm = FileManager.default
-        let sharedServer = sharedServer(home: home, agyPIDs: agyPIDs)
+        let servers = sharedServers(home: home, agyPIDs: agyPIDs)
+        let sharedServer = servers.first
         // A lock is held through an open file, so only what a running agy has open can be a conversation.
         // agy leaves the files of ended ones behind: 361 on the Mac on 2026-12-24, and opening each of them
         // in every scan was an eighth of all that Vitals cost.
@@ -535,8 +542,9 @@ public enum GeminiSessionStore {
         guard !topLevelIDs.isEmpty else { return [] }
 
         let settingsModel = (try? Data(contentsOf: home.settingsURL)).flatMap(GeminiSessionParser.parseSettingsModel)
-        let windows = sharedServer.map { windowPIDs(home: home, agyPIDs: agyPIDs, server: $0.pid) } ?? [:]
-        // A window also holds the locks of its subagents, but only a server has several main chats.
+        let windows = servers.isEmpty ? [:] : windowPIDs(home: home, agyPIDs: agyPIDs.filter { pid in !servers.contains { $0.pid == pid } })
+        // A window also holds the locks of its subagents, but only a server has several main chats. A lock whose chat
+        // agy's list does not know counts as one: a window without Exit costs less than a server that is ended.
         let mainChats = Dictionary(grouping: topLevelIDs.compactMap { lockPaths[$0].flatMap { owners[$0] } }, by: \.self)
 
         var sessions: [GeminiSession] = []
@@ -558,7 +566,9 @@ public enum GeminiSessionStore {
                 summaryUpdatedAt: summary?.lastModifiedAt
             )
             let pid: Int32? = isDetached ? sharedServer?.pid : lockPaths[id].flatMap { owners[$0] }
-            let isShared = isDetached || pid.map { $0 == sharedServer?.pid || mainChats[$0, default: []].count > 1 } == true
+            let isShared = isDetached || pid.map { pid in
+                servers.contains { $0.pid == pid } || mainChats[pid, default: []].count > 1
+            } == true
             let procStart = pid.flatMap(processStartedAt)
             // A shared-server process intentionally runs headless in the background without a tty.
             let closed = isShared ? false : (pid.map(lostTerminal) ?? false)
@@ -697,16 +707,12 @@ public enum GeminiSessionStore {
     }
 
     /// The windows of the chats on the shared server, by conversation ID in lower case.
-    private static func windowPIDs(home: GeminiHome, agyPIDs: [Int32], server: Int32) -> [String: Int32] {
+    private static func windowPIDs(home: GeminiHome, agyPIDs: [Int32]) -> [String: Int32] {
         let logs = canonicalPath(home.logDirectory) + "/"
-        let windows = agyPIDs.compactMap { pid -> AgyWindow? in
-            // An agy sends its standard error to its own log. It opens other windows' logs too, but only to read them.
-            guard pid != server, let path = openPath(pid, STDERR_FILENO), path.hasPrefix(logs) else { return nil }
-            return AgyWindow(pid: pid, logPath: path, log: windowLog(at: path))
-        }
-        let open = Set(windows.map(\.logPath))
-        windowLogCache.withLock { cache in cache = cache.filter { open.contains($0.key) } }
-        return AgyWindow.byConversation(windows)
+        // An agy sends its standard error to its own log. It opens other windows' logs too, but only to read them.
+        let paths = agyPIDs.compactMap { pid in openPath(pid, STDERR_FILENO).map { (pid, $0) } }.filter { $0.1.hasPrefix(logs) }
+        windowLogCache.withLock { cache in cache = cache.filter { known in paths.contains { $0.1 == known.key } } }
+        return AgyWindow.byConversation(paths.map { AgyWindow(pid: $0.0, log: windowLog(at: $0.1)) })
     }
 
     /// Reads only what the log has gained since the last look, up to its last whole line.

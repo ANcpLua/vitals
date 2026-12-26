@@ -87,22 +87,24 @@ private func checkAgyWindows() {
     func line(_ clock: String, _ message: String) -> String { "I1226 \(clock).123456     800 example.go:42] \(message)\n" }
     func started(_ pid: Int32) -> String { line("07:15:10", "Starting language server process with pid \(pid)") }
     func shows(_ id: String, at clock: String = "07:15:18") -> String { line(clock, "Streaming conversation \(id)") }
-    func window(_ pid: Int32, _ path: String, _ pieces: String...) -> AgyWindow {
+    func window(_ pid: Int32, _ pieces: String...) -> AgyWindow {
         var log = AgyWindow.Log()
         pieces.forEach { log.append($0) }
-        return AgyWindow(pid: pid, logPath: path, log: log)
+        return AgyWindow(pid: pid, log: log)
     }
     let helper = line("07:16:00", "Starting conversation update stream for \(b)")
     let stopped = line("08:00:00", "Stopping conversation stream")
+    let torn = String(shows(a).dropLast(20))
     let cases: [(String, [AgyWindow], [String: Int32])] = [
-        ("two windows, a helper's stream is no chat", [window(11, "1", started(11), shows(a) + helper), window(12, "2", started(12) + shows(b))], [a: 11, b: 12]),
-        ("a window that went to another chat", [window(11, "1", started(11) + shows(a), stopped + shows(b, at: "08:00:01"))], [b: 11]),
-        ("a window that left its chat", [window(11, "1", started(11) + shows(a) + stopped)], [:]),
-        ("one chat in two windows", [window(11, "1", started(11) + shows(a)), window(12, "2", started(12) + shows(a))], [:]),
-        ("two windows with one log", [window(11, "1", started(11) + shows(b)), window(12, "1", started(11) + shows(b))], [:]),
-        ("a log that two windows wrote", [window(11, "1", started(11) + stopped + shows(a))], [:]),
-        ("a log of another process", [window(11, "1", started(12) + shows(a))], [:]),
-        ("text that only quotes such lines", [window(11, "1", started(11) + "Streaming conversation \(a)\n" + line("07:16:00", "said: Streaming conversation \(a)"))], [:])
+        ("two windows, a helper's stream is no chat", [window(11, started(11), shows(a) + helper), window(12, started(12) + shows(b))], [a: 11, b: 12]),
+        ("a window that went to another chat", [window(11, started(11) + shows(a), stopped + shows(b, at: "08:00:01"))], [b: 11]),
+        ("a window that left its chat", [window(11, started(11) + shows(a) + stopped)], [:]),
+        ("one chat in two windows", [window(11, started(11) + shows(a)), window(12, started(12) + shows(a))], [:]),
+        ("two windows with one log", [window(11, started(11) + shows(b)), window(12, started(11) + shows(b))], [:]),
+        ("a log that two windows wrote, one of them gone", [window(11, started(11) + torn + helper + shows(b))], [:]),
+        ("a chat in a second window with such a log", [window(11, started(11) + shows(a)), window(12, started(12) + torn + helper + shows(a))], [:]),
+        ("a log of another process", [window(11, started(12) + shows(a))], [:]),
+        ("text that only quotes such lines", [window(11, started(11) + "Streaming conversation \(a)\n" + line("07:16:00", "said: Streaming conversation \(a)"))], [:])
     ]
     for (name, windows, expected) in cases where AgyWindow.byConversation(windows) != expected {
         fail("agy windows, \(name): \(AgyWindow.byConversation(windows))")
@@ -173,16 +175,21 @@ private func checkAgyWindows() {
         // A server that no file names: one says so in its command, the other has two main chats.
         try FileManager.default.removeItem(at: home.sharedServerURL)
         let c = "cccccccc-3333-4333-8333-cccccccccccc", d = "dddddddd-4444-4444-8444-dddddddddddd", e = "eeeeeeee-5555-4555-8555-eeeeeeeeeeee"
-        let f = "ffffffff-6666-4666-8666-ffffffffffff"
+        let f = "ffffffff-6666-4666-8666-ffffffffffff", g = "99999999-7777-4777-8777-999999999999", h = "88888888-9999-4999-8999-888888888888"
         let named = try start("/bin/sh", ["-c", "read line", "agy", "server", "run"], out: try lock(c))
         let full = try start("/bin/cat", out: try lock(d), error: try lock(e))
+        let remote = try start("/bin/sh", ["-c", "read line", "agy", "remote-control", "serve"], out: try lock(g))
         let alone = try start("/bin/cat", out: try lock(f))
-        for (chat, server) in [(c, named), (d, full), (e, full)] {
+        // One that only the file names, while the command of another server says so too.
+        let filed = try start("/bin/cat", out: try lock(h))
+        try Data(#"{"pid":\#(filed)}"#.utf8).write(to: home.sharedServerURL)
+        for (chat, server) in [(c, named), (d, full), (e, full), (g, remote), (h, filed)] {
             // The card was drawn while Vitals took the process for the chat's own.
             let old = GeminiSession(environment: .antigravity, sessionId: chat, pid: server, status: .idle)
-            guard let now = chats([server])[chat], now.isSharedServer, now.ownPID == nil,
-                  AgySessionExit.end(old, home: home, agyPIDs: [server]) == .sharedServer, alive(server) else {
-                fail("a server without its file must have no Exit: \(chats([server]).values.map { $0.plainLine() })")
+            let pids = [named, server, filed]
+            guard let now = chats(pids)[chat], now.isSharedServer, now.ownPID == nil,
+                  AgySessionExit.end(old, home: home, agyPIDs: pids) == .sharedServer, alive(server) else {
+                fail("no server may have Exit: \(chats(pids).values.map { $0.plainLine() })")
             }
         }
         guard let own = chats([alone])[f], own.ownPID == alone, own.processText == "pid \(alone)",
@@ -212,6 +219,11 @@ private func checkAgySessionExit() {
           AgySessionExit.resumeCommand(shared) == #"cd '/Users/example/repo' && agy --server --resume 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'"#,
           AgySessionExit.resumeCommand(noCwd) == #"agy --resume 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'"# else {
         fail("AgySessionExit.resumeCommand mismatch: \(AgySessionExit.resumeCommand(standalone))")
+    }
+    for (window, detached) in [(6, true), (5, false)] as [(Int32, Bool)] {
+        let chat = GeminiSession(environment: .antigravity, sessionId: "a", pid: 5, status: .idle,
+                                 isSharedServer: true, isDetached: detached, windowPID: window)
+        guard chat.ownPID == nil else { fail("a detached chat has no window, and the server is nobody's window") }
     }
     guard AgySessionExit.end(shared) == .sharedServer else {
         fail("AgySessionExit.end must refuse shared-server sessions without signalling")
