@@ -45,7 +45,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save Manually |
-| Sketch | sketch mode: draw on the screen, no window | nothing; it has no state while closed |
+| Sketch | nothing: it switches Sketch on, straight into drawing, and off again | whether Sketch is on |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -499,10 +499,17 @@ Press **Sketch** in the menu to show an agent what you mean on the screen. Every
 transparent panel, above windows and menus, and a bar above the Dock that shows the mode. The app
 in front stays in front. There is no system-wide hot key.
 
+Sketch stays on between pictures. The button in the menu switches it on, straight into drawing, and
+off again, and it is marked while Sketch is on. **Done** and **Cancel** end one picture and leave
+Sketch on: a small bar above the Dock says what **Done** did and has **Draw** for the next picture
+and **Off**. While only that bar stands there, the screen is yours. The bar can be dragged, takes
+no keyboard from the app in front and is never in a photo. The pen keeps its colour until Sketch is
+switched off, and after a restart of Vitals Sketch is off.
+
 Mouse down, drag and up is a stroke, and each stroke gets a number in a white pill near its start,
 clear of the stroke's own line and of its end. A click on a free spot is a dot with a number, and a
-click on a number is nothing. **Undo** takes the last stroke away. **Cancel** or Escape closes the
-mode: nothing is kept and the clipboard stays as it is. **Done** without a stroke does the same. Tab
+click on a number is nothing. **Undo** takes the last stroke away. **Cancel** or Escape throws the
+picture away: nothing is kept and the clipboard stays as it is. **Done** without a stroke does the same. Tab
 moves between the buttons, with Keyboard navigation off too.
 
 There is one pen, and it is pink, which reads best on the dark ground of a picture without a photo.
@@ -536,8 +543,8 @@ right to record the screen. Vitals is signed ad hoc, would lose such a right wit
 and never records by itself. The sentence above the buttons says before the first stroke whether a
 photo will come. Where none comes (lootpov is off, macOS does not let it record, it does not know
 `still` yet, or it does not answer in two seconds), the picture shows the strokes and their numbers
-on a dark ground, and the text and the line after **Done** say so. Nothing of the mode runs while
-it is closed.
+on a dark ground, and the text and the small bar after **Done** say so. Nothing of Sketch runs while it is
+off, and in no state does it have a timer.
 
 ## X Clips
 
