@@ -434,7 +434,7 @@ extension ChecklistPanel {
         }
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         let deadline = Date(timeIntervalSinceNow: 10)
-        while panel.model.lists.count < 3, Date() < deadline { settle(0.05) }
+        while panel.model.lists.count < 8, Date() < deadline { settle(0.05) }
         panel.model.select(.forYou)
         panel.orderFront(nil)
         func shot() throws -> NSBitmapImageRep {
@@ -477,7 +477,7 @@ extension ChecklistPanel {
         return images
     }
 
-    /// Three invented lists as files. The last one is as a Vitals from before 2026-12-23 left it: no dates
+    /// Invented lists as files. The third is as a Vitals from before 2026-12-23 left it: no dates
     /// on the items, and an activity that no longer goes back to when they were added.
     /// - Returns: The first list, and the item in it to hand back.
     private static func writePreviewLists(to directory: URL) throws -> (list: String, item: String) {
@@ -514,11 +514,24 @@ extension ChecklistPanel {
         }
         try third.edit(item: third.items[0].id, text: "Human: read the notes on page 2", actor: helper, date: ago(days: 20))
 
+        // A second project, a list without one, one that is all ticked and one that is finished.
+        let gardener = ChecklistActor(name: "garden-agent", human: false)
+        var others = try [("Example: water the beds", "~/Projects/garden"), ("Example: order the seeds", "~/Projects/garden"),
+                          ("Example: buy stamps", ""), ("Example: mend the fence", "~/Projects/garden"),
+                          ("Example: last year's harvest", "~/Projects/garden")].enumerated().map { number, list -> WorkChecklist in
+            var made = try WorkChecklist(title: list.0, workspace: list.1, actor: list.1.isEmpty ? helper : gardener,
+                                         date: ago(days: Double(400 + number)))
+            try made.add("Do the work", actor: gardener, date: ago(days: 399))
+            return made
+        }
+        for index in 3...4 { try others[index].set(true, item: others[index].items[0].id, actor: gardener, date: ago(days: 398)) }
+        try others[4].finish(actor: gardener, date: ago(days: 397))
+
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
-        for list in [first, second, third] {
+        for list in [first, second, third] + others {
             var file = try JSONSerialization.jsonObject(with: encoder.encode(list)) as? [String: Any] ?? [:]
             if list.id == third.id, let items = file["items"] as? [[String: Any]] {
                 file["items"] = items.map { $0.filter { !["addedAt", "addedBy", "changedAt"].contains($0.key) } }

@@ -34,8 +34,11 @@ struct ChecklistBrowser: View {
                     )) {
                         if model.showsForYou {
                             Section("For you") {
+                                let selected = !model.creating && model.selection == .forYou
                                 Label("Waiting for you", systemImage: "person")
                                     .badge(model.waitingCount)
+                                    .foregroundStyle(selected ? Color.white : Color.primary)
+                                    .modifier(ChecklistBlock(shade: nil, selected: selected, isPlain: !selected))
                                     .help("Open items that wait for you, collected from every checklist.")
                                     .tag(ChecklistSelection.forYou)
                             }
@@ -272,19 +275,12 @@ private struct ChecklistRow: View {
     let block: Block?
 
     var body: some View {
-        if let block {
-            let shape = UnevenRoundedRectangle(topLeadingRadius: block.top ? 8 : 2, bottomLeadingRadius: block.bottom ? 8 : 2,
-                                               bottomTrailingRadius: block.bottom ? 8 : 2, topTrailingRadius: block.top ? 8 : 2)
-            words(quiet: Color.white.opacity(0.88))
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(shape.fill(block.shade.map { Self.colours[$0 % Self.colours.count] } ?? Self.grey))
-                .overlay(shape.strokeBorder(Color.white.opacity(selected ? 1 : 0.25), lineWidth: selected ? 2.5 : 0.5))
-                .contentShape(shape)
-        } else {
-            words(quiet: Color.secondary)
-        }
+        // A finished list is a plain row until it is selected.
+        let isPlain = block == nil && !selected
+        words(quiet: isPlain ? Color.secondary : Color.white.opacity(0.88))
+            .foregroundStyle(isPlain ? Color.primary : Color.white)
+            .modifier(ChecklistBlock(shade: block?.shade, selected: selected, isPlain: isPlain,
+                                     top: block?.top ?? true, bottom: block?.bottom ?? true))
     }
 
     private func words(quiet: Color) -> some View {
@@ -307,6 +303,28 @@ private struct ChecklistRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+/// The ground of a row: its project's colour, or grey without one, and a thick white edge when it is selected.
+private struct ChecklistBlock: ViewModifier {
+    let shade: Int?
+    let selected: Bool
+    /// Without a ground, but with the same room around the words.
+    let isPlain: Bool
+    var top = true
+    var bottom = true
+
+    func body(content: Content) -> some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top ? 8 : 2, bottomLeadingRadius: bottom ? 8 : 2,
+                                           bottomTrailingRadius: bottom ? 8 : 2, topTrailingRadius: top ? 8 : 2)
+        content
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(shape.fill(isPlain ? Color.clear : shade.map { Self.colours[$0 % Self.colours.count] } ?? Self.grey))
+            .overlay(shape.strokeBorder(Color.white.opacity(isPlain ? 0 : selected ? 1 : 0.25), lineWidth: selected ? 2.5 : 0.5))
+            .background { if selected { NoListHighlight() } }
+            .contentShape(shape)
+    }
 
     /// Dark enough for white words in either appearance, and colours of their own, because a system colour turns
     /// lighter with Increase Contrast.
@@ -319,6 +337,33 @@ private struct ChecklistRow: View {
     private static func colour(_ red: Int, _ green: Int, _ blue: Int) -> Color {
         Color(.sRGB, red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
     }
+}
+
+/// Turns off the list's own highlight, which showed as a dark slab around the selected block. SwiftUI has no
+/// setting for it (macOS 27.0), so the row looks up the table it stands in.
+private struct NoListHighlight: NSViewRepresentable {
+    final class Finder: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            turnOff()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func turnOff() {
+            var view = superview
+            while let current = view {
+                if let table = current as? NSTableView {
+                    if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+                    return
+                }
+                view = current.superview
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ view: Finder, context: Context) { view.turnOff() }
 }
 
 private struct NewChecklistForm: View {
