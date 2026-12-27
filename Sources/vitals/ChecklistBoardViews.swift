@@ -193,7 +193,7 @@ private struct ChecklistBoardCard: View {
             .fixedSize()
             .accessibilityLabel("How much this needs you: \(entry.colour.title)")
             if let light = item.light {
-                Text("set by \(name(light.by))").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text("set by \(name(light.by))").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
         }
         if model.handingBack == item.id {
@@ -224,7 +224,7 @@ private struct ChecklistBoardCard: View {
         VStack(alignment: .leading, spacing: 2) {
             // A link button centres its second line.
             Button { model.selection = .list(list.id) } label: {
-                Text(model.title(list)).font(.caption).foregroundStyle(.link)
+                Text(model.title(list)).font(.caption).underline().foregroundStyle(.secondary)
                     .lineLimit(model.raw ? nil : 1).multilineTextAlignment(.leading)
             }
             .buttonStyle(.plain)

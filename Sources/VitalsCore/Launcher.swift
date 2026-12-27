@@ -32,8 +32,11 @@ public struct LauncherStatus: Equatable, Sendable {
     public let tone: Tone
     public let text: String
     public let count: Int?
+    /// A sign of the feature's own in place of the tone's.
+    public let mark: String?
 
-    public init(_ tone: Tone, _ text: String, count: Int? = nil) {
+    public init(_ tone: Tone, _ text: String, count: Int? = nil, mark: String? = nil) {
+        self.mark = mark
         self.tone = tone
         self.text = text
         self.count = count.flatMap { $0 > 0 ? $0 : nil }
@@ -42,7 +45,7 @@ public struct LauncherStatus: Equatable, Sendable {
     /// The corner of the button: the count when there is one, else the tone's mark.
     public var badge: String? {
         if let count { return count > 99 ? "99+" : String(count) }
-        return tone.mark
+        return mark ?? tone.mark
     }
 }
 
@@ -53,7 +56,7 @@ extension LauncherStatus {
 
     /// No count: something that Alexander could do is no debt. Only a standstill marks the button.
     public static func board(stuck: Bool) -> LauncherStatus {
-        stuck ? LauncherStatus(.bad, "we are stuck on something") : LauncherStatus(.neutral, "nothing is stuck")
+        stuck ? LauncherStatus(.bad, "we are stuck on something", mark: "!") : LauncherStatus(.neutral, "nothing is stuck")
     }
 
     /// The clipboard row's words without its name: counts, the hotkey, then what is wrong.
