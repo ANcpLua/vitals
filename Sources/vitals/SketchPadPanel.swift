@@ -8,8 +8,8 @@ import VitalsCore
 @MainActor
 final class SketchPadPanel: NSPanel {
     private let paper = SketchPadView()
-    private let lock = NSButton(title: "Lock", target: nil, action: nil)
-    private let draw = NSButton(title: "Draw on Screen", target: nil, action: nil)
+    private let lock = NSButton(title: "Lock position", target: nil, action: nil)
+    private let draw = NSButton(title: "Draw on screen", target: nil, action: nil)
     private let toggleDrawing: @MainActor () -> Void
     private var itemButtons: [NSButton] = []
     private var shapeButtons: [NSButton] = []
@@ -92,7 +92,7 @@ final class SketchPadPanel: NSPanel {
             toggle.toolTip = help
             toggle.setAccessibilityHelp(help)
         }
-        lock.alternateTitle = "Locked"
+        lock.alternateTitle = "Position locked"
 
         func row(_ leading: [NSButton], _ trailing: [NSButton]) -> NSStackView {
             let row = NSStackView()
@@ -102,7 +102,7 @@ final class SketchPadPanel: NSPanel {
         }
         let rows = NSStackView(views: [
             row([button("Arrow", "a", "Puts an arrow on the paper (A).", #selector(arrowPressed(_:))),
-                 button("Right Angle", "r", "Puts a right angle on the paper (R).", #selector(anglePressed(_:)))],
+                 button("Right angle", "r", "Puts a right angle on the paper (R).", #selector(anglePressed(_:)))],
                 [smaller, bigger, remove]),
             row([draw, lock], [clear, copy])
         ])
@@ -270,7 +270,7 @@ final class SketchPadView: NSView {
             handle.stroke()
         }
         if pad.items.isEmpty {
-            let hint = "Press Arrow or Right Angle. The right mouse button moves a shape and draws on empty paper.\n"
+            let hint = "Press Arrow or Right angle. The right mouse button moves a shape and draws on empty paper.\n"
                 + "Scroll over a shape to change its size, drag its white dot to turn it."
             let style = NSMutableParagraphStyle()
             style.alignment = .center

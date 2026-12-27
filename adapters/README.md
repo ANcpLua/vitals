@@ -72,7 +72,7 @@ and what happens to an agent that does not sign in is decided in the core (`vc_r
 answer costs no more than 5 ms, so keep the program running and the database open.
 
 The rule for whatever has a button or sends something (`vc_touch_of`, `vc_may_touch`): to a Neon session (agy) only
-what Alexander does is ever done, a click for that one session or a message to all agents. "Close N" leaves it out.
+what Alexander does is ever done, a click for that one session or a message to all agents. "Close N cold" leaves it out.
 No row of an adapter changes that. The core only decides. It has no button itself, so whoever builds one asks it first.
 
 ## "THE VITALS CORE IS SEALED"

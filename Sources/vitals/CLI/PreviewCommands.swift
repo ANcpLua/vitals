@@ -96,7 +96,7 @@ enum PreviewCommands {
                 entry("relay", "Hosted agents", "Hosted", .pill(relay.word), .relay(relay, label: calm ? "Connected since 21:52" : "Not set up")),
                 entry("system", "System", "System", .pill(calm ? "GREEN" : "RED"),
                       .system(pressure: calm ? .green : .red, networkPerProcess: !calm)),
-                entry("placement", "Placement", "Placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
+                entry("placement", "Hotspot placement", "Placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
                 entry("checklists", "Progress checklists", "Checklists", .symbol("checklist"), .checklists(open: calm ? 3 : 12)),
                 entry("clipboard", "Clipboard", "Clipboard", .symbol("doc.on.clipboard.fill"),
                       LauncherStatus(calm ? .neutral : .bad, calm ? "200 entries" : "200 entries · macOS denies pasteboard access")),
