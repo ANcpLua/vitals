@@ -188,6 +188,20 @@ enum MenuInteractionChecks {
         guard endedAgy.count == 2, panel.closedAgyNote == "Closed 1 of \(chats.count) · server still runs" else {
             throw CommandError.failure("Close all agy in the window did not say what is left: \(panel.closedAgyNote ?? "nothing").")
         }
+        // A question nobody answers goes away by itself, and the next click asks again.
+        panel.endSessions = { _, _ in log.ended.append([]) }
+        let endedBefore = log.ended.count
+        panel.askingTime = 0.3
+        for _ in 1...2 {
+            panel.closeColdClicked()
+            guard panel.closeColdArmedUntil != nil, log.ended.count == endedBefore else {
+                throw CommandError.failure("One click on Close cold in the window did not ask.")
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.8))
+            guard panel.closeColdArmedUntil == nil else {
+                throw CommandError.failure("Close cold in the window still asks after its time.")
+            }
+        }
     }
 
     /// What each place looks like and says, open and closed, and that no other name shows up.
@@ -1421,9 +1435,14 @@ enum MenuInteractionChecks {
         }
         let window = AgentsPanelModel(section: mailedModel)
         window.leftBehind = { _ in leaves }
+        window.askingTime = 0.3
         window.exitClicked(for: mailedModel.rows[0])
         guard window.exitLeaves == leaves, window.isExitArmed(for: mailedModel.rows[0].exitKey ?? "") else {
             throw CommandError.failure("The Agents window must say what Exit leaves behind.")
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.8))
+        guard window.armedExitKey == nil, window.armedExitUntil == nil else {
+            throw CommandError.failure("Exit in the Agents window still asks after its time.")
         }
         let usageSection = ClaudeUsagePanelView(model: detachedModel, width: 320)
         usageSection.layoutSubtreeIfNeeded()
@@ -1697,6 +1716,38 @@ enum MenuInteractionChecks {
         hidden.performActionForItem(at: 1)
         guard copied == MCPText.callableName(server: "server-9", tool: "tool-42") else {
             throw CommandError.failure("The hidden MCP tool did not copy its callable name.")
+        }
+        try checkServerSwitch()
+    }
+
+    /// The window keeps a server's row while it is open, so each click has to turn round what the one before it did.
+    private static func checkServerSwitch() throws {
+        let home = ClaudeHome(root: FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mcp-\(UUID().uuidString)", isDirectory: true))
+        try FileManager.default.createDirectory(at: home.root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        try Data(#"{"mcpServers": {"fixture": {"type": "stdio", "command": "/usr/bin/true"}}}"#.utf8).write(to: home.configFileURL)
+        let mcp = MCPMenu(cache: MCPToolCache(), home: home)
+        defer { withExtendedLifetime(mcp) {} }
+        mcp.reload(sessionDirectories: [])
+        let menu = NSMenu()
+        mcp.addItems(to: menu, width: 440, visibleLimit: .max)
+        guard let row = menu.items.first(where: { ($0.view as? MenuListRowContent)?.rowLabel == "fixture" }), let choices = row.submenu,
+              let words = row.view as? MenuListRowContent else {
+            throw CommandError.failure("The MCP server of this check has no row with choices.")
+        }
+        for (title, after) in [("✓ ~", "disabled"), ("○ ~ · disabled", "enabled"), ("✓ ~", "disabled")] {
+            // What AppKit does when the choices open.
+            choices.delegate?.menuNeedsUpdate?(choices)
+            let index = choices.indexOfItem(withTitle: title)
+            guard index >= 0 else {
+                throw CommandError.failure("The MCP choices do not offer \(title): \(choices.items.map(\.title)).")
+            }
+            choices.performActionForItem(at: index)
+            let config = try JSONSerialization.jsonObject(with: Data(contentsOf: home.configFileURL)) as? [String: Any]
+            let project = (config?["projects"] as? [String: Any])?[FileManager.default.homeDirectoryForCurrentUser.path] as? [String: Any]
+            guard (project?["disabledMcpServers"] as? [String] ?? []).contains("fixture") == (after == "disabled"), words.rowValue.hasPrefix(after) else {
+                throw CommandError.failure("After \(title) the MCP server is not \(after): \(words.rowValue).")
+            }
         }
     }
 }
