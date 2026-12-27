@@ -150,8 +150,9 @@ public struct ChecklistWords: Encodable, Sendable, Equatable {
     private static func unmarked(_ text: String) -> String { pieces(text).map(\.text).joined() }
 
     /// `1. … 2. …`, also in one line. The numbers have to count up from 1, so a date makes no step.
+    /// A step may end in a number: in `on Page 4. 4. Click` the second 4 begins the step.
     private static func steps(in text: String) -> (before: String, steps: [String]) {
-        guard let pattern = try? NSRegularExpression(pattern: #"(?:^|\s)(\d{1,2})[.)]\s+"#) else { return (text, []) }
+        guard let pattern = try? NSRegularExpression(pattern: #"(?<!\S)(\d{1,2})[.)](?=\s)(?!\s+\1[.)]\s)"#) else { return (text, []) }
         let all = text as NSString
         var marks: [NSRange] = []
         for match in pattern.matches(in: text, range: NSRange(location: 0, length: all.length))
