@@ -525,6 +525,43 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The launcher did not update a button in place, or kept its buttons when a feature left.")
         }
         try checkLauncherPages()
+        try checkHotkeys()
+    }
+
+    /// A row waits for its new keys, takes free ones, refuses others with the reason under it, and Undo brings the old back.
+    private static func checkHotkeys() throws {
+        guard let scratch = ScratchDefaults() else { throw CommandError.failure("Hotkeys: no scratch preferences.") }
+        defer { scratch.remove() }
+        let feature = HotkeysMenu(defaults: scratch.defaults)
+        feature.show(true)
+        defer { feature.show(false) }
+        func row(_ start: String) throws -> NSMenuItem {
+            guard let item = feature.menu?.items.first(where: { $0.title.hasPrefix(start) }) else {
+                throw CommandError.failure("Hotkeys: no row \(start) in \(feature.menu?.items.map(\.title) ?? []).")
+            }
+            return item
+        }
+        func press(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) throws -> Bool {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                                               context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                                               keyCode: code) else { throw CommandError.failure("Hotkeys: no key event.") }
+            return feature.take(event)
+        }
+        func expect(_ condition: Bool, _ message: String) throws {
+            if !condition { throw CommandError.failure("Hotkeys: \(message) \(feature.menu?.items.map { "\($0.title) (\($0.toolTip ?? ""))" } ?? [])") }
+        }
+        try expect(try !press(38, [.control, .shift]), "keys are taken although no row waits.")
+        feature.rowPressed(try row("Message agents"))
+        try expect(try row("Message agents").title == "Message agents · press the new keys", "the row does not say that it waits.")
+        try expect(try press(37, [.control, .shift]) && feature.waiting == nil
+                       && row("Message agents").toolTip == "⌃⇧L opens Progress checklists already. ⌃⇧M stays.", "taken keys are not refused in words.")
+        feature.rowPressed(try row("Message agents"))
+        try expect(try press(53, []) && feature.waiting == nil && row("Message agents").title == "Message agents · ⌃⇧M", "Escape did not keep the keys.")
+        feature.rowPressed(try row("Message agents"))
+        try expect(try press(38, [.control, .shift]) && row("Message agents").title == "Message agents · ⌃⇧J"
+                       && WindowKeysStore.read(scratch.defaults).of("messages")?.sign == "⌃⇧J", "free keys were not taken and kept.")
+        feature.undoPressed(try row("Undo"))
+        try expect(try row("Message agents").title == "Message agents · ⌃⇧M" && !row("Reset all hotkeys").isEnabled, "Undo did not bring the old keys back.")
     }
 
     /// The page button turns the page in the open menu, always from the same cell, and says what the other page reports.

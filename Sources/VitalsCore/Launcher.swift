@@ -53,9 +53,9 @@ public struct LauncherStatus: Equatable, Sendable {
 public enum LauncherPage: Int, Sendable, CaseIterable {
     case first = 1, second
 
-    /// Alexander marked these in a sketch on 2026-12-27. Every other feature, a new one and an adapter too,
+    /// Alexander marked these in a sketch on 2026-12-27, all but the hotkeys, which are set once. Every other feature, a new one and an adapter too,
     /// stands on the first page, where it is seen.
-    static let onSecond: Set<String> = ["relay", "placement", "keys", "dotfiles", "awake", "mcp"]
+    static let onSecond: Set<String> = ["relay", "placement", "keys", "dotfiles", "awake", "mcp", "hotkeys"]
 
     public init(of feature: String) { self = Self.onSecond.contains(feature) ? .second : .first }
 

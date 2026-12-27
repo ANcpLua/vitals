@@ -81,6 +81,7 @@ slice:
 keys:
   is: Control and Shift with one letter opens a feature's window from any app, and closes it when it has the keyboard
   type: WindowKey, printed by `vitals hotkeys`
+  standard: the `key` of each feature below. Alexander can change it in the window Hotkeys, an agent with `vitals hotkeys set` once they agreed
   not_used: A, B, E, F, N and P move the selection in text on macOS. Y and Z change places on a German keyboard. D, J, O, Q, the period and the digits are Rider's
   apart: Control+Option belongs to VoiceOver. Only drawing on the screen has a key there, ⌃⌥H
 
@@ -88,7 +89,7 @@ pages:
   is: the two pages of buttons in the menu, which opens on the first
   type: LauncherPage
   first: every feature that `second` does not name, a new one and an adapter too
-  second: [relay, placement, keys, dotfiles, awake, mcp]
+  second: [relay, placement, keys, dotfiles, awake, mcp, hotkeys]
   button: Page 2, and Page 1 on the second page. It stands in the last cell of both and keeps the menu open
   shows: "! when a feature on the other page wants a look, × when one is broken"
   chosen_by: Alexander, in a sketch of 2026-12-27
@@ -197,6 +198,12 @@ features:
     window: SketchPadPanel, titled Sketch pad. Control+Option+H draws on the screen without it
     files: [SketchPadPanel.swift, SketchMode.swift, SketchCommand.swift]
     cli: [sketch]
+  hotkeys:
+    name: Hotkeys
+    caption: Hotkeys
+    window: MenuListPanel
+    files: [HotkeysMenu.swift, HotKey.swift]
+    cli: [hotkeys]
   agents:
     name: Agents
     caption: none, it opens from the agent list in the menu
@@ -334,6 +341,13 @@ actions:
     uses:
       - {window: Message agents, file: MailQueuePanel.swift, code: 'undoTitle = "Undo"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Undo"'}
+      - {window: Hotkeys, file: HotkeysMenu.swift, code: 'title: "Undo"'}
+
+  reset:
+    label: Reset all + what
+    does: brings the standard back for the whole window
+    uses:
+      - {window: Hotkeys, file: HotkeysMenu.swift, code: 'title: "Reset all hotkeys"'}
 
   exit:
     label: Exit

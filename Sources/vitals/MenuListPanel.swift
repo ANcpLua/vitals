@@ -301,6 +301,9 @@ final class WindowSlot {
 
     var isOpen: Bool { panel?.isVisible == true }
 
+    /// Draws the rows again at once, for a change that no press on a row made.
+    func reload() { panel?.reload() }
+
     /// Closes the window that has the keyboard. One that is closed, or lies behind another, comes to the front.
     /// - Parameter activating: False leaves the application in front where it is; the checks use it.
     func toggle(activating: Bool = true, _ make: () -> MenuListPanel) {

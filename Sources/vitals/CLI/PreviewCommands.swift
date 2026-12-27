@@ -109,6 +109,7 @@ enum PreviewCommands {
                 entry("awake", "Stay awake", "Stay awake", .symbol("moon.zzz.fill"),
                       calm ? LauncherStatus(.good, "holding · lid open · AC") : LauncherStatus(.off, "off")),
                 entry("mcp", "MCP servers", "MCP", .symbol("server.rack"), .servers(calm ? 5 : 0, tools: 62, probing: false)),
+                entry("hotkeys", "Hotkeys", "Hotkeys", .symbol("command"), .hotkeys(WindowKeys(), refused: [])),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
                       LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips")),

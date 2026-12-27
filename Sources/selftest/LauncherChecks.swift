@@ -88,7 +88,7 @@ func runLauncherChecks() {
            && LauncherStatus.servers(1, tools: 1, probing: true).text == "1 server · 1 tool · checking", "the MCP button counts wrongly")
     expect(LauncherStatus.transcripts(files: 0).tone == .off && LauncherStatus.transcripts(files: 23).text == "23 files",
            "the Transcripts button counts wrongly")
-    expect(["relay", "placement", "keys", "dotfiles", "awake", "mcp"].allSatisfy { LauncherPage(of: $0) == .second }
+    expect(["relay", "placement", "keys", "dotfiles", "awake", "mcp", "hotkeys"].allSatisfy { LauncherPage(of: $0) == .second }
                && ["system", "checklists", "board", "clipboard", "messages", "transcripts", "x-clips", "sketch", "adapter.disk"]
                    .allSatisfy { LauncherPage(of: $0) == .first },
            "a feature stands on the wrong page")
@@ -165,14 +165,36 @@ func runScanPaceChecks() {
 }
 
 /// Every window has a key of its own, and none takes a letter that moves the selection in text or changes its place.
+/// Other keys are taken only when nothing else has them.
 func runWindowKeyChecks() {
-    let keys = WindowKey.all
-    guard Set(keys.map(\.letter)).count == keys.count, Set(keys.map(\.code)).count == keys.count,
-          Set(keys.map(\.feature)).count == keys.count else { fail("window keys: two windows share a key") }
-    guard keys.allSatisfy({ !"ABEFNPYZ".contains($0.letter) }) else { fail("window keys: a letter that text editing or a German keyboard needs") }
-    guard WindowKey.of("clipboard")?.sign == "⌃⇧V", WindowKey.of("dotfiles")?.spoken == "Control Shift G",
-          WindowKey.of("messages")?.line == "⌃⇧M  Control Shift M       Message agents", WindowKey.of("agents") == nil else {
-        fail("window keys: \(keys.map(\.line))")
+    let standard = WindowKey.standard
+    guard Set(standard.map(\.keys.code)).count == standard.count, Set(standard.map(\.keys.letter)).count == standard.count,
+          Set(standard.map(\.feature)).count == standard.count else { fail("window keys: two windows share a key") }
+    guard standard.allSatisfy({ !"ABEFNPYZ".contains($0.keys.letter) }) else { fail("window keys: a letter that text editing or a German keyboard needs") }
+    guard standard.allSatisfy({ KeyCombination(typed: "ctrl+shift+\($0.keys.letter)") == $0.keys }) else { fail("window keys: a letter stands in another place when it is typed") }
+    guard WindowKey.of("clipboard")?.sign == "⌃⇧V", WindowKey.of("dotfiles")?.keys.spoken == "Control Shift G", WindowKey.of("agents") == nil,
+          WindowKey.of("messages")?.line == "⌃⇧M  Control Shift M       messages     Message agents" else {
+        fail("window keys: \(standard.map(\.line))")
     }
-    print("ok    window keys: \(keys.count) windows, a key each")
+
+    var keys = WindowKeys()
+    func choose(_ typed: String?, _ feature: String) -> String? {
+        keys.choose(typed.flatMap(KeyCombination.init(typed:)), for: feature) { $0.sign == "⌃⌘F" }
+    }
+    guard KeyCombination(typed: "alt+cmd+j")?.sign == "⌥⌘J", KeyCombination(typed: "hyper+j") == nil, KeyCombination(typed: "ctrl+z") == nil else {
+        fail("window keys: typed keys are read wrong")
+    }
+    let refused = [choose("ctrl+shift+l", "messages"), choose("cmd+c", "messages"), choose("alt+shift+j", "messages"),
+                   choose("ctrl+cmd+f", "messages"), choose("ctrl+alt+h", "messages"), choose("ctrl+alt+r", "messages"), choose("ctrl+shift+j", "nothing")]
+    guard refused.allSatisfy({ $0 != nil }), refused[0] == "⌃⇧L opens Progress checklists already.", refused[3] == "macOS uses ⌃⌘F itself.",
+          keys == WindowKeys() else { fail("window keys: keys that are taken were given away: \(refused)") }
+    guard choose("ctrl+shift+j", "messages") == nil, keys.of("messages")?.sign == "⌃⇧J", choose("ctrl+shift+m", "clipboard") == nil,
+          choose(nil, "messages") == "⌃⇧M opens Clipboard already.", WindowKeys(kept: keys.kept) == keys,
+          LauncherStatus.hotkeys(keys, refused: []).text == "14 windows have a key · 2 changed" else { fail("window keys: a change is lost: \(keys)") }
+    guard choose(nil, "clipboard") == nil, choose("ctrl+shift+m", "messages") == nil, keys.chosen.isEmpty, keys.kept == nil,
+          WindowKeys(kept: Data("{".utf8)) == keys else { fail("window keys: the way back to the standard keeps something: \(keys)") }
+    let free = keys.free { $0.sign == "⌃⌥⌘A" }
+    guard free.first?.sign == "⌃⌥⌘0", !free.contains(where: { $0.sign == "⌃⌥⌘A" }), free.count == 33,
+          LauncherStatus.hotkeys(keys, refused: ["Clipboard"]).tone == .attention else { fail("window keys: free are \(free.map(\.sign))") }
+    print("ok    window keys: \(standard.count) windows, a key each; taken keys are refused, and changes come back")
 }

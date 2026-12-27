@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import VitalsCore
 
 /// Global hotkey through Carbon's RegisterEventHotKey. Unlike an NSEvent
 /// global monitor it needs neither Accessibility nor Input Monitoring, and
@@ -12,6 +13,18 @@ final class HotKey {
         static let shift = Modifiers(rawValue: UInt32(shiftKey))
         static let option = Modifiers(rawValue: UInt32(optionKey))
         static let command = Modifiers(rawValue: UInt32(cmdKey))
+
+        init(rawValue: UInt32) { self.rawValue = rawValue }
+        init(_ modifiers: [KeyCombination.Modifier]) {
+            self = modifiers.reduce(into: []) { all, one in
+                switch one {
+                case .control: all.insert(.control)
+                case .option: all.insert(.option)
+                case .shift: all.insert(.shift)
+                case .command: all.insert(.command)
+                }
+            }
+        }
     }
 
     static let keyH = UInt32(kVK_ANSI_H)
@@ -32,6 +45,17 @@ final class HotKey {
         else { return nil }
         self.reference = reference
         Self.handlers[id] = handler
+    }
+
+    /// Whether an enabled shortcut in System Settings > Keyboard stands on these keys. It only reads.
+    static func systemUses(_ keys: KeyCombination) -> Bool {
+        var list: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&list) == noErr, let shortcuts = list?.takeRetainedValue() as? [[String: Any]] else { return false }
+        return shortcuts.contains { shortcut in
+            shortcut[kHISymbolicHotKeyEnabled as String] as? Bool == true
+                && (shortcut[kHISymbolicHotKeyCode as String] as? NSNumber)?.uint32Value == keys.code
+                && (shortcut[kHISymbolicHotKeyModifiers as String] as? NSNumber)?.uint32Value == Modifiers(keys.modifiers).rawValue
+        }
     }
 
     func remove() {

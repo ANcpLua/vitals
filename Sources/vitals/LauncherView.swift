@@ -48,7 +48,7 @@ extension LauncherStatus.Tone {
 final class LauncherView: NSView {
     /// Five across, so that the longer page with its page button takes two rows.
     static let columns = 5
-    static let cellHeight: CGFloat = 69
+    static let cellHeight: CGFloat = 71
     private static let inset: CGFloat = 12
     private static let topPadding: CGFloat = 8
     private static let bottomPadding: CGFloat = 4
@@ -226,7 +226,7 @@ final class LauncherButton: NSView {
     private static let faceSize: CGFloat = 30
     private static let captionFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
     private static let pillFont = NSFont.systemFont(ofSize: 9.5, weight: .bold)
-    private static let keyFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
+    private static let keyFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
     private static let badgeFont = NSFont.systemFont(ofSize: 9, weight: .bold)
 
     init(entry: LauncherEntry, action: @escaping @MainActor () -> Void) {
@@ -355,13 +355,13 @@ final class LauncherButton: NSView {
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
         (entry.caption as NSString).draw(
-            in: NSRect(x: 1, y: 15, width: bounds.width - 2, height: 14),
+            in: NSRect(x: 1, y: 17, width: bounds.width - 2, height: 14),
             withAttributes: [.font: Self.captionFont, .foregroundColor: Palette.increaseContrast ? Palette.primary : Palette.primary.withAlphaComponent(0.86),
                              .paragraphStyle: paragraph])
         if let key = entry.key {
             (key.sign as NSString).draw(
-                in: NSRect(x: 1, y: 3, width: bounds.width - 2, height: 12),
-                withAttributes: [.font: Self.keyFont, .foregroundColor: Palette.increaseContrast ? Palette.primary : Palette.secondary,
+                in: NSRect(x: 1, y: 3, width: bounds.width - 2, height: 14),
+                withAttributes: [.font: Self.keyFont, .foregroundColor: Palette.primary,
                                  .paragraphStyle: paragraph])
         }
     }

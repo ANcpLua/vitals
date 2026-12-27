@@ -44,9 +44,10 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
 | Sketch | the sketch pad, for arrows and right angles | whether drawing on the screen is on |
+| Hotkeys | the keys of the windows, to change them | how many were changed, or which macOS refused |
 
 The buttons stand on two pages. The menu opens on the first. **Page 2** at the bottom right shows **Hosted**, **Placement**,
-**API keys**, **Dotfiles**, **Stay awake** and **MCP**, and **Page 1** in the same place leads back; the menu stays open.
+**API keys**, **Dotfiles**, **Stay awake**, **MCP** and **Hotkeys**, and **Page 1** in the same place leads back; the menu stays open.
 **Page 2** has a **!** when something there wants a look and a **×** when something is broken, and VoiceOver reads what it is.
 
 **A key for each window.** Control and Shift with one letter opens a window from any app, without the menu. The same
@@ -63,6 +64,13 @@ the button, VoiceOver reads it, and `vitals hotkeys` prints them all.
 | ⌃⇧S | Sketch pad | ⌃⇧W | Stay awake |
 | ⌃⇧T | Transcripts | ⌃⇧C | MCP |
 | ⌃⇧X | X Clips | ⌃⇧H | Hosted |
+
+**Other keys.** Press **Hotkeys** on page 2, click a window's row and press its new keys. They work at once. Vitals takes
+two of ⌃ ⌥ ⇧ ⌘ with a letter or a digit, one of the two ⌃ or ⌘, and says why it refuses keys that another window, drawing on the screen
+or macOS has. It cannot see the keys of other apps. Escape keeps the old keys, Delete goes back to the standard,
+**Undo** takes the last change back and **Reset all hotkeys** all of them.
+In the shell the same is `vitals hotkeys set messages ctrl+shift+j`, `reset messages`, `reset all` and `undo`, and
+`vitals hotkeys free` lists keys that nobody has. An agent suggests a change and sets it once Alexander agreed.
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move

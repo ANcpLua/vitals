@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+- **The keys can be changed.** Alexander asked how to change them and wants agents to reach them as well.
+  - **Hotkeys**, a new button on page 2: click a window's row, press the new keys, done. Keys that another window, drawing on the screen or macOS has are refused with the reason. Escape, Delete, **Undo** and **Reset all hotkeys** lead back.
+  - **`vitals hotkeys`** prints them as before, now with the name each window has for `set`, and takes `free`, `set`, `reset` and `undo`. The running app follows at once.
+  - **Easier to read.** The keys under the buttons are as large as the captions. A row of buttons is 2 points higher.
+  - **Checks.** `selftest` holds what is refused and the way back, `menu-overflow-selftest` the rows. **Not proven yet:** the clicks and keys on the installed app.
 - **Every window has a key.** Alexander wants to open the windows by key. **Clipboard** alone had one, ⌃⇧V.
   - **Control and Shift with one letter** opens a window from any app: M Messages, L Checklists, I I have time, S Sketch pad, T Transcripts, X X Clips, U System, R Placement, K API keys, G Dotfiles, W Stay awake, C MCP, H Hosted. The same key closes it.
   - **A window behind another comes to the front** instead of closing, by key and by button. **Checklists**, **I have time** and **Messages** now close too when they have the keyboard; their buttons only opened before.
