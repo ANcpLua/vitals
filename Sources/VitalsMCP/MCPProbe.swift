@@ -118,19 +118,22 @@ public enum MCPProbe {
         var buffer = Data()
         let deadline = Date().addingTimeInterval(timeout)
         let reader = output.fileHandleForReading
+        var bytes = [UInt8](repeating: 0, count: 65_536)
         var found: Any?
-        while Date() < deadline {
-            let chunk = reader.availableData
-            if chunk.isEmpty {
-                if !process.isRunning { break }
-                usleep(50_000)
-                continue
-            }
-            buffer.append(chunk)
-            if let response = findResponse(id: 2, in: String(decoding: buffer, as: UTF8.self)) {
-                found = response
+        var timedOut = false
+        while found == nil {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else {
+                timedOut = true
                 break
             }
+            // Reading waits without an end for a server that says nothing, so ask first whether there is anything.
+            var ready = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            guard poll(&ready, 1, Int32((left * 1_000).rounded(.up))) > 0 else { continue }
+            let count = read(reader.fileDescriptor, &bytes, bytes.count)
+            guard count > 0 else { break }
+            buffer.append(contentsOf: bytes[..<count])
+            found = findResponse(id: 2, in: String(decoding: buffer, as: UTF8.self))
         }
         try? writer.close()
         if process.isRunning { process.terminate() }
@@ -138,7 +141,7 @@ public enum MCPProbe {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
         guard let found else {
-            return .failure(process.isRunning || Date() >= deadline ? .timeout : .badResponse("server exited before answering tools/list"))
+            return .failure(timedOut ? .timeout : .badResponse("server exited before answering tools/list"))
         }
         guard let tools = parseToolsResult(found) else {
             return .failure(.badResponse("tools/list result has no tools array"))

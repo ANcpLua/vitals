@@ -679,7 +679,7 @@ look:
     coral: broken or refused
     blue: neither good nor bad, such as a plain button, or a session that is watched
     secondary: off, or less important text
-    historyOnDark, historyOnLight: when and by whom a checklist item was added
+    history: when and by whom a checklist item was added
   tones:
     file: Sources/VitalsCore/Launcher.swift
     type: LauncherStatus.Tone

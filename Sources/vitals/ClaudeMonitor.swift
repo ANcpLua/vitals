@@ -478,17 +478,7 @@ final class ClaudeMonitor {
                     isCurrent: true
                 )
             }
-            let observation = AgentTranscriptObservation(
-                harness: "agy",
-                pid: entry.pid,
-                processStartedAt: entry.processStartedAt,
-                sessionId: entry.sessionId,
-                currentFile: currentFile,
-                subagents: entry.subagents,
-                customTitle: entry.title,
-                observedAt: now
-            )
-            let group = ledger.record(observation)
+            let group = ledger.record(AgentTranscriptObservation(agy: entry, currentFile: currentFile, observedAt: now))
             if !group.isEmpty {
                 groups["agy:\(entry.sessionId.lowercased())"] = group
             }

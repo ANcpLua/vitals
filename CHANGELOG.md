@@ -7,6 +7,13 @@
   - **Ready** is the new name of yellow, which was **Would help** and left open who helps whom. The value `yellow` stays in the CLI.
   - **How urgent** stands in front of the colour on a card, so it says what the menu sets.
   - **No raw asterisks.** `**Name**` in a step is bold, and the headline has no marks. **Raw** shows the text as it is.
+- **Five faults that showed in use.** Neon read the code and found them.
+  - **Transcripts: agy chats stay apart.** All chats on the shared `agy` server have its process, so Vitals took them for one chat and listed their transcripts together. Now the conversation decides there. Chats that were mixed already come apart with the next scan. No file leaves the ledger; that of a chat that is gone stays in the old entry.
+  - **MCP servers: Probe tools now ends.** A server that said nothing held the probe for ever. Now it says so after 25 seconds.
+  - **MCP servers: the second click turns the first one round.** In the open window it repeated the first.
+  - **X Clips are committed again** when name and mail stand only in the global Git settings, which Git could not find. The next clip also commits what was only staged.
+  - **Close N cold? and Exit? go away after five seconds,** in the menu too. They stood there although a click only asked again.
+  - **Checks.** `selftest`, `mcp-selftest` and `menu-overflow-selftest` hold all five. **Not proven yet:** the clicks on the installed app.
 - **I have time replaces Waiting for you.** Alexander read long lines with commits and addresses and could not see where their help counts most. The board says it in their words and in the order that helps.
   - **Three areas below each other.** Red **We are stuck**, yellow **Would help**, green **If you like**, each with a form and words. An item is green until somebody says otherwise. Alexander and every agent can change every colour, and the card says who did.
   - **Red has a reason.** An agent names the open items that stand still (`--blocks`), else Vitals refuses and suggests yellow. Red turns yellow by itself once they are done. Inside an area the item that holds up most open work stands first, counted over any number of steps, then the older one.
@@ -22,6 +29,14 @@
   - **The change.** The snapshot names each list with a tag of its content and holds none. The relay (`658ec7b`, delivered on 2026-12-27 at 15:59) keeps what it has from the link before, also after a break halfway, and asks for the rest. Lists go out in frames of about 256 KB, so answers get through between them. A deleted list is named, and taken off the relay's mirror. Web chats see what they saw before, the activity of finished lists included; while lists are under way the relay says so instead of showing a part.
   - **An older relay** says nothing of `checklist_changes` and gets all lists with each change, as before. Right after a connect it shows web chats no lists until that frame has come.
   - **Turned off.** The relay hides the lists at once and clears them ten minutes later. Until then they wait for the next link.
+  - **Measured on the installed app**, with 328 lists on 2026-12-27:
+
+    | What leaves the Mac | Before | After |
+    | --- | --- | --- |
+    | one changed line | 5.8 MB | about 20 KB, the link's other traffic in those seconds included |
+    | the first minute after a restart | 20.8 MB (2026-12-26) | 0.17 MB |
+
+    The first start of the new version still sent every list once (6.4 MB), because the relay had no tags for them yet.
   - **Checks.** `hosted-agents-selftest` plays both kinds of relay: what it lacks, a change before it answered, one change alone, a break with a deletion meanwhile, and all lists for the older one. The relay's own tests cover the other side.
 - **Agents: Close all agy.** Alexander closed `agy` chats in the terminal and their cards stayed: on the shared server a chat goes on without its window, and agent-mail keeps it signed in for up to 24 hours.
   - **The button.** **Close all N agy** stands in the menu and in the **Agents** window. The first click asks and says how many are working. The second closes every `agy` window, signs the chats out of agent-mail, runs `agy server stop`, and copies the commands that open the chats again. It counts every `agy` chat, those a filter hides too.
