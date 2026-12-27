@@ -2,21 +2,22 @@ import Foundation
 import VitalsCore
 import VitalsKernel
 
-/// Typed sidebar selection in ``ChecklistPanel``: either the cross-list "Waiting for you" view or one checklist ID.
+/// Typed sidebar selection in ``ChecklistPanel``: either the board "I have time" or one checklist ID.
 enum ChecklistSelection: Hashable {
-    case forYou
+    case board
     case list(String)
 
-    private static let forYouWireValue = "for-you"
+    // As windows kept it when the board was "Waiting for you".
+    private static let boardWireValue = "for-you"
 
     init?(persisted: String?) {
         guard let persisted, !persisted.isEmpty else { return nil }
-        self = persisted == Self.forYouWireValue ? .forYou : .list(persisted)
+        self = persisted == Self.boardWireValue ? .board : .list(persisted)
     }
 
     var persistedValue: String {
         switch self {
-        case .forYou: Self.forYouWireValue
+        case .board: Self.boardWireValue
         case .list(let id): id
         }
     }
@@ -24,7 +25,7 @@ enum ChecklistSelection: Hashable {
 
 /// Exhaustive detail pane rendered on the right side of ``ChecklistBrowser``.
 enum ChecklistPane {
-    case forYou
+    case board
     case list(WorkChecklist)
     case newChecklist
     case unavailable
@@ -51,7 +52,11 @@ final class ChecklistPanelModel: ObservableObject {
         }
     }
 
-    private func layOut() { layout = ChecklistLayout(lists.map { ChecklistSummary($0) }, blocks: blocks) }
+    private func layOut() {
+        layout = ChecklistLayout(lists.map { ChecklistSummary($0) }, blocks: blocks)
+        if !isBeingRead() { boardOrder = [] }
+        makeBoard()
+    }
     /// The width of the column with the blocks, once somebody has dragged its edge.
     @Published var sidebarWidth: Double?
     var keepSidebarWidth: (@MainActor (Double) -> Void)?
@@ -73,32 +78,57 @@ final class ChecklistPanelModel: ObservableObject {
     @Published var selection: ChecklistSelection? {
         didSet {
             guard selection != oldValue else { return }
-            if selection != .forYou, !tickedHere.isEmpty { tickedHere = [] }
-            if selection != .forYou, handingBack != nil { handingBack = nil }
+            if selection != .board, !tickedHere.isEmpty { tickedHere = [] }
+            // Coming to the board or leaving it is a moment to sort.
+            if selection == .board || oldValue == .board { sortBoard() }
+            if selection != .board, handingBack != nil { handingBack = nil }
             selectionChanged?(selection)
         }
     }
 
-    struct ForYouGroup: Identifiable {
-        let list: WorkChecklist
-        let items: [ChecklistItem]
-        var id: String { list.id }
+    /// What Alexander can do, sorted. Kept while they look at it, so that nothing moves under the pointer.
+    @Published private(set) var board = ChecklistBoard()
+    private var boardOrder: [String] = []
+    private var draftEnd: Task<Void, Never>?
+    /// Whether the window has the keyboard. The board is not sorted again before it loses it.
+    var isBeingRead: @MainActor () -> Bool = { false }
+    /// Shows the texts as the agents read them, in the whole window. Off at every opening.
+    @Published var raw = false
+    /// Opens a message to an agent that goes through one item with Alexander, or nil for a window that writes to nobody.
+    var getHelp: (@MainActor (ChecklistHelp) -> Void)?
+
+    /// Puts what holds up most on top again.
+    func sortBoard() {
+        boardOrder = []
+        makeBoard()
     }
 
-    var waitingCount: Int { lists.reduce(0) { $0 + $1.waitingForHuman.count } }
-    var showsForYou: Bool { waitingCount > 0 || !tickedHere.isEmpty }
-    var forYouGroups: [ForYouGroup] {
-        lists.compactMap { list in
-            let items = list.items.filter { $0.forHuman && (!$0.done || tickedHere.contains($0.id)) }
-            return items.isEmpty ? nil : ForYouGroup(list: list, items: items)
+    private func makeBoard() {
+        let now = Date()
+        board = ChecklistBoard(lists, ticked: tickedHere, keeping: boardOrder, now: now)
+        boardOrder = board.entries.map(\.id)
+        // A draft ends by itself, and no file changes then.
+        draftEnd?.cancel()
+        draftEnd = board.entries.compactMap(\.draft?.until).min().map { end in
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(end.timeIntervalSince(now) + 0.1))
+                if !Task.isCancelled { self?.makeBoard() }
+            }
         }
     }
+
+    /// An item in the words for whoever looks: Alexander's, or as it is written.
+    func text(_ item: ChecklistItem, in list: WorkChecklist) -> String {
+        raw ? item.text : ChecklistWords.of(item, in: list).headline
+    }
+
+    func title(_ list: WorkChecklist) -> String { raw ? list.title : ChecklistWords.title(list) }
 
     var activePane: ChecklistPane {
         if creating { return .newChecklist }
         switch selection {
-        case .forYou:
-            return .forYou
+        case .board:
+            return .board
         case .list(let id):
             if let list = lists.first(where: { $0.id == id }) { return .list(list) }
         case nil:
@@ -111,7 +141,7 @@ final class ChecklistPanelModel: ObservableObject {
     func select(_ destination: ChecklistSelection) {
         let valid: Bool
         switch destination {
-        case .forYou: valid = showsForYou
+        case .board: valid = true
         case .list(let id): valid = lists.contains(where: { $0.id == id })
         }
         guard valid else { return }
@@ -119,9 +149,13 @@ final class ChecklistPanelModel: ObservableObject {
         selection = destination
     }
 
-    func setFromForYou(_ done: Bool, item: String, in list: String) {
+    func setFromBoard(_ done: Bool, item: String, in list: String) {
         if done { tickedHere.insert(item) }
         save { try $0.set(done, item: item, in: list, actor: .user) }
+    }
+
+    func light(_ colour: ChecklistColour, item: String, in list: String) {
+        save { try $0.ask(ChecklistAsk(colour: colour), item: item, in: list, actor: .user) }
     }
 
     func assign(item: String, toHuman: Bool, in list: String) {
@@ -172,7 +206,7 @@ final class ChecklistPanelModel: ObservableObject {
     @Published var creating = false
     /// Items ticked in the block during this visit. They stay in view until the person moves on.
     @Published private(set) var tickedHere: Set<String> = []
-    /// The item in "Waiting for you" whose reason for handing it back is being written.
+    /// The item on the board whose reason for handing it back is being written.
     @Published var handingBack: String?
     /// By item: whom Vitals told about the last click on it, and how that got there.
     @Published private(set) var told: [String: [ChecklistTickNotice]] = [:]
@@ -213,6 +247,10 @@ final class ChecklistPanelModel: ObservableObject {
     func releaseData() {
         lists.removeAll()
         layout = ChecklistLayout()
+        draftEnd?.cancel()
+        draftEnd = nil
+        board = ChecklistBoard()
+        boardOrder = []
         tickedHere.removeAll()
         told.removeAll()
         creating = false
@@ -228,7 +266,7 @@ final class ChecklistPanelModel: ObservableObject {
             layOut()
             let valid: Bool
             switch selection {
-            case .forYou: valid = showsForYou
+            case .board: valid = true
             case .list(let id): valid = lists.contains(where: { $0.id == id })
             case nil: valid = false
             }

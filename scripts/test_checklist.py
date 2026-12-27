@@ -432,7 +432,7 @@ class ChecklistTests(unittest.TestCase):
         usage = self.invoke('--help').stdout
         self.assertIn('list [--all] [--workspace PATH]', usage)
         self.assertIn('show ID [--audit]', usage)
-        self.assertIn('edit ID ITEM TEXT [--actor NAME] [--full]', usage)
+        self.assertIn('edit ID ITEM TEXT [ASK] [--actor NAME] [--full]', usage)
         self.assertIn('remove ID ITEM [--actor NAME] [--full]', usage)
         key = self.read('create', 'Reword and remove')['id']
         build = self.read('add', key, 'Run the biuld')['itemID']

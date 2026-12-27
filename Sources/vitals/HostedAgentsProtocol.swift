@@ -226,7 +226,7 @@ enum HostedAgentsProtocol {
 
         struct Arguments: Decodable, Sendable {
             enum Action: String, Decodable {
-                case add, check, uncheck, edit, remove
+                case add, check, uncheck, edit, remove, ask
                 case assignHuman = "assign_human"
                 case assignAgents = "assign_agents"
             }
@@ -250,9 +250,16 @@ enum HostedAgentsProtocol {
             let inReplyTo: String?
             let released: String?
             let requestID: String?
+            // With `ask` alone.
+            var short: String?
+            var why: String?
+            var minutes: Int?
+            var colour: ChecklistColour?
+            var blocks: [UUID]?
 
             enum CodingKeys: String, CodingKey {
                 case chat, list, action, item, to, text, seconds, urgent, key, via, thread, hop, queued, released
+                case short, why, minutes, colour, blocks
                 case requestReply = "request_reply"
                 case requestID = "request_id"
                 case wakeCold = "wake_cold"
@@ -419,6 +426,13 @@ enum HostedAgentsProtocol {
             case (.remove, let itemID?): change = .remove(itemID)
             case (.assignHuman, let itemID?): change = .assign(itemID, toHuman: true)
             case (.assignAgents, let itemID?): change = .assign(itemID, toHuman: false)
+            case (.ask, let itemID?):
+                let ask = ChecklistAsk(short: arguments.short, why: arguments.why, minutes: arguments.minutes,
+                                       colour: arguments.colour, blocks: arguments.blocks?.map(\.uuidString))
+                guard !ask.isEmpty, [ask.short, ask.why].allSatisfy({ $0.map { $0.isEmpty || valid($0) } ?? true }) else {
+                    throw RelayError.invalidArguments
+                }
+                change = .ask(itemID, ask)
             case (_, nil): throw RelayError.invalidArguments
             }
             return try store.apply(change, to: list.uuidString.lowercased(),
@@ -554,13 +568,14 @@ enum HostedAgentsProtocol {
     /// then refuses a longer hosted send itself. `checklist_edit` tells it that this Vitals knows
     /// the checklist actions `edit` and `remove`; an unknown action in a call ends the link, so
     /// the relay passes them on only when it is true (2026-12-21). `mail_queue` tells it in the
-    /// same way that this Vitals takes the call `mail_queue` (2026-12-26).
+    /// same way that this Vitals takes the call `mail_queue` (2026-12-26), and `checklist_ask` that it
+    /// knows the checklist action `ask` (2026-12-27).
     /// It names the checklists by their tags and holds none (2026-12-27): the relay hangs up on a snapshot that is
     /// not there within five seconds, and all lists together were 6 MB.
     static func snapshotFrame(tags: [String: String], roster: Any, rules: Any) throws -> String {
         try encode("snapshot", fields: [
             "version": version, "checklists": [Any](), "checklist_tags": tags, "roster": roster, "rules": rules,
-            "blob_max": blobMax, "checklist_edit": true, "mail_queue": true
+            "blob_max": blobMax, "checklist_edit": true, "checklist_ask": true, "mail_queue": true
         ])
     }
 

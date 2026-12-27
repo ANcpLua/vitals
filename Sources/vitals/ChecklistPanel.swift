@@ -25,6 +25,14 @@ final class ChecklistPanel: NSPanel {
         }
     }
 
+    /// The launcher button for what Alexander can do when they have time.
+    static func boardSlice(stuck: @escaping @MainActor () -> Bool, open: @escaping @MainActor () -> Void) -> LauncherSlice {
+        LauncherSlice(id: "board") {
+            LauncherEntry(id: "board", name: "I have time", caption: "I have time", face: .symbol("figure.wave"),
+                          status: .board(stuck: stuck()), open: open)
+        }
+    }
+
     init(store: ChecklistStore = ChecklistStore(),
          archive: ChecklistArchiveWriter = ChecklistArchiveWriter(),
          remembering defaults: UserDefaults? = nil) {
@@ -43,6 +51,7 @@ final class ChecklistPanel: NSPanel {
             defer: false
         )
         title = "Progress checklists"
+        model.isBeingRead = { [weak self] in self?.isKeyWindow == true }
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -98,6 +107,7 @@ final class ChecklistPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     func open() {
+        model.raw = false
         attachContentIfNeeded()
         if !isVisible {
             model.startObserving()
@@ -110,10 +120,11 @@ final class ChecklistPanel: NSPanel {
         orderFrontRegardless()
     }
 
-    /// A click on the banner for a new item lands on the block, or on the first list once nothing waits.
-    func openForYou() {
+    /// The launcher button and a click on the banner for a new item.
+    func openBoard() {
         open()
-        model.select(.forYou)
+        model.select(.board)
+        model.sortBoard()
     }
 
     /// An update restarts Vitals, which closes every window. Show the panel again

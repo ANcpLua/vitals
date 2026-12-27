@@ -101,6 +101,7 @@ public enum HostedChecklistChange: Sendable, Equatable {
     case edit(String, text: String)
     case remove(String)
     case assign(String, toHuman: Bool)
+    case ask(String, ChecklistAsk)
 }
 
 /// One wording an item had: what it said, and who gave it that wording when. Date and author are nil
@@ -138,6 +139,15 @@ public struct ChecklistItem: Codable, Sendable, Equatable {
     /// wordings only the activity may still tell. They stand on the item for the same reason as the
     /// dates and leave the list with it; ``WorkChecklist/wordings(of:)`` reads them.
     public fileprivate(set) var wordings: [ChecklistWording]?
+    /// What Alexander reads in place of the text, what it is good for, and about how long it takes.
+    public fileprivate(set) var short: String?
+    public fileprivate(set) var why: String?
+    public fileprivate(set) var minutes: Int?
+    /// How much it needs them (``ChecklistBoard`` says when red still holds), and what stands still until it is done.
+    public fileprivate(set) var light: ChecklistLight?
+    public fileprivate(set) var blocks: [String]?
+    /// Who is changing it now.
+    public fileprivate(set) var draft: ChecklistDraft?
 
     /// The text convention agents use on every channel, the hosted connector included:
     /// `Human: …`, `Human (optional): …`, `Human, tomorrow: …`, and the same with `Mensch`.
@@ -158,7 +168,10 @@ public struct ChecklistItem: Codable, Sendable, Equatable {
 }
 
 extension ChecklistItem {
-    private enum CodingKeys: String, CodingKey { case id, text, done, forHuman, addedAt, addedBy, changedAt, wordings }
+    private enum CodingKeys: String, CodingKey {
+        case id, text, done, forHuman, addedAt, addedBy, changedAt, wordings
+        case short, why, minutes, light, blocks, draft
+    }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -167,12 +180,18 @@ extension ChecklistItem {
         done = try values.decode(Bool.self, forKey: .done)
         // A list written before the field existed marks the person's items only in their text.
         forHuman = try values.decodeIfPresent(Bool.self, forKey: .forHuman) ?? Self.addressesHuman(text)
-        // These four are only shown. A value in another form counts as unknown, because one list that
+        // The rest is only shown. A value in another form counts as unknown, because one list that
         // cannot be read keeps the window and the relay from all of them.
         addedAt = try? values.decodeIfPresent(Date.self, forKey: .addedAt)
         addedBy = try? values.decodeIfPresent(ChecklistActor.self, forKey: .addedBy)
         changedAt = try? values.decodeIfPresent(Date.self, forKey: .changedAt)
         wordings = try? values.decodeIfPresent([ChecklistWording].self, forKey: .wordings)
+        short = try? values.decodeIfPresent(String.self, forKey: .short)
+        why = try? values.decodeIfPresent(String.self, forKey: .why)
+        minutes = try? values.decodeIfPresent(Int.self, forKey: .minutes)
+        light = try? values.decodeIfPresent(ChecklistLight.self, forKey: .light)
+        blocks = try? values.decodeIfPresent([String].self, forKey: .blocks)
+        draft = try? values.decodeIfPresent(ChecklistDraft.self, forKey: .draft)
     }
 
     /// Keeps what an event of the list's activity says about this item.
@@ -219,18 +238,23 @@ public struct ChecklistWaiting: Encodable, Sendable, Equatable {
     public let workspace: String
     public let item: String
     public let text: String
+    /// The sentence the item has for the person, where it has one.
+    public let short: String?
     /// The list's creator.
     public let createdBy: ChecklistActor?
     /// Who put the item in front of the person, while the list's activity still tells.
     public let waitingBy: ChecklistActor?
+    /// The colour the item has now. Only a reading of every list knows it (``ChecklistBoard/waiting(_:)``).
+    public internal(set) var colour: ChecklistColour?
 
-    public init(list: String, title: String, workspace: String, item: String, text: String,
+    public init(list: String, title: String, workspace: String, item: String, text: String, short: String? = nil,
                 createdBy: ChecklistActor? = nil, waitingBy: ChecklistActor? = nil) {
         self.list = list
         self.title = title
         self.workspace = workspace
         self.item = item
         self.text = text
+        self.short = short
         self.createdBy = createdBy
         self.waitingBy = waitingBy
     }
@@ -313,11 +337,32 @@ public struct ChecklistView: Encodable, Sendable, Equatable {
         public let text: String
         public let done: Bool
         public let forHuman: Bool
+        // Left out where nobody set them.
+        public let short: String?
+        public let why: String?
+        public let minutes: Int?
+        public let light: ChecklistLight?
+        public let blocks: [String]?
+        public let draft: ChecklistDraft?
+
+        init(_ item: ChecklistItem) {
+            id = item.id
+            text = item.text
+            done = item.done
+            forHuman = item.forHuman
+            short = item.short
+            why = item.why
+            minutes = item.minutes
+            light = item.light
+            blocks = item.blocks
+            draft = item.draft
+        }
     }
 
     public let formatVersion: Int
     public let id: String
     public let title: String
+    public let short: String?
     public let workspace: String
     public let createdAt: Date
     public let createdBy: ChecklistActor?
@@ -331,13 +376,14 @@ public struct ChecklistView: Encodable, Sendable, Equatable {
         formatVersion = list.formatVersion
         id = list.id
         title = list.title
+        short = list.short
         workspace = list.workspace
         createdAt = list.createdAt
         createdBy = list.creator
         updatedAt = list.updatedAt
         finishedAt = list.finishedAt
         revision = list.revision
-        items = list.items.map { Item(id: $0.id, text: $0.text, done: $0.done, forHuman: $0.forHuman) }
+        items = list.items.map(Item.init)
         audit = withActivity ? list.audit : nil
     }
 }
@@ -352,6 +398,8 @@ public struct ChecklistReceipt: Encodable, Sendable, Equatable {
     public let finishedAt: Date?
     public let title: String?
     public let workspace: String?
+    /// How Alexander reads an open item that waits for them.
+    public let words: ChecklistWords?
 
     public init(
         id: String,
@@ -361,7 +409,8 @@ public struct ChecklistReceipt: Encodable, Sendable, Equatable {
         forHuman: Bool? = nil,
         finishedAt: Date? = nil,
         title: String? = nil,
-        workspace: String? = nil
+        workspace: String? = nil,
+        words: ChecklistWords? = nil
     ) {
         self.id = id
         self.revision = revision
@@ -371,6 +420,7 @@ public struct ChecklistReceipt: Encodable, Sendable, Equatable {
         self.finishedAt = finishedAt
         self.title = title
         self.workspace = workspace
+        self.words = words
     }
 
     public static func created(_ list: WorkChecklist) -> Self {
@@ -379,7 +429,8 @@ public struct ChecklistReceipt: Encodable, Sendable, Equatable {
 
     public static func item(_ item: ChecklistItem, in list: WorkChecklist) -> Self {
         Self(id: list.id, revision: list.revision, itemID: item.id, done: item.done,
-             forHuman: item.forHuman, finishedAt: list.finishedAt)
+             forHuman: item.forHuman, finishedAt: list.finishedAt,
+             words: item.forHuman && !item.done ? ChecklistWords.of(item, in: list) : nil)
     }
 
     public static func removed(itemID: String, in list: WorkChecklist) -> Self {
@@ -403,6 +454,11 @@ public enum ChecklistError: String, LocalizedError, Sendable {
     case invalidFile = "The checklist file has an unsupported format or inconsistent identity."
     case mailList = "Vitals keeps this list for agent mail. Tick or remove its items in the app."
     case mailClick = "On the agent-mail lists a chat can only tick or remove a dead letter. Held mail and hop-limit mail wait for Alexander's click in Vitals."
+    case redWithoutReason = "Red names in blocks at least one open item that cannot go on before this one is done. Without one, use yellow."
+    case unknownBlocks = "Every item in blocks must be another open item. Give the whole IDs, as `vitals checklist show` prints them."
+    case notWaiting = "Only an open item that waits for Alexander has a colour or holds up others."
+    case invalidMinutes = "Give the minutes as a whole number of 1 or more."
+    case drafted = "Another agent is changing this item now. Its draft says until when."
     case privateDirectory = "The checklist directory must be owned by you with permissions 0700."
 
     public var errorDescription: String? { rawValue }
@@ -417,6 +473,8 @@ public struct WorkChecklist: Codable, Sendable {
     public let formatVersion: Int
     public let id: String
     public let title: String
+    /// The title Alexander reads, where the list has one for them.
+    public private(set) var short: String?
     public let workspace: String
     public let createdAt: Date
     public let createdBy: ChecklistActor?
@@ -442,7 +500,7 @@ public struct WorkChecklist: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, id, title, workspace, createdAt, createdBy, updatedAt, finishedAt, revision, items, audit
+        case formatVersion, id, title, short, workspace, createdAt, createdBy, updatedAt, finishedAt, revision, items, audit
     }
 
     public init(from decoder: Decoder) throws {
@@ -450,6 +508,7 @@ public struct WorkChecklist: Codable, Sendable {
         formatVersion = try values.decode(Int.self, forKey: .formatVersion)
         id = try values.decode(String.self, forKey: .id)
         title = try values.decode(String.self, forKey: .title)
+        short = try? values.decodeIfPresent(String.self, forKey: .short)
         workspace = try values.decode(String.self, forKey: .workspace)
         createdAt = try values.decode(Date.self, forKey: .createdAt)
         updatedAt = try values.decode(Date.self, forKey: .updatedAt)
@@ -501,7 +560,7 @@ public struct WorkChecklist: Codable, Sendable {
         return (actor.label, nil, false)
     }
 
-    private static func peer(of actor: ChecklistActor, among peers: [AgentMailPeer]) -> AgentMailPeer? {
+    static func peer(of actor: ChecklistActor, among peers: [AgentMailPeer]) -> AgentMailPeer? {
         let target = AgentMailPeer.target(actor.name)
         let onWeb = if case .webChat = actor.origin { true } else { false }
         return peers.first { (!onWeb || $0.harnessKind == .cloud) && $0.answers(to: target) }
@@ -510,7 +569,7 @@ public struct WorkChecklist: Codable, Sendable {
     /// What else the author goes by: the chat's title, then the names it had before. The list keeps the one it was
     /// made under, and agent-mail the others. The inbox's own ID is no name anybody gave.
     public static func otherNames(
-        of actor: ChecklistActor, peers: [AgentMailPeer], titles: [String: String] = [:]
+        of actor: ChecklistActor, peers: [AgentMailPeer], titles: [String: String] = [:], forAgents: Bool = true
     ) -> (title: String?, former: [String]) {
         guard actor.origin != .click, let peer = peer(of: actor, among: peers) else { return (nil, []) }
         var known: Set = [peer.messagingName.lowercased(), peer.name.lowercased(), ""]
@@ -522,7 +581,16 @@ public struct WorkChecklist: Codable, Sendable {
             return plain
         }
         let title = fresh(titles[peer.name] ?? peer.label)
-        return (title, ([actor.name] + peer.aliases).compactMap(fresh))
+        let former = ([actor.name] + peer.aliases).compactMap(fresh)
+        if forAgents { return (title, former) }
+        return (title.flatMap { isGenerated($0) ? nil : $0 }, former.filter { !isGenerated($0) })
+    }
+
+    /// Whether a program made the name up: an address with a number, or a name out of many pieces with one. In doubt
+    /// it was a person, because a real old name that is missing costs more than a made-up one that shows.
+    private static func isGenerated(_ name: String) -> Bool {
+        let made = #"^@?(local|localWorker|localOrchestrator|cloud|cloudOrchestrator|claude|agy)-.*\d|-(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{4}$"#
+        return name.hasPrefix("Local session") || name.range(of: made, options: .regularExpression) != nil
     }
 
     /// The two lists the app keeps for agent mail. Each item there stands for a held or an
@@ -542,7 +610,7 @@ public struct WorkChecklist: Codable, Sendable {
     public var waiting: [ChecklistWaiting] {
         let owner = creator
         return waitingForHuman.map {
-            ChecklistWaiting(list: id, title: title, workspace: workspace, item: $0.id, text: $0.text,
+            ChecklistWaiting(list: id, title: title, workspace: workspace, item: $0.id, text: $0.text, short: $0.short,
                              createdBy: owner, waitingBy: waitingCause(of: $0.id))
         }
     }
@@ -553,14 +621,99 @@ public struct WorkChecklist: Codable, Sendable {
     }
 
     /// Without `forHuman` the text decides: a line that starts with `Human:` waits for the person.
-    public mutating func add(_ text: String, forHuman: Bool? = nil, actor: ChecklistActor,
-                             date: Date = Date()) throws {
+    /// - Parameter open: The open items of every list, where `ask` names some.
+    public mutating func add(_ text: String, forHuman: Bool? = nil, ask: ChecklistAsk = ChecklistAsk(),
+                             open: Set<String> = [], actor: ChecklistActor, date: Date = Date()) throws {
         try requireOpen(actor)
         let clean = try Self.cleaned(text)
         let item = ChecklistItem(id: UUID().uuidString.lowercased(), text: clean, done: false,
                                  forHuman: forHuman ?? ChecklistItem.addressesHuman(clean), wordings: [])
         items.append(item)
         record("added", text: item.text, itemID: item.id, actor: actor, date: date)
+        try self.ask(ask, item: item.id, open: open, actor: actor, date: date)
+    }
+
+    /// Says how Alexander reads an item, how much it needs them and what stands still until it is done. Anybody may
+    /// set the colour. An agent's red names something that waits, a web chat's too; Alexander's click needs no reason.
+    /// - Parameter open: The open items of every list, where `ask` names some.
+    public mutating func ask(_ ask: ChecklistAsk, item itemID: String, open: Set<String> = [], actor: ChecklistActor,
+                             date: Date = Date()) throws {
+        guard !ask.isEmpty else { return }
+        try requireOpen(actor)
+        try requireOwnItems(actor)
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
+        var item = items[index]
+        guard !item.done, item.forHuman || (ask.colour == nil && ask.blocks == nil) else { throw ChecklistError.notWaiting }
+        func given(_ new: String?, else old: String?) -> String? {
+            guard let new = new?.trimmingCharacters(in: .whitespacesAndNewlines) else { return old }
+            return new.isEmpty ? nil : new
+        }
+        item.short = given(ask.short, else: item.short)
+        item.why = given(ask.why, else: item.why)
+        if let minutes = ask.minutes {
+            guard minutes > 0 else { throw ChecklistError.invalidMinutes }
+            item.minutes = minutes
+        }
+        if let blocks = ask.blocks {
+            var named: [String] = []
+            for id in blocks.map({ $0.lowercased() }) where !named.contains(id) { named.append(id) }
+            guard named.allSatisfy({ $0 != itemID && open.contains($0) }) else { throw ChecklistError.unknownBlocks }
+            item.blocks = named.isEmpty ? nil : named
+        }
+        if ask.colour == .red, item.blocks?.contains(where: { $0 != itemID && open.contains($0) }) != true {
+            guard actor.origin == .click else { throw ChecklistError.redWithoutReason }
+            // What it once held up is done, so that is no longer why Alexander makes it red.
+            item.blocks = nil
+        }
+        if item != items[index] {
+            items[index] = item
+            record("described", text: item.text, itemID: itemID, actor: actor, date: date)
+        }
+        if let colour = ask.colour,
+           colour != item.light?.colour || (colour == .red && actor.origin == .click && item.light?.by.origin != .click) {
+            items[index].light = ChecklistLight(colour: colour, by: actor, at: date)
+            record("set to \(colour.rawValue)", text: item.text, itemID: itemID, actor: actor, date: date)
+        }
+    }
+
+    /// Marks an item as being changed. The next `edit` of the same agent ends it, `ready` does so without a change, and
+    /// after `minutes` it ends by itself.
+    public mutating func draft(item itemID: String, doing: String, minutes: Int = 10, actor: ChecklistActor,
+                               date: Date = Date()) throws {
+        try requireOpen(actor)
+        try requireOwnItems(actor)
+        guard minutes > 0 else { throw ChecklistError.invalidMinutes }
+        let clean = try Self.cleaned(doing)
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
+        guard !items[index].done else { throw ChecklistError.notWaiting }
+        try requireNoDraft(of: items[index], but: actor, date: date)
+        let until = date.addingTimeInterval(Double(min(minutes, ChecklistDraft.longest)) * 60)
+        items[index].draft = ChecklistDraft(by: actor, doing: clean, until: until)
+        record("drafted", text: clean, itemID: itemID, actor: actor, date: date)
+    }
+
+    public mutating func ready(item itemID: String, actor: ChecklistActor, date: Date = Date()) throws {
+        try requireOpen(actor)
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
+        try requireNoDraft(of: items[index], but: actor, date: date)
+        guard items[index].draft != nil else { return }
+        items[index].draft = nil
+        record("ready", text: items[index].text, itemID: itemID, actor: actor, date: date)
+    }
+
+    private func requireNoDraft(of item: ChecklistItem, but actor: ChecklistActor, date: Date) throws {
+        guard actor.origin != .click, let draft = item.draft, draft.holds(at: date), draft.by != actor else { return }
+        throw ChecklistError.drafted
+    }
+
+    /// The title Alexander reads in place of the list's own. An empty one takes it away.
+    public mutating func describe(short: String, actor: ChecklistActor, date: Date = Date()) throws {
+        try requireOpen(actor)
+        let clean = short.trimmingCharacters(in: .whitespacesAndNewlines)
+        let new = clean.isEmpty ? nil : clean
+        guard new != self.short else { return }
+        self.short = new
+        record("described", text: new, actor: actor, date: date)
     }
 
     public mutating func assign(item itemID: String, toHuman: Bool, actor: ChecklistActor,
@@ -578,20 +731,29 @@ public struct WorkChecklist: Codable, Sendable {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
         guard items[index].done != done else { return }
         items[index].done = done
+        items[index].draft = nil
         record(done ? "checked" : "unchecked", text: items[index].text, itemID: itemID, actor: actor, date: date)
     }
 
     /// Replaces an item's text. Whose item it is stays as it was, unless the edit puts the
     /// `Human:` prefix there or takes it away: then the text decides, as it does in `add`, and
-    /// the move is recorded as an assignment of its own.
+    /// the move is recorded as an assignment of its own. A new wording ends the agent's draft.
     public mutating func edit(item itemID: String, text: String, actor: ChecklistActor,
                               date: Date = Date()) throws {
         try requireOpen(actor)
         try requireOwnItems(actor)
         let clean = try Self.cleaned(text)
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ChecklistError.missingItem }
+        try requireNoDraft(of: items[index], but: actor, date: date)
         let before = items[index].text
-        guard before != clean else { return }
+        guard before != clean else {
+            // Nothing had to change after all.
+            if items[index].draft != nil { try ready(item: itemID, actor: actor, date: date) }
+            return
+        }
+        items[index].draft = nil
+        // The sentence for Alexander told of the wording before. Without a new one it comes from the text again.
+        items[index].short = nil
         var kept = wordings(of: items[index])
         kept.append(ChecklistWording(number: (kept.last?.number ?? 0) + 1, text: clean, date: date, actor: actor))
         if kept.count > Self.wordingLimit { kept.removeSubrange(1...(kept.count - Self.wordingLimit)) }
@@ -643,7 +805,7 @@ public struct WorkChecklist: Codable, Sendable {
     /// A hosted chat's change. On the two agent-mail lists it may only tick or remove a dead
     /// letter; `kind` names what an item stands for, and an item without a known kind is refused.
     public mutating func apply(_ change: HostedChecklistChange, actor: ChecklistActor,
-                               kind: (String) -> AgentMailItemKind?, date: Date = Date()) throws {
+                               kind: (String) -> AgentMailItemKind?, open: Set<String> = [], date: Date = Date()) throws {
         if isKeptForAgentMail {
             switch change {
             case .check(let itemID):
@@ -651,7 +813,7 @@ public struct WorkChecklist: Codable, Sendable {
             case .remove(let itemID):
                 // As a local agent, a chat without a known platform removes nothing here.
                 guard actor.settles(kind(itemID)) else { throw ChecklistError.mailClick }
-            case .add, .uncheck, .edit, .assign:
+            case .add, .uncheck, .edit, .assign, .ask:
                 throw ChecklistError.mailClick
             }
         }
@@ -661,6 +823,7 @@ public struct WorkChecklist: Codable, Sendable {
         case .uncheck(let itemID): try set(false, item: itemID, actor: actor, date: date)
         case .edit(let itemID, let text): try edit(item: itemID, text: text, actor: actor, date: date)
         case .assign(let itemID, let toHuman): try assign(item: itemID, toHuman: toHuman, actor: actor, date: date)
+        case .ask(let itemID, let ask): try self.ask(ask, item: itemID, open: open, actor: actor, date: date)
         case .remove(let itemID):
             try requireOpen(actor)
             try take(item: itemID, actor: actor, date: date, keepingText: true)
@@ -750,26 +913,34 @@ public struct WaitingWatch: Sendable {
     /// The items that started waiting since the last reading. An item the person put in front of
     /// themself in the app, by adding, assigning or unticking it, is not news to them. A web
     /// chat's line is: the chat wrote it, so it is announced like an agent's.
+    /// An item that turns red is news once more, unless the person made it red.
     public mutating func update(_ lists: [WorkChecklist]) -> [ChecklistWaiting] {
-        let waiting = lists.flatMap(\.waiting)
+        let waiting = ChecklistBoard.waiting(lists)
         let before = known
-        known = Set(waiting.map(\.item))
+        known = Set(waiting.map(\.item) + waiting.filter { $0.colour == .red }.map(Self.red))
         guard let before else { return [] }
-        return waiting.filter { !before.contains($0.item) && $0.waitingBy?.origin != .click }
+        let open = ChecklistBoard.openItems(lists)
+        return waiting.filter { entry in
+            if !before.contains(entry.item), entry.waitingBy?.origin != .click { return true }
+            return entry.colour == .red && !before.contains(Self.red(entry))
+                && open[entry.item]?.light?.by.origin != .click
+        }
     }
 
-    public static func notice(for items: [ChecklistWaiting]) -> (title: String, message: String)? {
-        guard let first = items.first else { return nil }
-        let text = first.text.count > 160 ? first.text.prefix(159) + "…" : first.text
-        if items.count == 1 {
-            // Not the list's creator: on a list of the person's own that would put their name to
-            // a line somebody else wrote.
-            if let author = first.waitingBy?.label, !author.isEmpty {
-                return ("Waiting for you", "\(text) · \(author) · \(first.title)")
-            }
-            return ("Waiting for you", "\(text) · \(first.title)")
-        }
-        return ("\(items.count) new items wait for you", "\(text), and \(items.count - 1) more")
+    private static func red(_ entry: ChecklistWaiting) -> String { entry.item + " red" }
+
+    /// - Returns: The banner, which rings only for red, so that the sound always means that somebody is stuck.
+    public static func notice(for items: [ChecklistWaiting]) -> (title: String, message: String, rings: Bool)? {
+        let red = items.first { $0.colour == .red }
+        guard let first = red ?? items.first else { return nil }
+        let text = first.short ?? ChecklistWords(text: first.text).headline
+        let more = items.count > 1 ? ", and \(items.count - 1) more" : ""
+        if items.count > 1, red == nil { return ("\(items.count) new under I have time", text + more, false) }
+        // Not the list's creator: on a list of the person's own that would put their name to
+        // a line somebody else wrote.
+        let author = first.waitingBy?.label ?? ""
+        let message = [text, author, first.title].filter { !$0.isEmpty }.joined(separator: " · ") + more
+        return ((first.colour ?? .green).title, message, red != nil)
     }
 }
 
