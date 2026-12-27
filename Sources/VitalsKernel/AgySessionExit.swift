@@ -80,6 +80,9 @@ public enum AgySessionExit {
         public let total: Int
         public let server: Server
 
+        /// Nothing is left of the chats or the server.
+        public var isComplete: Bool { closed == total && server != .stillRunning }
+
         public init(closed: Int, total: Int, server: Server) {
             self.closed = closed
             self.total = total
@@ -98,8 +101,8 @@ public enum AgySessionExit {
     }
 
     /// Ends all of these chats, working ones too: first each window, so that none starts the server again, then the
-    /// shared server that `daemon/cli-server.json` names. A chat that had no window of its own ends with the server
-    /// and is signed out of agent-mail after it. Blocks; call it off the main thread.
+    /// shared server that `daemon/cli-server.json` names. A chat on a server goes on without its window and signed out
+    /// of agent-mail, so it counts as closed only when that server is gone. Blocks; call it off the main thread.
     public static func endAll(
         _ sessions: [GeminiSession],
         home: GeminiHome = GeminiHome(),
@@ -108,30 +111,30 @@ public enum AgySessionExit {
         agy: String? = GeminiUsageClient.resolveExecutable(),
         wait: TimeInterval = 5
     ) -> AllOutcome {
-        var open: [GeminiSession] = []
+        var open: [(session: GeminiSession, signedOut: Bool)] = []
         for session in sessions {
-            switch end(session, home: home, agyPIDs: agyPIDs, mail: mail, wait: wait) {
-            case .exited, .notRunning: break
-            case .stillRunning, .sharedServer, .stillInMail: open.append(session)
-            }
+            let outcome = end(session, home: home, agyPIDs: agyPIDs, mail: mail, wait: wait)
+            if outcome == .notRunning || (outcome == .exited && !session.isSharedServer) { continue }
+            open.append((session, outcome == .exited))
         }
-        let server = stopServer(home: home, agyPIDs: agyPIDs, agy: agy, wait: wait)
+        let pid = GeminiSessionStore.filedServerPID(home: home, agyPIDs: agyPIDs ?? GeminiSessionStore.runningAgyPIDs())
+        let server = pid.map { stopServer($0, agy: agy, wait: wait) } ?? .none
         if server == .stopped {
-            // A window that would not end is still there, whatever happened to its server.
-            open.removeAll { session in
-                session.isSharedServer && session.ownPID.map(processIsAlive) != true && signOut(session, mail) == .exited
+            // A window that would not end is still there, and so is a chat on another server.
+            open.removeAll { session, signedOut in
+                session.isSharedServer && session.pid == pid && session.ownPID.map(processIsAlive) != true
+                    && (signedOut || signOut(session, mail) == .exited)
             }
         }
         return AllOutcome(closed: sessions.count - open.count, total: sessions.count, server: server)
     }
 
-    private static func stopServer(home: GeminiHome, agyPIDs: [Int32]?, agy: String?, wait: TimeInterval) -> AllOutcome.Server {
-        guard let pid = GeminiSessionStore.filedServerPID(home: home, agyPIDs: agyPIDs ?? GeminiSessionStore.runningAgyPIDs()) else { return .none }
+    private static func stopServer(_ pid: Int32, agy: String?, wait: TimeInterval) -> AllOutcome.Server {
         guard let agy else { return .stillRunning }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: agy)
         process.arguments = ["server", "stop"]
-        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ANTIGRAVITY_") }
+        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ANTIGRAVITY_") || $0.key == "ANTIGRAVITY_HOME" }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
