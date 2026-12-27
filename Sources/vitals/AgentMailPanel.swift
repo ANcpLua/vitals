@@ -841,7 +841,7 @@ private struct AgentMailBrowser: View {
     /// The message's share of the page. It is fixed, so that the mail below keeps its place whatever stands above
     /// it, and the mail has the larger share: a mail with its buttons needs it.
     static func messageHeight(in total: CGFloat, questions: Bool) -> CGFloat {
-        max((total * 0.38).rounded(), 330) + (questions ? 160 : 0)
+        max((total * 0.42).rounded(), 340) + (questions ? 160 : 0)
     }
 
     private func page(height: CGFloat) -> some View {
@@ -867,6 +867,14 @@ private struct AgentMailBrowser: View {
                 }
                 if let result = model.discussionDelivery, model.discussion == nil { Text(result).font(.callout) }
                 if let error = model.inboxError { Text(error).foregroundStyle(.red) }
+                // On one line over both columns: stacked over the agents, they left no room to see two of them.
+                if model.replyingTo == nil {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) { choices }
+                        VStack(alignment: .leading, spacing: 4) { choices }
+                    }
+                    .disabled(model.sending)
+                }
                 HSplitView {
                     VStack(alignment: .leading, spacing: 8) {
                         if let reply = model.replyingTo {
@@ -876,12 +884,6 @@ private struct AgentMailBrowser: View {
                             Button("Cancel reply") { model.cancelReply() }
                             Spacer()
                         } else {
-                            Toggle("All agents", isOn: $model.toAll)
-                            Toggle("Ignore subagents", isOn: $model.skipSubagents)
-                                .font(.callout)
-                            // A hosted chat is never left out as quiet: its mail waits at the relay.
-                            Toggle("Ignore agents on this Mac without a response for 60 min or more", isOn: $model.skipQuiet)
-                                .font(.callout)
                             if let error = model.listError { Text(error).foregroundStyle(.red) }
                             let audience = model.audience
                             // Above the list, where it shows without scrolling; the reasons stand in the list's last section.
@@ -889,7 +891,7 @@ private struct AgentMailBrowser: View {
                                 Label("Left out · \(audience.leftOut.count): "
                                       + audience.leftOut.map { "@" + $0.peer.messagingName }.joined(separator: ", "),
                                       systemImage: "nosign")
-                                    .font(.callout).lineLimit(3)
+                                    .font(.callout).lineLimit(1)
                                     .accessibilityLabel("Left out: " + audience.leftOut.map {
                                         "@\($0.peer.messagingName), \($0.reason(now: .now))"
                                     }.joined(separator: "; "))
@@ -965,7 +967,7 @@ private struct AgentMailBrowser: View {
                 if let delivery = model.delivery {
                     ScrollView {
                         Text(delivery).frame(maxWidth: .infinity, alignment: .leading)
-                    }.frame(maxHeight: 105).font(.callout).textSelection(.enabled)
+                    }.frame(maxHeight: 54).font(.callout).textSelection(.enabled)
                 }
             }
             .padding(EdgeInsets(top: 12, leading: 16, bottom: 10, trailing: 16))
@@ -974,6 +976,16 @@ private struct AgentMailBrowser: View {
             MailQueueView(model: mail)
                 .frame(maxHeight: .infinity)
         }
+    }
+
+    @ViewBuilder
+    private var choices: some View {
+        Toggle("All agents", isOn: $model.toAll)
+        Toggle("Ignore subagents", isOn: $model.skipSubagents)
+            .font(.callout)
+        // A hosted chat is never left out as quiet: its mail waits at the relay.
+        Toggle("Ignore agents on this Mac without a response for 60 min or more", isOn: $model.skipQuiet)
+            .font(.callout)
     }
 
     private func discussionSheet(_ question: AgentQuestion) -> some View {

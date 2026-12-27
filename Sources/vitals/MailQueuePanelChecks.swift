@@ -1106,13 +1106,13 @@ enum MailQueuePanelChecks {
         }
         // The words when the chat was faster.
         if let first = model.opened {
+            // A window that cannot be seen neither reads nor redraws, and this one is transparent.
+            model.isInView = { true }
             center.note(id: first.id, recipient: first.recipient, outcome: .delivered)
             try draw("mail-queue-too-late", .aqua)
             // A mail that was just removed, in a window that is locked in front. agent-mail keeps
             // it for ten minutes: it stands in the list of removed mail, and the strip over its
-            // text names the time. A window that cannot be seen reads nothing, and this one is
-            // transparent: let it read what the store says.
-            model.isInView = { true }
+            // text names the time.
             center.note(id: first.id, recipient: first.recipient, outcome: .removed)
             func change(_ sql: String) {
                 var writer: OpaquePointer?

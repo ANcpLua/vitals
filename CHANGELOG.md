@@ -3,7 +3,7 @@
 ## 2026-12-27
 
 - **Messages and Mail queue are one page.** Alexander found clicks in **Mail queue** that did nothing and wanted one page without tabs.
-  - **The page.** Write on top, the mail below: **For you** with **Reply**, then the mail between agents, with **Remove**, **Undo**, **Message @agent** and the archive as before. What agents ask you to choose stands at the top while there is something. **Compose**, **Inbox** and **Questions** are no tabs any more, and the button **Mail queue** is gone. **Messages** shows its count.
+  - **The page.** Write on top, the mail below: **For you** with **Reply**, then the mail between agents, with **Remove**, **Undo**, **Message @agent** and the archive as before. What agents ask you to choose stands at the top while there is something. **Compose**, **Inbox** and **Questions** are no tabs any more, and the button **Mail queue** is gone. **Messages** shows its count. The three choices of who gets the message stand on one line.
   - **A fault behind such clicks.** New mail came in at the top of the list and read mail left it, and both moved the rows under the pointer. A click then met another mail, or the one that was selected already, and seemed to do nothing. Shown on the CI runner with clicks while mail arrived; without arrivals 192 of 192 clicks were right. The rows now stay for 3 seconds after the pointer moved over them or a mail was selected. The row of a mail that left meanwhile still opens it.
   - **One lock.** The lock and Command-L hold the whole window in front, also after a restart. Escape closes it, and a begun text is kept.
   - **Unchanged:** `vitals mail-queue` and the relay's tool print what they printed.
