@@ -807,7 +807,7 @@ final class AgentCardView: NSView {
     let drawerCopyButton = PillButton(symbol: "doc.on.doc", title: "Copy", accessibility: "Copy full agent details")
     let resumeButton = PillButton(symbol: "doc.on.doc", title: "", accessibility: "Copy the command that resumes this session")
     private var resumeCommand: String?
-    let copyLogButton = PillButton(symbol: "doc.text", title: "Copy path", accessibility: "Copy transcript path")
+    let copyLogButton = PillButton(symbol: "doc.on.doc", title: "Copy path", accessibility: "Copy transcript path")
     let exitButton = PillButton(symbol: "xmark.circle", title: "Exit", accessibility: "Exit session")
     /// Beside the title of a card, and in a row of its own among a helper's details, whose line has no room for it.
     let messageButton = PillButton(symbol: "bubble.left", title: "Message", accessibility: "Message")

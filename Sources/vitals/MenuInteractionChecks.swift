@@ -119,11 +119,11 @@ enum MenuInteractionChecks {
 
         guard let close = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Close cold sessions" }),
               !close.isHidden, close.currentTitle == "Close 1 cold" else {
-            throw CommandError.failure("The filter bar did not offer Close 1 for its one cold session.")
+            throw CommandError.failure("The filter bar did not offer Close 1 cold for its one cold session.")
         }
         close.press()
         guard close.currentTitle == "Close 1 cold?", log.ended.isEmpty, log.copied.isEmpty else {
-            throw CommandError.failure("One click on Close 1 already ended sessions, or did not ask.")
+            throw CommandError.failure("One click on Close 1 cold already ended sessions, or did not ask.")
         }
         close.press()
         guard log.ended == [[41_003]], log.copied.count == 1, close.currentTitle == "closed 1 · copied",

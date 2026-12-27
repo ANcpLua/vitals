@@ -194,7 +194,7 @@ final class TranscriptsMenu: NSObject {
         let paths = group.allPaths
         if !paths.isEmpty {
             menu.addItem(.separator())
-            let copy = NSMenuItem(title: "Copy all paths for \(entry.label)", action: #selector(copyPaths(_:)), keyEquivalent: "")
+            let copy = NSMenuItem(title: "Copy all paths (\(paths.count))", action: #selector(copyPaths(_:)), keyEquivalent: "")
             copy.target = self
             copy.representedObject = paths
             copy.setTitle("Copy all paths (\(paths.count))", size: 12)
@@ -235,13 +235,13 @@ final class TranscriptsMenu: NSObject {
         if let fullPath {
             let fullExists = FileManager.default.fileExists(atPath: fullPath)
             actions.addItem(.separator())
-            let copyFull = NSMenuItem(title: "Copy full transcript path", action: #selector(copySinglePath(_:)), keyEquivalent: "")
+            let copyFull = NSMenuItem(title: "Copy transcript_full.jsonl path", action: #selector(copySinglePath(_:)), keyEquivalent: "")
             copyFull.target = self
             copyFull.representedObject = fullPath
             copyFull.setTitle("Copy transcript_full.jsonl path", size: 12)
             actions.addItem(copyFull)
 
-            let revealFull = NSMenuItem(title: "Show full transcript in Finder", action: #selector(revealPath(_:)), keyEquivalent: "")
+            let revealFull = NSMenuItem(title: "Show transcript_full.jsonl in Finder", action: #selector(revealPath(_:)), keyEquivalent: "")
             revealFull.target = self
             revealFull.representedObject = fullPath
             revealFull.isEnabled = fullExists

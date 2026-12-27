@@ -678,7 +678,7 @@ private struct AgentDrawer: View {
                     copiedLogFlash = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedLogFlash = false }
                 } label: {
-                    Label(copiedLogFlash ? "Copied" : "Copy path", systemImage: copiedLogFlash ? "checkmark" : "doc.text")
+                    Label(copiedLogFlash ? "Copied" : "Copy path", systemImage: copiedLogFlash ? "checkmark" : "doc.on.doc")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

@@ -189,6 +189,7 @@ label_rules:
   short_or_long: the short name. Add what it acts on only where the window has several such things
   running: the verb with "…", as in "Closing…"
   dialog_follows: ends with "…", as in "Notification settings for Vitals…"
+  state: a text with " · " shows a state and is no name
   second_click: the verb with "?", as in "Exit?"
 
 actions:
@@ -222,14 +223,12 @@ actions:
     does: copies where a file is, never what is in it
     symbol: as for copy
     longer: [Copy transcript path, Copy folder path, Copy all paths, Copy all transcript paths]
-    not: [Copy log, Copy Folder]
+    not: [Copy log, Copy Path, Copy Folder]
     uses:
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy path"'}
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy all paths (\(paths.count))"'}
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy all transcript paths"'}
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy transcript_full.jsonl path"'}
-      - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy full transcript path"'}
-      - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy all paths for \(entry.label)"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy path", accessibility: "Copy transcript path"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'copiedLogFlash ? "Copied" : "Copy path"'}
       - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Copy path")'}
@@ -256,13 +255,13 @@ actions:
       - {window: Agents, file: AgentsPanel.swift, code: 'Label("Show in Finder"'}
       - {window: Transcripts, file: TranscriptsMenu.swift, code: 'title: "Show in Finder"'}
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Show transcript_full.jsonl in Finder"'}
-      - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Show full transcript in Finder"'}
       - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Show in Finder")'}
       - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Show archive in Finder")'}
 
   open:
     label: Open + what
     does: opens a file or a settings page in its own app
+    not: [Open Settings]
     uses:
       - {window: API keys, file: CredentialMenu.swift, code: 'title: "Open keys.json"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Open System Settings"'}
@@ -309,14 +308,18 @@ actions:
     apart: close_cold is for many sessions at once, and Kill is a signal to a process in System
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Exit", accessibility: "Exit session"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: '"Still running" : "Exited"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Exiting…" : armed ? "Exit?" : (result ?? "Exit")'}
 
   close_cold:
     label: Close N cold
     does: ends the N cold Claude Code sessions. The second click confirms
+    not: [Close N]
     uses:
       - {window: Agents, file: AgentsPanel.swift, code: '"Close \(coldCount) cold"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Close \(cold) cold"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Close \(cold) cold?"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Closing…"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Close cold sessions"'}
 
   hide_today:
@@ -436,6 +439,7 @@ actions:
   switch:
     label: Turn on, Turn off
     does: switches a feature
+    not: ["Off"]
     uses:
       - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Turn off" : "Turn on"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Turn off"'}
@@ -469,6 +473,8 @@ actions:
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Clean", accessibility: "Show clean agent list"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "All", accessibility: "Show all agents"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "All \(model.rows.count)"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "+\(tucked) cold"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Toggle cold sessions"'}
 
   open_window:
@@ -484,6 +490,7 @@ actions:
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Add"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Add web chat from clipboard"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "no chat URL"'}
 
   new:
     label: New + what, then Start + what
@@ -572,7 +579,6 @@ actions:
       - {window: API keys, file: CredentialMenu.swift, code: '"Create example keys.json"'}
       - {window: API keys, file: CredentialMenu.swift, code: '"Restore saved registry"'}
       - {window: API keys, file: CredentialMenu.swift, code: '"Test local credentials"'}
-      - {window: API keys, file: CredentialMenu.swift, code: 'title: "API keys"'}
 
   network:
     label: Network per process

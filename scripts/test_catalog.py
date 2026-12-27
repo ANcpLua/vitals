@@ -16,8 +16,8 @@ HELP = 'Add or change the name in docs/architecture.yml first, then use it here.
 USES = re.findall(r"^      - \{window: (.+?), file: (\S+), code: '(.+)'\}$", CATALOG, re.M)
 LITERAL = re.compile(r'"((?:\\\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\\.|[^"\\])*)"')
 # What makes a button, and after it the rest of its line.
-BUTTON = re.compile(r'(?:\b(?:Button|MailQueueButton|PillButton|FlashLabel|Toggle|NSMenuItem|action)\(|'
-                    r'\bNSButton\(title: |withTitle: |label:\s*\{\s*Label\()([^\n]*)')
+BUTTON = re.compile(r'(?:\b(?:Button|MailQueueButton|PillButton|FlashLabel|Toggle|NSMenuItem|action|setContent|setTitle)\(|'
+                    r'\bNSButton\(title: |[bB]utton\.title = |withTitle: |label:\s*\{\s*Label\()([^\n]*)')
 # Arguments that are not a name: symbols, keys, help, and what the button does.
 NO_NAME = re.compile(r'(?:systemImage|help|keyEquivalent|symbol): .*?(?=, \w+: |$)|\{.*$')
 
@@ -28,18 +28,21 @@ def sources():
             yield path
 
 
-def names(text):
-    code = re.sub(r'^\s*//.*$', '', text, flags=re.M)
+def code_of(path):
+    return re.sub(r'^\s*//.*$', '', path.read_text(), flags=re.M)
+
+
+def names(code):
     for rest in BUTTON.findall(code):
         for name in LITERAL.findall(NO_NAME.sub('', rest)):
-            if re.search(r'[A-Za-z]', name):
+            if re.search(r'[A-Za-z]', name) and ' · ' not in name:    # with one it is a state
                 yield name
 
 
 class Catalog(unittest.TestCase):
     def test_every_quote_is_in_the_code(self):
         self.assertEqual(len(USES), CATALOG.count('- {window: '), 'an entry of the catalog is not on one line')
-        gone = [f'{file}: {code}' for _, file, code in USES if code not in (APP / file).read_text()]
+        gone = [f'{file}: {code}' for _, file, code in USES if code not in code_of(APP / file)]
         self.assertFalse(gone, 'The catalog quotes code that is gone.')
 
     def test_every_button_is_in_the_catalog(self):
@@ -49,16 +52,17 @@ class Catalog(unittest.TestCase):
         new = []
         for path in sources():
             file = path.relative_to(APP).as_posix()
-            new += [f'{file}: {name}' for name in names(path.read_text()) if name not in listed.get(file, ())]
+            new += [f'{file}: {name}' for name in names(code_of(path)) if name not in listed.get(file, ())]
         self.assertFalse(new, HELP)
 
     def test_windows_have_the_names_of_the_catalog(self):
         section = CATALOG.split('\nfeatures:\n')[1].split('\nlabel_rules:\n')[0]
         listed = set(re.findall(r'^  ([\w-]+):\n    name: (.+)\n    caption: (.+)$', section, re.M))
         entry = re.compile(r'LauncherEntry\(\s*id: "([^"\\]+)",\s*name: "([^"]+)",\s*caption: "([^"]+)"')
-        found = {match for path in sources() for match in entry.findall(path.read_text())}
-        self.assertGreaterEqual(len(found), 14)
-        self.assertFalse(sorted(found - listed), HELP)
+        found = {match for path in sources() for match in entry.findall(code_of(path))}
+        # Agents and the adapters have no fixed button in the grid.
+        listed = {match for match in listed if match[0] not in ('agents', 'adapter')}
+        self.assertEqual(sorted(found), sorted(listed), HELP)
 
     def test_a_name_of_its_own_is_noticed(self):
         self.assertEqual(list(names('Button("Reveal") {}\nLabel("tray", systemImage: "x")')), ['Reveal'])

@@ -172,7 +172,7 @@ final class CredentialMenu: NSObject {
     }
 
     func item() -> NSMenuItem {
-        let item = NSMenuItem(title: "API keys", action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         keysItem = item
         updateKeysItem()
         return item
