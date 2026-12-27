@@ -534,6 +534,7 @@ enum AgentMailPanelChecks {
             throw CommandError.failure("A mail of the test queue ticked an agent.")
         }
         model.draft = ""
+        guard model.delivery == nil else { throw CommandError.failure("The line about an invented mail outlives its text.") }
         // A whole message can go out as it is, once somebody is ticked.
         model.write(to: nil, beginning: "Read these lists.", whole: true, nobody: "Nobody is warm.")
         guard model.delivery == "Nobody is warm.", !model.canSend else {
