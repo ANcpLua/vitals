@@ -27,7 +27,7 @@
   - **One lock.** The lock and Command-L hold the whole window in front, also after a restart. Escape closes it, and a begun text is kept.
   - **Test queue.** **For you** shows one invented question then, and Alexander's own mail stays out of the window. **Reply** to it ticks nobody.
   - **Unchanged:** `vitals mail-queue` and the relay's tool print what they printed.
-  - **Checks.** `menu-overflow-selftest` holds the rows, the mailbox with **Reply** and the keyboard. **Not proven yet:** the clicks on the installed app, and whether this was the fault Alexander met.
+  - **Checks.** `menu-overflow-selftest` holds the rows, the mailbox with **Reply** and the keyboard. Proven on the installed `d2e1a88` on 2026-12-27 at 19:42 with real clicks on the test queue: twelve mails one after another, **Remove** and **Undo**, the archive, **Reply**, **Message @agent**, a begun text over closing and opening, a low window and Escape. One click, the first one after a restart, opened nothing. **Not proven yet:** what that click met, and whether it is the fault Alexander saw.
 - **Five faults that showed in use.** Neon read the code and found them.
   - **Transcripts: agy chats stay apart.** All chats on the shared `agy` server have its process, so Vitals took them for one chat and listed their transcripts together. Now the conversation decides there. Chats that were mixed already come apart with the next scan. No file leaves the ledger; that of a chat that is gone stays in the old entry.
   - **MCP servers: Probe tools now ends.** A server that said nothing held the probe for ever. Now it says so after 25 seconds.
@@ -80,7 +80,7 @@
   - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. **Not proven yet:** the pad on the installed app.
 - **Quit stays on the screen.** With 26 agents the menu was higher than the screen, and **Quit** was only reached by scrolling the whole menu (seen on the installed app, 2026-12-27).
   - **The agents' columns** take the height that is left and scroll in their own place, with a scroller that always shows. The buttons, the quotas and **Quit** stay where they are. A new reading or a card that unfolds leaves the columns where they were scrolled to.
-  - **Checks.** `selftest` holds the height for a screen with 923 and one with 1121 visible points, `menu-overflow-selftest` the scrolling. **Not proven yet:** the menu on the installed app, and on the built-in display.
+  - **Checks.** `selftest` holds the height for a screen with 923 and one with 1121 visible points, `menu-overflow-selftest` the scrolling. Proven on the installed `298a727` on 2026-12-27 at 19:58 on a screen with 1121 visible points: with every agent's details unfolded the columns scroll under the wheel, a reading leaves them where they are, and **Quit** stays in sight. **Not proven yet:** the built-in display.
 
 ## 2026-12-26
 
