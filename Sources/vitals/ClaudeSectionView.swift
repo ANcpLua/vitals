@@ -235,6 +235,10 @@ final class ClaudeSectionView: NSView {
     private var contentItem: NSMenuItem?
     private(set) var viewOptions: AgentViewOptions
     private var model: ClaudeSectionModel
+    /// How high the columns may be (`MenuFit.boardLimit`). Higher ones scroll in their own place.
+    var boardLimit: CGFloat = .greatestFiniteMagnitude
+    /// How far the columns are scrolled down, kept when they are built anew.
+    var boardOffset: CGFloat { (contentItem?.view as? AgentsBoardScrollView)?.offset ?? 0 }
 
     init(
         model: ClaudeSectionModel,
@@ -317,20 +321,25 @@ final class ClaudeSectionView: NSView {
         return nil
     }
 
-    func add(to menu: NSMenu, options: AgentViewOptions? = nil) {
+    func add(to menu: NSMenu, options: AgentViewOptions? = nil, scrolled: CGFloat = 0) {
         if let options { viewOptions = options }
         let item = NSMenuItem.wrapping(self, width: frame.width)
         menu.addItem(item)
         sectionItem = item
         apply()
         reconcileContent()
+        (contentItem?.view as? AgentsBoardScrollView)?.offset = scrolled
     }
 
     /// What stands below the header: the columns, or a line when the filter hides every agent.
     func buildContentView() -> NSView? {
         guard !model.rows.isEmpty else { return nil }
         let lanes = model.displayedLanes(for: viewOptions)
-        return lanes.isEmpty ? makeEmptyStateView() : makeBoardView(lanes: lanes)
+        guard !lanes.isEmpty else { return makeEmptyStateView() }
+        let board = makeBoardView(lanes: lanes, width: frame.width)
+        guard board.frame.height > boardLimit else { return board }
+        let narrower = makeBoardView(lanes: lanes, width: frame.width - AgentsBoardScrollView.scrollerWidth)
+        return AgentsBoardScrollView(board: narrower, width: frame.width, height: boardLimit)
     }
 
     /// Updates in place while header height and width stay unchanged; returns false if menu should rebuild.
@@ -539,17 +548,20 @@ final class ClaudeSectionView: NSView {
 
     private func reconcileContent() {
         guard let sectionItem, let menu = sectionItem.menu else { return }
-        if let board = contentItem?.view as? AgentsBoardView,
+        let scrolling = contentItem?.view as? AgentsBoardScrollView
+        if let board = scrolling?.board ?? contentItem?.view as? AgentsBoardView,
            board.update(lanes: model.displayedLanes(for: viewOptions), model: model, isExpanded: viewOptions.isExpanded) {
             return
         }
+        let scrolled = boardOffset
         if let contentItem { menu.removeItem(contentItem) }
         contentItem = buildContentView().map { NSMenuItem.wrapping($0, width: frame.width) }
         if let contentItem { menu.insertItem(contentItem, at: menu.index(of: sectionItem) + 1) }
+        (contentItem?.view as? AgentsBoardScrollView)?.offset = scrolled
     }
 
-    private func makeBoardView(lanes: [ClaudeSectionModel.AgentLaneGroup]) -> AgentsBoardView {
-        AgentsBoardView(width: frame.width, lanes: lanes, model: model) { [weak self] row, columnWidth, attached in
+    private func makeBoardView(lanes: [ClaudeSectionModel.AgentLaneGroup], width: CGFloat) -> AgentsBoardView {
+        AgentsBoardView(width: width, lanes: lanes, model: model) { [weak self] row, columnWidth, attached in
             guard let self else { return AgentCardView(width: columnWidth) }
             return self.makeCardView(for: row, width: columnWidth, attached: attached)
         }
@@ -647,6 +659,45 @@ final class ClaudeSectionView: NSView {
                     button.frame = .zero
                 }
             }
+        }
+    }
+}
+
+/// The columns when they are higher than the screen has room for: they scroll here, and Quit stays in sight below.
+/// The scroller always shows, because nothing else says that there are more agents.
+@MainActor
+final class AgentsBoardScrollView: NSScrollView {
+    static let scrollerWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+    let board: AgentsBoardView
+
+    init(board: AgentsBoardView, width: CGFloat, height: CGFloat) {
+        self.board = board
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        drawsBackground = false
+        borderType = .noBorder
+        hasVerticalScroller = true
+        scrollerStyle = .legacy
+        verticalScrollElasticity = .none
+        documentView = board
+        setAccessibilityLabel("Agents, scrolls")
+        offset = 0
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// macOS sets the style of the pointing device in use. An overlay scroller hides itself.
+    override var scrollerStyle: NSScroller.Style {
+        get { super.scrollerStyle }
+        set { super.scrollerStyle = .legacy }
+    }
+
+    /// Points from the top. The board counts from its bottom, as views do.
+    var offset: CGFloat {
+        get { board.frame.height - contentView.bounds.maxY }
+        set {
+            let hidden = max(0, board.frame.height - contentView.bounds.height)
+            contentView.scroll(to: NSPoint(x: 0, y: hidden - min(max(0, newValue), hidden)))
+            reflectScrolledClipView(contentView)
         }
     }
 }

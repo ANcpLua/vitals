@@ -433,6 +433,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let options = menuIsOpen ? activeAgentViewOptions : AgentViewOptions()
         let model = claude.model()
         let targetWidth = model.menuWidth(for: options, maxWidth: maxMenuWidth)
+        let scrolled = claudeView?.boardOffset ?? 0
 
         clearMenu()
         menu.minimumWidth = targetWidth
@@ -447,7 +448,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         usage.onRefresh = { [weak self] in self?.claude.manualRefresh() }
         usage.setRefreshHint(Self.refreshCaption(claude.refreshHint))
         usagePanelView = usage
-        menu.addItem(.wrapping(MenuTopRowView(launcher: launcher, usagePanel: usage, width: targetWidth), width: targetWidth))
+        let topRow = MenuTopRowView(launcher: launcher, usagePanel: usage, width: targetWidth)
+        menu.addItem(.wrapping(topRow, width: targetWidth))
         menu.addItem(.separator())
 
         let view = ClaudeSectionView(model: model, width: targetWidth, options: options)
@@ -465,7 +467,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             self.openAgentsWindow(options: carryOptions)
         }
         claudeView = view
-        view.add(to: menu, options: options)
+        let screen = statusItem.button?.window?.screen ?? NSScreen.main
+        view.boardLimit = MenuFit.boardLimit(screenHeight: screen?.visibleFrame.height ?? 800,
+                                             above: topRow.frame.height + view.frame.height)
+        view.add(to: menu, options: options, scrolled: scrolled)
         menu.addItem(.separator())
         menu.addItem(quitItem())
         checkMenuFit()

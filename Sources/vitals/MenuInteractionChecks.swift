@@ -117,6 +117,30 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The columns were built anew for a reading of the same agents.")
         }
 
+        // Columns higher than the screen has room for scroll in their place, and a new reading or a card that
+        // unfolds leaves them where they were.
+        let tight = NSMenu()
+        let limited = ClaudeSectionView(model: model, width: boardWidth)
+        limited.boardLimit = 200
+        limited.add(to: tight, scrolled: 40)
+        guard board.frame.height > 200, let scroll = tight.items[1].view as? AgentsBoardScrollView, scroll.frame.height == 200,
+              scroll.board.allCards.count == cleanRows.count, scroll.board.frame.width <= scroll.contentView.bounds.width,
+              scroll.offset == 40 else {
+            throw CommandError.failure("Columns higher than their limit do not scroll within it.")
+        }
+        scroll.offset = 10_000
+        guard scroll.contentView.bounds.minY == 0 else { throw CommandError.failure("The last agent cannot be scrolled to.") }
+        scroll.offset = 40
+        guard limited.update(SessionsPreview.samples(now: now.addingTimeInterval(1), telemetry: telemetry)),
+              tight.items[1].view === scroll, limited.boardOffset == 40 else {
+            throw CommandError.failure("A new reading built the scrolled columns anew or moved them.")
+        }
+        scroll.board.allCards[0].cardClicked()
+        guard let unfolded = tight.items[1].view as? AgentsBoardScrollView, unfolded !== scroll,
+              unfolded.frame.height == 200, limited.boardOffset == 40 else {
+            throw CommandError.failure("Unfolding a card moved the scrolled columns or made them higher than their limit.")
+        }
+
         guard let close = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Close cold sessions" }),
               !close.isHidden, close.currentTitle == "Close 1 cold" else {
             throw CommandError.failure("The filter bar did not offer Close 1 cold for its one cold session.")

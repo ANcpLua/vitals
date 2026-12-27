@@ -78,6 +78,9 @@
   - **The window** can be moved by its paper, and **Lock position** keeps it in its place while its size can still be changed. Nothing on it is saved. **Copy** gives a picture and the same in words.
   - **Both at once.** While drawing on the screen is on, a right drag that begins on the paper belongs to the paper.
   - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. **Not proven yet:** the pad on the installed app.
+- **Quit stays on the screen.** With 26 agents the menu was higher than the screen, and **Quit** was only reached by scrolling the whole menu (seen on the installed app, 2026-12-27).
+  - **The agents' columns** take the height that is left and scroll in their own place, with a scroller that always shows. The buttons, the quotas and **Quit** stay where they are. A new reading or a card that unfolds leaves the columns where they were scrolled to.
+  - **Checks.** `selftest` holds the height for a screen with 923 and one with 1121 visible points, `menu-overflow-selftest` the scrolling. **Not proven yet:** the menu on the installed app, and on the built-in display.
 
 ## 2026-12-26
 
