@@ -586,13 +586,13 @@ final class AgentMailPanel: NSPanel {
         self.model = model
         self.mail = mail
         self.defaults = defaults
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 860, height: 780),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 860, height: 900),
                    styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
         title = mail.isTestQueue ? "Message agents · test queue" : "Message agents"
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .canJoinAllApplications]
-        contentMinSize = NSSize(width: 700, height: 620)
+        contentMinSize = NSSize(width: 700, height: 760)
         mail.isInView = { [weak self] in self?.isInView == true }
         mail.lockChanged = { [weak self] lock in self?.level = AgentMailPanel.level(for: lock) }
         level = AgentMailPanel.level(for: mail.lock)
@@ -828,6 +828,23 @@ private struct AgentMailBrowser: View {
 
     /// One page without tabs since 2026-12-27: what agents ask on top, then the message, then the mail.
     var body: some View {
+        GeometryReader { space in page(height: space.size.height) }
+            .onChange(of: model.resumesTyping, initial: true) { _, resume in
+                guard resume else { return }
+                typing = true
+                model.resumesTyping = false
+            }
+            .onChange(of: typing, initial: true) { _, focused in model.typingInText = focused }
+            .sheet(item: $model.discussion) { question in discussionSheet(question) }
+    }
+
+    /// The message's share of the page. It is fixed, so that the mail below keeps its place whatever stands above
+    /// it, and the mail has the larger share: a mail with its buttons needs it.
+    static func messageHeight(in total: CGFloat, questions: Bool) -> CGFloat {
+        max((total * 0.38).rounded(), 330) + (questions ? 160 : 0)
+    }
+
+    private func page(height: CGFloat) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -952,38 +969,33 @@ private struct AgentMailBrowser: View {
                 }
             }
             .padding(EdgeInsets(top: 12, leading: 16, bottom: 10, trailing: 16))
-            .frame(minHeight: 300)
+            .frame(height: Self.messageHeight(in: height, questions: showsQuestions))
             Divider()
             MailQueueView(model: mail)
                 .frame(maxHeight: .infinity)
         }
-            .onChange(of: model.resumesTyping, initial: true) { _, resume in
-                guard resume else { return }
-                typing = true
-                model.resumesTyping = false
+    }
+
+    private func discussionSheet(_ question: AgentQuestion) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Chat about this").font(.headline)
+            Text("@\(question.id.address) · \(question.prompt)")
+            TextEditor(text: $model.discussionDraft)
+                .accessibilityLabel("Discussion message")
+                .frame(minHeight: 75)
+            if model.discussionMessage.utf8.count > 16_000 {
+                Text("Message exceeds 16,000 UTF-8 bytes.").foregroundStyle(.red)
             }
-            .onChange(of: typing, initial: true) { _, focused in model.typingInText = focused }
-            .sheet(item: $model.discussion) { question in
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Chat about this").font(.headline)
-                    Text("@\(question.id.address) · \(question.prompt)")
-                    TextEditor(text: $model.discussionDraft)
-                        .accessibilityLabel("Discussion message")
-                        .frame(minHeight: 75)
-                    if model.discussionMessage.utf8.count > 16_000 {
-                        Text("Message exceeds 16,000 UTF-8 bytes.").foregroundStyle(.red)
-                    }
-                    if let result = model.discussionDelivery { Text(result).font(.callout) }
-                    HStack {
-                        Spacer()
-                        Button("Cancel") { model.discussion = nil }.disabled(model.sending)
-                        Button("Send to all working agents") { model.sendDiscussion() }
-                            .disabled(!model.canSendDiscussion)
-                    }
-                }
-                .padding(16).frame(minWidth: 380)
-                .interactiveDismissDisabled(model.sending)
+            if let result = model.discussionDelivery { Text(result).font(.callout) }
+            HStack {
+                Spacer()
+                Button("Cancel") { model.discussion = nil }.disabled(model.sending)
+                Button("Send to all working agents") { model.sendDiscussion() }
+                    .disabled(!model.canSendDiscussion)
             }
+        }
+        .padding(16).frame(minWidth: 380)
+        .interactiveDismissDisabled(model.sending)
     }
 }
 
