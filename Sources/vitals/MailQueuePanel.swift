@@ -598,6 +598,10 @@ final class MailQueueFeature {
         model.write = { [weak self] mail, peer in
             self?.write?(isTestQueue ? nil : peer, MailContact.reference(to: mail))
         }
+        if isTestQueue {
+            model.inbox = [AgentMailModel.InboxRow(message: AgentMailMessage(
+                from: "invented-builder", text: "Which sample shall I take?", replyID: "invented-request", inReplyTo: nil))]
+        }
         return model
     }
 }

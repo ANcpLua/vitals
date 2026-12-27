@@ -73,6 +73,12 @@ enum AgentMailPanelChecks {
         model.readInbox()
         try wait { !model.reading }
         guard model.inbox.count == 1 else { throw CommandError.failure("Tracked request duplicated on refresh.") }
+        let own = noMail(), invented = MailQueueModel(
+            store: MailQueueStore(url: URL(fileURLWithPath: "/var/empty/mail.sqlite")), isTestQueue: true)
+        let pages = [AgentMailPanel(model: model, mail: own), AgentMailPanel(model: model, mail: invented)]
+        guard pages.count == 2, own.inbox.count == 1, invented.inbox.isEmpty else {
+            throw CommandError.failure("A test queue shows Alexander's own mail, or the real page does not.")
+        }
         model.beginReply(model.inbox[0])
         model.draft = "Test body"
         model.send()
