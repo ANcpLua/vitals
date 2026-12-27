@@ -362,7 +362,7 @@ anything was written and reads again only then; a covered or closed window does 
 To try the window without the agents' mail, point Vitals at a test queue and restart it. The
 button's state and the window's title say **test queue** while it is set. **Remove** and
 **Undo** then run agent-mail on that folder alone, and mail to a web chat cannot be taken back
-there, because the test queue has no relay. Its archive holds five invented mails of a chat
+there, because the test queue has no relay. **For you** shows one invented question then. Its archive holds five invented mails of a chat
 that ended.
 
 ```sh

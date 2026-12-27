@@ -597,9 +597,13 @@ final class AgentMailPanel: NSPanel {
         mail.lockChanged = { [weak self] lock in self?.level = AgentMailPanel.level(for: lock) }
         level = AgentMailPanel.level(for: mail.lock)
         // The list draws the mailbox from its own model, so that a letter typed above redraws no row of it.
-        inboxWatch = model.$inbox.sink { [weak mail] rows in mail?.inbox = rows }
+        // On a test queue Alexander's mailbox stays out, so that a proof and its pictures show invented mail alone.
+        if !mail.isTestQueue { inboxWatch = model.$inbox.sink { [weak mail] rows in mail?.inbox = rows } }
+        let isTestQueue = mail.isTestQueue
         mail.reply = { [weak model] row in
             guard let model, !model.sending else { return }
+            // Nobody asked an invented question, so no agent may get an answer to it.
+            guard !isTestQueue else { return model.write(to: nil, beginning: "About the invented question: ") }
             model.beginReply(row)
             model.resumesTyping = true
         }
@@ -962,13 +966,14 @@ private struct AgentMailBrowser: View {
                                 .keyboardShortcut(.return, modifiers: .command)
                                 .disabled(!model.canSend)
                         }
+                        // Beside the agents, so that a receipt takes no height from their list.
+                        if let delivery = model.delivery {
+                            ScrollView {
+                                Text(delivery).frame(maxWidth: .infinity, alignment: .leading)
+                            }.frame(maxHeight: 84).font(.callout).textSelection(.enabled)
+                        }
                     }.frame(minWidth: 260).padding(.leading, 8)
                 }.disabled(model.sending)
-                if let delivery = model.delivery {
-                    ScrollView {
-                        Text(delivery).frame(maxWidth: .infinity, alignment: .leading)
-                    }.frame(maxHeight: 54).font(.callout).textSelection(.enabled)
-                }
             }
             .padding(EdgeInsets(top: 12, leading: 16, bottom: 10, trailing: 16))
             .frame(height: Self.messageHeight(in: height, questions: showsQuestions))
