@@ -167,6 +167,7 @@ public final class LiveXClipTransport: XClipTransport, @unchecked Sendable {
 public final class XClipStore: Sendable {
     public let archiveRoot: URL
     private let transport: any XClipTransport
+    private let homeDirectory: URL
 
     public static var defaultArchiveRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -175,9 +176,11 @@ public final class XClipStore: Sendable {
     }
 
     public init(archiveRoot: URL = XClipStore.defaultArchiveRoot,
-                transport: any XClipTransport = LiveXClipTransport()) {
+                transport: any XClipTransport = LiveXClipTransport(),
+                homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.archiveRoot = archiveRoot
         self.transport = transport
+        self.homeDirectory = homeDirectory
     }
 
     public var clipsDirectory: URL {
@@ -308,7 +311,9 @@ public final class XClipStore: Sendable {
             return .warning("Saved locally · archive is not a git repository yet")
         }
 
+        // Without HOME git does not find the global settings, and name and mail often stand only there.
         let env = [
+            "HOME": homeDirectory.path,
             "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
             "GIT_TERMINAL_PROMPT": "0"
         ]

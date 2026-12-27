@@ -2,6 +2,39 @@
 
 ## 2026-12-27
 
+- **The keys can be changed.** Alexander asked how to change them and wants agents to reach them as well.
+  - **Hotkeys**, a new button on page 2: click a window's row, press the new keys, done. Keys that another window, drawing on the screen or macOS has are refused with the reason. Escape, Delete, **Undo** and **Reset all hotkeys** lead back.
+  - **`vitals hotkeys`** prints them as before, now with the name each window has for `set`, and takes `free`, `set`, `reset` and `undo`. The running app follows at once.
+  - **Easier to read.** The keys under the buttons are as large as the captions. A row of buttons is 2 points higher.
+  - **Checks.** `selftest` holds what is refused and the way back, `menu-overflow-selftest` the rows. Proven on the installed `d2e1a88` on 2026-12-27 at 19:45 with real clicks and keys: **Placement** got ⌃⌥P, which opened and closed it, ⌃⇧L was refused with its window's name, and Escape, **Undo** and **Reset all hotkeys** led back. **Not proven yet:** Delete, VoiceOver, and that the running app follows `vitals hotkeys set` at once.
+- **Every window has a key.** Alexander wants to open the windows by key. **Clipboard** alone had one, ⌃⇧V.
+  - **Control and Shift with one letter** opens a window from any app: M Messages, L Checklists, I I have time, S Sketch pad, T Transcripts, X X Clips, U System, R Placement, K API keys, G Dotfiles, W Stay awake, C MCP, H Hosted. The same key closes it.
+  - **A window behind another comes to the front** instead of closing, by key and by button. **Checklists**, **I have time** and **Messages** now close too when they have the keyboard; their buttons only opened before.
+  - **Where it stands.** Under each button, in what VoiceOver reads there, and in `vitals hotkeys`. The buttons' rows are 11 points higher, which the quotas beside them already took.
+  - **While the menu is open** a key closes the menu and opens the window at once. ⌃⇧V waited for the menu to close before.
+  - **No clash found.** On Alexander's Mac neither macOS nor Rider's active keymap uses one of the 14 keys (read from their settings on 2026-12-27).
+  - **Checks.** `selftest` holds that no two windows share a key, and `scripts/test_catalog.py` compares the keys with the catalog. All 14 were pressed on the installed app on 2026-12-27 with Finder in front: each opened its window and closed it, and **API keys** came to the front from behind another window first. **Not proven yet:** a key while the menu is open, with Rider in front, and what VoiceOver reads.
+- **The menu's buttons stand on two pages.** Alexander wrote "Page 2" over a sketch of the menu and marked six buttons.
+  - **Page 2** has **Hosted**, **Placement**, **API keys**, **Dotfiles**, **Stay awake** and **MCP**. All others stay on the first page, with **Messages** last, where the sketch's arrows point.
+  - **Turning.** **Page 2** at the bottom right turns the page, and **Page 1** in the same place leads back. The menu stays open and as high as it was, and opens on the first page every time. Arrow keys and Return reach the button.
+  - **What page 2 reports is seen on page 1.** The button has a **!** when something there wants a look and a **×** when something is broken, with the names for VoiceOver. Whether the relay is on or Stay awake holds is read on page 2.
+  - **Two rows.** The buttons take two rows instead of three. The menu gets lower only as far as the quotas beside them allow, which are 160 points high with three bars.
+  - **Checks.** `selftest` holds which feature stands where and the page button's words. `menu-overflow-selftest` turns the page by press and by keyboard. `vitals launcher-preview DIRECTORY` draws both pages.
+  - **Proven on the Mac** on the installed `bf06314`, 2026-12-27 at 19:17, with real clicks: **Page 2** and **Page 1**, a fast double click, **Placement** from page 2, and a menu that opens on the first page again. **Not proven yet:** arrow keys, VoiceOver and `launcher.page` read through accessibility.
+- **Messages and Mail queue are one page.** Alexander found clicks in **Mail queue** that did nothing and wanted one page without tabs.
+  - **The page.** Write on top, the mail below: **For you** with **Reply**, then the mail between agents, with **Remove**, **Undo**, **Message @agent** and the archive as before. What agents ask you to choose stands at the top while there is something. **Compose**, **Inbox** and **Questions** are no tabs any more, and the button **Mail queue** is gone. **Messages** shows its count. The three choices of who gets the message stand on one line.
+  - **A fault behind such clicks.** New mail came in at the top of the list and read mail left it, and both moved the rows under the pointer. A click then met another mail, or the one that was selected already, and seemed to do nothing. Shown on the CI runner with clicks while mail arrived; without arrivals 192 of 192 clicks were right. The rows now stay for 3 seconds after the pointer moved over them or a mail was selected. The row of a mail that left meanwhile still opens it.
+  - **One lock.** The lock and Command-L hold the whole window in front, also after a restart. Escape closes it, and a begun text is kept.
+  - **Test queue.** **For you** shows one invented question then, and Alexander's own mail stays out of the window. **Reply** to it ticks nobody.
+  - **Unchanged:** `vitals mail-queue` and the relay's tool print what they printed.
+  - **Checks.** `menu-overflow-selftest` holds the rows, the mailbox with **Reply** and the keyboard. Proven on the installed `d2e1a88` on 2026-12-27 at 19:42 with real clicks on the test queue: twelve mails one after another, **Remove** and **Undo**, the archive, **Reply**, **Message @agent**, a begun text over closing and opening, a low window and Escape. One click, the first one after a restart, opened nothing. **Not proven yet:** what that click met, and whether it is the fault Alexander saw.
+- **Five faults that showed in use.** Neon read the code and found them.
+  - **Transcripts: agy chats stay apart.** All chats on the shared `agy` server have its process, so Vitals took them for one chat and listed their transcripts together. Now the conversation decides there. Chats that were mixed already come apart with the next scan. No file leaves the ledger; that of a chat that is gone stays in the old entry.
+  - **MCP servers: Probe tools now ends.** A server that said nothing held the probe for ever. Now it says so after 25 seconds.
+  - **MCP servers: the second click turns the first one round.** In the open window it repeated the first.
+  - **X Clips are committed again** when name and mail stand only in the global Git settings, which Git could not find. The next clip also commits what was only staged.
+  - **Close N cold? and Exit? go away after five seconds,** in the menu too. They stood there although a click only asked again.
+  - **Checks.** `selftest`, `mcp-selftest` and `menu-overflow-selftest` hold all five. **Not proven yet:** the clicks on the installed app.
 - **I have time replaces Waiting for you.** Alexander read long lines with commits and addresses and could not see where their help counts most. The board says it in their words and in the order that helps.
   - **Three areas below each other.** Red **We are stuck**, yellow **Would help**, green **If you like**, each with a form and words. An item is green until somebody says otherwise. Alexander and every agent can change every colour, and the card says who did.
   - **Red has a reason.** An agent names the open items that stand still (`--blocks`), else Vitals refuses and suggests yellow. Red turns yellow by itself once they are done. Inside an area the item that holds up most open work stands first, counted over any number of steps, then the older one.
@@ -51,6 +84,14 @@
   - **Both at once.** While drawing on the screen is on, a right drag that begins on the paper belongs to the paper.
   - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. Clicked on the installed app, 19:33: the menu's button, both shapes, moving and turning with the left button, **Bigger**, **Smaller**, **Lock position**, **Copy**, **Remove** and **Clear**. **Not proven yet:** the right mouse button on the paper, its keys and VoiceOver.
   - **Position locked.** The button turned blue but kept the name **Lock position**. It now says **Position locked**.
+- **Quit stays on the screen.** With 26 agents the menu was higher than the screen, and **Quit** was only reached by scrolling the whole menu (seen on the installed app, 2026-12-27).
+  - **The agents' columns** take the height that is left and scroll in their own place, with a scroller that always shows. The buttons, the quotas and **Quit** stay where they are. A new reading or a card that unfolds leaves the columns where they were scrolled to.
+  - **Checks.** `selftest` holds the height for a screen with 923 and one with 1121 visible points, `menu-overflow-selftest` the scrolling. Proven on the installed `298a727` on 2026-12-27 at 19:58 on a screen with 1121 visible points: with every agent's details unfolded the columns scroll under the wheel, a reading leaves them where they are, and **Quit** stays in sight. **Not proven yet:** the built-in display.
+- **An agent reads 20 mails or lists at a time, not all of them.** Alexander saw an agent query about 50 mails, more than it must or should know. What a command prints goes into the agent's context and costs tokens with every answer after it.
+  - **`vitals mail-queue`** names the 20 mails that have waited longest. The counts stay whole, and `mailsLeftOut` says how many are missing. Web chats had this limit since 2026-12-26.
+  - **`vitals checklist list`** prints the 20 lists changed last. **`show`** prints about 30,000 bytes: open items first, then the newest done ones. What is left out stands on stderr, so stdout stays the same JSON.
+  - **`--unlimited`** prints all, for an orchestrator that needs it. `show --audit` is whole as before.
+  - **Elsewhere.** The relay and agent-mail got the same limit on the same day.
 
 ## 2026-12-26
 

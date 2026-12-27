@@ -127,6 +127,16 @@ final class ChecklistPanel: NSPanel {
         model.sortBoard()
     }
 
+    /// The buttons and their keys: close the window that has the keyboard, else open it or bring it to the front.
+    func toggle() {
+        if isKeyWindow { close() } else { open() }
+    }
+
+    /// From a checklist it turns to the board first.
+    func toggleBoard() {
+        if isKeyWindow, model.selection == .board { close() } else { openBoard() }
+    }
+
     /// An update restarts Vitals, which closes every window. Show the panel again
     /// where it was, behind the application the human is working in.
     func restoreIfLeftOpen() {

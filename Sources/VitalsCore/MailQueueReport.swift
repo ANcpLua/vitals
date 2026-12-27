@@ -45,7 +45,7 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
         public let title: String
         public let count: Int
         /// Newest first, as the window lists them.
-        public let mails: [Mail]
+        public internal(set) var mails: [Mail]
     }
 
     /// Mail the relay counts for a web chat that never passed through this Mac.
@@ -64,8 +64,10 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
     public let heldForYou: Int
     /// The store held more mail than one read takes, and older mail is missing here.
     public let olderMailLeftOut: Bool
+    /// How many mails `limited()` left out of the groups. Their `count` still holds them.
+    public private(set) var mailsLeftOut = 0
     /// Only the groups that hold mail, in the window's order.
-    public let groups: [Group]
+    public private(set) var groups: [Group]
     public let atRelayOnly: [Elsewhere]
     /// Why no mail text is here.
     public let mailText: String
@@ -103,6 +105,26 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
         }
         mailText = "Not printed. The Mail queue window shows it to Alexander, and a chat reads its own mail with agent-mail."
     }
+
+    /// The report with the `AnswerLimit.rows` mails that have waited longest, over all groups together.
+    public func limited() -> MailQueueReport {
+        var report = self
+        for (index, named) in Self.longestWaiting(groups).enumerated() {
+            report.groups[index].mails = Array(groups[index].mails.suffix(named))
+            report.mailsLeftOut += groups[index].mails.count - named
+        }
+        return report
+    }
+
+    /// How many mails of each group are among the longest waiting of all. A group lists its newest mail
+    /// first, so they are its last.
+    static func longestWaiting(_ groups: [Group]) -> [Int] {
+        let named = groups.enumerated()
+            .flatMap { index, group in group.mails.map { (group: index, sentAt: $0.sentAt) } }
+            .sorted { ($0.sentAt, $0.group) < ($1.sentAt, $1.group) }
+            .prefix(AnswerLimit.rows)
+        return groups.indices.map { index in named.count(where: { $0.group == index }) }
+    }
 }
 
 /// The report as it leaves the Mac for a web chat, in answer to the relay's call `mail_queue`: the
@@ -110,11 +132,9 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
 /// chat can write a reason into it, `inbox`, a session's ID, and `mailText`); what does not leave
 /// the Mac cannot be passed on by a relay that forgot to.
 ///
-/// It names at most `mailLimit` mails, the ones that have waited longest, over all groups together.
+/// It names at most `AnswerLimit.rows` mails, the ones that have waited longest, over all groups together.
 /// The groups keep the window's order and every group its full `count`, so the rest is a number.
 public struct MailQueueRelayReport: Encodable, Equatable, Sendable {
-    /// Alexander's limit of 2026-12-26.
-    public static let mailLimit = 20
     /// The groups a web chat reads: mail that is on its way. A group the window gets later, such as
     /// the mail Alexander removed, stays on the Mac until it is named here.
     public static let groupIDs = ["unread", "unanswered", "yours"]
@@ -171,13 +191,8 @@ public struct MailQueueRelayReport: Encodable, Equatable, Sendable {
         heldForYou = report.heldForYou
         olderMailLeftOut = report.olderMailLeftOut
         let passed = report.groups.filter { Self.groupIDs.contains($0.id) }
-        let longestWaiting = passed.enumerated()
-            .flatMap { index, group in group.mails.map { (group: index, sentAt: $0.sentAt) } }
-            .sorted { ($0.sentAt, $0.group) < ($1.sentAt, $1.group) }
-            .prefix(Self.mailLimit)
-        groups = passed.enumerated().map { index, group in
-            // A group lists its newest mail first, so its longest waiting are its last.
-            let named = group.mails.suffix(longestWaiting.count(where: { $0.group == index })).reversed()
+        groups = zip(passed, MailQueueReport.longestWaiting(passed)).map { group, count in
+            let named = group.mails.suffix(count).reversed()
             return Group(id: group.id, title: group.title, count: group.count, mails: named.map { mail in
                 Mail(id: mail.id, from: Chat(mail.from), to: Chat(mail.to), sentAt: mail.sentAt, age: mail.age,
                      tags: mail.tags, state: mail.state)

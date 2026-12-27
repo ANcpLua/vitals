@@ -64,6 +64,13 @@ class Catalog(unittest.TestCase):
         listed = {match for match in listed if match[0] not in ('agents', 'adapter')}
         self.assertEqual(sorted(found), sorted(listed), HELP)
 
+    def test_windows_have_the_keys_of_the_catalog(self):
+        section = CATALOG.split('\nfeatures:\n')[1].split('\nlabel_rules:\n')[0]
+        listed = re.findall(r'^  ([\w-]+):\n    name: (.+)\n    caption: .+\n    key: ⌃⇧(.)$', section, re.M)
+        code = (ROOT / 'Sources/VitalsCore/WindowKey.swift').read_text()
+        found = re.findall(r'WindowKey\("([^"]+)", "([^"]+)", "(.)"', code)
+        self.assertEqual(sorted(found), sorted(listed), HELP)
+
     def test_a_name_of_its_own_is_noticed(self):
         self.assertEqual(list(names('Button("Reveal") {}\nLabel("tray", systemImage: "x")')), ['Reveal'])
         self.assertEqual(list(names('PillButton(symbol: "doc", title: "Go", accessibility: "Go there")')), ['Go', 'Go there'])
