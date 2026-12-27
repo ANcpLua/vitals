@@ -117,6 +117,30 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The columns were built anew for a reading of the same agents.")
         }
 
+        // Columns higher than the screen has room for scroll in their place, and a new reading or a card that
+        // unfolds leaves them where they were.
+        let tight = NSMenu()
+        let limited = ClaudeSectionView(model: model, width: boardWidth)
+        limited.boardLimit = 200
+        limited.add(to: tight, scrolled: 40)
+        guard board.frame.height > 200, let scroll = tight.items[1].view as? AgentsBoardScrollView, scroll.frame.height == 200,
+              scroll.board.allCards.count == cleanRows.count, scroll.board.frame.width <= scroll.contentView.bounds.width,
+              scroll.offset == 40 else {
+            throw CommandError.failure("Columns higher than their limit do not scroll within it.")
+        }
+        scroll.offset = 10_000
+        guard scroll.contentView.bounds.minY == 0 else { throw CommandError.failure("The last agent cannot be scrolled to.") }
+        scroll.offset = 40
+        guard limited.update(SessionsPreview.samples(now: now.addingTimeInterval(1), telemetry: telemetry)),
+              tight.items[1].view === scroll, limited.boardOffset == 40 else {
+            throw CommandError.failure("A new reading built the scrolled columns anew or moved them.")
+        }
+        scroll.board.allCards[0].cardClicked()
+        guard let unfolded = tight.items[1].view as? AgentsBoardScrollView, unfolded !== scroll,
+              unfolded.frame.height == 200, limited.boardOffset == 40 else {
+            throw CommandError.failure("Unfolding a card moved the scrolled columns or made them higher than their limit.")
+        }
+
         guard let close = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Close cold sessions" }),
               !close.isHidden, close.currentTitle == "Close 1 cold" else {
             throw CommandError.failure("The filter bar did not offer Close 1 cold for its one cold session.")
@@ -479,29 +503,24 @@ enum MenuInteractionChecks {
         @MainActor final class Log { var events: [String] = [] }
         let log = Log()
         func entry(_ id: String, _ face: LauncherEntry.Face, _ status: LauncherStatus) -> LauncherEntry {
-            LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: face, status: status) { log.events.append("open \(id)") }
+            LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: face, status: status, key: .of(id)) { log.events.append("open \(id)") }
         }
         let entries = [
-            entry("relay", .pill(LauncherStatus.RelayLink.connected.word), .relay(.connected, label: "Connected since 21:52")),
+            entry("link", .pill(LauncherStatus.RelayLink.connected.word), .relay(.connected, label: "Connected since 21:52")),
             entry("system", .pill("YELLOW"), .system(pressure: .yellow, networkPerProcess: false)),
-            entry("placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
+            entry("spot", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
             entry("checklists", .symbol("checklist"), .checklists(open: 2)),
-            entry("keys", .symbol("key.fill"), LauncherStatus(.attention, "3 missing · 6 need attention", count: 9)),
+            entry("register", .symbol("key.fill"), LauncherStatus(.attention, "3 missing · 6 need attention", count: 9)),
             entry("transcripts", .symbol("doc.text.fill"), .transcripts(files: 0))
         ]
         let launcher = LauncherView(entries: entries, width: 352) { log.events.append("dismiss") }
         launcher.layoutSubtreeIfNeeded()
-        guard launcher.buttons.count == 6, launcher.frame.height == LauncherView.height(for: 6),
+        guard launcher.buttons.count == 6, launcher.frame.height == LauncherView.height(rows: 2),
               launcher.buttons[0].frame.minY == launcher.buttons[4].frame.minY,
               launcher.buttons[5].frame.maxY <= launcher.buttons[0].frame.minY,
               launcher.buttons[5].frame.minX == launcher.buttons[0].frame.minX,
               launcher.buttons[4].frame.maxX <= launcher.bounds.maxX else {
             throw CommandError.failure("The launcher did not lay six buttons out in rows of five.")
-        }
-        // Thirteen buttons stay in three rows, so the menu is no higher than with twelve.
-        guard LauncherView.height(for: 13) == LauncherView.height(for: 12),
-              LauncherView.height(for: 16) > LauncherView.height(for: 13) else {
-            throw CommandError.failure("Thirteen launcher buttons do not fit the rows that twelve take.")
         }
         for (button, entry) in zip(launcher.buttons, entries) {
             guard button.isAccessibilityElement(), button.accessibilityLabel() == entry.name,
@@ -509,6 +528,10 @@ enum MenuInteractionChecks {
                   button.accessibilityRole() == .button else {
                 throw CommandError.failure("The launcher button \(entry.id) is not one accessibility element with its name, state and role.")
             }
+        }
+        guard launcher.buttons[3].accessibilityHelp() == "Control Shift L opens and closes it from any app.",
+              launcher.buttons[0].accessibilityHelp() == nil else {
+            throw CommandError.failure("A launcher button does not say its key, or says one it does not have.")
         }
         guard launcher.buttons[3].accessibilityValue() as? String == "2 open lists",
               launcher.buttons[3].accessibilityPerformPress(), log.events == ["dismiss", "open checklists"] else {
@@ -530,7 +553,7 @@ enum MenuInteractionChecks {
         }
         try key(123)
         try key(36)
-        guard launcher.buttons[4].isFocused, log.events.suffix(2) == ["dismiss", "open keys"] else {
+        guard launcher.buttons[4].isFocused, log.events.suffix(2) == ["dismiss", "open register"] else {
             throw CommandError.failure("Left and Return did not press the fifth launcher button: \(log.events).")
         }
         var changed = entries
@@ -539,6 +562,98 @@ enum MenuInteractionChecks {
               !launcher.update(Array(changed.dropLast())) else {
             throw CommandError.failure("The launcher did not update a button in place, or kept its buttons when a feature left.")
         }
+        try checkLauncherPages()
+        try checkHotkeys()
+    }
+
+    /// A row waits for its new keys, takes free ones, refuses others with the reason under it, and Undo brings the old back.
+    private static func checkHotkeys() throws {
+        guard let scratch = ScratchDefaults() else { throw CommandError.failure("Hotkeys: no scratch preferences.") }
+        defer { scratch.remove() }
+        let feature = HotkeysMenu(defaults: scratch.defaults)
+        feature.show(true)
+        defer { feature.show(false) }
+        func row(_ start: String) throws -> NSMenuItem {
+            guard let item = feature.menu?.items.first(where: { $0.title.hasPrefix(start) }) else {
+                throw CommandError.failure("Hotkeys: no row \(start) in \(feature.menu?.items.map(\.title) ?? []).")
+            }
+            return item
+        }
+        func press(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) throws -> Bool {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                                               context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                                               keyCode: code) else { throw CommandError.failure("Hotkeys: no key event.") }
+            return feature.take(event)
+        }
+        func expect(_ condition: Bool, _ message: String) throws {
+            if !condition { throw CommandError.failure("Hotkeys: \(message) \(feature.menu?.items.map { "\($0.title) (\($0.toolTip ?? ""))" } ?? [])") }
+        }
+        try expect(try !press(38, [.control, .shift]), "keys are taken although no row waits.")
+        feature.rowPressed(try row("Message agents"))
+        try expect(try row("Message agents").title == "Message agents · press the new keys", "the row does not say that it waits.")
+        try expect(try press(37, [.control, .shift]) && feature.waiting == nil
+                       && row("Message agents").toolTip == "⌃⇧L opens Progress checklists already. ⌃⇧M stays.", "taken keys are not refused in words.")
+        feature.rowPressed(try row("Message agents"))
+        try expect(try press(53, []) && feature.waiting == nil && row("Message agents").title == "Message agents · ⌃⇧M", "Escape did not keep the keys.")
+        feature.rowPressed(try row("Message agents"))
+        try expect(try press(38, [.control, .shift]) && row("Message agents").title == "Message agents · ⌃⇧J"
+                       && WindowKeysStore.read(scratch.defaults).of("messages")?.sign == "⌃⇧J", "free keys were not taken and kept.")
+        feature.undoPressed(try row("Undo"))
+        try expect(try row("Message agents").title == "Message agents · ⌃⇧M" && !row("Reset all hotkeys").isEnabled, "Undo did not bring the old keys back.")
+    }
+
+    /// The page button turns the page in the open menu, always from the same cell, and says what the other page reports.
+    private static func checkLauncherPages() throws {
+        @MainActor final class Log { var events: [String] = [] }
+        let log = Log()
+        func entry(_ id: String, _ status: LauncherStatus = LauncherStatus(.neutral, "idle")) -> LauncherEntry {
+            LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: .symbol("key.fill"), status: status) { log.events.append("open \(id)") }
+        }
+        func expect(_ condition: Bool, _ message: String) throws {
+            if !condition { throw CommandError.failure("Launcher pages: \(message) \(log.events)") }
+        }
+        let first = ["system", "checklists", "board", "clipboard", "transcripts", "x-clips", "sketch", "messages"].map { entry($0) }
+        func second(_ keys: LauncherStatus) -> [LauncherEntry] {
+            [entry("relay"), entry("placement"), entry("keys", keys), entry("dotfiles"), entry("awake"), entry("mcp")]
+        }
+        let entries = first + second(LauncherStatus(.attention, "3 missing", count: 3))
+        let launcher = LauncherView(entries: entries, width: 352, onPage: { log.events.append($0.name) }) { log.events.append("dismiss") }
+        launcher.layoutSubtreeIfNeeded()
+        func ids() -> [String] { launcher.buttons.map(\.entry.id) }
+        try expect(ids() == first.map(\.id) + ["page"], "the first page shows \(ids()).")
+        try expect(launcher.frame.height == LauncherView.height(rows: 2), "nine buttons and the page button do not take two rows.")
+        let turn = launcher.buttons[8]
+        let place = turn.frame
+        try expect(turn.accessibilityLabel() == "Page 2" && turn.accessibilityValue() as? String == "wants a look: Feature keys"
+                       && turn.accessibilityRole() == .button && turn.entry.status.badge == "!",
+                   "the page button does not say which feature behind it wants a look.")
+        try expect(abs(place.maxX - launcher.buttons[4].frame.maxX) < 0.5 && place.maxY <= launcher.buttons[4].frame.minY,
+                   "the page button is not in the last cell.")
+
+        try expect(turn.accessibilityPerformPress() && log.events == ["Page 2"], "a press on Page 2 closed the menu or turned nothing.")
+        try expect(ids() == ["relay", "placement", "keys", "dotfiles", "awake", "mcp", "page"], "the second page shows \(ids()).")
+        try expect(launcher.buttons[6] === turn && turn.frame == place && turn.accessibilityLabel() == "Page 1",
+                   "the way back is not where the way there was.")
+        try expect(launcher.buttons.allSatisfy { $0.superview === launcher && $0.frame.width > 0 } && launcher.subviews.count == 7,
+                   "buttons of the first page stayed, or new ones have no place.")
+        try expect((launcher.accessibilityChildren() as? [LauncherButton]).map { $0.map(\.entry.id) } == ids(),
+                   "VoiceOver reads another page than the one shown.")
+
+        // Down from the third button passes the empty cells and reaches the page button; Return turns, the focus stays.
+        for code: UInt16 in [124, 124, 124, 125, 36] {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                               context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                                               keyCode: code) else { throw CommandError.failure("Launcher pages: no key event.") }
+            launcher.keyDown(with: event)
+        }
+        try expect(launcher.page == .first && launcher.buttons[8].isFocused && log.events == ["Page 2", "Page 1"],
+                   "the keyboard did not reach the page button or lost its place.")
+        try expect(launcher.update(first + second(LauncherStatus(.bad, "keys.json cannot be read")))
+                       && turn.accessibilityValue() as? String == "broken: Feature keys" && turn.entry.status.badge == "×",
+                   "a change on the hidden page did not reach the page button.")
+        let again = LauncherView(entries: entries, width: 352, page: .second) {}
+        try expect(again.buttons.first?.entry.id == "relay" && again.frame.height == launcher.frame.height,
+                   "a menu that is drawn anew loses its page or its height.")
     }
 
     /// A feature's window draws its menu as rows: text, an action, a checked choice, and under a row

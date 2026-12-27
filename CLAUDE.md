@@ -38,8 +38,8 @@ button that opens a window, and nothing that runs while the window is closed. Wh
 reports is decided in `VitalsCore` (`LauncherStatus`) and tested with sample data; a feature
 whose content is a list of rows shows it in a `MenuListPanel` behind a `WindowSlot`, which
 holds the window only while it is open. `vitals launcher-preview DIRECTORY` draws the
-launcher and both window kinds, and **I have time**, one checklist, **Mail queue** and
-**Message agents** in dark and light, from invented states.
+launcher and both window kinds, and **I have time**, one checklist and
+**Message agents** with its mail in dark and light, from invented states.
 
 Keep changes to registry fields or provider checks aligned with the
 [schema](schema/keys.schema.json), [example](examples/keys.example.json) and setup guide.
@@ -100,7 +100,8 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   readings then closed it. With a Finder window in front the menu also stayed open from one batch
   to the next, where a click on its button opened the window (2026-12-26).
 - With the menu open, the buttons' roles, names and states can be read through the accessibility
-  API from a shell (`AXExtrasMenuBar` of the app, identifiers `launcher.<id>`).
+  API from a shell (`AXExtrasMenuBar` of the app, identifiers `launcher.<id>`). Only the buttons of the
+  page that is shown are there: `launcher.page` turns the page and leaves the menu open.
 - The background `app_*` tools need an open window and press through accessibility (`AXPress`):
   that shows a control is reachable, not that a click works.
 - Full-screen screenshots hide every app that is not approved and leave it hidden, so show those
@@ -126,7 +127,7 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   sets its date when a key reaches one of its windows, every two seconds at most, so leave two
   seconds after an earlier key in Vitals. No test text begins with a space.
   Close each window the proof opened right after its step; one that was open before stays open.
-- The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages**, **Mail queue** and
+- The windows behind **API keys**, **Clipboard**, **Transcripts**, **Messages** and
   **Checklists** show Alexander's own data. Claude Code's auto mode refused the click that opens **API keys** on
   2026-12-10 and, minutes after letting it through once, the one that opens **Transcripts**. Where
   it lets a click through, the window's title read through accessibility is the proof, with no
@@ -146,7 +147,7 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   window's key views. With Increase contrast on, `.quaternary` on a selected row was opaque white
   on the Mac and 20 % white on the runner, so a ground under white text is a colour of its own.
   A look that the runner's pictures show is not yet the look on the Mac.
-- **Mail queue** and **Messages** take the keyboard while another app stays in front. The tool
+- **Messages** takes the keyboard while another app stays in front. The tool
   then refuses keys ("Vitals" holds keyboard focus while "Finder" is frontmost). Call
   `open_application` for Vitals and send the keys in the next batch. On 2026-12-26 they were
   refused again two batches later in one run and went through for three batches in another, so
@@ -172,12 +173,13 @@ and a restart point the installed app at a history in that folder, and the menu 
 say **test history** until `defaults delete dev.ancplua.vitals ClipboardStoreDirectory` and
 another restart. `swift run selftest clipboard-fixture /absolute/folder 300` fills such a folder.
 
-For the mail queue window, do the same on a test queue, because the real one is the agents' mail:
+For the mail in **Messages**, do the same on a test queue, because the real one is the agents' mail:
 `swift run selftest mail-queue-fixture /absolute/folder` writes an invented store in agent-mail's
 layout, whose two Claude sessions carry numbers (a count after the folder adds so many unread notes,
 for a list longer than its window), and `defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder`
-with a restart points the installed app at it. The button's state and the window's title say
+with a restart points the installed app at it. The **Messages** button's state and the window's title say
 **test queue** until `defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart.
+**For you** shows one invented question meanwhile (since 2026-12-27); the agents to write to stay the real ones.
 `vitals mail-queue --unlimited` prints what the window lists, in its order and without mail text, so a proof can
 compare the window with it. On an installed build up to `02eac07` call it by the bundle's path
 (`~/Applications/Vitals.app/Contents/MacOS/vitals`): through `~/.local/bin/vitals` it read the real

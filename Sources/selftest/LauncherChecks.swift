@@ -21,6 +21,13 @@ func runLauncherChecks() {
            "a menu that lies within its screen was made narrower")
     expect(MenuFit.widthLimit(menuLeft: 1300, menuRight: 1688, screenRight: 1470, least: 388) == 388,
            "a menu was made narrower than its one column")
+    // The agents' columns leave room for the quotas (202), the Agents header (68) and Quit, on the built-in
+    // display as on a large one.
+    for screen in [923.0, 1121] {
+        let board = MenuFit.boardLimit(screenHeight: screen, above: 270)
+        expect(board + 270 + MenuFit.chrome == screen, "the agents' columns push Quit off a screen of \(screen) points")
+    }
+    expect(MenuFit.boardLimit(screenHeight: 300, above: 270) == MenuFit.leastBoard, "a low screen leaves no agent to see")
     for tone in LauncherStatus.Tone.allCases where tone != .neutral {
         expect(tone.mark != nil, "the tone \(tone.rawValue) has no mark, so its colour would be the only sign")
     }
@@ -88,6 +95,21 @@ func runLauncherChecks() {
            && LauncherStatus.servers(1, tools: 1, probing: true).text == "1 server · 1 tool · checking", "the MCP button counts wrongly")
     expect(LauncherStatus.transcripts(files: 0).tone == .off && LauncherStatus.transcripts(files: 23).text == "23 files",
            "the Transcripts button counts wrongly")
+    expect(["relay", "placement", "keys", "dotfiles", "awake", "mcp", "hotkeys"].allSatisfy { LauncherPage(of: $0) == .second }
+               && ["system", "checklists", "board", "clipboard", "messages", "transcripts", "x-clips", "sketch", "adapter.disk"]
+                   .allSatisfy { LauncherPage(of: $0) == .first },
+           "a feature stands on the wrong page")
+    let calm = LauncherStatus(.good, "fine"), off = LauncherStatus(.off, "off")
+    let look = LauncherStatus(.attention, "2 missing", count: 2), broken = LauncherStatus(.bad, "unreadable")
+    expect(LauncherStatus.page([("API keys", calm), ("Stay awake", off)]) == LauncherStatus(.neutral, "nothing there wants a look")
+               && LauncherStatus.page([("API keys", calm)]).badge == nil,
+           "the page button calls for a look at a page where nothing is wrong")
+    expect(LauncherStatus.page([("API keys", look), ("Dotfiles", look)]) == LauncherStatus(.attention, "wants a look: API keys, Dotfiles")
+               && LauncherStatus.page([("API keys", look)]).badge == "!",
+           "the page button hides what wants a look, or shows a number beside the page's")
+    expect(LauncherStatus.page([("API keys", look), ("Dotfiles", broken)])
+               == LauncherStatus(.bad, "broken: Dotfiles · wants a look: API keys"),
+           "the page button does not put what is broken first")
     print("ok    launcher: each button's tone, badge and words for checklists, keys, dotfiles, Stay awake, System, relay, clipboard, MCP and transcripts")
 }
 
@@ -147,4 +169,39 @@ func runScanPaceChecks() {
     }
     guard readings == 12 else { fail("scan pace: \(readings) readings in a busy minute, not 12") }
     print("ok    scan pace: a quiet window answers at once, a busy one reads every 5 s")
+}
+
+/// Every window has a key of its own, and none takes a letter that moves the selection in text or changes its place.
+/// Other keys are taken only when nothing else has them.
+func runWindowKeyChecks() {
+    let standard = WindowKey.standard
+    guard Set(standard.map(\.keys.code)).count == standard.count, Set(standard.map(\.keys.letter)).count == standard.count,
+          Set(standard.map(\.feature)).count == standard.count else { fail("window keys: two windows share a key") }
+    guard standard.allSatisfy({ !"ABEFNPYZ".contains($0.keys.letter) }) else { fail("window keys: a letter that text editing or a German keyboard needs") }
+    guard standard.allSatisfy({ KeyCombination(typed: "ctrl+shift+\($0.keys.letter)") == $0.keys }) else { fail("window keys: a letter stands in another place when it is typed") }
+    guard WindowKey.of("clipboard")?.sign == "⌃⇧V", WindowKey.of("dotfiles")?.keys.spoken == "Control Shift G", WindowKey.of("agents") == nil,
+          WindowKey.of("messages")?.line == "⌃⇧M  Control Shift M       messages     Message agents" else {
+        fail("window keys: \(standard.map(\.line))")
+    }
+
+    var keys = WindowKeys()
+    func choose(_ typed: String?, _ feature: String) -> String? {
+        keys.choose(typed.flatMap(KeyCombination.init(typed:)), for: feature) { $0.sign == "⌃⌘F" }
+    }
+    guard KeyCombination(typed: "alt+cmd+j")?.sign == "⌥⌘J", KeyCombination(typed: "hyper+j") == nil, KeyCombination(typed: "ctrl+z") == nil else {
+        fail("window keys: typed keys are read wrong")
+    }
+    let refused = [choose("ctrl+shift+l", "messages"), choose("cmd+c", "messages"), choose("alt+shift+j", "messages"),
+                   choose("ctrl+cmd+f", "messages"), choose("ctrl+alt+h", "messages"), choose("ctrl+alt+r", "messages"), choose("ctrl+shift+j", "nothing")]
+    guard refused.allSatisfy({ $0 != nil }), refused[0] == "⌃⇧L opens Progress checklists already.", refused[3] == "macOS uses ⌃⌘F itself.",
+          keys == WindowKeys() else { fail("window keys: keys that are taken were given away: \(refused)") }
+    guard choose("ctrl+shift+j", "messages") == nil, keys.of("messages")?.sign == "⌃⇧J", choose("ctrl+shift+m", "clipboard") == nil,
+          choose(nil, "messages") == "⌃⇧M opens Clipboard already.", WindowKeys(kept: keys.kept) == keys,
+          LauncherStatus.hotkeys(keys, refused: []).text == "14 windows have a key · 2 changed" else { fail("window keys: a change is lost: \(keys)") }
+    guard choose(nil, "clipboard") == nil, choose("ctrl+shift+m", "messages") == nil, keys.chosen.isEmpty, keys.kept == nil,
+          WindowKeys(kept: Data("{".utf8)) == keys else { fail("window keys: the way back to the standard keeps something: \(keys)") }
+    let free = keys.free { $0.sign == "⌃⌥⌘A" }
+    guard free.first?.sign == "⌃⌥⌘0", !free.contains(where: { $0.sign == "⌃⌥⌘A" }), free.count == 33,
+          LauncherStatus.hotkeys(keys, refused: ["Clipboard"]).tone == .attention else { fail("window keys: free are \(free.map(\.sign))") }
+    print("ok    window keys: \(standard.count) windows, a key each; taken keys are refused, and changes come back")
 }

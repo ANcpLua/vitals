@@ -78,6 +78,22 @@ slice:
   model_to_copy: Sources/vitals/PlacementPanel.swift
   while_closed: does no work
 
+keys:
+  is: Control and Shift with one letter opens a feature's window from any app, and closes it when it has the keyboard
+  type: WindowKey, printed by `vitals hotkeys`
+  standard: the `key` of each feature below. Alexander can change it in the window Hotkeys, an agent with `vitals hotkeys set` once they agreed
+  not_used: A, B, E, F, N and P move the selection in text on macOS. Y and Z change places on a German keyboard. D, J, O, Q, the period and the digits are Rider's
+  apart: Control+Option belongs to VoiceOver. Only drawing on the screen has a key there, ⌃⌥H
+
+pages:
+  is: the two pages of buttons in the menu, which opens on the first
+  type: LauncherPage
+  first: every feature that `second` does not name, a new one and an adapter too
+  second: [relay, placement, keys, dotfiles, awake, mcp, hotkeys]
+  button: Page 2, and Page 1 on the second page. It stands in the last cell of both and keeps the menu open
+  shows: "! when a feature on the other page wants a look, × when one is broken"
+  chosen_by: Alexander, in a sketch of 2026-12-27
+
 # ---------------------------------------------------------------- features
 # name: window title and VoiceOver. caption: under the button; may be shorter, and uses a word of the name.
 
@@ -85,6 +101,7 @@ features:
   relay:
     name: Hosted agents
     caption: Hosted
+    key: ⌃⇧H
     shows: a pill with a word in place of the caption
     pill: [RELAY OFF, RELAY …, RELAY ON, RELAY SETUP]
     window: MenuListPanel
@@ -92,6 +109,7 @@ features:
   system:
     name: System
     caption: System
+    key: ⌃⇧U
     shows: a pill with the memory pressure in place of the caption
     pill: [GREEN, YELLOW, RED]
     window: MenuListPanel
@@ -100,18 +118,21 @@ features:
   placement:
     name: Hotspot placement
     caption: Placement
+    key: ⌃⇧R
     window: PlacementPanel
     files: [PlacementPanel.swift, PlacementTone.swift]
     cli: [placement]
   checklists:
     name: Progress checklists
     caption: Checklists
+    key: ⌃⇧L
     window: ChecklistPanel
     files: [ChecklistPanel.swift, ChecklistPanelModel.swift, ChecklistPanelViews.swift, ChecklistHumanEvents.swift, WaitingAlert.swift]
     cli: [checklist]
   board:
     name: I have time
     caption: I have time
+    key: ⌃⇧I
     shows: a mark only while something is red
     window: ChecklistPanel
     files: [ChecklistBoardViews.swift]
@@ -119,61 +140,70 @@ features:
   clipboard:
     name: Clipboard
     caption: Clipboard
+    key: ⌃⇧V
     window: ClipboardPanel
     files: [ClipboardPanel.swift, ClipboardMonitor.swift, ClipboardSlice.swift, ClipboardThumbnails.swift]
   keys:
     name: API keys
     caption: API keys
+    key: ⌃⇧K
     window: MenuListPanel
     files: [CredentialMenu.swift]
     cli: [keys]
   dotfiles:
     name: Dotfiles
     caption: Dotfiles
+    key: ⌃⇧G
     window: MenuListPanel
     files: [DotfilesMenu.swift, DotfilesCLI.swift]
     cli: [dotfiles]
   awake:
     name: Stay awake
     caption: Stay awake
+    key: ⌃⇧W
     window: MenuListPanel
     files: [AwakeMenu.swift]
     cli: [awake]
   mcp:
     name: MCP servers
     caption: MCP
+    key: ⌃⇧C
     window: MenuListPanel
     files: [MCPMenu.swift, MCPSectionView.swift]
     cli: [mcp]
   messages:
     name: Message agents
     caption: Messages
+    key: ⌃⇧M
     window: AgentMailPanel
-    files: [AgentMailPanel.swift, AgentMailBridge.swift, AgentMailObservation.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift]
-    cli: [poll-status, human-key]
-  mail-queue:
-    name: Mail queue
-    caption: Mail queue
-    window: MailQueuePanel
-    files: [MailQueuePanel.swift, MailRetractCenter.swift, MailContactReader.swift, MailQueueCommand.swift]
-    cli: [mail-queue]
+    files: [AgentMailPanel.swift, MailQueuePanel.swift, AgentMailBridge.swift, AgentMailObservation.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift, MailRetractCenter.swift, MailContactReader.swift, MailQueueCommand.swift]
+    cli: [poll-status, human-key, mail-queue]
   transcripts:
     name: Transcripts
     caption: Transcripts
+    key: ⌃⇧T
     window: MenuListPanel
     files: [TranscriptsMenu.swift]
     cli: [transcripts]
   x-clips:
     name: X Clips
     caption: X Clips
+    key: ⌃⇧X
     window: XClipsPanel
     files: [XClipsPanel.swift]
   sketch:
     name: Sketch
     caption: Sketch
+    key: ⌃⇧S
     window: SketchPadPanel, titled Sketch pad. Control+Option+H draws on the screen without it
     files: [SketchPadPanel.swift, SketchMode.swift, SketchCommand.swift]
     cli: [sketch]
+  hotkeys:
+    name: Hotkeys
+    caption: Hotkeys
+    window: MenuListPanel
+    files: [HotkeysMenu.swift, HotKey.swift]
+    cli: [hotkeys]
   agents:
     name: Agents
     caption: none, it opens from the agent list in the menu
@@ -219,8 +249,8 @@ actions:
     does: the same as Copy, in a window that has several things to copy
     symbol: as for copy
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Copy text"'}
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Copy reopen command"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Copy text"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Copy reopen command"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Copy the command that resumes this session"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Copied: paste it in a terminal"'}
       - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Copy relay passphrase"'}
@@ -284,7 +314,7 @@ actions:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove (move to Downloads)"'}
       - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Remove (move to Downloads)"'}
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove")'}
-      - {window: Mail queue, file: MailQueuePanel.swift, code: 'removeTitle = "Remove"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'removeTitle = "Remove"'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'NSButton(title: "Remove"'}
       - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Remove"'}
 
@@ -309,8 +339,15 @@ actions:
     label: Undo
     does: takes the last step back
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: 'undoTitle = "Undo"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'undoTitle = "Undo"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Undo"'}
+      - {window: Hotkeys, file: HotkeysMenu.swift, code: 'title: "Undo"'}
+
+  reset:
+    label: Reset all + what
+    does: brings the standard back for the whole window
+    uses:
+      - {window: Hotkeys, file: HotkeysMenu.swift, code: 'title: "Reset all hotkeys"'}
 
   exit:
     label: Exit
@@ -357,7 +394,7 @@ actions:
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Message", accessibility: "Message"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'Label("Message"'}
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Message \(mail.recipient)"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Message \(mail.recipient)"'}
 
   send:
     label: Send
@@ -370,7 +407,7 @@ actions:
     label: Reply
     does: answers the mail it stands on
     uses:
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("Reply")'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'MailQueueButton("Reply"'}
 
   cancel:
     label: Cancel
@@ -395,7 +432,7 @@ actions:
     symbol: arrow.clockwise
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'FlashLabel(text: "Refresh")'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: '"Refresh inbox"'}
+      - {window: Message agents, file: AgentMailPanel.swift, code: '"Refresh agents and mail"'}
 
   check_again:
     label: Check again
@@ -408,13 +445,12 @@ actions:
   lock_window:
     label: Lock window in front
     does: keeps the window in front of other apps
-    symbol: lock.open, locked lock.fill. Message agents has a checkbox
-    key: ⌘L in Mail queue
+    symbol: lock.open, locked lock.fill
+    key: ⌘L in Message agents
     type: WindowLock
     not: [Keep on top, Pin]
     uses:
-      - {window: Mail queue, file: ../VitalsCore/WindowLock.swift, code: '"Lock window in front"'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle(WindowLock.label'}
+      - {window: Message agents, file: ../VitalsCore/WindowLock.swift, code: '"Lock window in front"'}
 
   lock_panel:
     label: Lock panel open
@@ -433,7 +469,7 @@ actions:
     label: Show all, or Show all + what where it is not plain
     does: takes a filter off
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Show all mail"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Show all mail"'}
       - {window: Message agents, file: AgentQuestionsView.swift, code: '"Show all questions"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Show all", accessibility: "Show all agents"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Show all (\(store.section.rows.count))"'}
@@ -632,14 +668,14 @@ actions:
     label: Show the whole long message
     does: loads the text that is left out
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Show the whole long message"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Show the whole long message"'}
 
   archive:
     label: Show the archive, Show the queue
     does: turns the window to the archive and back
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: 'showArchiveTitle = "Show the archive"'}
-      - {window: Mail queue, file: MailQueuePanel.swift, code: 'showQueueTitle = "Show the queue"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'showArchiveTitle = "Show the archive"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'showQueueTitle = "Show the queue"'}
 
   register:
     label: Create example keys.json, Restore saved registry, Test local credentials

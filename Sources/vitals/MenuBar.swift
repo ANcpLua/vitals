@@ -34,6 +34,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let awake = AwakeMenu()
     private let mcp = MCPMenu()
     private let transcripts = TranscriptsMenu()
+    private let hotkeys = HotkeysMenu()
     private let adapters = AdapterSlices()
     private let mailQueue = MailQueueFeature()
     private let contacts = MailContactReader()
@@ -42,8 +43,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return ClipboardMonitor(url: store.url, isTestHistory: store.isTest)
     }()
     private lazy var clipboardPanel = ClipboardPanel(monitor: clipboard)
-    private var clipboardHotKey: HotKey?
-    private var sketchHotKey: HotKey?
     private var checklistPanelLoaded = false
     private lazy var checklistPanel: ChecklistPanel = {
         checklistPanelLoaded = true
@@ -60,31 +59,44 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }()
 
     /// The launcher, left to right and top to bottom. Adding, removing or replacing a feature is
-    /// one line here and the feature's own files.
+    /// one line here and the feature's own files. `LauncherPage` says which of them stand on the second page.
     private lazy var slices: [LauncherSlice] = [
-        hostedAgents.slice,
         system.slice,
-        PlacementPanel.slice(toggle: { [weak self] in self?.placementPanel.toggle() }),
         ChecklistPanel.slice(openLists: { [weak self] in self?.openChecklists ?? 0 },
-                             open: { [weak self] in self?.checklistPanel.open() }),
+                             open: { [weak self] in self?.checklistPanel.toggle() }),
         ChecklistPanel.boardSlice(stuck: { [weak self] in self?.boardIsStuck ?? false },
-                                  open: { [weak self] in self?.checklistPanel.openBoard() }),
-        clipboard.slice(hotkey: { [weak self] in self?.clipboardHotKey == nil ? nil : "⌃⇧V" },
+                                  open: { [weak self] in self?.checklistPanel.toggleBoard() }),
+        clipboard.slice(hotkey: { [weak self] in self?.hotkeys.key(of: "clipboard")?.sign },
                         open: { [weak self] in self?.clipboardPanel.toggle() }),
+        transcripts.slice,
+        XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
+        SketchMode.slice(state: { [weak self] in self?.sketchMode.state ?? .off },
+                         press: { [weak self] in self?.sketchMode.togglePad() }),
+        messagesSlice,
+        // The second page.
+        hostedAgents.slice,
+        PlacementPanel.slice(toggle: { [weak self] in self?.placementPanel.toggle() }),
         credentials.slice,
         dotfiles.slice,
         awake.slice,
         mcp.slice,
-        messagesSlice,
-        mailQueue.slice,
-        transcripts.slice,
-        XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
-        SketchMode.slice(state: { [weak self] in self?.sketchMode.state ?? .off },
-                         press: { [weak self] in self?.sketchMode.togglePad() })
+        hotkeys.slice
     ]
 
     /// The features above, then a button for each adapter (`adapters/README.md`).
-    private var launcherEntries: [LauncherEntry] { (slices + adapters.slices).compactMap { $0.entry() } }
+    private var launcherEntries: [LauncherEntry] {
+        (slices + adapters.slices).compactMap { slice in
+            var entry = slice.entry()
+            entry?.key = hotkeys.key(of: slice.id)
+            return entry
+        }
+    }
+
+    /// A window's key does what its button does, on whichever page that stands, also while the menu is open.
+    private func windowKeyPressed(_ feature: String) {
+        menu.cancelTracking()
+        slices.first { $0.id == feature }?.entry()?.open()
+    }
 
     /// Kept current by a watch on the checklist folder, for the launcher and the banner.
     private var openChecklists = 0
@@ -105,6 +117,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let thresholds = Thresholds(diskFreeBytes: 10_000_000_000, diskRecoverFreeBytes: 12_000_000_000)
 
     private weak var launcherView: LauncherView?
+    /// The page the open menu shows. Every opening begins on the first.
+    private var launcherPage = LauncherPage.first
     private weak var usagePanelView: ClaudeUsagePanelView?
     private weak var claudeView: ClaudeSectionView?
     private var activeAgentViewOptions = AgentViewOptions()
@@ -138,12 +152,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         checklistWatch = try? checklistStore.observe(on: .main) { [weak self] in
             MainActor.assumeIsolated { self?.checklistsChanged() }
         }
-        clipboardHotKey = HotKey(keyCode: HotKey.keyV, modifiers: [.control, .shift], id: 1) { [weak self] in
-            self?.clipboardPanel.toggle()
-        }
-        sketchHotKey = HotKey(keyCode: HotKey.keyH, modifiers: [.control, .option], id: 2) { [weak self] in
-            self?.sketchMode.toggle()
-        }
+        hotkeys.start(window: { [weak self] in self?.windowKeyPressed($0) }, drawing: { [weak self] in self?.sketchMode.toggle() })
 
         // A feature whose state changes while the menu is open redraws its button.
         let launcherChanged: @MainActor () -> Void = { [weak self] in self?.updateLauncher() }
@@ -153,6 +162,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         dotfiles.onStatusChange = launcherChanged
         awake.onStatusChange = launcherChanged
         mcp.onChange = launcherChanged
+        hotkeys.onStatusChange = launcherChanged
         adapters.start(onChange: launcherChanged)
         mailQueue.onStatusChange = launcherChanged
         sketchMode.onStatusChange = launcherChanged
@@ -307,6 +317,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) {
         resetMenuFit()
         menuOpenedAt = nil
+        launcherPage = .first
         activeAgentViewOptions = AgentViewOptions()
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(false)
@@ -422,11 +433,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let options = menuIsOpen ? activeAgentViewOptions : AgentViewOptions()
         let model = claude.model()
         let targetWidth = model.menuWidth(for: options, maxWidth: maxMenuWidth)
+        let scrolled = claudeView?.boardOffset ?? 0
 
         clearMenu()
         menu.minimumWidth = targetWidth
         let entries = launcherEntries
-        let launcher = LauncherView(entries: entries, width: Self.launcherWidth) { [weak self] in
+        let launcher = LauncherView(entries: entries, width: Self.launcherWidth, page: launcherPage,
+                                    onPage: { [weak self] in self?.launcherPage = $0 }) { [weak self] in
             self?.menu.cancelTracking()
         }
         launcherView = launcher
@@ -435,7 +448,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         usage.onRefresh = { [weak self] in self?.claude.manualRefresh() }
         usage.setRefreshHint(Self.refreshCaption(claude.refreshHint))
         usagePanelView = usage
-        menu.addItem(.wrapping(MenuTopRowView(launcher: launcher, usagePanel: usage, width: targetWidth), width: targetWidth))
+        let topRow = MenuTopRowView(launcher: launcher, usagePanel: usage, width: targetWidth)
+        menu.addItem(.wrapping(topRow, width: targetWidth))
         menu.addItem(.separator())
 
         let view = ClaudeSectionView(model: model, width: targetWidth, options: options)
@@ -453,7 +467,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             self.openAgentsWindow(options: carryOptions)
         }
         claudeView = view
-        view.add(to: menu, options: options)
+        let screen = statusItem.button?.window?.screen ?? NSScreen.main
+        view.boardLimit = MenuFit.boardLimit(screenHeight: Double(screen?.visibleFrame.height ?? 800),
+                                             above: topRow.frame.height + view.frame.height)
+        view.add(to: menu, options: options, scrolled: scrolled)
         menu.addItem(.separator())
         menu.addItem(quitItem())
         checkMenuFit()
@@ -516,7 +533,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         LauncherSlice(id: "messages") { [weak self] in
             LauncherEntry(id: "messages", name: "Message agents", caption: "Messages",
                           face: .symbol("bubble.left.and.bubble.right.fill"),
-                          status: LauncherStatus(.neutral, "your mailbox, @human")) { [weak self] in self?.openMail() }
+                          status: self?.mailQueue.status ?? .mailQueue(.empty)) { [weak self] in self?.openMail() }
         }
     }
 
@@ -524,7 +541,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.mailWindow().open()
+                let window = self.mailWindow()
+                if window.isKeyWindow { return window.close() }
+                window.open()
                 self.claude.refreshSessions()
             }
         }
@@ -570,7 +589,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func mailWindow() -> AgentMailPanel {
         if let mailPanel { return mailPanel }
-        let panel = AgentMailPanel(model: agentMail, remembering: .standard)
+        let panel = AgentMailPanel(model: agentMail, mail: mailQueue.makeModel(), remembering: .standard)
         panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
         mailPanel = panel
         return panel

@@ -88,7 +88,6 @@ final class SketchMode: NSObject {
     }
     var onStatusChange: (@MainActor () -> Void)?
     private var mouse: SketchMouse?
-    private var menuKeys: (any DispatchSourceTimer)?
     private var keys: [HotKey] = []
     private var panels: [SketchPanel] = []
     private var screens: [NSScreen] = []
@@ -141,11 +140,6 @@ final class SketchMode: NSObject {
                 self?.press(place.key)
             }
         }
-        let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(menuOpened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
-        center.addObserver(self, selector: #selector(menuClosed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
-        // The menu may be open already: that is where the button is.
-        if RunLoop.current.currentMode == .eventTracking { menuOpened(nil) }
         let pointer = NSEvent.mouseLocation
         let shown = SketchBar(target: self, screen: NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) })
         bar = shown
@@ -167,26 +161,7 @@ final class SketchMode: NSObject {
         mouse = nil
         for key in keys { key.remove() }
         keys = []
-        NotificationCenter.default.removeObserver(self, name: NSMenu.didBeginTrackingNotification, object: nil)
-        NotificationCenter.default.removeObserver(self, name: NSMenu.didEndTrackingNotification, object: nil)
-        menuClosed(nil)
         close()
-    }
-
-    /// While a menu of Vitals is open it takes the events from the queue by itself and would keep a hot key
-    /// until it closes, so the hot keys are fetched meanwhile.
-    @objc private func menuOpened(_ note: Notification?) {
-        menuClosed(nil)
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
-        timer.setEventHandler { MainActor.assumeIsolated { HotKey.deliverPending() } }
-        menuKeys = timer
-        timer.activate()
-    }
-
-    @objc private func menuClosed(_ note: Notification?) {
-        menuKeys?.cancel()
-        menuKeys = nil
     }
 
     @objc func settingsPressed(_ sender: Any?) {

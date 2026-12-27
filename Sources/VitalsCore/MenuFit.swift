@@ -15,4 +15,17 @@ public enum MenuFit {
         guard menuRight > screenRight + 0.5 else { return nil }
         return max(least, screenRight - menuLeft - margin)
     }
+
+    /// What the menu holds beside its own views: two separators, Quit, and the space macOS keeps above and
+    /// below, with some to spare.
+    public static let chrome: Double = 84
+    /// Less than one agent's card says nothing.
+    public static let leastBoard: Double = 120
+
+    /// How high the agents' columns may be so that Quit stays on the screen. Every agent adds to them: with 26,
+    /// the menu was higher than a screen with 1121 visible points, and Quit was only reached by scrolling
+    /// (2026-12-27, seen on the installed app). `above` is what stands over the columns.
+    public static func boardLimit(screenHeight: Double, above: Double) -> Double {
+        max(leastBoard, screenHeight - above - chrome)
+    }
 }

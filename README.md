@@ -40,11 +40,37 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Dotfiles | the dotfiles checks | in sync, or how many checks failed |
 | Stay awake | the modes | holding, off, or why it cannot hold |
 | MCP | Claude Code's MCP servers | servers and tools |
-| Messages | your mailbox, `@human` | nothing yet |
-| Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
+| Messages | one page: write to agents, and below it your mailbox and the mail between agents | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
 | Sketch | the sketch pad, for arrows and right angles | whether drawing on the screen is on |
+| Hotkeys | the keys of the windows, to change them | how many were changed, or which macOS refused |
+
+The buttons stand on two pages. The menu opens on the first. **Page 2** at the bottom right shows **Hosted**, **Placement**,
+**API keys**, **Dotfiles**, **Stay awake**, **MCP** and **Hotkeys**, and **Page 1** in the same place leads back; the menu stays open.
+**Page 2** has a **!** when something there wants a look and a **×** when something is broken, and VoiceOver reads what it is.
+
+**A key for each window.** Control and Shift with one letter opens a window from any app, without the menu. The same
+key closes it when it has the keyboard, and brings it to the front when it lies behind another window. The windows
+that float above others close at once. A button in the menu does the same as its key. The key stands under
+the button, VoiceOver reads it, and `vitals hotkeys` prints them all.
+
+| Key | Window | Key | Window |
+| --- | --- | --- | --- |
+| ⌃⇧V | Clipboard | ⌃⇧U | System |
+| ⌃⇧M | Messages | ⌃⇧R | Placement |
+| ⌃⇧L | Checklists | ⌃⇧K | API keys |
+| ⌃⇧I | I have time | ⌃⇧G | Dotfiles |
+| ⌃⇧S | Sketch pad | ⌃⇧W | Stay awake |
+| ⌃⇧T | Transcripts | ⌃⇧C | MCP |
+| ⌃⇧X | X Clips | ⌃⇧H | Hosted |
+
+**Other keys.** Press **Hotkeys** on page 2, click a window's row and press its new keys. They work at once. Vitals takes
+two of ⌃ ⌥ ⇧ ⌘ with a letter or a digit, one of the two ⌃ or ⌘, and says why it refuses keys that another window, drawing on the screen
+or macOS has. It cannot see the keys of other apps. Escape keeps the old keys, Delete goes back to the standard,
+**Undo** takes the last change back and **Reset all hotkeys** all of them.
+In the shell the same is `vitals hotkeys set messages ctrl+shift+j`, `reset messages`, `reset all` and `undo`, and
+`vitals hotkeys free` lists keys that nobody has. An agent suggests a change and sets it once Alexander agreed.
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -161,7 +187,7 @@ why, and whom the message did not go to. An agent that refuses the mail is named
 and the others still get it. An agent you ticked that has gone quiet or out of reach since gets
 nothing, loses its tick and is named under "Left out".
 
-What you begin in **Compose** is kept. Half a second after a change, while there is text, the
+A text you begin is kept. Half a second after a change, while there is text, the
 text, the agents you ticked, **All agents**, **Request a reply**, the two filters and **Send as** are in a file on this
 Mac that only you can read (`~/Library/Application Support/Vitals/message-draft.json`). Closing the
 window keeps them, and so does a restart of Vitals: a window that was open comes back where it
@@ -169,12 +195,12 @@ was, with the text in it. If it had the keyboard and text stood in it, it comes 
 the keyboard at the end of your text, so the next keys go on there. Otherwise it stays behind the
 app you are working in. A tick comes back when its agent
 stands under **Can be reached** again, which can take a moment right after a restart. A reply comes
-back as a reply while its request is still open in the inbox; otherwise its text stands in
-**Compose** with nobody chosen. The file is removed when the message has gone out or you delete its
+back as a reply while its request is still open in the inbox; otherwise its text stands there
+with nobody chosen. The file is removed when the message has gone out or you delete its
 text, and nothing of it leaves the Mac. It stays, like the draft in the window, when you cancel the
 prompt, a reply fails, or an agent you ticked by name refuses the mail. The text of **Chat about this** is not kept.
 
-In **Inbox**, a line from `@agent-mail` is agent-mail's own word that mail of yours reached nobody,
+Under **For you**, a line from `@agent-mail` is agent-mail's own word that mail of yours reached nobody,
 for example a request that nobody answered within a day or that its recipient closed.
 
 **Send as** decides what the agents make of it:
@@ -191,10 +217,13 @@ Vitals names those chats. `vitals human-key` prints the public key that agent-ma
 run ([setup](docs/agent-setup.md)).
 
 **Request a reply** tracks the request until the recipient answers or it expires.
-Incoming messages appear in **Inbox**. **Lock window in front** keeps the window in front of other apps.
+Incoming messages appear under **For you** in the list below. **Lock window in front** keeps the window in front of other apps.
 
-**Mail queue** shows what the agents wrote to each other and what nobody has read or answered
-yet, and lets you take a mail back while it is unread. Your own mailbox is not in it. The window
+The lower half of **Message agents** is the mail (one page since 2026-12-27, before that the tabs
+Compose, Inbox and Questions and a window **Mail queue**). It shows what the agents wrote to each other and what
+nobody has read or answered yet, and lets you take a mail back while it is unread. Your own mailbox stands above
+it as **For you**: select a mail there, and **Reply** turns the message above to an answer. Options an agent asks
+you to choose from stand at the top of the page while there are any. The window
 reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists of mail
 that is on its way and a fourth of mail you removed, each with its newest mail first, under a
 heading that stays at the top as a bar while its rows scroll:
@@ -226,7 +255,7 @@ chats and mail the relay still holds for this Mac are not listed, and the window
 
 The lock at the window's top right, or ⌘L, keeps the window in front of other applications'
 windows, so a click elsewhere no longer covers it. Unlocked, it lies among them like any
-window, and **Mail queue** in the menu brings it back as you left it. The button shows a closed
+window, and **Messages** in the menu brings it back as you left it. The button shows a closed
 white lock on red while locked, and the lock is remembered across closes and restarts.
 
 **Remove** takes the selected mail back, for the case that its sender has changed its mind
@@ -334,7 +363,7 @@ anything was written and reads again only then; a covered or closed window does 
 To try the window without the agents' mail, point Vitals at a test queue and restart it. The
 button's state and the window's title say **test queue** while it is set. **Remove** and
 **Undo** then run agent-mail on that folder alone, and mail to a web chat cannot be taken back
-there, because the test queue has no relay. Its archive holds five invented mails of a chat
+there, because the test queue has no relay. **For you** shows one invented question then. Its archive holds five invented mails of a chat
 that ended.
 
 ```sh
