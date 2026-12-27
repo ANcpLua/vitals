@@ -9,6 +9,13 @@
   - **Test queue.** **For you** shows one invented question then, and Alexander's own mail stays out of the window. **Reply** to it ticks nobody.
   - **Unchanged:** `vitals mail-queue` and the relay's tool print what they printed.
   - **Checks.** `menu-overflow-selftest` holds the rows, the mailbox with **Reply** and the keyboard. **Not proven yet:** the clicks on the installed app, and whether this was the fault Alexander met.
+- **Five faults that showed in use.** Neon read the code and found them.
+  - **Transcripts: agy chats stay apart.** All chats on the shared `agy` server have its process, so Vitals took them for one chat and listed their transcripts together. Now the conversation decides there. Chats that were mixed already come apart with the next scan. No file leaves the ledger; that of a chat that is gone stays in the old entry.
+  - **MCP servers: Probe tools now ends.** A server that said nothing held the probe for ever. Now it says so after 25 seconds.
+  - **MCP servers: the second click turns the first one round.** In the open window it repeated the first.
+  - **X Clips are committed again** when name and mail stand only in the global Git settings, which Git could not find. The next clip also commits what was only staged.
+  - **Close N cold? and Exit? go away after five seconds,** in the menu too. They stood there although a click only asked again.
+  - **Checks.** `selftest`, `mcp-selftest` and `menu-overflow-selftest` hold all five. **Not proven yet:** the clicks on the installed app.
 - **I have time replaces Waiting for you.** Alexander read long lines with commits and addresses and could not see where their help counts most. The board says it in their words and in the order that helps.
   - **Three areas below each other.** Red **We are stuck**, yellow **Would help**, green **If you like**, each with a form and words. An item is green until somebody says otherwise. Alexander and every agent can change every colour, and the card says who did.
   - **Red has a reason.** An agent names the open items that stand still (`--blocks`), else Vitals refuses and suggests yellow. Red turns yellow by itself once they are done. Inside an area the item that holds up most open work stands first, counted over any number of steps, then the older one.
