@@ -82,6 +82,8 @@ pack() (
     cd "$(dirname "${BASH_SOURCE[0]}")"
     # First, so that a changed core fails within a second and says what to do instead.
     python3 -I core/seal.py
+    # As early: a button whose name docs/architecture.yml does not list, or the other way round.
+    [[ $checks != yes ]] || python3 -I scripts/test_catalog.py
     digest=$(source_digest)
     core/build.sh "$stage/core"
     # Keep release compilation within the shared Mac's memory budget.

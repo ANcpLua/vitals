@@ -73,7 +73,7 @@ final class PlacementPanel: NSPanel {
     /// and the window itself is made on the first press.
     static func slice(toggle: @escaping @MainActor () -> Void) -> LauncherSlice {
         LauncherSlice(id: "placement") {
-            LauncherEntry(id: "placement", name: "Placement", caption: "Placement",
+            LauncherEntry(id: "placement", name: "Hotspot placement", caption: "Placement",
                           face: .symbol("antenna.radiowaves.left.and.right"),
                           status: LauncherStatus(.neutral, "measures upload and ping while you move a hotspot or modem"),
                           open: toggle)
