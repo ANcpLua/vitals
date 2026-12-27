@@ -6,7 +6,7 @@ import VitalsMCP
 final class MCPHeaderView: NSView {
     private let sectionLabel = NSTextField(labelWithString: "MCP SERVERS")
     private let detailLabel = NSTextField(labelWithString: "")
-    private let copyAllLabel = FlashLabel(text: "COPY ALL")
+    private let copyAllLabel = FlashLabel(text: "Copy all")
 
     init(width: CGFloat, onCopyAll: @escaping @MainActor () -> Void) {
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 26))

@@ -118,11 +118,11 @@ enum MenuInteractionChecks {
         }
 
         guard let close = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Close cold sessions" }),
-              !close.isHidden, close.currentTitle == "Close 1" else {
+              !close.isHidden, close.currentTitle == "Close 1 cold" else {
             throw CommandError.failure("The filter bar did not offer Close 1 for its one cold session.")
         }
         close.press()
-        guard close.currentTitle == "Close 1?", log.ended.isEmpty, log.copied.isEmpty else {
+        guard close.currentTitle == "Close 1 cold?", log.ended.isEmpty, log.copied.isEmpty else {
             throw CommandError.failure("One click on Close 1 already ended sessions, or did not ask.")
         }
         close.press()
@@ -343,7 +343,7 @@ enum MenuInteractionChecks {
         panel.store.options.expandedIDs = [mains[0].stableID]
         let open = buttons()
         guard open.contains(where: { $0.label.hasPrefix("Agent \(model.boardName(mains[0]))") && $0.value.hasSuffix(", expanded") }),
-              ["Copy", "Copy log", "Reveal", "Exit"].allSatisfy({ name in open.contains { $0.label == name } }) else {
+              ["Copy", "Copy path", "Show in Finder", "Exit"].allSatisfy({ name in open.contains { $0.label == name } }) else {
             throw CommandError.failure("An open card in the window offers \(open.map(\.label)).")
         }
         func exit() -> NSRect? {
@@ -1173,7 +1173,7 @@ enum MenuInteractionChecks {
         hostedView.onHide = { hidden = $0 }
         hostedView.update(claudeHostedRow, model: hostedModel, expanded: true)
         guard !hostedView.hideButton.isHidden, hostedView.exitButton.isHidden,
-              hostedView.hideButton.accessibilityLabel() == "Hide for today",
+              hostedView.hideButton.accessibilityLabel() == "Hide today",
               (hostedView.accessibilityChildren() ?? []).contains(where: { ($0 as AnyObject) === hostedView.hideButton }) else {
             throw CommandError.failure("An expanded hosted card did not offer Hide today as a reachable button.")
         }

@@ -1,5 +1,14 @@
 # Vitals changes
 
+## 2026-12-27
+
+- **One name for the same button.** Alexander found that buttons for the same action had different names from window to window. What the buttons do is unchanged.
+  - **Show in Finder** in place of Reveal, Reveal in Finder and Open Archive (now **Show archive in Finder**).
+  - **Copy path** in place of Copy log, which always copied the path, and of Copy Path. **Copy folder path** in place of Copy Folder.
+  - **Copy all** in place of COPY ALL, **Check again** in place of Re-check now, **Lock window in front** in place of Keep on top, **Close N cold** in place of Close N, **Turn off** in place of Off in Sketch, **Open System Settings** in place of Open Settings in the clipboard.
+  - **docs/architecture.yml** is the only source of the names. `scripts/test_catalog.py` stops the build when a button has a name that is not in it.
+  - **Not proven yet:** the renamed buttons on the installed app.
+
 ## 2026-12-26
 
 - **YOU n is gone from the menu bar.** An item in front of Alexander does not always mean that somebody waits, and a count that asks for ticks did not help.

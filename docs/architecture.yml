@@ -4,6 +4,11 @@ read_first: |
       One name for each button, window, place and word in Vitals, so that the same thing is called the same
       everywhere. For agents first, and for Alexander, who reads it too.
     </purpose>
+    <single_source>
+      This file decides, like the design manual of a company. Whoever wants another name or look, person or
+      agent, changes it here and nowhere else. The code follows in the same commit, and scripts/test_catalog.py
+      stops the build when the two differ. Extras come after that.
+    </single_source>
     <when_to_read>
       Before you add or rename a button, window or term, choose a colour or control, or decide where a file goes.
     </when_to_read>
@@ -11,8 +16,7 @@ read_first: |
       <step>Find the action under `actions`, the window under `features`, the term under `words`.</step>
       <step>Take the name as it stands. `not` lists the names it replaces.</step>
       <step>If it is missing, add the entry in the same commit as the code.</step>
-      <step>If you change code that an entry lists under `differs`, move the line to `uses`, quote the new code
-        and drop `becomes` and `why`. Changing one window alone is fine.</step>
+      <step>If you rename something, change the name here and in the code, in every window it lists.</step>
     </how_to_use>
     <not_here>
       How a feature behaves is in README.md, the CPU and memory limit in docs/definition-of-done.md, how to write
@@ -23,10 +27,10 @@ read_first: |
 about:
   asked_by: Alexander, 2026-12-27, because buttons for the same action had different names
   names_chosen_by: Claude, 2026-12-27. Alexander can change any of them here
-  checked_against: 059407e, the last commit on which all quotes were compared with the source
+  checked_by: scripts/test_catalog.py, in ./pack.sh check and so in CI. It compares buttons and window names, not the other sections
   files: a file without a folder is in Sources/vitals
   menu: "`window: menu` is the menu under the readings in the menu bar"
-  code: "`uses` and `differs` quote the source, so `grep -rF` finds each line"
+  code: "`uses` quotes the source, so `grep -rF` finds each line"
 
 # ---------------------------------------------------------------- structure
 
@@ -80,13 +84,15 @@ slice:
 features:
   relay:
     name: Hosted agents
-    caption: none, the button is a pill with a word
+    caption: Hosted
+    shows: a pill with a word in place of the caption
     pill: [RELAY OFF, RELAY …, RELAY ON, RELAY SETUP]
     window: MenuListPanel
     files: [HostedAgentsMenu.swift, HostedAgentsControl.swift, HostedAgentsLink.swift, HostedAgentsProtocol.swift, HostedRules.swift]
   system:
     name: System
-    caption: none, the button is a pill with the memory pressure
+    caption: System
+    shows: a pill with the memory pressure in place of the caption
     pill: [GREEN, YELLOW, RED]
     window: MenuListPanel
     files: [SystemWindow.swift, ProcessMenu.swift, SystemObservation.swift, SparklineView.swift]
@@ -97,8 +103,6 @@ features:
     window: PlacementPanel
     files: [PlacementPanel.swift, PlacementTone.swift]
     cli: [placement]
-    differs:
-      - {window: menu, file: PlacementPanel.swift, code: 'name: "Placement"', becomes: Hotspot placement, why: the window's title says so}
   checklists:
     name: Progress checklists
     caption: Checklists
@@ -197,6 +201,7 @@ actions:
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Copy")'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy", accessibility: "Copy full agent details"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "", accessibility: "Copy agent details"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'copiedFlash ? "Copied" : "Copy"'}
 
   copy_named:
@@ -206,6 +211,8 @@ actions:
     uses:
       - {window: Mail queue, file: MailQueuePanel.swift, code: '"Copy text"'}
       - {window: Mail queue, file: MailQueuePanel.swift, code: '"Copy reopen command"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Copy the command that resumes this session"'}
+      - {window: Agents, file: AgentsPanel.swift, code: '"Copied: paste it in a terminal"'}
       - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Copy relay passphrase"'}
       - {window: MCP servers, file: MCPMenu.swift, code: '"Copy line with callable tools"'}
       - {window: MCP servers, file: MCPMenu.swift, code: '"Copy ToolSearch query (\(tools.count) tools)"'}
@@ -221,11 +228,12 @@ actions:
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy all paths (\(paths.count))"'}
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy all transcript paths"'}
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy transcript_full.jsonl path"'}
-    differs:
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy log"', becomes: Copy path, why: it copies the path and not the log}
-      - {window: Agents, file: AgentsPanel.swift, code: '"Copy log"', becomes: Copy path, why: it copies the path and not the log}
-      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Copy Path")', becomes: Copy path}
-      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Copy Folder")', becomes: Copy folder path, why: it copies the path and not the folder}
+      - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy full transcript path"'}
+      - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy all paths for \(entry.label)"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy path", accessibility: "Copy transcript path"'}
+      - {window: Agents, file: AgentsPanel.swift, code: 'copiedLogFlash ? "Copied" : "Copy path"'}
+      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Copy path")'}
+      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Copy folder path")'}
 
   copy_all:
     label: Copy all
@@ -233,10 +241,9 @@ actions:
     symbol: as for copy
     not: [COPY ALL]
     uses:
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy all"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy all", accessibility: "Copy all agents"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Copy all (\(store.section.rows.count))"'}
-    differs:
-      - {window: MCP servers, file: MCPSectionView.swift, code: 'FlashLabel(text: "COPY ALL")', becomes: Copy all}
+      - {window: MCP servers, file: MCPSectionView.swift, code: 'FlashLabel(text: "Copy all")'}
 
   show_in_finder:
     label: Show in Finder
@@ -246,13 +253,12 @@ actions:
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Show in Finder")'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'title: "Show in Finder"'}
-    differs:
-      - {window: Agents, file: AgentsPanel.swift, code: 'Label("Reveal"', becomes: Show in Finder}
-      - {window: Transcripts, file: TranscriptsMenu.swift, code: 'title: "Reveal in Finder"', becomes: Show in Finder}
-      - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Reveal transcript_full.jsonl"', becomes: Show transcript_full.jsonl in Finder}
-      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Reveal")', becomes: Show in Finder}
-      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Reveal in Finder")', becomes: Show in Finder}
-      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Open Archive")', becomes: Show archive in Finder}
+      - {window: Agents, file: AgentsPanel.swift, code: 'Label("Show in Finder"'}
+      - {window: Transcripts, file: TranscriptsMenu.swift, code: 'title: "Show in Finder"'}
+      - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Show transcript_full.jsonl in Finder"'}
+      - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Show full transcript in Finder"'}
+      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Show in Finder")'}
+      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Show archive in Finder")'}
 
   open:
     label: Open + what
@@ -260,8 +266,7 @@ actions:
     uses:
       - {window: API keys, file: CredentialMenu.swift, code: 'title: "Open keys.json"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Open System Settings"'}
-    differs:
-      - {window: Clipboard, file: ClipboardPanel.swift, code: 'title: "Open Settings"', becomes: Open System Settings}
+      - {window: Clipboard, file: ClipboardPanel.swift, code: 'title: "Open System Settings"'}
 
   remove:
     label: Remove
@@ -269,6 +274,7 @@ actions:
     not: [Delete]
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove (move to Downloads)"'}
+      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove")'}
       - {window: Mail queue, file: MailQueuePanel.swift, code: 'removeTitle = "Remove"'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'NSButton(title: "Remove"'}
 
@@ -276,8 +282,8 @@ actions:
     label: Delete + what is lost
     does: destroys without a copy. It is the button inside the question that comes first
     not: [Remove]
-    differs:
-      - {window: Clipboard, file: ClipboardPanel.swift, code: '"Delete Without Export"', becomes: Delete without export}
+    uses:
+      - {window: Clipboard, file: ClipboardPanel.swift, code: '"Delete without export"'}
 
   clear:
     label: Clear, or Clear + what where it is not plain
@@ -286,8 +292,7 @@ actions:
       - {window: Clipboard, file: ClipboardPanel.swift, code: '"Clear history"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Clear search"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Clear"'}
-    differs:
-      - {window: Clipboard, file: ClipboardPanel.swift, code: '"Clear History Without Export…"', becomes: Clear history without export…}
+      - {window: Clipboard, file: ClipboardPanel.swift, code: '"Clear history without export…"'}
 
   undo:
     label: Undo
@@ -304,22 +309,22 @@ actions:
     apart: close_cold is for many sessions at once, and Kill is a signal to a process in System
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Exit", accessibility: "Exit session"'}
-      - {window: Agents, file: AgentsPanel.swift, code: '"Exiting…" : armed ? "Exit?"'}
+      - {window: Agents, file: AgentsPanel.swift, code: '"Exiting…" : armed ? "Exit?" : (result ?? "Exit")'}
 
   close_cold:
     label: Close N cold
     does: ends the N cold Claude Code sessions. The second click confirms
     uses:
       - {window: Agents, file: AgentsPanel.swift, code: '"Close \(coldCount) cold"'}
-    differs:
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Close \(cold)"', becomes: Close N cold, why: "without the word nobody sees what is closed; if the pill is too narrow, VoiceOver at least says it"}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Close \(cold) cold"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Close cold sessions"'}
 
   hide_today:
     label: Hide today
     does: hides a web chat's row until tomorrow. The chat goes on
     symbol: eye.slash
     uses:
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Hide today"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Hide today", accessibility: "Hide today"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Hide today"'}
 
   message:
@@ -327,7 +332,7 @@ actions:
     does: opens Message agents with that agent chosen. Nothing is sent yet
     symbol: bubble.left
     uses:
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Message"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Message", accessibility: "Message"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'Label("Message"'}
       - {window: Mail queue, file: MailQueuePanel.swift, code: '"Message \(mail.recipient)"'}
 
@@ -350,6 +355,7 @@ actions:
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Cancel")'}
       - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("Cancel reply")'}
+      - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("Cancel")'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'title: "Cancel"'}
 
   retry:
@@ -371,20 +377,20 @@ actions:
     label: Check again
     does: runs a check again. Refresh only reads
     not: [Re-check now, Check Again]
-    differs:
-      - {window: API keys, file: CredentialMenu.swift, code: '"Re-check now"', becomes: Check again}
-      - {window: Dotfiles, file: DotfilesMenu.swift, code: '"Checking..." : "Check Again"', becomes: "Checking… and Check again"}
+    uses:
+      - {window: API keys, file: CredentialMenu.swift, code: '"Check again"'}
+      - {window: Dotfiles, file: DotfilesMenu.swift, code: '"Checking…" : "Check again"'}
 
   lock_window:
     label: Lock window in front
-    does: keeps the window in front of other apps. ⌘L
-    symbol: lock.open, locked lock.fill
+    does: keeps the window in front of other apps
+    symbol: lock.open, locked lock.fill. Message agents has a checkbox
+    key: ⌘L in Mail queue
     type: WindowLock
     not: [Keep on top, Pin]
     uses:
       - {window: Mail queue, file: ../VitalsCore/WindowLock.swift, code: '"Lock window in front"'}
-    differs:
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Keep on top"', becomes: Lock window in front}
+      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle(WindowLock.label'}
 
   lock_panel:
     label: Lock panel open
@@ -397,7 +403,7 @@ actions:
     label: Details
     does: opens or closes the details of a card
     uses:
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Details"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Details", accessibility: "Details of every agent"'}
 
   show_all:
     label: Show all, or Show all + what where it is not plain
@@ -405,7 +411,8 @@ actions:
     uses:
       - {window: Mail queue, file: MailQueuePanel.swift, code: '"Show all mail"'}
       - {window: Message agents, file: AgentQuestionsView.swift, code: '"Show all questions"'}
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Show all"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Show all", accessibility: "Show all agents"'}
+      - {window: Agents, file: AgentsPanel.swift, code: '"Show all (\(store.section.rows.count))"'}
 
   finish:
     label: Finish
@@ -431,8 +438,7 @@ actions:
     does: switches a feature
     uses:
       - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Turn off" : "Turn on"'}
-    differs:
-      - {window: Sketch, file: SketchMode.swift, code: 'title: "Off"', becomes: Turn off}
+      - {window: Sketch, file: SketchMode.swift, code: 'title: "Turn off"'}
 
   start_stop:
     label: Start, Stop
@@ -455,8 +461,124 @@ actions:
     uses:
       - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Paste")'}
       - {window: X Clips, file: XClipsPanel.swift, code: '"Extracting…" : "Extract"'}
-    differs:
-      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Save Manually")', becomes: Save manually}
+      - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Save manually")'}
+
+  filter:
+    label: Clean, All, +N cold
+    does: chooses which agents the list shows
+    uses:
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Clean", accessibility: "Show clean agent list"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "All", accessibility: "Show all agents"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Toggle cold sessions"'}
+
+  open_window:
+    label: none, the symbol arrow.up.right.square. VoiceOver says Open Agents window
+    does: opens the list in a window of its own
+    uses:
+      - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Open Agents window"'}
+
+  add:
+    label: Add, or the symbol plus
+    does: puts a new entry into a list
+    symbol: plus
+    uses:
+      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Add"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Add web chat from clipboard"'}
+
+  new:
+    label: New + what, then Start + what
+    does: opens the form for something new, and makes it
+    symbol: plus
+    uses:
+      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: '"New checklist"'}
+      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: '"Start checklist"'}
+      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: '"Choose work folder…"'}
+
+  hand_over:
+    label: Hand N open lists of P to one agent…
+    does: opens Message agents with a message about all open lists of a project
+    uses:
+      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: '"Hand \(handover.lists.count) open lists of \(handover.project) to one agent…"'}
+
+  ok:
+    label: OK
+    does: closes a message that only informs
+    uses:
+      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("OK")'}
+
+  settings:
+    label: Notification settings for Vitals…
+    does: opens that page of System Settings
+    uses:
+      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: '"Notification settings for Vitals…"'}
+
+  export:
+    label: Export
+    does: writes the clipboard history into a folder
+    uses:
+      - {window: Clipboard, file: ClipboardPanel.swift, code: '"Export"'}
+
+  limit:
+    label: Keep + how much
+    does: sets how much the history keeps
+    uses:
+      - {window: Clipboard, file: ClipboardPanel.swift, code: '"Keep \(limit.title.lowercased())"'}
+
+  done:
+    label: Done
+    does: ends the drawing and keeps it
+    uses:
+      - {window: Sketch, file: SketchMode.swift, code: 'title: "Done"'}
+
+  recipients:
+    label: All agents, Ignore subagents, Ignore agents on this Mac without a response for 60 min or more
+    does: chooses who gets the message
+    uses:
+      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("All agents"'}
+      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore subagents"'}
+      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore agents on this Mac without a response for 60 min or more"'}
+
+  request_reply:
+    label: Request a reply
+    does: follows the message until it is answered
+    uses:
+      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Request a reply"'}
+
+  questions:
+    label: View question, Poll other agents, Chat about this
+    does: opens a question, asks the others for their vote, writes to all about it
+    uses:
+      - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("View question"'}
+      - {window: Message agents, file: AgentQuestionsView.swift, code: '"Poll other agents"'}
+      - {window: Message agents, file: AgentQuestionsView.swift, code: 'Button("Chat about this")'}
+
+  show_long_message:
+    label: Show the whole long message
+    does: loads the text that is left out
+    uses:
+      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Show the whole long message"'}
+
+  archive:
+    label: Show the archive, Show the queue
+    does: turns the window to the archive and back
+    uses:
+      - {window: Mail queue, file: MailQueuePanel.swift, code: 'showArchiveTitle = "Show the archive"'}
+      - {window: Mail queue, file: MailQueuePanel.swift, code: 'showQueueTitle = "Show the queue"'}
+
+  register:
+    label: Create example keys.json, Restore saved registry, Test local credentials
+    does: writes a first register, brings the last good one back, signs in once with each local key
+    uses:
+      - {window: API keys, file: CredentialMenu.swift, code: '"Create example keys.json"'}
+      - {window: API keys, file: CredentialMenu.swift, code: '"Restore saved registry"'}
+      - {window: API keys, file: CredentialMenu.swift, code: '"Test local credentials"'}
+      - {window: API keys, file: CredentialMenu.swift, code: 'title: "API keys"'}
+
+  network:
+    label: Network per process
+    does: switches the network column on and off
+    uses:
+      - {window: System, file: ProcessMenu.swift, code: 'title: "Network per process"'}
 
   quit:
     label: Quit Vitals

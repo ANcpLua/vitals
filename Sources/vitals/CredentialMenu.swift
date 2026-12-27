@@ -286,7 +286,7 @@ final class CredentialMenu: NSObject {
         let open = NSMenuItem(title: "Open keys.json", action: #selector(openKeyRegister), keyEquivalent: "")
         open.target = self
         submenu.addItem(open)
-        let recheck = NSMenuItem(title: "Re-check now", action: #selector(recheckKeys), keyEquivalent: "")
+        let recheck = NSMenuItem(title: "Check again", action: #selector(recheckKeys), keyEquivalent: "")
         recheck.target = self
         submenu.addItem(recheck)
         submenu.addItem(.separator())
