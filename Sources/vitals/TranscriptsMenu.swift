@@ -3,7 +3,7 @@ import VitalsCore
 
 /// Native submenu right under Agents listing every live agent's `.jsonl` files (current,
 /// earlier transcripts kept for the same terminal entity, and subagent transcripts) with
-/// Reveal in Finder and Copy Path actions.
+/// Show in Finder and Copy path actions.
 @MainActor
 final class TranscriptsMenu: NSObject {
     private weak var rootItem: NSMenuItem?
@@ -194,7 +194,7 @@ final class TranscriptsMenu: NSObject {
         let paths = group.allPaths
         if !paths.isEmpty {
             menu.addItem(.separator())
-            let copy = NSMenuItem(title: "Copy all paths for \(entry.label)", action: #selector(copyPaths(_:)), keyEquivalent: "")
+            let copy = NSMenuItem(title: "Copy all paths (\(paths.count))", action: #selector(copyPaths(_:)), keyEquivalent: "")
             copy.target = self
             copy.representedObject = paths
             copy.setTitle("Copy all paths (\(paths.count))", size: 12)
@@ -215,7 +215,7 @@ final class TranscriptsMenu: NSObject {
         item.target = self
         item.representedObject = path
         item.setTitle(title, color: exists ? Palette.primary : Palette.detail, size: 12)
-        item.toolTip = "\(tooltip)\nClick to copy path, or open submenu to reveal in Finder"
+        item.toolTip = "\(tooltip)\nClick to copy path, or open submenu to show in Finder"
 
         let actions = NSMenu()
         actions.appearance = NSAppearance(named: .darkAqua)
@@ -225,27 +225,27 @@ final class TranscriptsMenu: NSObject {
         copy.setTitle("Copy path", size: 12)
         actions.addItem(copy)
 
-        let reveal = NSMenuItem(title: "Reveal in Finder", action: #selector(revealPath(_:)), keyEquivalent: "")
+        let reveal = NSMenuItem(title: "Show in Finder", action: #selector(revealPath(_:)), keyEquivalent: "")
         reveal.target = self
         reveal.representedObject = path
         reveal.isEnabled = exists
-        reveal.setTitle("Reveal in Finder", color: exists ? Palette.primary : Palette.detail, size: 12)
+        reveal.setTitle("Show in Finder", color: exists ? Palette.primary : Palette.detail, size: 12)
         actions.addItem(reveal)
 
         if let fullPath {
             let fullExists = FileManager.default.fileExists(atPath: fullPath)
             actions.addItem(.separator())
-            let copyFull = NSMenuItem(title: "Copy full transcript path", action: #selector(copySinglePath(_:)), keyEquivalent: "")
+            let copyFull = NSMenuItem(title: "Copy transcript_full.jsonl path", action: #selector(copySinglePath(_:)), keyEquivalent: "")
             copyFull.target = self
             copyFull.representedObject = fullPath
             copyFull.setTitle("Copy transcript_full.jsonl path", size: 12)
             actions.addItem(copyFull)
 
-            let revealFull = NSMenuItem(title: "Reveal full transcript in Finder", action: #selector(revealPath(_:)), keyEquivalent: "")
+            let revealFull = NSMenuItem(title: "Show transcript_full.jsonl in Finder", action: #selector(revealPath(_:)), keyEquivalent: "")
             revealFull.target = self
             revealFull.representedObject = fullPath
             revealFull.isEnabled = fullExists
-            revealFull.setTitle("Reveal transcript_full.jsonl", color: fullExists ? Palette.primary : Palette.detail, size: 12)
+            revealFull.setTitle("Show transcript_full.jsonl in Finder", color: fullExists ? Palette.primary : Palette.detail, size: 12)
             actions.addItem(revealFull)
         }
         item.submenu = actions

@@ -490,13 +490,13 @@ final class ClaudeSectionView: NSView {
         let asking = (closeArmedUntil ?? .distantPast) > Date()
         let activeNote = (Self.closedNote?.until ?? .distantPast) > Date() ? Self.closedNote?.text : nil
         if closingCold {
-            closeColdButton.setContent(symbol: nil, title: "closing…")
+            closeColdButton.setContent(symbol: nil, title: "Closing…")
             closeColdButton.accentTone = .neutral
             closeColdButton.isActive = false
             closeColdButton.isEnabled = false
             closeColdButton.isHidden = !hasRows
         } else if asking {
-            closeColdButton.setContent(symbol: nil, title: "Close \(cold)?")
+            closeColdButton.setContent(symbol: nil, title: "Close \(cold) cold?")
             closeColdButton.accentTone = .amber
             closeColdButton.isActive = true
             closeColdButton.isEnabled = true
@@ -508,7 +508,7 @@ final class ClaudeSectionView: NSView {
             closeColdButton.isEnabled = false
             closeColdButton.isHidden = !hasRows
         } else {
-            closeColdButton.setContent(symbol: nil, title: "Close \(cold)")
+            closeColdButton.setContent(symbol: nil, title: "Close \(cold) cold")
             closeColdButton.accentTone = .neutral
             closeColdButton.isActive = false
             closeColdButton.isEnabled = cold > 0
@@ -518,7 +518,7 @@ final class ClaudeSectionView: NSView {
 
         let askingAgy = (closeAgyArmedUntil ?? .distantPast) > Date()
         let agyNote = activeAgyNote
-        let agyTitle = closingAgy ? "closing…" : agyNote ?? model.closeAllAgyTitle(asking: askingAgy)
+        let agyTitle = closingAgy ? "Closing…" : agyNote ?? model.closeAllAgyTitle(asking: askingAgy)
         closeAgyButton.setContent(symbol: nil, title: agyTitle)
         closeAgyButton.accentTone = askingAgy ? .amber : agyNote != nil ? .mint : .neutral
         closeAgyButton.isActive = askingAgy || agyNote != nil
@@ -861,11 +861,11 @@ final class AgentCardView: NSView {
     let drawerCopyButton = PillButton(symbol: "doc.on.doc", title: "Copy", accessibility: "Copy full agent details")
     let resumeButton = PillButton(symbol: "doc.on.doc", title: "", accessibility: "Copy the command that resumes this session")
     private var resumeCommand: String?
-    let copyLogButton = PillButton(symbol: "doc.text", title: "Copy log", accessibility: "Copy transcript path")
+    let copyLogButton = PillButton(symbol: "doc.on.doc", title: "Copy path", accessibility: "Copy transcript path")
     let exitButton = PillButton(symbol: "xmark.circle", title: "Exit", accessibility: "Exit session")
     /// Beside the title of a card, and in a row of its own among a helper's details, whose line has no room for it.
     let messageButton = PillButton(symbol: "bubble.left", title: "Message", accessibility: "Message")
-    let hideButton = PillButton(symbol: "eye.slash", title: "Hide today", accessibility: "Hide for today")
+    let hideButton = PillButton(symbol: "eye.slash", title: "Hide today", accessibility: "Hide today")
     private let dashedEdge = CAShapeLayer()
     private var place: AgentPlace = .unlisted
 

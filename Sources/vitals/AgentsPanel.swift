@@ -731,7 +731,7 @@ private struct AgentDrawer: View {
                     copiedLogFlash = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedLogFlash = false }
                 } label: {
-                    Label(copiedLogFlash ? "Copied" : "Copy log", systemImage: copiedLogFlash ? "checkmark" : "doc.text")
+                    Label(copiedLogFlash ? "Copied" : "Copy path", systemImage: copiedLogFlash ? "checkmark" : "doc.on.doc")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -739,7 +739,7 @@ private struct AgentDrawer: View {
                 Button {
                     store.revealInFinder([URL(fileURLWithPath: logPath)])
                 } label: {
-                    Label("Reveal", systemImage: "folder")
+                    Label("Show in Finder", systemImage: "folder")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
