@@ -360,7 +360,8 @@ In the terminal, `vitals gemini [--usage]` lists detected `agy` and `gemini.app`
 ## Hosted agents
 
 Vitals can open an outbound WebSocket to a hosted agents relay you run. The
-relay mirrors checklist contents and the agent-mail roster. Vitals commits
+relay mirrors checklist contents and the agent-mail roster. Only what changed goes out: Vitals names every list with a short tag, the relay asks
+for those it lacks, and after that a changed list travels alone. Vitals commits
 checklist edits locally and runs mail through the installed `agent-mail` with
 `--cloud` support. Remote mailboxes appear as `@cloud-NAME` under **Agents** while their last call is within two
 hours, when no last call is recorded yet, or while they have open requests or unread mail (showing

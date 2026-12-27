@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+- **A changed line sends one checklist to the relay, not all of them.** Every tick or edit by any agent sent all checklists with their activity: 5.8 MB for one line, measured on 2026-12-26 and again on 2026-12-27 with 327 lists.
+  - **At a start it was worse.** The relay hangs up when the snapshot is not there within five seconds. On a slow line 6 MB are still under way by then, and Vitals began again from the front: 20.8 MB in the first minute after a restart on 2026-12-26.
+  - **The change.** The snapshot names each list with a tag of its content and holds none. The relay (`658ec7b`, delivered on 2026-12-27 at 15:59) keeps what it has from the link before, also after a break halfway, and asks for the rest. Lists go out in frames of about 256 KB, so answers get through between them. A deleted list is named, and taken off the relay's mirror. Web chats see what they saw before, the activity of finished lists included; while lists are under way the relay says so instead of showing a part.
+  - **An older relay** says nothing of `checklist_changes` and gets all lists with each change, as before.
+  - **Checks.** `hosted-agents-selftest` plays both kinds of relay: what it lacks, a change before it answered, one change alone, a break with a deletion meanwhile, and all lists for the older one. The relay's own tests cover the other side.
 - **The guard ends a wild window after two minutes, not sometimes after four.** Its check failed twice in one CI run on 2026-12-26 and passed in the next. The window was held to its share all the time, only its end came late. The guard is not switched on yet.
   - **A little saved counted as recovery.** A pause ends with 36 ms in the purse. If the first pause had begun a little below zero and the guard then looked a second or more late, the two minutes began again.
   - **The end could reach nobody.** It could fall into one of the short turns in which no window is held, and then the two minutes began again as well.
