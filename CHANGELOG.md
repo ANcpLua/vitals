@@ -33,6 +33,10 @@
   - **Ready** is the new name of yellow, which was **Would help** and left open who helps whom. The value `yellow` stays in the CLI.
   - **How urgent** stands in front of the colour on a card, so it says what the menu sets.
   - **No raw asterisks.** `**Name**` in a step is bold, and the headline has no marks. **Raw** shows the text as it is.
+- **Two menus that a mouse could not reach.** Found while clicking through the renamed buttons on the Mac.
+  - **MCP servers: a click on a server opens its choices.** The row copied its line instead, so the switches and **Probe tools now** opened only with Tab and Space. The line is still there as **Copy line with callable tools**.
+  - **Transcripts: nothing covers Show in Finder.** The path of a file stood in a tooltip that lay over the choices. It is now their first line.
+  - **Checks.** `menu-overflow-selftest` holds both. **Not proven yet:** the clicks on the installed app.
 - **Five faults that showed in use.** Neon read the code and found them.
   - **Transcripts: agy chats stay apart.** All chats on the shared `agy` server have its process, so Vitals took them for one chat and listed their transcripts together. Now the conversation decides there. Chats that were mixed already come apart with the next scan. No file leaves the ledger; that of a chat that is gone stays in the old entry.
   - **MCP servers: Probe tools now ends.** A server that said nothing held the probe for ever. Now it says so after 25 seconds.
@@ -73,7 +77,7 @@
   - **Copy path** in place of Copy log, which always copied the path, and of Copy Path. **Copy folder path** in place of Copy Folder.
   - **Copy all** in place of COPY ALL, **Check again** in place of Re-check now, **Lock window in front** in place of Keep on top, **Close N cold** in place of Close N, **Turn off** in place of Off in Sketch, **Open System Settings** in place of Open Settings in the clipboard.
   - **docs/architecture.yml** is the only source of the names. `scripts/test_catalog.py` stops the build when a button has a name that is not in it.
-  - **Not proven yet:** the renamed buttons on the installed app.
+  - **Proven on the installed app** on 2026-12-27 (298a727, the first two on 49d1a07): **Copy path** and **Show in Finder** in **Agents**, **Close N cold**, **Copy all**, **Clear history without export** up to its question and **Turn off** with real clicks. X Clips' **Copy path** and Finder buttons, **Lock window in front** and **Check again** were pressed in the background. **Not proven yet:** **Copy folder path**, which stands only below a fresh clip, and **Open System Settings**.
 - **The guard ends a wild window after two minutes, not sometimes after four.** Its check failed twice in one CI run on 2026-12-26 and passed in the next. The window was held to its share all the time, only its end came late. The guard is not switched on yet.
   - **A little saved counted as recovery.** A pause ends with 36 ms in the purse. If the first pause had begun a little below zero and the guard then looked a second or more late, the two minutes began again.
   - **The end could reach nobody.** It could fall into one of the short turns in which no window is held, and then the two minutes began again as well.

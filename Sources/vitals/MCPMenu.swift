@@ -105,10 +105,7 @@ final class MCPMenu: NSObject, NSMenuDelegate {
         let byName = Dictionary(snapshot.servers.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         for row in rows {
             guard let server = byName[row.name] else { continue }
-            row.view.update(server, record: cache.records[server.name], probing: probing.contains(server.name)) { [weak self] in
-                guard let self else { return }
-                self.copyText(MCPText.line(server, tools: self.cache.tools[server.name]))
-            }
+            row.view.update(server, record: cache.records[server.name], probing: probing.contains(server.name))
         }
     }
 

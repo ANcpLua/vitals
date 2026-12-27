@@ -43,8 +43,8 @@ final class MCPHeaderView: NSView {
     }
 }
 
-/// One server row: status dot, name, scope tag, tool count. Click copies
-/// the server's line; the submenu holds the tools and the per-project toggles.
+/// One server row: status dot, name, scope tag, tool count. It takes no click of its own: the row
+/// around it opens the submenu, which holds the tools, the per-project toggles and copying the line.
 @MainActor
 final class MCPRowView: NSView, MenuListRowContent {
     static let height = 22.0
@@ -53,7 +53,6 @@ final class MCPRowView: NSView, MenuListRowContent {
     private let nameLabel = NSTextField(labelWithString: "")
     private let scopeLabel = NSTextField(labelWithString: "")
     private let toolsLabel = NSTextField(labelWithString: "")
-    private var onCopy: (@MainActor () -> Void)?
 
     /// The row in words, for VoiceOver and for an agent that reads the window.
     var rowLabel: String { nameLabel.stringValue }
@@ -83,15 +82,13 @@ final class MCPRowView: NSView, MenuListRowContent {
         addSubview(nameLabel)
         addSubview(scopeLabel)
         addSubview(toolsLabel)
-        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clicked)))
     }
 
     required init?(coder: NSCoder) {
         return nil
     }
 
-    func update(_ server: MCPServer, record: MCPProbeRecord?, probing: Bool, onCopy: @escaping @MainActor () -> Void) {
-        self.onCopy = onCopy
+    func update(_ server: MCPServer, record: MCPProbeRecord?, probing: Bool) {
         let color: NSColor
         if server.isEnabledEverywhere { color = Palette.mint }
         else if server.isEnabledAnywhere { color = Palette.amber }
@@ -117,14 +114,9 @@ final class MCPRowView: NSView, MenuListRowContent {
             toolsLabel.stringValue = server.transport.isProbeable ? "not probed" : server.transport.summary
             toolsLabel.textColor = Palette.secondary
         }
-        toolTip = "\(MCPText.statusSummary(server)) · \(server.transport.summary)\nClick to copy this server's line"
+        toolTip = "\(MCPText.statusSummary(server)) · \(server.transport.summary)\nClick for its tools and switches"
         rowValue = "\(MCPText.statusSummary(server)), \(server.scope.label) scope, \(toolsLabel.stringValue)"
         needsLayout = true
-    }
-
-    @objc private func clicked() {
-        onCopy?()
-        flash(self)
     }
 
     override func layout() {
