@@ -6,6 +6,10 @@
   - **The button.** **Close all N agy** stands in the menu and in the **Agents** window. The first click asks and says how many are working. The second closes every `agy` window, signs the chats out of agent-mail, runs `agy server stop`, and copies the commands that open the chats again. It counts every `agy` chat, those a filter hides too.
   - **What it says afterwards.** How many were closed, and whether the server stopped or still runs.
   - **Checks.** `selftest` ends stand-in chats and a stand-in server, and leaves another server alone. `menu-overflow-selftest` holds both clicks in the menu and the window. **Not proven yet:** the clicks on the installed app, and stopping the real server through Vitals.
+- **The guard ends a wild window after two minutes, not sometimes after four.** Its check failed twice in one CI run on 2026-12-26 and passed in the next. The window was held to its share all the time, only its end came late. The guard is not switched on yet.
+  - **A little saved counted as recovery.** A pause ends with 36 ms in the purse. If the first pause had begun a little below zero and the guard then looked a second or more late, the two minutes began again.
+  - **The end could reach nobody.** It could fall into one of the short turns in which no window is held, and then the two minutes began again as well.
+  - **Checks.** `check` plays 2000 windows beside a guard that looks late, and fails without either half of the change.
 
 ## 2026-12-26
 
