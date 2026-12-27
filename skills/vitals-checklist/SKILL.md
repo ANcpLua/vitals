@@ -112,9 +112,8 @@ vitals checklist add "$list_id" "Human: Say which garden gets the shed. 1. Open 
   `1. ... 2. ...` one at a time. Commit, pull request and `Rule:` go to the end or into
   brackets, where they are left out. `**Name**` in a step is bold. The receipt's `words` is what they read; when it has
   `hints`, reword the line with `edit`. `vitals checklist title ID SHORT` does it for a list.
-- **Colour.** Green is the standard. Yellow says **Ready**: everything
-  is prepared and only Alexander is missing. Red means that named work stands
-  still: `--blocks` takes at least one open item ID from any list, and red falls back to
+- **Colour.** Green is the standard. Yellow says **Ready**: everything is prepared and only
+  Alexander is missing. Red means that named work stands still: `--blocks` takes at least one open item ID from any list, and red falls back to
   yellow once they are done. Red rings on the Mac. Anybody may correct a colour with
   `vitals checklist ask "$list_id" "$item_id" --light yellow`, also on a line of another agent.
 - **While you reword or split a line**, run `vitals checklist draft "$list_id" "$item_id" "splitting it"`
@@ -124,8 +123,11 @@ vitals checklist add "$list_id" "Human: Say which garden gets the shed. 1. Open 
 - `assign` with `human` or `agents` moves an existing item. Each item's `forHuman` shows
   whose it is, and `vitals checklist waiting` lists open items waiting on Alexander (with
   `waitingBy`).
-- Agents may also check or edit a `Human:` line (for example, once Alexander confirms in
-  chat that it is done).
+- Agents may also check a `Human:` line (for example, once Alexander confirms in chat that
+  it is done). Its text is reworded by the agent that wrote it, because Alexander may be in
+  the middle of it. The CLI takes an edit from any agent, except while another one's `draft`
+  holds, so it won't stop you: write to the author (`addedBy` in `show --audit`) instead.
+  Setting the colour, and the case below, are open to everybody.
 - **"I have time now and need your help with this item":** Alexander pressed **Do it with
   me** on a `Human:` line (since 2026-12-26). Stop what can wait and lead them through it
   in your own chat: what it is about in plain words, then one step at a time. Tick
