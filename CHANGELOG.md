@@ -52,6 +52,11 @@
   - **The window** can be moved by its paper, and **Lock position** keeps it in its place while its size can still be changed. Nothing on it is saved. **Copy** gives a picture and the same in words.
   - **Both at once.** While drawing on the screen is on, a right drag that begins on the paper belongs to the paper.
   - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. **Not proven yet:** the pad on the installed app.
+- **An agent reads 20 mails or lists at a time, not all of them.** Alexander saw an agent query about 50 mails, more than it must or should know. What a command prints goes into the agent's context and costs tokens with every answer after it.
+  - **`vitals mail-queue`** names the 20 mails that have waited longest. The counts stay whole, and `mailsLeftOut` says how many are missing. Web chats had this limit since 2026-12-26.
+  - **`vitals checklist list`** prints the 20 lists changed last. **`show`** prints about 30,000 bytes: open items first, then the newest done ones. What is left out stands on stderr, so stdout stays the same JSON.
+  - **`--unlimited`** prints all, for an orchestrator that needs it. `show --audit` is whole as before.
+  - **Elsewhere.** The relay and agent-mail got the same limit on the same day.
 
 ## 2026-12-26
 

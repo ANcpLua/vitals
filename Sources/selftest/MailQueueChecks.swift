@@ -380,6 +380,12 @@ func runMailQueueChecks() {
                && !printed.contains("Invented note") && !printed.contains("launcher spacing")
                && !printed.contains("cleanup script") && !printed.contains("second sample"),
                "what an agent reads lacks a name or a tag, or carries mail text")
+        // Without --unlimited the 20 that have waited longest stay, in the window's order, and the counts stay whole.
+        let limited = report.limited()
+        expect(limited.groups.map(\.count) == [37, 1, 2] && limited.groups.reduce(0) { $0 + $1.mails.count } == 20
+               && limited.mailsLeftOut == 20 && report.mailsLeftOut == 0
+               && limited.groups[0].mails == Array(report.groups[0].mails.suffix(limited.groups[0].mails.count)),
+               "the limited queue is not the 20 longest waiting: \(limited.groups.map(\.mails.count)), \(limited.mailsLeftOut) left out")
         // What goes to the relay for a web chat is the same list with fewer fields: no note, no
         // inbox and no path, and each time as text.
         let relayed = MailQueueRelayReport(report)
@@ -396,7 +402,7 @@ func runMailQueueChecks() {
                "the list for the relay is not the list an agent reads on the Mac")
         expect(Set(relayedObject?.keys.map { $0 } ?? [])
                == ["testQueue", "summary", "unread", "unanswered", "heldForYou", "olderMailLeftOut", "groups", "atRelayOnly"]
-               && relayedMails.count == MailQueueRelayReport.mailLimit
+               && relayedMails.count == AnswerLimit.rows
                && relayedMails.allSatisfy { Set($0.keys) == ["id", "from", "to", "sentAt", "age", "tags", "state"] }
                && relayedMails.allSatisfy { ($0["sentAt"] as? String)?.hasSuffix("Z") == true }
                && relayedMails.allSatisfy { mail in

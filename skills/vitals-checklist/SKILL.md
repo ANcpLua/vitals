@@ -25,7 +25,10 @@ a write returns a short receipt with `revision` and, for an item, its `itemID`. 
 ## Start or resume a list
 
 1. Run `vitals checklist list` (open checklists by default since 2026-12-20; pass `--all`
-   to include finished lists, `--workspace PATH` to filter to one workspace, or both).
+   to include finished lists, `--workspace PATH` to filter to one workspace, or both). It
+   prints the 20 lists changed last, and `show` about 30,000 bytes with the open items first
+   (since 2026-12-27). A line on stderr says what is left out; `--unlimited` prints all, for an
+   orchestrator that needs it.
 2. Resume a matching title and workspace with `vitals checklist show "$list_id"`. `show`
    omits the `audit` log by default; pass `--audit` when you need recent activity (last
    128 events) or what an item said before it was reworded: each item's `wordings`

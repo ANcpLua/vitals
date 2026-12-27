@@ -6,9 +6,11 @@ import VitalsKernel
 /// window. It reads agent-mail's store once, as the window does, prints JSON and ends.
 enum MailQueueCommand {
     private static let help = """
-    Usage: vitals mail-queue
+    Usage: vitals mail-queue [--unlimited]
 
-    Prints the mail between agents that is on its way, as the Mail queue window lists it, as JSON:
+    Prints the mail between agents that is on its way, as the Mail queue window lists it, as JSON.
+    It names the 20 mails that have waited longest; --unlimited, for an orchestrator that needs
+    them all, names every one:
       summary, unread, unanswered, heldForYou   the counts in the window's header
       groups[]                                  id (unread, unanswered, yours, removed), title,
                                                 count and mails[], newest first, in the window's
@@ -16,6 +18,7 @@ enum MailQueueCommand {
       mails[]                                   id, from and to (address, also, inbox), sentAt,
                                                 age, tags (the words on the row), state, note,
                                                 and undoUntil on a mail Alexander removed
+      mailsLeftOut                              how many mails the limit left out; count holds them
       atRelayOnly[]                             mail the relay counts for a web chat that did not
                                                 pass through this Mac
       testQueue, store                          whether this is the invented queue, and its file
@@ -48,10 +51,11 @@ enum MailQueueCommand {
             Printer.out(help)
             return
         }
-        guard arguments.isEmpty else { throw CommandError.usage("mail-queue") }
+        guard arguments.isEmpty || arguments == ["--unlimited"] else { throw CommandError.usage("mail-queue [--unlimited]") }
         let configuration = MailQueueStore.configured(MailQueueStore.appDefaults)
         do {
-            Printer.out(try text(Output(store: configuration.url.path, report: try report(configuration))))
+            let whole = try report(configuration)
+            Printer.out(try text(Output(store: configuration.url.path, report: arguments.isEmpty ? whole.limited() : whole)))
         } catch let unread as Unread {
             throw CommandError.failure(unread.full + (configuration.isTest ? " (test queue at \(configuration.url.path))" : ""))
         }

@@ -5,9 +5,9 @@ import VitalsKernel
 enum ChecklistCommand {
     private static let help = """
     Usage: vitals checklist COMMAND [OPTIONS]
-      list [--all] [--workspace PATH]
+      list [--all] [--workspace PATH] [--unlimited]
       create TITLE [--workspace PATH] [--actor NAME] [--full]
-      show ID [--audit]
+      show ID [--audit] [--unlimited]
       add ID TEXT [--for-human] [ASK] [--actor NAME] [--full]
       edit ID ITEM TEXT [ASK] [--actor NAME] [--full]
       ask ID ITEM ASK [--actor NAME] [--full]
@@ -37,6 +37,10 @@ enum ChecklistCommand {
     waits for them has words: the headline, the steps, and hints where it says something only agents know.
     Draft greys an item while you reword or split it (10 minutes, at most 60). Your next edit ends it,
     and so does ready. Title gives a list a title for Alexander.
+
+    List prints the 20 lists changed last and show about 30,000 bytes, open items first. What is left
+    out stands on stderr. --unlimited, for an orchestrator that needs everything, prints it all, and
+    so does --audit.
 
     Commands print JSON. List returns a top-level array of open summaries by default (id, title,
     workspace, revision, finishedAt, counts, group, the project it stands with in the window,
@@ -89,7 +93,15 @@ enum ChecklistCommand {
             case "list":
                 let workspace = options.workspace.map(Self.standardizedWorkspace)
                 let summaries = try placed(store.summaries(), blocks: store.blocks())
-                try printJSON(ChecklistSummary.filter(summaries, includeFinished: options.includeAll, workspace: workspace))
+                var lists = ChecklistSummary.filter(summaries, includeFinished: options.includeAll, workspace: workspace)
+                if !options.unlimited {
+                    let named = AnswerLimit.fit(lists, rows: AnswerLimit.rows)
+                    if named < lists.count {
+                        sayLeftOut("\(lists.count - named) more lists, changed longest ago")
+                        lists.removeSubrange(named...)
+                    }
+                }
+                try printJSON(lists)
             case "create":
                 let workspace = Self.standardizedWorkspace(options.workspace ?? FileManager.default.currentDirectoryPath)
                 let created = try store.create(title: values[0], workspace: workspace, actor: options.actor)
@@ -98,8 +110,14 @@ enum ChecklistCommand {
                 let list = try store.load(values[0])
                 if options.includeAudit {
                     try printJSON(list)
-                } else {
+                } else if options.unlimited {
                     try printJSON(ChecklistView(list))
+                } else {
+                    let (view, openLeft, doneLeft) = ChecklistView(list).limited()
+                    if openLeft + doneLeft > 0 {
+                        sayLeftOut("\(openLeft) open and \(doneLeft) done items")
+                    }
+                    try printJSON(view)
                 }
             case "add":
                 let updated = try store.add(values[1], to: values[0], forHuman: options.forHuman ? true : nil,
@@ -213,6 +231,7 @@ enum ChecklistCommand {
         var includeAll = false
         var includeAudit = false
         var fullOutput = false
+        var unlimited = false
         var actorName: String?
         var ask = ChecklistAsk()
 
@@ -244,6 +263,8 @@ enum ChecklistCommand {
                     forHuman = true
                 case "--all" where command == "list":
                     includeAll = true
+                case "--unlimited" where ["list", "show"].contains(command):
+                    unlimited = true
                 case "--audit" where command == "show":
                     includeAudit = true
                 case "--full" where writes.contains(command):
@@ -306,6 +327,11 @@ enum ChecklistCommand {
             }
             wake.wait()
         }
+    }
+
+    /// On stderr, because stdout is JSON that programs read.
+    private static func sayLeftOut(_ what: String) {
+        Printer.err("vitals checklist: left out \(what). --unlimited prints all; use it only if you need them.")
     }
 
     private static func printJSON<Value: Encodable>(_ value: Value) throws {

@@ -653,6 +653,22 @@ func runChecklistProjectionChecks() {
         expect((viewObj["id"] as? String) == openA.id && (viewObj["revision"] as? Int) == openA.revision
                && (viewObj["title"] as? String) == "Open A" && (viewObj["workspace"] as? String) == "/work/a",
                "ChecklistView dropped core fields: \(viewObj)")
+        // A long list keeps its open items and the newest done ones, in its own order; a short one is whole.
+        var long = try WorkChecklist(title: "Long", workspace: "", actor: agent)
+        for number in 0..<60 {
+            try long.add("\(number) " + String(repeating: "x", count: 1000), actor: agent)
+            if number % 10 != 0 { try long.set(true, item: long.items[number].id, actor: agent) }
+        }
+        let (cut, openLeft, doneLeft) = ChecklistView(long).limited()
+        let numbers = cut.items.compactMap { $0.text.split(separator: " ").first.flatMap { Int($0) } }
+        expect(openLeft == 0 && doneLeft == 60 - numbers.count && (20..<30).contains(numbers.count)
+               && numbers == numbers.sorted() && Set(stride(from: 0, to: 60, by: 10)).isSubset(of: numbers)
+               && numbers.last == 59 && !numbers.contains(1),
+               "a long list is cut wrongly: \(numbers), \(openLeft) open and \(doneLeft) done left out")
+        expect(ChecklistView(openA).limited().view == ChecklistView(openA), "a short list was cut")
+        expect(AnswerLimit.fit(Array(repeating: "a", count: 50), rows: AnswerLimit.rows) == 20
+               && AnswerLimit.fit([String(repeating: "a", count: 40_000), "b"]) == 1 && AnswerLimit.fit([String]()) == 0,
+               "a limited answer holds the wrong number of rows")
         // Agents pay for every field on every item, and the relay hands each one on to web chats.
         let mirrorObj = try encodeObject(ChecklistView(openA, withActivity: true))
         for (what, object) in [("show", viewObj), ("the relay", mirrorObj)] {
