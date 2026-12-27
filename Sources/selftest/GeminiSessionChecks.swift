@@ -231,6 +231,25 @@ private func checkAgyWindows() {
               end(own, [alone]) == .exited, signedOut().isEmpty, !alive(alone), alive(named), alive(full) else {
             fail("a chat with a process of its own must keep Exit")
         }
+
+        // Close all: the chat with a process of its own ends, then `agy server stop` ends the server with the chat that
+        // had no window, which agent-mail signs out. The stand-in for agy notes its arguments and ends the server.
+        let server = try start("/bin/cat"), single = try start("/bin/cat", out: try lock(f)), asked = home.root.appendingPathComponent("asked")
+        try Data(#"{"pid":\#(server)}"#.utf8).write(to: home.sharedServerURL)
+        let agy = home.root.appendingPathComponent("agy")
+        try "#!/bin/sh\necho \"$*\" >> '\(asked.path)'\nkill \(server)\n".write(to: agy, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: agy.path)
+        let everyone = [GeminiSession(environment: .antigravity, sessionId: f, pid: single, status: .idle),
+                        GeminiSession(environment: .antigravity, sessionId: a, pid: server, status: .working, isSharedServer: true)]
+        let kept = AgySessionExit.endAll([everyone[1]], home: home, agyPIDs: [server, single], mail: mail, agy: nil, wait: 0.2)
+        guard kept.server == .stillRunning, alive(server), alive(single) else { fail("without agy the server must be said to run on: \(kept)") }
+        _ = signedOut()
+        let all = AgySessionExit.endAll(everyone, home: home, agyPIDs: [server, single], mail: mail, agy: agy.path)
+        guard all == .init(closed: 2, total: 2, server: .stopped), !alive(server), !alive(single), alive(named),
+              (try? String(contentsOf: asked, encoding: .utf8)) == "server stop\n",
+              AgySessionExit.endAll([], home: home, agyPIDs: [named], mail: mail, agy: agy.path).server == .none else {
+            fail("Close all must end every chat and the server that the file names, and no other: \(all)")
+        }
         GeminiSessionStore.clearCaches()
     } catch {
         fail("agy windows fixture error: \(error)")

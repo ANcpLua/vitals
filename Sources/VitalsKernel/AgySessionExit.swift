@@ -8,7 +8,7 @@ import VitalsCore
 ///
 /// Of a chat on the shared local CLI server (`daemon/cli-server.json`) it ends the terminal window. The
 /// conversation stays on the server, where mail would wake it, so agent-mail signs it out as well. It never
-/// signals the server, which has all of its chats in one process.
+/// signals the server, which has all of its chats in one process. Only `endAll` stops it, with `agy server stop`.
 public enum AgySessionExit {
     public enum Outcome: String, Sendable, Equatable {
         case exited
@@ -70,6 +70,72 @@ public enum AgySessionExit {
         }
         guard !processIsAlive(pid) else { return .stillRunning }
         return now.isSharedServer ? signOut(session, mail) : .exited
+    }
+
+    /// What **Close all agy** did.
+    public struct AllOutcome: Sendable, Equatable {
+        public enum Server: Sendable, Equatable { case none, stopped, stillRunning }
+        public let closed: Int
+        public let total: Int
+        public let server: Server
+
+        public init(closed: Int, total: Int, server: Server) {
+            self.closed = closed
+            self.total = total
+            self.server = server
+        }
+
+        /// What the button says afterwards.
+        public var title: String {
+            let count = closed == total ? "Closed \(closed)" : "Closed \(closed) of \(total)"
+            return switch server {
+            case .none: count
+            case .stopped: "\(count) · server stopped"
+            case .stillRunning: "\(count) · server still runs"
+            }
+        }
+    }
+
+    /// Ends all of these chats, working ones too: first each window, so that none starts the server again, then the
+    /// shared server that `daemon/cli-server.json` names. A chat that had no window of its own ends with the server
+    /// and is signed out of agent-mail after it. Blocks; call it off the main thread.
+    public static func endAll(
+        _ sessions: [GeminiSession],
+        home: GeminiHome = GeminiHome(),
+        agyPIDs: [Int32]? = nil,
+        mail: AgentMailClient = AgentMailClient(),
+        agy: String? = GeminiUsageClient.resolveExecutable(),
+        wait: TimeInterval = 5
+    ) -> AllOutcome {
+        var open: [GeminiSession] = []
+        for session in sessions {
+            switch end(session, home: home, agyPIDs: agyPIDs, mail: mail, wait: wait) {
+            case .exited, .notRunning: break
+            case .stillRunning, .sharedServer, .stillInMail: open.append(session)
+            }
+        }
+        let server = stopServer(home: home, agyPIDs: agyPIDs, agy: agy, wait: wait)
+        if server == .stopped {
+            open.removeAll { $0.isSharedServer && signOut($0, mail) == .exited }
+        }
+        return AllOutcome(closed: sessions.count - open.count, total: sessions.count, server: server)
+    }
+
+    private static func stopServer(home: GeminiHome, agyPIDs: [Int32]?, agy: String?, wait: TimeInterval) -> AllOutcome.Server {
+        guard let pid = GeminiSessionStore.filedServerPID(home: home, agyPIDs: agyPIDs ?? GeminiSessionStore.runningAgyPIDs()) else { return .none }
+        guard let agy else { return .stillRunning }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: agy)
+        process.arguments = ["server", "stop"]
+        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ANTIGRAVITY_") }
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return .stillRunning }
+        let deadline = Date().addingTimeInterval(wait * 4)
+        while process.isRunning || processIsAlive(pid), Date() < deadline { usleep(100_000) }
+        if process.isRunning { process.terminate() }
+        return processIsAlive(pid) ? .stillRunning : .stopped
     }
 
     private static func signOut(_ session: GeminiSession, _ mail: AgentMailClient) -> Outcome {

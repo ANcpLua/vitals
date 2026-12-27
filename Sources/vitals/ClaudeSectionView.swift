@@ -187,6 +187,7 @@ final class ClaudeSectionView: NSView {
     private let allScopeButton = PillButton(symbol: nil, title: "All", accessibility: "Show all agents")
     private let coldFilterButton = PillButton(symbol: nil, title: "", accessibility: "Toggle cold sessions")
     private let closeColdButton = PillButton(symbol: nil, title: "", accessibility: "Close cold sessions")
+    private let closeAgyButton = PillButton(symbol: nil, title: "", accessibility: "Close all agy chats")
     private let densityButton = PillButton(symbol: "rectangle.expand.vertical", title: "Details", accessibility: "Details of every agent")
 
     /// Draws the block again after **+** or **Hide**, without asking for usage numbers.
@@ -208,6 +209,9 @@ final class ClaudeSectionView: NSView {
     private var addAttempt = 0
     private var closeArmedUntil: Date?
     private var closingCold = false
+    private var closeAgyArmedUntil: Date?
+    private var closingAgy = false
+    static var closedAgyNote: (text: String, until: Date)?
     static var closedNote: (text: String, until: Date)?
     var endSessions: @MainActor ([ClaudeSession], @escaping @MainActor @Sendable ([ClaudeSession]) -> Void) -> Void = { sessions, finished in
         DispatchQueue.global(qos: .userInitiated).async {
@@ -220,6 +224,10 @@ final class ClaudeSectionView: NSView {
             let outcome = AgySessionExit.end(session)
             DispatchQueue.main.async { finished(outcome) }
         }
+    }
+    /// Ends every `agy` chat and the shared server. Replaced by interaction checks.
+    var endAllAgy: @MainActor ([GeminiSession], @escaping @MainActor @Sendable (AgySessionExit.AllOutcome) -> Void) -> Void = { sessions, finished in
+        Task { finished(await OneAtATime.largePrograms.run { AgySessionExit.endAll(sessions) }) }
     }
     var copyText: @MainActor (String) -> Void = Clipboard.copy
 
@@ -266,6 +274,9 @@ final class ClaudeSectionView: NSView {
         closeColdButton.onClick = { [weak self] in self?.closeColdClicked() }
         closeColdButton.toolTip = "Click twice: ends cold Claude sessions and copies a handoff prompt"
 
+        closeAgyButton.onClick = { [weak self] in self?.closeAllAgyClicked() }
+        closeAgyButton.toolTip = "Click twice: closes every agy chat, stops the agy server and copies the commands that reopen the chats"
+
         densityButton.onClick = { [weak self] in
             guard let self else { return }
             self.viewOptions.showAllDetails.toggle()
@@ -296,6 +307,7 @@ final class ClaudeSectionView: NSView {
         addSubview(scopeTrack)
         addSubview(coldFilterButton)
         addSubview(closeColdButton)
+        addSubview(closeAgyButton)
         addSubview(densityButton)
 
         apply()
@@ -409,6 +421,29 @@ final class ClaudeSectionView: NSView {
         }
     }
 
+    private func closeAllAgyClicked() {
+        let all = model.agySessions
+        guard !all.isEmpty, !closingAgy else { return }
+        guard let until = closeAgyArmedUntil, until > Date() else {
+            closeAgyArmedUntil = Date().addingTimeInterval(5)
+            Self.closedAgyNote = nil
+            applyFilterBar()
+            needsLayout = true
+            return
+        }
+        closeAgyArmedUntil = nil
+        closingAgy = true
+        applyFilterBar()
+        needsLayout = true
+        copyText(model.agyResumeCommands)
+        endAllAgy(all) { [weak self] outcome in
+            ClaudeSectionView.closedAgyNote = (outcome.title, Date().addingTimeInterval(60))
+            self?.closingAgy = false
+            self?.applyFilterBar()
+            self?.needsLayout = true
+        }
+    }
+
     private func apply() {
         let turns = model.rows.map { model.status($0) }.filter { !$0.turnText.isEmpty && !$0.isHosted }.map(\.turn)
         let counts = Dictionary(grouping: turns, by: { $0 })
@@ -471,6 +506,16 @@ final class ClaudeSectionView: NSView {
             closeColdButton.isHidden = !hasRows || cold == 0
         }
         closeColdButton.setAccessibilityValue(closeColdButton.currentTitle)
+
+        let askingAgy = (closeAgyArmedUntil ?? .distantPast) > Date()
+        let agyNote = (Self.closedAgyNote?.until ?? .distantPast) > Date() ? Self.closedAgyNote?.text : nil
+        let agyTitle = closingAgy ? "closing…" : agyNote ?? model.closeAllAgyTitle(asking: askingAgy)
+        closeAgyButton.setContent(symbol: nil, title: agyTitle)
+        closeAgyButton.accentTone = askingAgy ? .amber : .neutral
+        closeAgyButton.isActive = askingAgy
+        closeAgyButton.isEnabled = !closingAgy && agyNote == nil
+        closeAgyButton.isHidden = !hasRows || (model.agySessions.isEmpty && agyNote == nil && !closingAgy)
+        closeAgyButton.setAccessibilityValue(agyTitle)
 
         // One word, on or off: a second one for the way back read like compacting.
         densityButton.setContent(symbol: viewOptions.showAllDetails ? "checkmark" : "rectangle.expand.vertical", title: "Details")
@@ -580,7 +625,7 @@ final class ClaudeSectionView: NSView {
             rightBarX = densityButton.frame.minX - 5
 
             var chipX = scopeTrack.frame.maxX + 6
-            for button in [coldFilterButton, closeColdButton] where !button.isHidden {
+            for button in [coldFilterButton, closeColdButton, closeAgyButton] where !button.isHidden {
                 let w = button.fittingWidth
                 if chipX + w <= rightBarX {
                     button.frame = NSRect(x: chipX, y: barY + 1, width: w, height: 20)

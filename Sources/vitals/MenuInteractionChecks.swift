@@ -133,6 +133,45 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The second click did not end the cold session and copy its handoff prompt: \(log.ended), \(log.copied.first?.prefix(200) ?? "nothing copied").")
         }
         ClaudeSectionView.closedNote = nil
+
+        // Close all agy asks once, then gives every agy chat to be ended and copies the ways back.
+        ClaudeSectionView.closedAgyNote = nil
+        let chats = model.agySessions
+        var endedAgy: [[String]] = []
+        view.endAllAgy = { sessions, finished in
+            endedAgy.append(sessions.map(\.sessionId))
+            finished(AgySessionExit.AllOutcome(closed: sessions.count, total: sessions.count, server: .stopped))
+        }
+        let working = chats.filter(\.status.isWorking).count
+        let question = "Close all \(chats.count) agy?" + (working > 0 ? " \(working) working" : "")
+        guard chats.count > 1, let closeAgy = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Close all agy chats" }),
+              !closeAgy.isHidden, closeAgy.currentTitle == "Close all \(chats.count) agy" else {
+            throw CommandError.failure("The filter bar did not offer Close all for its agy chats.")
+        }
+        log.copied = []
+        closeAgy.press()
+        view.layoutSubtreeIfNeeded()
+        guard closeAgy.currentTitle == question, closeAgy.frame.width > 0, endedAgy.isEmpty, log.copied.isEmpty else {
+            throw CommandError.failure("One click on Close all agy already ended chats, or did not ask: \(closeAgy.currentTitle).")
+        }
+        closeAgy.press()
+        guard endedAgy == [chats.map(\.sessionId)], log.copied == [model.agyResumeCommands],
+              closeAgy.currentTitle == "Closed \(chats.count) · server stopped" else {
+            throw CommandError.failure("The second click did not close all agy chats: \(endedAgy), \(closeAgy.currentTitle).")
+        }
+        ClaudeSectionView.closedAgyNote = nil
+        let panel = AgentsPanelModel(section: model)
+        panel.copyText = { _ in }
+        panel.endAllAgy = { sessions, finished in
+            endedAgy.append(sessions.map(\.sessionId))
+            finished(AgySessionExit.AllOutcome(closed: 1, total: sessions.count, server: .stillRunning))
+        }
+        panel.closeAllAgyClicked()
+        guard endedAgy.count == 1 else { throw CommandError.failure("One click on Close all agy in the window already ended chats.") }
+        panel.closeAllAgyClicked()
+        guard endedAgy.count == 2, panel.closedAgyNote == "Closed 1 of \(chats.count) · server still runs" else {
+            throw CommandError.failure("Close all agy in the window did not say what is left: \(panel.closedAgyNote ?? "nothing").")
+        }
     }
 
     /// What each place looks like and says, open and closed, and that no other name shows up.

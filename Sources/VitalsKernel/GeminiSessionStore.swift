@@ -319,6 +319,14 @@ public enum GeminiSessionStore {
         return parsed
     }
 
+    /// The server that `daemon/cli-server.json` names, which `agy server stop` ends; nil when it is not running.
+    static func filedServerPID(home: GeminiHome, agyPIDs: [Int32]) -> Int32? {
+        guard let data = try? Data(contentsOf: home.sharedServerURL),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pid = (object["pid"] as? NSNumber)?.int32Value, pid > 1, agyPIDs.contains(pid) else { return nil }
+        return pid
+    }
+
     /// The shared local servers among the running `agy` processes, by pid: those whose command says so, and the one
     /// that `daemon/cli-server.json` names, which comes first. The file alone is not enough: it can be gone or old
     /// while the server lives, and a second home can have a server of its own.

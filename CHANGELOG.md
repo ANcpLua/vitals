@@ -1,5 +1,12 @@
 # Vitals changes
 
+## 2026-12-27
+
+- **Agents: Close all agy.** Alexander closed `agy` chats in the terminal and their cards stayed: on the shared server a chat goes on without its window, and agent-mail keeps it signed in for up to 24 hours.
+  - **The button.** **Close all N agy** stands in the menu and in the **Agents** window. The first click asks and says how many are working. The second closes every `agy` window, signs the chats out of agent-mail, runs `agy server stop`, and copies the commands that open the chats again. It counts every `agy` chat, those a filter hides too.
+  - **What it says afterwards.** How many were closed, and whether the server stopped or still runs.
+  - **Checks.** `selftest` ends stand-in chats and a stand-in server, and leaves another server alone. `menu-overflow-selftest` holds both clicks in the menu and the window. **Not proven yet:** the clicks on the installed app, and stopping the real server through Vitals.
+
 ## 2026-12-26
 
 - **YOU n is gone from the menu bar.** An item in front of Alexander does not always mean that somebody waits, and a count that asks for ticks did not help.

@@ -307,6 +307,20 @@ struct ClaudeSectionModel: Equatable {
     /// Cold non-detached Claude Code sessions eligible for one-click handoff close.
     var coldRows: [AgentSessionRow] { rows.filter(isCold) }
 
+    /// Every `agy` chat of this Mac, helpers and those a filter hides too: what **Close all agy** ends.
+    var agySessions: [GeminiSession] { rows.compactMap(\.gemini).filter { $0.environment == .antigravity } }
+
+    /// The button's words. The question names the chats that would lose a running turn.
+    func closeAllAgyTitle(asking: Bool) -> String {
+        let all = agySessions
+        guard asking else { return "Close all \(all.count) agy" }
+        let working = all.filter(\.status.isWorking).count
+        return "Close all \(all.count) agy?" + (working > 0 ? " \(working) working" : "")
+    }
+
+    /// The commands that open the closed chats again, one line each.
+    var agyResumeCommands: String { agySessions.map(AgySessionExit.resumeCommand).joined(separator: "\n") }
+
     /// The cold ones that Clean leaves out. An agent without a name waits for a role, cold or not, and a main agent
     /// stays while somebody works for it.
     var tuckedRows: [AgentSessionRow] {

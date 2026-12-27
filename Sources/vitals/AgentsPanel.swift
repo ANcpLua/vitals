@@ -17,6 +17,9 @@ final class AgentsPanelModel: ObservableObject {
     @Published var closeColdArmedUntil: Date?
     @Published var closingCold = false
     @Published var closedColdNote: String?
+    @Published var closeAgyArmedUntil: Date?
+    @Published var closingAgy = false
+    @Published var closedAgyNote: String?
     @Published var armedExitKey: String?
     @Published var armedExitUntil: Date?
     @Published var exitingKeys: Set<String> = []
@@ -47,6 +50,11 @@ final class AgentsPanelModel: ObservableObject {
             let outcome = AgySessionExit.end(session)
             DispatchQueue.main.async { finished(outcome) }
         }
+    }
+
+    /// Ends every `agy` chat and the shared server. Replaced by interaction checks.
+    var endAllAgy: @MainActor ([GeminiSession], @escaping @MainActor @Sendable (AgySessionExit.AllOutcome) -> Void) -> Void = { sessions, finished in
+        Task { finished(await OneAtATime.largePrograms.run { AgySessionExit.endAll(sessions) }) }
     }
 
     init(section: ClaudeSectionModel) {
@@ -108,6 +116,23 @@ final class AgentsPanelModel: ObservableObject {
                 self.closedColdNote = "Still running"
             }
             self.closingCold = false
+        }
+    }
+
+    func closeAllAgyClicked() {
+        let all = section.agySessions
+        guard !all.isEmpty, !closingAgy else { return }
+        guard let until = closeAgyArmedUntil, until > Date() else {
+            closeAgyArmedUntil = Date().addingTimeInterval(5)
+            closedAgyNote = nil
+            return
+        }
+        closeAgyArmedUntil = nil
+        closingAgy = true
+        copyText(section.agyResumeCommands)
+        endAllAgy(all) { [weak self] outcome in
+            self?.closedAgyNote = outcome.title
+            self?.closingAgy = false
         }
     }
 
@@ -347,6 +372,31 @@ private struct AgentsBrowser: View {
                 .controlSize(.small)
                 .tint(.blue)
                 .help("Show or hide the details of every agent")
+            }
+
+            let agyCount = store.section.agySessions.count
+            if agyCount > 0 || store.closedAgyNote != nil {
+                HStack(spacing: 8) {
+                    if agyCount > 0 {
+                        let armed = (store.closeAgyArmedUntil ?? .distantPast) > Date()
+                        Button {
+                            store.closeAllAgyClicked()
+                        } label: {
+                            Text(store.closingAgy ? "Closing…" : store.section.closeAllAgyTitle(asking: armed))
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(armed ? .orange : nil)
+                        .disabled(store.closingAgy)
+                        .help("Click twice: closes every agy chat, stops the agy server and copies the commands that reopen the chats")
+                        .accessibilityLabel("Close all agy chats")
+                    }
+                    if let note = store.closedAgyNote {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
             }
 
             let coldCount = store.section.coldRows.count
