@@ -16,9 +16,10 @@
   - **Two rows.** The buttons take two rows instead of three. The menu gets lower only as far as the quotas beside them allow, which are 160 points high with three bars.
   - **Checks.** `selftest` holds which feature stands where and the page button's words. `menu-overflow-selftest` turns the page by press and by keyboard. `vitals launcher-preview DIRECTORY` draws both pages. **Not proven yet:** the clicks on the installed app.
 - **Messages and Mail queue are one page.** Alexander found clicks in **Mail queue** that did nothing and wanted one page without tabs.
-  - **The page.** Write on top, the mail below: **For you** with **Reply**, then the mail between agents, with **Remove**, **Undo**, **Message @agent** and the archive as before. What agents ask you to choose stands at the top while there is something. **Compose**, **Inbox** and **Questions** are no tabs any more, and the button **Mail queue** is gone. **Messages** shows its count.
+  - **The page.** Write on top, the mail below: **For you** with **Reply**, then the mail between agents, with **Remove**, **Undo**, **Message @agent** and the archive as before. What agents ask you to choose stands at the top while there is something. **Compose**, **Inbox** and **Questions** are no tabs any more, and the button **Mail queue** is gone. **Messages** shows its count. The three choices of who gets the message stand on one line.
   - **A fault behind such clicks.** New mail came in at the top of the list and read mail left it, and both moved the rows under the pointer. A click then met another mail, or the one that was selected already, and seemed to do nothing. Shown on the CI runner with clicks while mail arrived; without arrivals 192 of 192 clicks were right. The rows now stay for 3 seconds after the pointer moved over them or a mail was selected. The row of a mail that left meanwhile still opens it.
   - **One lock.** The lock and Command-L hold the whole window in front, also after a restart. Escape closes it, and a begun text is kept.
+  - **Test queue.** **For you** shows one invented question then, and Alexander's own mail stays out of the window. **Reply** to it ticks nobody.
   - **Unchanged:** `vitals mail-queue` and the relay's tool print what they printed.
   - **Checks.** `menu-overflow-selftest` holds the rows, the mailbox with **Reply** and the keyboard. **Not proven yet:** the clicks on the installed app, and whether this was the fault Alexander met.
 - **I have time replaces Waiting for you.** Alexander read long lines with commits and addresses and could not see where their help counts most. The board says it in their words and in the order that helps.
@@ -36,6 +37,14 @@
   - **The change.** The snapshot names each list with a tag of its content and holds none. The relay (`658ec7b`, delivered on 2026-12-27 at 15:59) keeps what it has from the link before, also after a break halfway, and asks for the rest. Lists go out in frames of about 256 KB, so answers get through between them. A deleted list is named, and taken off the relay's mirror. Web chats see what they saw before, the activity of finished lists included; while lists are under way the relay says so instead of showing a part.
   - **An older relay** says nothing of `checklist_changes` and gets all lists with each change, as before. Right after a connect it shows web chats no lists until that frame has come.
   - **Turned off.** The relay hides the lists at once and clears them ten minutes later. Until then they wait for the next link.
+  - **Measured on the installed app**, with 328 lists on 2026-12-27:
+
+    | What leaves the Mac | Before | After |
+    | --- | --- | --- |
+    | one changed line | 5.8 MB | about 20 KB, the link's other traffic in those seconds included |
+    | the first minute after a restart | 20.8 MB (2026-12-26) | 0.17 MB |
+
+    The first start of the new version still sent every list once (6.4 MB), because the relay had no tags for them yet.
   - **Checks.** `hosted-agents-selftest` plays both kinds of relay: what it lacks, a change before it answered, one change alone, a break with a deletion meanwhile, and all lists for the older one. The relay's own tests cover the other side.
 - **Agents: Close all agy.** Alexander closed `agy` chats in the terminal and their cards stayed: on the shared server a chat goes on without its window, and agent-mail keeps it signed in for up to 24 hours.
   - **The button.** **Close all N agy** stands in the menu and in the **Agents** window. The first click asks and says how many are working. The second closes every `agy` window, signs the chats out of agent-mail, runs `agy server stop`, and copies the commands that open the chats again. It counts every `agy` chat, those a filter hides too.

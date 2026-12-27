@@ -73,6 +73,12 @@ enum AgentMailPanelChecks {
         model.readInbox()
         try wait { !model.reading }
         guard model.inbox.count == 1 else { throw CommandError.failure("Tracked request duplicated on refresh.") }
+        let own = noMail(), invented = MailQueueModel(
+            store: MailQueueStore(url: URL(fileURLWithPath: "/var/empty/mail.sqlite")), isTestQueue: true)
+        let pages = [AgentMailPanel(model: model, mail: own), AgentMailPanel(model: model, mail: invented)]
+        guard pages.count == 2, own.inbox.count == 1, invented.inbox.isEmpty else {
+            throw CommandError.failure("A test queue shows Alexander's own mail, or the real page does not.")
+        }
         model.beginReply(model.inbox[0])
         model.draft = "Test body"
         model.send()
@@ -175,15 +181,24 @@ enum AgentMailPanelChecks {
         model.send()
         try wait { !model.sending }
         model.draft = "Going to sleep. Work on without me and put what needs me on a Human line."
-        let panel = AgentMailPanel(model: model, mail: noMail())
+        // The page as it is on a working day: agents above, Alexander's own mail and the agents' below.
+        let mail = MailQueueModel(store: MailQueueStore(url: try MailQueueFixture.write(to: directory.appendingPathComponent("mail"), numbered: true)),
+                                  isTestQueue: true, hold: .zero)
+        let panel = AgentMailPanel(model: model, mail: mail)
         panel.alphaValue = 0
         defer { panel.close() }
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         panel.orderFrontRegardless()
+        mail.onOpen()
+        try wait { mail.loaded }
+        let question = AgentMailModel.InboxRow(message: AgentMailMessage(from: "claude-example-0b", text: "Which sample shall I take?",
+                                                                         replyID: "sample-request", inReplyTo: nil))
+        mail.inbox = [question]
+        mail.selection = question.selectionID
         var names: [String] = []
         for (name, appearance) in [("message-agents", NSAppearance.Name.darkAqua), ("message-agents-light", .aqua)] {
             panel.appearance = NSAppearance(named: appearance)
-            panel.setContentSize(NSSize(width: 860, height: 980))
+            panel.setContentSize(NSSize(width: 860, height: 900))
             settle(0.8)
             guard let content = panel.contentView,
                   let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }
