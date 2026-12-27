@@ -75,6 +75,8 @@ final class AgentMailModel: ObservableObject {
     private var prefilled: String?
     /// The text the window put there is a whole message and can go out as it is.
     private var prefilledIsWhole = false
+    /// What the window said about whom that text reaches.
+    private var prefilledNote: String?
     /// The request that a draft from before a restart answers, until the inbox has been read.
     private var awaitedReply: String?
     var onRoster: (([AgentMailPeer]) -> Void)?
@@ -112,6 +114,9 @@ final class AgentMailModel: ObservableObject {
                 awaitedReply = nil
                 chosen = nil
                 prefilled = nil
+                // The line about whom a prefilled message reaches is about that text.
+                if let prefilledNote, delivery == prefilledNote { delivery = nil }
+                prefilledNote = nil
                 keepDraft()
             } else {
                 draftChanged()
@@ -306,6 +311,7 @@ final class AgentMailModel: ObservableObject {
         toAll = false
         draft = reference
         prefilled = reference
+        prefilledNote = delivery
         prefilledIsWhole = whole
         if let asksReply { requestReply = asksReply }
         chosen = peer?.name
