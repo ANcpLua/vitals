@@ -21,6 +21,13 @@ func runLauncherChecks() {
            "a menu that lies within its screen was made narrower")
     expect(MenuFit.widthLimit(menuLeft: 1300, menuRight: 1688, screenRight: 1470, least: 388) == 388,
            "a menu was made narrower than its one column")
+    // The agents' columns leave room for the quotas (202), the Agents header (68) and Quit, on the built-in
+    // display as on a large one.
+    for screen in [923.0, 1121] {
+        let board = MenuFit.boardLimit(screenHeight: screen, above: 270)
+        expect(board + 270 + MenuFit.chrome == screen, "the agents' columns push Quit off a screen of \(screen) points")
+    }
+    expect(MenuFit.boardLimit(screenHeight: 300, above: 270) == MenuFit.leastBoard, "a low screen leaves no agent to see")
     for tone in LauncherStatus.Tone.allCases where tone != .neutral {
         expect(tone.mark != nil, "the tone \(tone.rawValue) has no mark, so its colour would be the only sign")
     }
