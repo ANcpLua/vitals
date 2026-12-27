@@ -160,6 +160,17 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The second click did not close all agy chats: \(endedAgy), \(closeAgy.currentTitle).")
         }
         ClaudeSectionView.closedAgyNote = nil
+        // In the narrowest menu of two columns it still has room beside the cold buttons, with its question too.
+        let narrow = ClaudeSectionView(model: model, width: 674)
+        guard let narrowAgy = narrow.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Close all agy chats" }) else {
+            throw CommandError.failure("The narrow menu has no Close all agy.")
+        }
+        for step in ["closed", "asking"] {
+            narrow.needsLayout = true
+            narrow.layoutSubtreeIfNeeded()
+            guard narrowAgy.frame.width > 0 else { throw CommandError.failure("Close all agy has no room in the narrow menu while \(step).") }
+            if step == "closed" { narrowAgy.press() }
+        }
         let panel = AgentsPanelModel(section: model)
         panel.copyText = { _ in }
         panel.endAllAgy = { sessions, finished in
