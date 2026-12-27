@@ -158,6 +158,12 @@ func runScanPaceChecks() {
           ScanPace.pause(menuOpenFor: .seconds(20)) == ScanPace.window else {
         fail("scan pace: a menu that is looked at reads as seldom as a window, or one left open as often as at first")
     }
+    // agent-mail's database: read at once after a quiet second, and once a second while agents write all the time.
+    func mail(_ since: Duration?) -> Duration { ScanPace.next(burst: .milliseconds(60), apart: ScanPace.mail, sinceLast: since) }
+    guard mail(nil) == .milliseconds(60), mail(.seconds(5)) == .milliseconds(60), mail(.milliseconds(300)) == .milliseconds(700),
+          mail(.milliseconds(990)) == .milliseconds(60) else {
+        fail("scan pace: the mail database is read too often, or a change after a quiet second waits")
+    }
     // A change every 100 ms for a minute.
     var last: Duration?
     var next: Duration?

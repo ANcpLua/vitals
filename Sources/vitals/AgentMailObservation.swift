@@ -481,6 +481,7 @@ final class AgentMailObservation {
     private let includeInbox: Bool
     private let includeBridgeChanges: Bool
     private let coalesce: Duration
+    private let apart: Duration
     private let changed: (MailRosterReading.Change?, Bool) -> Void
     private var watches: [String: DispatchSourceFileSystemObject] = [:]
     private var pending: Task<Void, Never>?
@@ -488,15 +489,17 @@ final class AgentMailObservation {
     private var dirty = false
     private var previous: MailDatabase.Signature?
     private var firstInspection = true
+    private var lastReading: ContinuousClock.Instant?
     private var running = false
 
     init(database: MailDatabase, includeInbox: Bool = true, includeBridgeChanges: Bool = false,
-         coalesce: Duration = .milliseconds(60), changed: @escaping (MailRosterReading.Change?, Bool) -> Void) {
+         coalesce: Duration = .milliseconds(60), apart: Duration = ScanPace.mail, changed: @escaping (MailRosterReading.Change?, Bool) -> Void) {
         self.database = database
         self.reader = MailDatabaseReader(url: database.url)
         self.includeInbox = includeInbox
         self.includeBridgeChanges = includeBridgeChanges
         self.coalesce = coalesce
+        self.apart = apart
         self.changed = changed
     }
 
@@ -505,6 +508,7 @@ final class AgentMailObservation {
 
     func start() {
         firstInspection = true
+        lastReading = nil
         running = true
         schedule()
     }
@@ -528,8 +532,10 @@ final class AgentMailObservation {
         pending = Task { [weak self] in
             guard let self else { return }
             repeat {
-                // One coalescing delay per burst, with a bounded first response.
-                try? await Task.sleep(for: coalesce)
+                // One coalescing delay per burst, with a bounded first response. What changes during the wait belongs
+                // to this reading and does not put it off.
+                let wait = ScanPace.next(burst: coalesce, apart: apart, sinceLast: lastReading.map { $0.duration(to: .now) })
+                try? await Task.sleep(for: wait, tolerance: wait / 10)
                 guard !Task.isCancelled else { return }
                 dirty = false
                 reconcileWatches()
@@ -545,6 +551,7 @@ final class AgentMailObservation {
                     Task.detached(priority: .utility) { reader.close() }
                     return
                 }
+                lastReading = .now
                 if let snapshot {
                     let roster = snapshot.roster.change(since: previous?.roster)
                     let inbox = includeInbox && (previous == nil || !snapshot.incoming.isSubset(of: previous?.incoming ?? []))

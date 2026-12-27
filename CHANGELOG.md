@@ -2,6 +2,10 @@
 
 ## 2026-12-27
 
+- **Vitals reads agent-mail's database once a second at most.** Each tool call of each agent writes there, and Vitals read all of it after each write. In ten minutes of use that was about half of Vitals' own CPU time, 3.1 % of a core.
+  - **The first change after a quiet second** is read at once, as before. While agents write all the time, a turn, a mail to Alexander and a mail to a web chat can show up to a second later. A new name still shows within three seconds.
+  - **Checklists.** After a change the relay link read all lists twice, now once, and a list that did not change is no longer opened.
+  - **Checks.** `selftest` holds the distance, and the mail panel's selftest that writes without a pause do not put a reading off. **Not measured yet:** the CPU time on the installed app.
 - **The keys can be changed.** Alexander asked how to change them and wants agents to reach them as well.
   - **Hotkeys**, a new button on page 2: click a window's row, press the new keys, done. Keys that another window, drawing on the screen or macOS has are refused with the reason. Escape, Delete, **Undo** and **Reset all hotkeys** lead back.
   - **`vitals hotkeys`** prints them as before, now with the name each window has for `set`, and takes `free`, `set`, `reset` and `undo`. The running app follows at once.

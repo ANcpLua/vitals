@@ -827,7 +827,8 @@ enum AgentMailPanelChecks {
             database: MailDatabase(url: db),
             includeInbox: false,
             includeBridgeChanges: true,
-            coalesce: .milliseconds(60)
+            coalesce: .milliseconds(60),
+            apart: .zero
         ) { roster, bridge in
             if roster != nil { rosterCalls += 1 }
             if bridge { bridgeCalls += 1 }
@@ -893,6 +894,30 @@ enum AgentMailPanelChecks {
         try wait { bridgeCalls == 4 }
 
         try checkIdlePeerLivenessObservation(in: directory)
+
+        // Agents that write all the time: the readings keep their distance, and none is put off by the next write.
+        var busy: [Date] = []
+        let crowd = AgentMailObservation(database: MailDatabase(url: db), includeInbox: false, apart: .milliseconds(500)) { roster, _ in
+            if roster != nil { busy.append(.now) }
+        }
+        crowd.start()
+        defer { crowd.stop() }
+        try wait { busy.count == 1 }
+        let begun = Date()
+        var turn = 0
+        while Date().timeIntervalSince(begun) < 3 {
+            turn += 1
+            try execute("UPDATE peers SET name='turn-\(turn)'")
+            let pause = Date().addingTimeInterval(0.03)
+            try wait { Date() >= pause }
+        }
+        guard (3...7).contains(busy.count - 1) else {
+            throw CommandError.failure("Three seconds of writes were read \(busy.count - 1) times, not about six times.")
+        }
+        // The last write is read as well.
+        try execute("UPDATE peers SET name='last'")
+        let count = busy.count
+        try wait { busy.count > count }
     }
 
     private static func checkIdlePeerLivenessObservation(in directory: URL) throws {
@@ -924,7 +949,8 @@ enum AgentMailPanelChecks {
             database: MailDatabase(url: db),
             includeInbox: false,
             includeBridgeChanges: false,
-            coalesce: .milliseconds(60)
+            coalesce: .milliseconds(60),
+            apart: .zero
         ) { roster, _ in
             if roster != nil { rosterCalls += 1 }
             if roster == .names { names += 1 }

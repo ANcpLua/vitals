@@ -107,7 +107,8 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     private let monitor = NWPathMonitor()
     private var checklistWatch: DispatchSourceFileSystemObject?
     private lazy var rosterWatch = AgentMailObservation(
-        database: database, includeInbox: false, includeBridgeChanges: true, coalesce: .milliseconds(250)
+        database: database, includeInbox: false, includeBridgeChanges: true, coalesce: .milliseconds(250),
+        apart: min(ScanPace.mail, rosterPause)
     ) { [weak self] roster, bridgeChanged in
         guard let self else { return }
         switch roster {
@@ -123,7 +124,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
         }
     }
     /// Both run all day. agent-mail is started for a name, a role or a sign-out only; who works and who waits is read
-    /// from its database. Mail does not wait for either.
+    /// from its database. Mail waits for neither, only for the next reading, a second at most.
     private lazy var namesPace = Paced { [rosterPause] in min(ScanPace.names, rosterPause) } action: { [weak self] in
         self?.connection?.mark(.roster)
     }
@@ -489,7 +490,8 @@ private final class HostedAgentsConnection {
                     } catch {
                         HostedAgentsLink.log.error("Checklist bridge action failed: \(error.localizedDescription, privacy: .public)")
                     }
-                    try await sendChecklists((try? await loadChecklists()) ?? lists)
+                    // What the bridge changed in a list, the watch reports as the next change.
+                    try await sendChecklists(lists)
                 }
                 if !changes.isDisjoint(with: [.roster, .states]) {
                     let peers = try await reachablePeers(named: changes.contains(.roster))
