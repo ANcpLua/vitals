@@ -44,7 +44,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
-| Sketch | nothing: it switches Sketch on and off, and the menu stays open | whether Sketch is on |
+| Sketch | the sketch pad, for arrows and right angles | whether drawing on the screen is on |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -539,8 +539,7 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 
 ## Sketch
 
-Press **Sketch** in the menu, or Control+Option+H anywhere, to show an agent what you mean on the
-screen. While Sketch is on, dragging with the **right mouse button** draws, over every app, over the
+Press Control+Option+H anywhere to show an agent what you mean on the screen. While Sketch is on, dragging with the **right mouse button** draws, over every app, over the
 Vitals windows and over the open Vitals menu. Everything else is as it was: left clicks, scrolling and
 the keyboard go to the apps, and a short right click opens their menus. The same press switches Sketch
 off again and throws away what was not finished with **Done**. After a restart of Vitals it is off.
@@ -563,6 +562,15 @@ A click on a button of the bar closes an open menu, as every click beside a menu
 it open, so a picture of a menu is finished with Control+Option+Return. The pen starts with pink, which
 reads best on the dark ground of a picture without a photo, and a stroke keeps the colour it began with.
 A colour has no meaning of its own: the text names it as a word.
+
+**The sketch pad.** The **Sketch** button in the menu opens a window of paper that stays open until it is
+closed. **Arrow** (A) and **Right angle** (R) put a shape on it. The right mouse button moves a shape by its
+lines and draws on empty paper; the left one also moves a shape, and moves the window by empty paper. The
+white dot at the end of the selected shape turns it and changes its length. Scrolling or pinching over a
+shape, **Bigger** (+) and **Smaller** (−) change its size without a largest one, the arrow keys move it and
+**Remove** (⌫) takes it away. **Lock position** keeps the window in its place; its size can still be changed. **Copy**
+puts the paper on the clipboard, as a picture and in words. **Draw on screen** is the same switch as
+Control+Option+H. Nothing on the paper is saved: it lasts until **Clear** or until Vitals ends.
 
 The mouse button is taken by a small app of its own, `~/Applications/Vitals Sketch.app`
 ([sketch-mouse](sketch-mouse/main.c)). It runs only while Sketch is on. Since macOS 27.3 an app that takes a
