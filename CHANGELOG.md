@@ -1,5 +1,12 @@
 # Vitals changes
 
+## 2026-12-27
+
+- **The guard ends a wild window after two minutes, not sometimes after four.** Its check failed twice in one CI run on 2026-12-26 and passed in the next. The window was held to its share all the time, only its end came late. The guard is not switched on yet.
+  - **A little saved counted as recovery.** A pause ends with 36 ms in the purse. If the first pause had begun a little below zero and the guard then looked a second or more late, the two minutes began again.
+  - **The end could reach nobody.** It could fall into one of the short turns in which no window is held, and then the two minutes began again as well.
+  - **Checks.** `check` plays 2000 windows beside a guard that looks late, and fails without either half of the change.
+
 ## 2026-12-26
 
 - **YOU n is gone from the menu bar.** An item in front of Alexander does not always mean that somebody waits, and a count that asks for ticks did not help.
