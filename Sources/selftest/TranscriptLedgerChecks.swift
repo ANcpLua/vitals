@@ -360,7 +360,51 @@ func runTranscriptLedgerChecks() {
             fail("agy transcript and nested subagent discovery mismatch: \(loaded)")
         }
         GeminiSessionStore.clearCaches()
-        print("ok    transcript ledger: /rename, /compact, multi-.jsonl grouping, resume, PID reuse, store no-op, agy full+subagents")
+
+        // 8. The chats of the shared agy server have one process and stay apart. A chat in a terminal of its own
+        //    keeps the file from before /clear.
+        func helper(_ id: String, of parent: String, depth: Int = 1) -> SubagentTranscript {
+            SubagentTranscript(id: id, label: id, parentSessionId: parent, path: temp.appendingPathComponent("\(id).jsonl").path, depth: depth)
+        }
+        func chat(_ id: String, helpers: [SubagentTranscript] = [], shared: Bool = true) -> GeminiSession {
+            GeminiSession(environment: .antigravity, sessionId: id, pid: 900, title: "title of \(id)", status: .idle,
+                          processStartedAt: t0, subagents: helpers, isSharedServer: shared)
+        }
+        func see(_ session: GeminiSession, in ledger: inout TranscriptEntityLedger) -> AgentTranscriptGroup {
+            let file = TranscriptLink(sessionId: session.sessionId, path: temp.appendingPathComponent("\(session.sessionId).jsonl").path,
+                                      firstSeenAt: t0, modifiedAt: t0, knownTitle: session.title, isCurrent: true)
+            return ledger.record(AgentTranscriptObservation(agy: session, currentFile: file, observedAt: t0))
+        }
+        func names(_ group: AgentTranscriptGroup) -> [String] { group.allPaths.map { URL(fileURLWithPath: $0).lastPathComponent } }
+        let one = chat("one", helpers: [helper("one-a", of: "one"), helper("one-b", of: "one-a", depth: 2)]), two = chat("two")
+        var served = TranscriptEntityLedger()
+        guard names(see(one, in: &served)) == ["one.jsonl", "one-a.jsonl", "one-b.jsonl"], names(see(two, in: &served)) == ["two.jsonl"],
+              served.entities.count == 2 else {
+            fail("two chats of one agy server share their transcripts: \(served.entities)")
+        }
+        var terminal = TranscriptEntityLedger()
+        _ = see(chat("before", shared: false), in: &terminal)
+        guard names(see(chat("after", shared: false), in: &terminal)) == ["after.jsonl", "before.jsonl"] else {
+            fail("an agy chat in its own terminal lost its earlier transcript")
+        }
+
+        // 9. A ledger in which they were mixed: each running chat gets its own files back, and the file of a chat
+        //    that is gone stays in the ledger.
+        var mixed = TranscriptEntityLedger()
+        for old in [chat("gone", shared: false), chat("one", helpers: one.subagents, shared: false), chat("two", shared: false)] { _ = see(old, in: &mixed) }
+        let before = Set(mixed.entities.flatMap { $0.files.map(\.path) + $0.subagents.map(\.path) })
+        guard mixed.entities.count == 1, before.count == 5 else { fail("the mixed ledger of this check is not mixed") }
+        let apart = [see(chat("one"), in: &mixed), see(two, in: &mixed)]
+        guard apart.map(names) == [["one.jsonl", "one-a.jsonl", "one-b.jsonl"], ["two.jsonl"]],
+              apart.map(\.stickyCustomTitle) == ["title of one", "title of two"],
+              mixed.entities.count == 3, mixed.entities[0].files.map(\.sessionId) == ["gone"], mixed.entities[0].stickyCustomTitle == "title of gone",
+              Set(mixed.entities.flatMap { $0.files.map(\.path) + $0.subagents.map(\.path) }) == before else {
+            fail("mixed agy transcripts did not come apart without a loss: \(mixed.entities)")
+        }
+        let settled = mixed
+        _ = [see(chat("one"), in: &mixed), see(two, in: &mixed)]
+        guard mixed == settled else { fail("a second scan changed transcripts that were apart already") }
+        print("ok    transcript ledger: /rename, /compact, multi-.jsonl grouping, resume, PID reuse, store no-op, agy full+subagents, chats of one agy server apart")
     } catch {
         fail("transcript ledger fixture error: \(error)")
     }

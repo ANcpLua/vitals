@@ -6,10 +6,10 @@ import VitalsMCP
 /// Lists servers for the home directory and live session projects. Tool lists
 /// come from the cache until the user explicitly probes a server.
 @MainActor
-final class MCPMenu: NSObject {
+final class MCPMenu: NSObject, NSMenuDelegate {
     var onChange: (() -> Void)?
 
-    private let claudeHome = ClaudeHome()
+    private let claudeHome: ClaudeHome
     private var snapshot: MCPSnapshot
     private var cache: MCPToolCache
     private let copyText: @MainActor (String) -> Void
@@ -58,16 +58,17 @@ final class MCPMenu: NSObject {
         }
     }
 
-    init(snapshot: MCPSnapshot = .empty, cache: MCPToolCache = .load(),
+    init(snapshot: MCPSnapshot = .empty, cache: MCPToolCache = .load(), home: ClaudeHome = ClaudeHome(),
          copyText: @escaping @MainActor (String) -> Void = Clipboard.copy) {
         self.snapshot = snapshot
         self.cache = cache
+        claudeHome = home
         self.copyText = copyText
         super.init()
     }
 
     func reload(sessionDirectories: [String]) {
-        snapshot = MCPConfigStore.load(sessionDirectories: sessionDirectories)
+        snapshot = MCPConfigStore.load(home: claudeHome, sessionDirectories: sessionDirectories)
     }
 
     func discardViews() {
@@ -112,8 +113,22 @@ final class MCPMenu: NSObject {
     }
 
     private func submenu(for server: MCPServer) -> NSMenu {
-        let submenu = NSMenu()
+        let submenu = NSMenu(title: server.id)
         submenu.appearance = NSAppearance(named: .darkAqua)
+        submenu.delegate = self
+        fill(submenu, for: server)
+        return submenu
+    }
+
+    /// A server's choices say what is true when they open: the window keeps its rows, and a choice made before or a
+    /// finished probe changes what the next click has to do.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let server = snapshot.servers.first(where: { $0.id == menu.title }) else { return }
+        fill(menu, for: server)
+    }
+
+    private func fill(_ submenu: NSMenu, for server: MCPServer) {
+        submenu.removeAllItems()
         let tools = cache.tools[server.name]
         let copy = copyText
         submenu.addItem(action("Copy line with callable tools", color: Palette.primary) { [weak self] in
@@ -152,6 +167,7 @@ final class MCPMenu: NSObject {
                     Printer.err("mcp toggle: \(error)")
                 }
                 self.reload(sessionDirectories: self.snapshot.projects)
+                self.updateRows()
                 self.onChange?()
             }
             item.toolTip = status == .pluginOff
@@ -174,7 +190,6 @@ final class MCPMenu: NSObject {
             submenu.addItem(.separator())
             submenu.addItem(.label("last probe failed: \(error)", color: Palette.coral))
         }
-        return submenu
     }
 
     private func action(_ title: String, color: NSColor, _ handler: @escaping @MainActor () -> Void) -> NSMenuItem {
@@ -220,12 +235,12 @@ private final class MCPActionBox: NSObject {
 }
 
 extension MCPConfigStore {
-    nonisolated static func load(sessionDirectories: [String]) -> MCPSnapshot {
+    nonisolated static func load(home: ClaudeHome = ClaudeHome(), sessionDirectories: [String]) -> MCPSnapshot {
         var projects = [FileManager.default.homeDirectoryForCurrentUser.path]
         for directory in sessionDirectories where !projects.contains(directory) {
             projects.append(directory)
         }
-        return load(home: ClaudeHome(), projects: projects)
+        return load(home: home, projects: projects)
     }
 }
 

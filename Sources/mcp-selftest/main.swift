@@ -96,6 +96,21 @@ let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"too
 expect(MCPProbe.findResponse(id: 2, in: sse).flatMap(MCPProbe.parseToolsResult)?.map(\.name) == ["t"], "SSE data line not parsed")
 expect(MCPProbe.findResponse(id: 2, in: "{\"id\":1}\nnot json\n") == nil, "wrong id must not match")
 
+// A real process: one that answers, one that ends without an answer, and one that says nothing.
+func probe(_ command: String, _ arguments: [String], timeout: TimeInterval) -> Result<[MCPTool], MCPProbeError> {
+    MCPProbe.tools(of: MCPServer(name: "fixture", scope: .user, transport: .stdio(command: command, arguments: arguments, environment: [:]),
+                                 workingDirectory: nil, status: [:]), timeout: timeout)
+}
+let takesAll = "read -r a; read -r b; read -r c; "
+let answered = probe("/bin/sh", ["-c", takesAll + #"echo '{"id":1}'; sleep 0.2; echo '{"id":2,"result":{"tools":[{"name":"t"}]}}'; sleep 30"#], timeout: 20)
+expect(answered == .success([MCPTool(name: "t", description: "")]), "a server that answers was not read: \(answered)")
+let ended = probe("/bin/sh", ["-c", takesAll], timeout: 20)
+expect(ended == .failure(.badResponse("server exited before answering tools/list")), "a server that ended without an answer reads \(ended)")
+let silentSince = Date()
+let silent = probe("/bin/sleep", ["30"], timeout: 0.25)
+expect(silent == .failure(.timeout) && Date().timeIntervalSince(silentSince) < 10,
+       "a silent server held the probe for \(Date().timeIntervalSince(silentSince)) s: \(silent)")
+
 // Cache round trip.
 do {
     let cacheURL = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mcp-selftest-\(UUID().uuidString)/mcp-tools.json")

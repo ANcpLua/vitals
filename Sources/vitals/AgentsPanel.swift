@@ -57,8 +57,25 @@ final class AgentsPanelModel: ObservableObject {
         Task { finished(await OneAtATime.largePrograms.run { AgySessionExit.endAll(sessions) }) }
     }
 
+    /// How long a first click waits for the second one. Shorter in the interaction checks.
+    var askingTime: TimeInterval = 5
+
     init(section: ClaudeSectionModel) {
         self.section = section
+    }
+
+    /// Takes back every question whose time is over. Without this the window showed it until something else changed.
+    private func forgetQuestionsInTime() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + askingTime + 0.1) { [weak self] in
+            guard let self else { return }
+            let now = Date()
+            if let until = closeColdArmedUntil, until <= now { closeColdArmedUntil = nil }
+            if let until = closeAgyArmedUntil, until <= now { closeAgyArmedUntil = nil }
+            if let until = armedExitUntil, until <= now {
+                armedExitKey = nil
+                armedExitUntil = nil
+            }
+        }
     }
 
     var displayedRows: [AgentSessionRow] {
@@ -100,8 +117,9 @@ final class AgentsPanelModel: ObservableObject {
         let cold = section.coldRows.compactMap(\.session)
         guard !cold.isEmpty, !closingCold else { return }
         guard let until = closeColdArmedUntil, until > Date() else {
-            closeColdArmedUntil = Date().addingTimeInterval(5)
+            closeColdArmedUntil = Date().addingTimeInterval(askingTime)
             closedColdNote = nil
+            forgetQuestionsInTime()
             return
         }
         closeColdArmedUntil = nil
@@ -123,11 +141,9 @@ final class AgentsPanelModel: ObservableObject {
         let all = section.agySessions
         guard !all.isEmpty, !closingAgy else { return }
         guard let until = closeAgyArmedUntil, until > Date() else {
-            closeAgyArmedUntil = Date().addingTimeInterval(5)
+            closeAgyArmedUntil = Date().addingTimeInterval(askingTime)
             closedAgyNote = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.1) { [weak self] in
-                if let until = self?.closeAgyArmedUntil, until <= Date() { self?.closeAgyArmedUntil = nil }
-            }
+            forgetQuestionsInTime()
             return
         }
         closeAgyArmedUntil = nil
@@ -148,7 +164,8 @@ final class AgentsPanelModel: ObservableObject {
         guard isExitArmed(for: key) else {
             exitLeaves = leftBehind(row)
             armedExitKey = key
-            armedExitUntil = Date().addingTimeInterval(5)
+            armedExitUntil = Date().addingTimeInterval(askingTime)
+            forgetQuestionsInTime()
             return
         }
         armedExitKey = nil
