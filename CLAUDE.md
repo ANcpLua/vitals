@@ -124,7 +124,11 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   A window of the selftest writes nothing there (since 2026-12-27); before, the gate that runs ahead
   of an install left lines of its own, so compare a line's process number with `pgrep -x vitals`.
   On 2026-12-27 at 19:50 the installed app, by its process number, wrote there after a restart that
-  the window was key and the text had the keyboard; a letter typed then was not tried. On 2026-12-26 at 07:22 a click and seven typed characters meant
+  the window was key and the text had the keyboard; a letter typed then was not tried. At 22:25 another
+  session opened the window by its button and by ⌃⇧M and typed a letter without a click, which stood
+  in the text. The log has the two openings: `first responder SwiftUIOutlineListView` at the opening,
+  which names a list's type and not which list, and `PlatformTextView` with `focus in text true` 2
+  seconds later. On 2026-12-26 at 07:22 a click and seven typed characters meant
   for **Message agents** went to a Finder window that covered it. The first character was a space,
   which opens Quick Look there, the letters moved Finder's selection, and a private document of
   Alexander's very likely opened as a preview. Before a proof types, it clicks the window's title
