@@ -258,7 +258,12 @@ func runXClipChecks() async throws {
         ytDlpBytes: mp4Bytes
     )
 
-    let store = XClipStore(archiveRoot: tempRoot, transport: transport)
+    // Name and mail stand only in the global settings of this invented home.
+    let tempHome = tempRoot.appendingPathExtension("home")
+    defer { try? FileManager.default.removeItem(at: tempHome) }
+    try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
+    try Data("[user]\n\tname = Selftest\n\temail = selftest@example.invalid\n".utf8).write(to: tempHome.appendingPathComponent(".gitconfig"))
+    let store = XClipStore(archiveRoot: tempRoot, transport: transport, homeDirectory: tempHome)
     let fixedNow = Date(timeIntervalSince1970: 1_797_642_000)
 
     // Clip 1: X Article
@@ -422,9 +427,6 @@ func runXClipChecks() async throws {
         return p.terminationStatus
     }
     expect(runGit(["init", "-q"]) == 0, "git init failed")
-    expect(runGit(["config", "user.name", "Selftest"]) == 0, "git config user.name failed")
-    expect(runGit(["config", "user.email", "selftest@example.invalid"]) == 0, "git config user.email failed")
-    expect(runGit(["config", "commit.gpgsign", "false"]) == 0, "git config gpgsign failed")
 
     let syncResult = await store.syncGit(
         folderName: postResult.folderName,
@@ -437,16 +439,21 @@ func runXClipChecks() async throws {
         fail("x-clips: expected no-remote warning after local commit, got \(syncResult)")
     }
 
-    let lsFiles = Process()
-    lsFiles.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    lsFiles.arguments = ["ls-files"]
-    lsFiles.currentDirectoryURL = tempRoot
-    let pipe = Pipe()
-    lsFiles.standardOutput = pipe
-    try lsFiles.run()
-    lsFiles.waitUntilExit()
-    let tracked = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        .split(whereSeparator: \.isNewline).map(String.init)
+    func gitLines(_ args: [String]) throws -> [String] {
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = args
+        git.currentDirectoryURL = tempRoot
+        let pipe = Pipe()
+        git.standardOutput = pipe
+        try git.run()
+        git.waitUntilExit()
+        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .split(whereSeparator: \.isNewline).map(String.init)
+    }
+    let author = try gitLines(["log", "-1", "--format=%an <%ae>"])
+    expect(author == ["Selftest <selftest@example.invalid>"], "the clip was not committed with the global name and mail: \(author)")
+    let tracked = try gitLines(["ls-files"])
     expect(tracked.contains("INDEX.md"), "INDEX.md not committed")
     expect(tracked.contains(".gitignore"), ".gitignore not committed")
     expect(tracked.contains("clips/\(postResult.folderName)/post.md"), "post.md not committed")

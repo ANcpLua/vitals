@@ -399,6 +399,10 @@ final class ClaudeSectionView: NSView {
             Self.closedNote = nil
             applyFilterBar()
             needsLayout = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.1) { [weak self] in
+                self?.applyFilterBar()
+                self?.needsLayout = true
+            }
             return
         }
         closeArmedUntil = nil
@@ -1123,6 +1127,11 @@ final class AgentCardView: NSView {
             armed = (key, Date().addingTimeInterval(5))
             exitLeaves = leftBehind(row)
             showExitState(key: key)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.1) { [weak self] in
+                guard let self, let armed = self.armed, armed.until <= Date() else { return }
+                self.armed = nil
+                if self.exitKey == armed.key { self.showExitState(key: armed.key) }
+            }
             return
         }
         self.armed = nil
