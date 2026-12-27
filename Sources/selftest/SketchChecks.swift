@@ -196,6 +196,53 @@ func runSketchChecks() {
         && LauncherStatus.sketch(.on).badge != nil && LauncherStatus.sketch(.off).badge != nil,
            "the menu's button must say on or off, as a mark and in words")
 
+    // The pad: a shape is taken by its lines, moved, turned by its end and scaled in any step.
+    var pad = SketchPad()
+    pad.add(.arrow, width: 600, height: 400)
+    expect(pad.selected == 0 && pad.items[0].start == point(240, 240) && pad.items[0].end == point(360, 160),
+           "a new arrow must stand in the middle and be selected, it goes from \(pad.items[0].start) to \(pad.items[0].end)")
+    expect(!pad.press(point(100, 100), draws: false) && pad.selected == nil, "the left button on empty paper must leave the window to be moved")
+    expect(pad.press(point(300, 200), draws: true) && pad.selected == 0, "a press on its line must take the arrow")
+    pad.drag(to: point(310, 220))
+    pad.drag(to: point(320, 190))
+    pad.release()
+    pad.drag(to: point(0, 0))
+    expect(pad.items[0].start == point(260, 230) && pad.items.count == 1, "a drag must move the arrow until the button is let go")
+    expect(pad.press(pad.items[0].end, draws: true), "a press on the end of the selected shape must take its handle")
+    pad.drag(to: point(260, 130))
+    pad.drag(to: point(262, 228))
+    pad.release()
+    expect(pad.items[0].start == point(260, 230) && pad.items[0].end == point(260, 130), "the handle must turn the arrow and never make it too small")
+    pad.scale(by: 250)
+    expect(abs(pad.items[0].length - 25_000) < 0.01, "there must be no largest size, the arrow is \(pad.items[0].length) long")
+    pad.scale(by: 0.004)
+    expect(abs(pad.items[0].length - 100) < 0.01 && abs(pad.items[0].start.y - 230) < 0.01, "scaling back must give the same arrow")
+    pad.scale(by: 0.000_1)
+    expect(abs(pad.items[0].length - SketchPad.smallest) < 0.01, "a shape must stay large enough to be taken again")
+    pad.scale(by: 0)
+    pad.add(.rightAngle, width: 600, height: 400)
+    let angle = pad.items[1].lines[0]
+    let across = (angle[0].x - angle[1].x) * (angle[2].x - angle[1].x) + (angle[0].y - angle[1].y) * (angle[2].y - angle[1].y)
+    expect(angle.count == 3 && abs(across) < 0.001 && angle[2].y < angle[1].y, "a right angle must be one, and open upwards")
+    expect(pad.press(point(40, 40), draws: true) && pad.items.count == 2, "a press alone must draw nothing")
+    pad.drag(to: point(42, 41))
+    expect(pad.items.count == 2, "a trembling hand must draw nothing")
+    pad.drag(to: point(60, 40))
+    pad.drag(to: point(80, 50))
+    pad.release()
+    expect(pad.items.count == 3 && pad.items[2].points == [point(40, 40), point(60, 40), point(80, 50)] && pad.shape(at: point(60, 40)) == nil,
+           "a drag on empty paper must draw a stroke, and others can be drawn over it")
+    expect(pad.text(width: 600, height: 400).hasSuffix("\n3 · stroke from (40, 40) to (80, 50)"), "the words of the pad read\n\(pad.text(width: 600, height: 400))")
+    pad.select(1)
+    pad.remove()
+    expect(pad.items.map(\.kind) == [.arrow, .stroke] && pad.selected == nil, "Remove must take the selected shape")
+    pad.remove()
+    expect(pad.items.map(\.kind) == [.arrow], "Remove without a selection must take what came last")
+    pad.clear()
+    pad.remove()
+    expect(pad.items.isEmpty, "Clear must empty the paper")
+    print("ok    sketch pad: arrow and right angle, moved, turned, scaled without a largest size, removed, strokes beside them")
+
     // One folder for each sketch, with numbers that go on after a restart.
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-sketch-selftest-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -9,7 +9,7 @@ enum SketchCommand {
     Usage: vitals sketch            the kept sketches, one line each, oldest first
            vitals sketch show [N]   the text of sketch N, or of the newest one
 
-    A sketch is drawn in Sketch mode, behind the Sketch button of the Vitals menu. Done keeps it in a
+    A sketch is drawn on the screen while Control+Option+H has switched Sketch on. Done keeps it in a
     folder of its own: sketch.json and a PNG for each display with marks. `show` prints what Done put
     on the clipboard beside the picture: each mark by its number, with its start, its end and its box
     in points from the top left corner of the display, and the path of the image.
@@ -22,7 +22,7 @@ enum SketchCommand {
         case nil:
             let kept = SketchStore().records()
             guard !kept.isEmpty else {
-                Printer.out("No sketches yet. The Sketch button in the Vitals menu starts one.")
+                Printer.out("No sketches yet. Control+Option+H starts one.")
                 return
             }
             for sketch in kept {
