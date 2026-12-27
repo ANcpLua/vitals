@@ -37,7 +37,7 @@ final class MenuListPanel: NSPanel {
         headerViews = header
         contentWidth = width
         super.init(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         self.title = title
         appearance = NSAppearance(named: .darkAqua)
@@ -301,9 +301,10 @@ final class WindowSlot {
 
     var isOpen: Bool { panel?.isVisible == true }
 
+    /// Closes the window that has the keyboard. One that is closed, or lies behind another, comes to the front.
     /// - Parameter activating: False leaves the application in front where it is; the checks use it.
     func toggle(activating: Bool = true, _ make: () -> MenuListPanel) {
-        if let panel, panel.isVisible {
+        if let panel, panel.isVisible, panel.isKeyWindow || !activating {
             panel.close()
             return
         }

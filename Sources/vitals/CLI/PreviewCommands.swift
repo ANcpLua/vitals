@@ -88,7 +88,7 @@ enum PreviewCommands {
     static func launcher(_ arguments: [String]) throws {
         let directory = try directory(for: "launcher-preview", arguments: arguments)
         func entry(_ id: String, _ name: String, _ caption: String, _ face: LauncherEntry.Face, _ status: LauncherStatus) -> LauncherEntry {
-            LauncherEntry(id: id, name: name, caption: caption, face: face, status: status) {}
+            LauncherEntry(id: id, name: name, caption: caption, face: face, status: status, key: .of(id)) {}
         }
         func entries(calm: Bool) -> [LauncherEntry] {
             let relay: LauncherStatus.RelayLink = calm ? .connected : .notSetUp

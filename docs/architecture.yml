@@ -78,6 +78,12 @@ slice:
   model_to_copy: Sources/vitals/PlacementPanel.swift
   while_closed: does no work
 
+keys:
+  is: Control and Shift with one letter opens a feature's window from any app, and closes it when it has the keyboard
+  type: WindowKey, printed by `vitals hotkeys`
+  not_used: A, B, E, F, N and P move the selection in text on macOS. Y and Z change places on a German keyboard
+  apart: Control+Option belongs to VoiceOver. Only drawing on the screen has a key there, ⌃⌥H
+
 pages:
   is: the two pages of buttons in the menu, which opens on the first
   type: LauncherPage
@@ -94,6 +100,7 @@ features:
   relay:
     name: Hosted agents
     caption: Hosted
+    key: ⌃⇧H
     shows: a pill with a word in place of the caption
     pill: [RELAY OFF, RELAY …, RELAY ON, RELAY SETUP]
     window: MenuListPanel
@@ -101,6 +108,7 @@ features:
   system:
     name: System
     caption: System
+    key: ⌃⇧U
     shows: a pill with the memory pressure in place of the caption
     pill: [GREEN, YELLOW, RED]
     window: MenuListPanel
@@ -109,18 +117,21 @@ features:
   placement:
     name: Hotspot placement
     caption: Placement
+    key: ⌃⇧O
     window: PlacementPanel
     files: [PlacementPanel.swift, PlacementTone.swift]
     cli: [placement]
   checklists:
     name: Progress checklists
     caption: Checklists
+    key: ⌃⇧L
     window: ChecklistPanel
     files: [ChecklistPanel.swift, ChecklistPanelModel.swift, ChecklistPanelViews.swift, ChecklistHumanEvents.swift, WaitingAlert.swift]
     cli: [checklist]
   board:
     name: I have time
     caption: I have time
+    key: ⌃⇧I
     shows: a mark only while something is red
     window: ChecklistPanel
     files: [ChecklistBoardViews.swift]
@@ -128,52 +139,61 @@ features:
   clipboard:
     name: Clipboard
     caption: Clipboard
+    key: ⌃⇧V
     window: ClipboardPanel
     files: [ClipboardPanel.swift, ClipboardMonitor.swift, ClipboardSlice.swift, ClipboardThumbnails.swift]
   keys:
     name: API keys
     caption: API keys
+    key: ⌃⇧K
     window: MenuListPanel
     files: [CredentialMenu.swift]
     cli: [keys]
   dotfiles:
     name: Dotfiles
     caption: Dotfiles
+    key: ⌃⇧.
     window: MenuListPanel
     files: [DotfilesMenu.swift, DotfilesCLI.swift]
     cli: [dotfiles]
   awake:
     name: Stay awake
     caption: Stay awake
+    key: ⌃⇧W
     window: MenuListPanel
     files: [AwakeMenu.swift]
     cli: [awake]
   mcp:
     name: MCP servers
     caption: MCP
+    key: ⌃⇧C
     window: MenuListPanel
     files: [MCPMenu.swift, MCPSectionView.swift]
     cli: [mcp]
   messages:
     name: Message agents
     caption: Messages
+    key: ⌃⇧M
     window: AgentMailPanel
     files: [AgentMailPanel.swift, MailQueuePanel.swift, AgentMailBridge.swift, AgentMailObservation.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift, MailRetractCenter.swift, MailContactReader.swift, MailQueueCommand.swift]
     cli: [poll-status, human-key, mail-queue]
   transcripts:
     name: Transcripts
     caption: Transcripts
+    key: ⌃⇧T
     window: MenuListPanel
     files: [TranscriptsMenu.swift]
     cli: [transcripts]
   x-clips:
     name: X Clips
     caption: X Clips
+    key: ⌃⇧X
     window: XClipsPanel
     files: [XClipsPanel.swift]
   sketch:
     name: Sketch
     caption: Sketch
+    key: ⌃⇧S
     window: SketchPadPanel, titled Sketch pad. Control+Option+H draws on the screen without it
     files: [SketchPadPanel.swift, SketchMode.swift, SketchCommand.swift]
     cli: [sketch]

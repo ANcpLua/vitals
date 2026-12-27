@@ -14,11 +14,11 @@ final class HotKey {
         static let command = Modifiers(rawValue: UInt32(cmdKey))
     }
 
-    static let keyV = UInt32(kVK_ANSI_V)
     static let keyH = UInt32(kVK_ANSI_H)
 
     private static var handlers: [UInt32: @MainActor () -> Void] = [:]
     private static var installed = false
+    private static var menuTimer: (any DispatchSourceTimer)?
     private var reference: EventHotKeyRef?
     private let id: UInt32
 
@@ -42,8 +42,8 @@ final class HotKey {
     }
 
     /// Hands over the hot keys that wait in the event queue. An open menu takes its events from the queue by
-    /// itself and leaves these there until it closes.
-    static func deliverPending() {
+    /// itself and leaves these there until it closes, so they are fetched while one is open.
+    private static func deliverPending() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         var event: EventRef?
         while ReceiveNextEvent(1, &spec, 0, true, &event) == noErr, let pending = event {
@@ -53,9 +53,25 @@ final class HotKey {
         }
     }
 
+    private static func menuTracks(_ open: Bool) {
+        menuTimer?.cancel()
+        menuTimer = nil
+        guard open else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
+        timer.setEventHandler { MainActor.assumeIsolated { deliverPending() } }
+        menuTimer = timer
+        timer.activate()
+    }
+
     private static func installHandlerIfNeeded() {
         guard !installed else { return }
         installed = true
+        for (name, open) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated { menuTracks(open) }
+            }
+        }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var hotKeyID = EventHotKeyID()

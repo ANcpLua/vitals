@@ -42,8 +42,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return ClipboardMonitor(url: store.url, isTestHistory: store.isTest)
     }()
     private lazy var clipboardPanel = ClipboardPanel(monitor: clipboard)
-    private var clipboardHotKey: HotKey?
     private var sketchHotKey: HotKey?
+    /// The keys of the windows by feature, as far as macOS took them.
+    private var windowHotKeys: [String: HotKey] = [:]
     private var checklistPanelLoaded = false
     private lazy var checklistPanel: ChecklistPanel = {
         checklistPanelLoaded = true
@@ -64,10 +65,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private lazy var slices: [LauncherSlice] = [
         system.slice,
         ChecklistPanel.slice(openLists: { [weak self] in self?.openChecklists ?? 0 },
-                             open: { [weak self] in self?.checklistPanel.open() }),
+                             open: { [weak self] in self?.checklistPanel.toggle() }),
         ChecklistPanel.boardSlice(stuck: { [weak self] in self?.boardIsStuck ?? false },
-                                  open: { [weak self] in self?.checklistPanel.openBoard() }),
-        clipboard.slice(hotkey: { [weak self] in self?.clipboardHotKey == nil ? nil : "⌃⇧V" },
+                                  open: { [weak self] in self?.checklistPanel.toggleBoard() }),
+        clipboard.slice(hotkey: { [weak self] in self?.windowKey("clipboard")?.sign },
                         open: { [weak self] in self?.clipboardPanel.toggle() }),
         transcripts.slice,
         XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
@@ -84,7 +85,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     ]
 
     /// The features above, then a button for each adapter (`adapters/README.md`).
-    private var launcherEntries: [LauncherEntry] { (slices + adapters.slices).compactMap { $0.entry() } }
+    private var launcherEntries: [LauncherEntry] {
+        (slices + adapters.slices).compactMap { slice in
+            var entry = slice.entry()
+            entry?.key = windowKey(slice.id)
+            return entry
+        }
+    }
+
+    private func windowKey(_ feature: String) -> WindowKey? { windowHotKeys[feature] == nil ? nil : .of(feature) }
+
+    /// A window's key does what its button does, on whichever page that stands, also while the menu is open.
+    private func windowKeyPressed(_ feature: String) {
+        menu.cancelTracking()
+        slices.first { $0.id == feature }?.entry()?.open()
+    }
 
     /// Kept current by a watch on the checklist folder, for the launcher and the banner.
     private var openChecklists = 0
@@ -140,8 +155,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         checklistWatch = try? checklistStore.observe(on: .main) { [weak self] in
             MainActor.assumeIsolated { self?.checklistsChanged() }
         }
-        clipboardHotKey = HotKey(keyCode: HotKey.keyV, modifiers: [.control, .shift], id: 1) { [weak self] in
-            self?.clipboardPanel.toggle()
+        for (index, key) in WindowKey.all.enumerated() {
+            windowHotKeys[key.feature] = HotKey(keyCode: key.code, modifiers: [.control, .shift], id: UInt32(100 + index)) { [weak self] in
+                self?.windowKeyPressed(key.feature)
+            }
         }
         sketchHotKey = HotKey(keyCode: HotKey.keyH, modifiers: [.control, .option], id: 2) { [weak self] in
             self?.sketchMode.toggle()
@@ -528,7 +545,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.mailWindow().open()
+                let window = self.mailWindow()
+                if window.isKeyWindow { return window.close() }
+                window.open()
                 self.claude.refreshSessions()
             }
         }

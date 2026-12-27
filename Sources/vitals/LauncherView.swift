@@ -17,6 +17,8 @@ struct LauncherEntry {
     let caption: String
     let face: Face
     let status: LauncherStatus
+    /// Opens and closes the window from any app. Nil when there is none or macOS refused it.
+    var key: WindowKey?
     let open: @MainActor () -> Void
 }
 
@@ -46,7 +48,7 @@ extension LauncherStatus.Tone {
 final class LauncherView: NSView {
     /// Five across, so that the longer page with its page button takes two rows.
     static let columns = 5
-    static let cellHeight: CGFloat = 58
+    static let cellHeight: CGFloat = 69
     private static let inset: CGFloat = 12
     private static let topPadding: CGFloat = 8
     private static let bottomPadding: CGFloat = 4
@@ -203,14 +205,14 @@ final class LauncherView: NSView {
 }
 
 /// A launcher button: its face in the colour of its state, a badge that says the same without
-/// colour, and a caption. One accessibility element with the feature's name and its state in words.
+/// colour, a caption and its key. One accessibility element with the feature's name and its state in words.
 @MainActor
 final class LauncherButton: NSView {
     var entry: LauncherEntry {
         didSet {
             // The open menu hands the same entries in with every reading, and drawing a symbol is the dear part.
             if (entry.id, entry.name, entry.caption) != (oldValue.id, oldValue.name, oldValue.caption)
-                || entry.face != oldValue.face || entry.status != oldValue.status { apply() }
+                || entry.face != oldValue.face || entry.status != oldValue.status || entry.key != oldValue.key { apply() }
         }
     }
 
@@ -224,6 +226,7 @@ final class LauncherButton: NSView {
     private static let faceSize: CGFloat = 30
     private static let captionFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
     private static let pillFont = NSFont.systemFont(ofSize: 9.5, weight: .bold)
+    private static let keyFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
     private static let badgeFont = NSFont.systemFont(ofSize: 9, weight: .bold)
 
     init(entry: LauncherEntry, action: @escaping @MainActor () -> Void) {
@@ -241,6 +244,7 @@ final class LauncherButton: NSView {
         setAccessibilityIdentifier("launcher.\(entry.id)")
         setAccessibilityLabel(entry.name)
         setAccessibilityValue(entry.status.text)
+        setAccessibilityHelp(entry.key?.help)
         needsDisplay = true
     }
 
@@ -292,7 +296,7 @@ final class LauncherButton: NSView {
             ring.stroke()
         }
 
-        // The face sits in the upper part, the caption below it.
+        // The face sits in the upper part, the caption below it, and the key at the bottom.
         let faceZone = NSRect(x: bounds.midX - Self.faceSize / 2, y: bounds.height - 6 - Self.faceSize,
                               width: Self.faceSize, height: Self.faceSize)
         var badgeAnchor = NSPoint(x: faceZone.maxX - 9, y: faceZone.maxY - 11)
@@ -351,8 +355,14 @@ final class LauncherButton: NSView {
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
         (entry.caption as NSString).draw(
-            in: NSRect(x: 1, y: 3, width: bounds.width - 2, height: 14),
+            in: NSRect(x: 1, y: 15, width: bounds.width - 2, height: 14),
             withAttributes: [.font: Self.captionFont, .foregroundColor: Palette.increaseContrast ? Palette.primary : Palette.primary.withAlphaComponent(0.86),
                              .paragraphStyle: paragraph])
+        if let key = entry.key {
+            (key.sign as NSString).draw(
+                in: NSRect(x: 1, y: 3, width: bounds.width - 2, height: 12),
+                withAttributes: [.font: Self.keyFont, .foregroundColor: Palette.increaseContrast ? Palette.primary : Palette.secondary,
+                                 .paragraphStyle: paragraph])
+        }
     }
 }

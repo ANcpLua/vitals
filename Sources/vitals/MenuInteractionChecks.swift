@@ -465,7 +465,7 @@ enum MenuInteractionChecks {
         @MainActor final class Log { var events: [String] = [] }
         let log = Log()
         func entry(_ id: String, _ face: LauncherEntry.Face, _ status: LauncherStatus) -> LauncherEntry {
-            LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: face, status: status) { log.events.append("open \(id)") }
+            LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: face, status: status, key: .of(id)) { log.events.append("open \(id)") }
         }
         let entries = [
             entry("link", .pill(LauncherStatus.RelayLink.connected.word), .relay(.connected, label: "Connected since 21:52")),
@@ -490,6 +490,10 @@ enum MenuInteractionChecks {
                   button.accessibilityRole() == .button else {
                 throw CommandError.failure("The launcher button \(entry.id) is not one accessibility element with its name, state and role.")
             }
+        }
+        guard launcher.buttons[3].accessibilityHelp() == "Control Shift L opens and closes it from any app.",
+              launcher.buttons[0].accessibilityHelp() == nil else {
+            throw CommandError.failure("A launcher button does not say its key, or says one it does not have.")
         }
         guard launcher.buttons[3].accessibilityValue() as? String == "2 open lists",
               launcher.buttons[3].accessibilityPerformPress(), log.events == ["dismiss", "open checklists"] else {

@@ -49,6 +49,21 @@ The buttons stand on two pages. The menu opens on the first. **Page 2** at the b
 **API keys**, **Dotfiles**, **Stay awake** and **MCP**, and **Page 1** in the same place leads back; the menu stays open.
 **Page 2** has a **!** when something there wants a look and a **×** when something is broken, and VoiceOver reads what it is.
 
+**A key for each window.** Control and Shift with one letter opens a window from any app, without the menu. The same
+key closes it when it has the keyboard, and brings it to the front when it lies behind another window. The windows
+that float above others close at once. A button in the menu does the same as its key. The key stands under
+the button, VoiceOver reads it, and `vitals hotkeys` prints them all.
+
+| Key | Window | Key | Window |
+| --- | --- | --- | --- |
+| ⌃⇧V | Clipboard | ⌃⇧U | System |
+| ⌃⇧M | Messages | ⌃⇧O | Placement |
+| ⌃⇧L | Checklists | ⌃⇧K | API keys |
+| ⌃⇧I | I have time | ⌃⇧. | Dotfiles |
+| ⌃⇧S | Sketch pad | ⌃⇧W | Stay awake |
+| ⌃⇧T | Transcripts | ⌃⇧C | MCP |
+| ⌃⇧X | X Clips | ⌃⇧H | Hosted |
+
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
 between the rows that act, Space or Return presses the one in focus, and the focus stays on it

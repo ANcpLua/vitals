@@ -163,3 +163,16 @@ func runScanPaceChecks() {
     guard readings == 12 else { fail("scan pace: \(readings) readings in a busy minute, not 12") }
     print("ok    scan pace: a quiet window answers at once, a busy one reads every 5 s")
 }
+
+/// Every window has a key of its own, and none takes a letter that moves the selection in text or changes its place.
+func runWindowKeyChecks() {
+    let keys = WindowKey.all
+    guard Set(keys.map(\.letter)).count == keys.count, Set(keys.map(\.code)).count == keys.count,
+          Set(keys.map(\.feature)).count == keys.count else { fail("window keys: two windows share a key") }
+    guard keys.allSatisfy({ !"ABEFNPYZ".contains($0.letter) }) else { fail("window keys: a letter that text editing or a German keyboard needs") }
+    guard WindowKey.of("clipboard")?.sign == "⌃⇧V", WindowKey.of("dotfiles")?.spoken == "Control Shift Period",
+          WindowKey.of("messages")?.line == "⌃⇧M  Control Shift M       Message agents", WindowKey.of("agents") == nil else {
+        fail("window keys: \(keys.map(\.line))")
+    }
+    print("ok    window keys: \(keys.count) windows, a key each")
+}
