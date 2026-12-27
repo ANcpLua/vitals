@@ -369,7 +369,7 @@ public struct ChecklistView: Encodable, Sendable, Equatable {
     public let updatedAt: Date
     public let finishedAt: Date?
     public let revision: Int
-    public let items: [Item]
+    public internal(set) var items: [Item]
     public let audit: [ChecklistEvent]?
 
     public init(_ list: WorkChecklist, withActivity: Bool = false) {

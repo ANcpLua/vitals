@@ -81,6 +81,11 @@
 - **Quit stays on the screen.** With 26 agents the menu was higher than the screen, and **Quit** was only reached by scrolling the whole menu (seen on the installed app, 2026-12-27).
   - **The agents' columns** take the height that is left and scroll in their own place, with a scroller that always shows. The buttons, the quotas and **Quit** stay where they are. A new reading or a card that unfolds leaves the columns where they were scrolled to.
   - **Checks.** `selftest` holds the height for a screen with 923 and one with 1121 visible points, `menu-overflow-selftest` the scrolling. Proven on the installed `298a727` on 2026-12-27 at 19:58 on a screen with 1121 visible points: with every agent's details unfolded the columns scroll under the wheel, a reading leaves them where they are, and **Quit** stays in sight. **Not proven yet:** the built-in display.
+- **An agent reads 20 mails or lists at a time, not all of them.** Alexander saw an agent query about 50 mails, more than it must or should know. What a command prints goes into the agent's context and costs tokens with every answer after it.
+  - **`vitals mail-queue`** names the 20 mails that have waited longest. The counts stay whole, and `mailsLeftOut` says how many are missing. Web chats had this limit since 2026-12-26.
+  - **`vitals checklist list`** prints the 20 lists changed last. **`show`** prints about 30,000 bytes: open items first, then the newest done ones. What is left out stands on stderr, so stdout stays the same JSON.
+  - **`--unlimited`** prints all, for an orchestrator that needs it. `show --audit` is whole as before.
+  - **Elsewhere.** The relay and agent-mail got the same limit on the same day.
 
 ## 2026-12-26
 

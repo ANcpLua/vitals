@@ -344,10 +344,11 @@ own terminal prints the same mail.
 
 An agent reads the same list with `vitals mail-queue`: the lists in the window's order, both
 names of each chat, the words on each row and the sentence that says where the mail is, as
-JSON. A mail you removed is in the group `removed` with `undoUntil`, the time until which Undo
-puts it back. It prints no mail text; a chat reads its own mail with agent-mail. A dead
-letter's reason is printed where agent-mail wrote it; one a chat wrote itself is mail text and
-stays in the window.
+JSON. It names the 20 mails that have waited longest and counts the rest in `mailsLeftOut`;
+`--unlimited`, for an orchestrator that needs them all, names every one. A mail you removed is
+in the group `removed` with `undoUntil`, the time until which Undo puts it back. It prints no
+mail text; a chat reads its own mail with agent-mail. A dead letter's reason is printed where
+agent-mail wrote it; one a chat wrote itself is mail text and stays in the window.
 
 A web chat reads that list through the relay's tool `mail_queue`, once its relay offers it. Vitals
 tells the relay in its snapshot that it takes the call (`mail_queue`), reads the store once for

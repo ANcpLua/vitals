@@ -180,7 +180,7 @@ for a list longer than its window), and `defaults write dev.ancplua.vitals MailQ
 with a restart points the installed app at it. The **Messages** button's state and the window's title say
 **test queue** until `defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart.
 **For you** shows one invented question meanwhile (since 2026-12-27); the agents to write to stay the real ones.
-`vitals mail-queue` prints what the window lists, in its order and without mail text, so a proof can
+`vitals mail-queue --unlimited` prints what the window lists, in its order and without mail text, so a proof can
 compare the window with it. On an installed build up to `02eac07` call it by the bundle's path
 (`~/Applications/Vitals.app/Contents/MacOS/vitals`): through `~/.local/bin/vitals` it read the real
 queue while the window showed the test queue.
