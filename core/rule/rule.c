@@ -93,12 +93,14 @@ vc_verdict vc_judge(vc_budget b, vc_sample s) {
         if (left >= group_purse[g] / 2) b.over_since_us[g] = 0;
         else if (b.over_since_us[g] == 0 ? b.paused[g] : left > b.over_left_us[g] + 2 * VC_RESUME_US) {
             b.over_since_us[g] = b.at_us;
-            b.over_left_us[g] = left;
+            /* A pause ends with VC_RESUME_US in the purse, so that much is no recovery yet. */
+            b.over_left_us[g] = left > -2 * VC_RESUME_US ? VC_RESUME_US : left;
         }
 
         v.action[g] = b.paused[g] ? VC_PAUSE
             : left < group_purse[g] / 2 || ram > VC_RAM_SOFT_BYTES ? VC_SLOW : VC_RUN;
-        if (g != VC_MENU_BAR && b.over_since_us[g] != 0
+        /* Only while it is paused: the guard ends one that is held, and in the short turns between nobody is. */
+        if (g != VC_MENU_BAR && b.paused[g] && b.over_since_us[g] != 0
             && since(b.at_us, b.over_since_us[g]) >= (uint64_t)VC_END_AFTER_US) {
             v.action[g] = VC_END;
             b.over_since_us[g] = 0;     /* the next one gets its own two minutes */

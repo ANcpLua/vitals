@@ -184,6 +184,37 @@ static void window_checks(void) {
     CHECK(vc_recent(1000, 10000000, 7) == 7 && vc_recent(1000, 5000000, 0) == 500, "what was used lately fades in ten seconds");
 }
 
+/* Seconds until a window that never stops is ended, with a guard that looks a little late, and once 3 s late. */
+static double ended_after(uint64_t stall_at) {
+    vc_budget budget = vc_budget_full(1);
+    uint64_t now = 1, nap = VC_NAP_US;
+    bool stalled = false;
+    while (now < UINT64_C(600000000)) {
+        const uint64_t late = dice(20000), ran = nap + late;
+        const bool stall = !stalled && now >= stall_at;
+        stalled = stalled || stall;
+        now += ran + (stall ? 3000000 : 0);     /* the Mac stands still: nobody uses anything */
+        const vc_verdict v = vc_judge(budget, (vc_sample){.now_us = now, .cpu_us = {0, budget.paused[VC_WINDOWS] ? 0 : (int64_t)ran}, .cores = CORES});
+        budget = v.budget;
+        nap = v.check_in_us;
+        if (v.action[VC_WINDOWS] != VC_END) continue;
+        CHECK(budget.paused[VC_WINDOWS], "a window is to be ended while none is held");
+        break;
+    }
+    return (double)now / 1e6;
+}
+
+static void end_checks(void) {
+    double first = 1e9, last = 0;
+    for (uint64_t i = 0; i < 2000; i++) {
+        const double after = ended_after(5000000 + i * 57500);
+        if (after < first) first = after;
+        if (after > last) last = after;
+    }
+    printf("      a window that never stops, and a guard that is late: ended after %.0f to %.0f s\n", first, last);
+    CHECK(first > 120 && last < 135, "a window that spends all it gets for two minutes must be ended then, not after %.0f to %.0f s", first, last);
+}
+
 static vc_verdict memory(int64_t menu_bar_mb, int64_t windows_mb) {
     return vc_judge(vc_budget_full(0), (vc_sample){.now_us = 1000000, .ram = {0, windows_mb * 1000000, menu_bar_mb * 1000000}});
 }
@@ -534,6 +565,7 @@ static void agent_checks(void) {
 int main(void) {
     budget_checks();
     window_checks();
+    end_checks();
     memory_checks();
     adapter_checks();
     agent_checks();
