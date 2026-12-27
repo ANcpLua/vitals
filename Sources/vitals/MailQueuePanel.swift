@@ -627,8 +627,14 @@ struct MailQueueView: View {
                             .frame(width: Self.listWidth(in: space.size.width))
                             .frame(maxHeight: .infinity)
                         Divider()
-                        detail
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // In a low window the mail scrolls as a whole. Squeezed, its buttons lay under
+                        // the window's foot once a removed mail had its strip.
+                        if space.size.height < Self.detailHeight {
+                            ScrollView { detail.frame(maxWidth: .infinity).frame(height: Self.detailHeight) }
+                        } else {
+                            detail
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     }
                 }
             }
@@ -648,6 +654,9 @@ struct MailQueueView: View {
     static func listWidth(in total: CGFloat) -> CGFloat {
         min(max((total * 0.42).rounded(), 300), 420)
     }
+
+    /// What an opened mail needs for its lines, its buttons and some of its text.
+    static let detailHeight: CGFloat = 360
 
     static let queueFoot = "Mail between two web chats, and mail the relay still holds for this Mac, is not in agent-mail's store on this Mac and is not listed."
     static let archiveFoot = "The archive is in agent-mail's store on this Mac. agent-mail lists it for no chat, and nothing of it reaches the relay; `agent-mail _archive` in your own terminal prints the same."
