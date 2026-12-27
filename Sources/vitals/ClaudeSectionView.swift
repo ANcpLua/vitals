@@ -211,7 +211,7 @@ final class ClaudeSectionView: NSView {
     private var closingCold = false
     private var closeAgyArmedUntil: Date?
     private var closingAgy = false
-    static var closedAgyNote: (text: String, until: Date)?
+    static var closedAgyNote: (text: String, complete: Bool, until: Date)?
     static var closedNote: (text: String, until: Date)?
     var endSessions: @MainActor ([ClaudeSession], @escaping @MainActor @Sendable ([ClaudeSession]) -> Void) -> Void = { sessions, finished in
         DispatchQueue.global(qos: .userInitiated).async {
@@ -441,7 +441,7 @@ final class ClaudeSectionView: NSView {
         needsLayout = true
         copyText(model.agyResumeCommands)
         endAllAgy(all) { [weak self] outcome in
-            ClaudeSectionView.closedAgyNote = (outcome.title, Date().addingTimeInterval(60))
+            ClaudeSectionView.closedAgyNote = (outcome.title, outcome.isComplete, Date().addingTimeInterval(60))
             self?.closingAgy = false
             self?.apply()
             self?.needsLayout = true
@@ -520,7 +520,7 @@ final class ClaudeSectionView: NSView {
         let agyNote = activeAgyNote
         let agyTitle = closingAgy ? "Closing…" : agyNote ?? model.closeAllAgyTitle(asking: askingAgy)
         closeAgyButton.setContent(symbol: nil, title: agyTitle)
-        closeAgyButton.accentTone = askingAgy ? .amber : agyNote != nil ? .mint : .neutral
+        closeAgyButton.accentTone = askingAgy ? .amber : agyNote == nil ? .neutral : Self.closedAgyNote?.complete == true ? .mint : .amber
         closeAgyButton.isActive = askingAgy || agyNote != nil
         closeAgyButton.isEnabled = !closingAgy && agyNote == nil
         closeAgyButton.isHidden = !hasRows || (model.agySessions.isEmpty && agyNote == nil && !closingAgy)
