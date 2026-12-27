@@ -92,7 +92,6 @@ final class SketchPadPanel: NSPanel {
             toggle.toolTip = help
             toggle.setAccessibilityHelp(help)
         }
-        lock.alternateTitle = "Position locked"
 
         func row(_ leading: [NSButton], _ trailing: [NSButton]) -> NSStackView {
             let row = NSStackView()
@@ -150,6 +149,8 @@ final class SketchPadPanel: NSPanel {
 
     @objc private func lockPressed(_ sender: Any?) {
         isMovable = lock.state == .off
+        // A push button never shows its alternateTitle (seen on the installed app, 2026-12-27).
+        lock.title = isMovable ? "Lock position" : "Position locked"
     }
 
     @objc private func copyPressed(_ sender: Any?) {
@@ -247,8 +248,16 @@ final class SketchPadView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         SketchCanvas.ground.setFill()
         bounds.fill()
-        SketchColor.pink.nsColor.setStroke()
         for item in pad.items {
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            item.color.nsColor.setStroke()
+            if item.kind != .stroke {
+                let glow = NSShadow()
+                glow.shadowColor = item.color.nsColor
+                glow.shadowBlurRadius = 9
+                glow.set()
+            }
             for line in item.lines {
                 let path = NSBezierPath()
                 path.lineWidth = 3.5
@@ -266,6 +275,7 @@ final class SketchPadView: NSView {
             let handle = NSBezierPath(ovalIn: NSRect(x: end.x - 6, y: end.y - 6, width: 12, height: 12))
             NSColor.white.setFill()
             handle.fill()
+            pad.items[selected].color.nsColor.setStroke()
             handle.lineWidth = 2
             handle.stroke()
         }

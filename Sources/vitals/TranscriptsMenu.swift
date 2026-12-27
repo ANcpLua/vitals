@@ -134,7 +134,7 @@ final class TranscriptsMenu: NSObject {
                 title: current.fileName + (current.exists ? "" : " (missing)"),
                 path: current.path,
                 exists: current.exists,
-                tooltip: current.abbreviatedPath(),
+                shownPath: current.abbreviatedPath(),
                 to: menu
             )
             if let fullPath = current.fullPath {
@@ -143,7 +143,7 @@ final class TranscriptsMenu: NSObject {
                     title: URL(fileURLWithPath: fullPath).lastPathComponent + " (full output)" + (fullExists ? "" : " (missing)"),
                     path: fullPath,
                     exists: fullExists,
-                    tooltip: AgentTranscriptFormat.abbreviate(fullPath),
+                    shownPath: AgentTranscriptFormat.abbreviate(fullPath),
                     to: menu
                 )
             }
@@ -159,7 +159,7 @@ final class TranscriptsMenu: NSObject {
                     title: "\(old.shortFileName)\(titleSuffix)\(missing)",
                     path: old.path,
                     exists: old.exists,
-                    tooltip: old.abbreviatedPath(),
+                    shownPath: old.abbreviatedPath(),
                     to: menu
                 )
                 if let fullPath = old.fullPath {
@@ -168,7 +168,7 @@ final class TranscriptsMenu: NSObject {
                         title: "  \(URL(fileURLWithPath: fullPath).lastPathComponent) (full)\(fullExists ? "" : " (missing)")",
                         path: fullPath,
                         exists: fullExists,
-                        tooltip: AgentTranscriptFormat.abbreviate(fullPath),
+                        shownPath: AgentTranscriptFormat.abbreviate(fullPath),
                         to: menu
                     )
                 }
@@ -186,7 +186,7 @@ final class TranscriptsMenu: NSObject {
                     path: sub.path,
                     exists: sub.exists,
                     fullPath: sub.fullPath,
-                    tooltip: sub.abbreviatedPath(),
+                    shownPath: sub.abbreviatedPath(),
                     to: menu
                 )
             }
@@ -208,17 +208,18 @@ final class TranscriptsMenu: NSObject {
         path: String,
         exists: Bool,
         fullPath: String? = nil,
-        tooltip: String,
+        shownPath: String,
         to menu: NSMenu
     ) {
         let item = NSMenuItem(title: title, action: #selector(copySinglePath(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = path
         item.setTitle(title, color: exists ? Palette.primary : Palette.detail, size: 12)
-        item.toolTip = "\(tooltip)\nClick to copy path, or open submenu to show in Finder"
 
+        // The path stands in the choices: as a tooltip it covered them.
         let actions = NSMenu()
         actions.appearance = NSAppearance(named: .darkAqua)
+        actions.addItem(.label(shownPath))
         let copy = NSMenuItem(title: "Copy path", action: #selector(copySinglePath(_:)), keyEquivalent: "")
         copy.target = self
         copy.representedObject = path

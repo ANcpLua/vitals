@@ -28,6 +28,15 @@
   - **Test queue.** **For you** shows one invented question then, and Alexander's own mail stays out of the window. **Reply** to it ticks nobody.
   - **Unchanged:** `vitals mail-queue` and the relay's tool print what they printed.
   - **Checks.** `menu-overflow-selftest` holds the rows, the mailbox with **Reply** and the keyboard. Proven on the installed `d2e1a88` on 2026-12-27 at 19:42 with real clicks on the test queue: twelve mails one after another, **Remove** and **Undo**, the archive, **Reply**, **Message @agent**, a begun text over closing and opening, a low window and Escape. One click, the first one after a restart, opened nothing. **Not proven yet:** what that click met, and whether it is the fault Alexander saw.
+- **White lilies on I have time.** Alexander found the board warm and asked for white lilies. They are drawn in code (`BoardLilies.swift`), stand beside the title, larger when nothing needs you, do not move, and VoiceOver passes over them.
+  - **The window Progress checklists is always light,** on a dark Mac too, with a warm ground under the board. Alexander chose the light picture.
+  - **Ready** is the new name of yellow, which was **Would help** and left open who helps whom. The value `yellow` stays in the CLI.
+  - **How urgent** stands in front of the colour on a card, so it says what the menu sets.
+  - **No raw asterisks.** `**Name**` in a step is bold, and the headline has no marks. **Raw** shows the text as it is.
+- **Two menus that a mouse could not reach.** Found while clicking through the renamed buttons on the Mac.
+  - **MCP servers: a click on a server opens its choices.** The row copied its line instead, so the switches and **Probe tools now** opened only with Tab and Space. The line is still there as **Copy line with callable tools**.
+  - **Transcripts: nothing covers Show in Finder.** The path of a file stood in a tooltip that lay over the choices. It is now their first line.
+  - **Checks.** `menu-overflow-selftest` holds both. **Not proven yet:** the clicks on the installed app.
 - **Five faults that showed in use.** Neon read the code and found them.
   - **Transcripts: agy chats stay apart.** All chats on the shared `agy` server have its process, so Vitals took them for one chat and listed their transcripts together. Now the conversation decides there. Chats that were mixed already come apart with the next scan. No file leaves the ledger; that of a chat that is gone stays in the old entry.
   - **MCP servers: Probe tools now ends.** A server that said nothing held the probe for ever. Now it says so after 25 seconds.
@@ -68,16 +77,22 @@
   - **Copy path** in place of Copy log, which always copied the path, and of Copy Path. **Copy folder path** in place of Copy Folder.
   - **Copy all** in place of COPY ALL, **Check again** in place of Re-check now, **Lock window in front** in place of Keep on top, **Close N cold** in place of Close N, **Turn off** in place of Off in Sketch, **Open System Settings** in place of Open Settings in the clipboard.
   - **docs/architecture.yml** is the only source of the names. `scripts/test_catalog.py` stops the build when a button has a name that is not in it.
-  - **Not proven yet:** the renamed buttons on the installed app.
+  - **Proven on the installed app** on 2026-12-27 (298a727, the first two on 49d1a07): **Copy path** and **Show in Finder** in **Agents**, **Close N cold**, **Copy all**, **Clear history without export** up to its question and **Turn off** with real clicks. X Clips' **Copy path** and Finder buttons, **Lock window in front** and **Check again** were pressed in the background. **Not proven yet:** **Copy folder path**, which stands only below a fresh clip, and **Open System Settings**.
 - **The guard ends a wild window after two minutes, not sometimes after four.** Its check failed twice in one CI run on 2026-12-26 and passed in the next. The window was held to its share all the time, only its end came late. The guard is not switched on yet.
   - **A little saved counted as recovery.** A pause ends with 36 ms in the purse. If the first pause had begun a little below zero and the guard then looked a second or more late, the two minutes began again.
   - **The end could reach nobody.** It could fall into one of the short turns in which no window is held, and then the two minutes began again as well.
   - **Checks.** `check` plays 2000 windows beside a guard that looks late, and fails without either half of the change.
+- **Sketch: one number for a word.** Each stroke had a number, so a word written by hand had one for each letter, and they lay on each other (Alexander's sketch of 18:43).
+  - **Together.** A stroke that begins within 1.5 seconds of the last one, at most 24 points from it and in its colour, belongs to the same mark. The text says `4 strokes from ...`. Buttons struck out one by one keep a number each. **Undo** takes stroke by stroke.
+  - **Numbers** keep off each other.
+  - **Checks.** `selftest` draws an invented word, an arrow and six buttons. **Not proven yet:** writing on the installed app.
 - **Sketch: a pad for arrows and right angles.** The **Sketch** button in the menu opens a window of paper that stays open; Control+Option+H alone switches drawing on the screen (Alexander, 2026-12-26: "wenn man auf sketch drückt öffnet sich nur ein "design" ui", "quasi wie ein scratchpad für zeichner").
   - **Shapes.** A button or a key puts an arrow or a right angle on the paper. The right mouse button moves it, scrolling or pinching changes its size in any step, its white dot turns it, and **Remove** takes it away.
   - **The window** can be moved by its paper, and **Lock position** keeps it in its place while its size can still be changed. Nothing on it is saved. **Copy** gives a picture and the same in words.
+  - **Glowing orange.** Shapes are orange like the sun and strokes pink, so that a shape stands out from what is drawn (Alexander, 18:22).
   - **Both at once.** While drawing on the screen is on, a right drag that begins on the paper belongs to the paper.
-  - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. **Not proven yet:** the pad on the installed app.
+  - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. Clicked on the installed app, 19:33: the menu's button, both shapes, moving and turning with the left button, **Bigger**, **Smaller**, **Lock position**, **Copy**, **Remove** and **Clear**. **Not proven yet:** the right mouse button on the paper, its keys and VoiceOver.
+  - **Position locked.** The button turned blue but kept the name **Lock position**. It now says **Position locked**.
 - **Quit stays on the screen.** With 26 agents the menu was higher than the screen, and **Quit** was only reached by scrolling the whole menu (seen on the installed app, 2026-12-27).
   - **The agents' columns** take the height that is left and scroll in their own place, with a scroller that always shows. The buttons, the quotas and **Quit** stay where they are. A new reading or a card that unfolds leaves the columns where they were scrolled to.
   - **Checks.** `selftest` holds the height for a screen with 923 and one with 1121 visible points, `menu-overflow-selftest` the scrolling. Proven on the installed `298a727` on 2026-12-27 at 19:58 on a screen with 1121 visible points: with every agent's details unfolded the columns scroll under the wheel, a reading leaves them where they are, and **Quit** stays in sight. **Not proven yet:** the built-in display.

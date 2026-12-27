@@ -117,9 +117,10 @@ folder has what **Activity** still told, and a wording nobody can date or name a
 
 **I have time** at the top of the window, and as a button of its own in the menu, collects what you can do from
 every checklist: a decision, a sign-in, a check only you can make. It stands in three areas below each other. **We are
-stuck** is red: somebody's work stands still until you did it, and the card says which. **Would help** is yellow, and
-**If you like** is green, which is what an item is without a word from anybody. Each has a form and its words beside
-the colour. Inside an area the one that holds up most stands first, counted through the items that wait for it in turn,
+stuck** is red: somebody's work stands still until you did it, and the card says which. **Ready** is yellow: it is
+prepared and waits only for you. **If you like** is green, which is what an item is without a word from anybody. Each
+has a form and its words beside the colour. **How urgent** on a card changes it. The window is light on a dark Mac too.
+Inside an area the one that holds up most stands first, counted through the items that wait for it in turn,
 and after that the older one. The order stays while the window has the keyboard. You and every agent can change the
 colour of every item, on the card or with `vitals checklist ask`, and the card says who did. An agent's red has to name
 an open item that waits, and turns yellow by itself once all of them are done.
@@ -574,9 +575,11 @@ Vitals windows and over the open Vitals menu. Everything else is as it was: left
 the keyboard go to the apps, and a short right click opens their menus. The same press switches Sketch
 off again and throws away what was not finished with **Done**. After a restart of Vitals it is off.
 
-Each stroke gets a number in a white pill near its start, clear of the stroke's own line and of its
-end. One bar above the Dock says what the keys do, counts the marks and has **Undo**, **Clear**,
-**Done** and **Turn off**. It can be dragged, takes no keyboard from the app in front and is never in a photo.
+Each mark gets a number in a white pill near its start, clear of its own line, of its end and of the
+other numbers. A stroke that begins within 1.5 seconds of the last one, close to it and in its colour, belongs to
+the same mark, so a word or an arrow with its head has one number. **Undo** still takes stroke by stroke.
+One bar above the Dock says what the keys do, counts the marks and has **Undo**, **Clear**, **Done** and
+**Turn off**. It can be dragged, takes no keyboard from the app in front and is never in a photo.
 
 You type in other apps meanwhile, so every key of Sketch is held with Control and Option:
 
@@ -594,7 +597,7 @@ reads best on the dark ground of a picture without a photo, and a stroke keeps t
 A colour has no meaning of its own: the text names it as a word.
 
 **The sketch pad.** The **Sketch** button in the menu opens a window of paper that stays open until it is
-closed. **Arrow** (A) and **Right angle** (R) put a shape on it. The right mouse button moves a shape by its
+closed. **Arrow** (A) and **Right angle** (R) put a glowing orange shape on it; what you draw is pink. The right mouse button moves a shape by its
 lines and draws on empty paper; the left one also moves a shape, and moves the window by empty paper. The
 white dot at the end of the selected shape turns it and changes its length. Scrolling or pinching over a
 shape, **Bigger** (+) and **Smaller** (−) change its size without a largest one, the arrow keys move it and

@@ -17,6 +17,9 @@ public enum SketchColor: String, Sendable, Codable, CaseIterable {
     case pink, red, blue
     /// What every mark had before there were colours. It cannot be chosen.
     case purple
+    /// A glowing orange, like the sun, for the shapes on the sketch pad, so that they stand out from what is drawn (Alexander, 2026-12-27). The pen
+    /// cannot take it.
+    case orange
 
     /// The colours the pen can take, in the order a click on the bar's button goes through them.
     public static let choices: [SketchColor] = [.pink, .red, .blue]
@@ -31,13 +34,14 @@ public enum SketchColor: String, Sendable, Codable, CaseIterable {
         return SketchColor.choices[(index + 1) % SketchColor.choices.count]
     }
 
-    /// sRGB, 0 to 1: #FF2D95, #F0302B, #2F80FF, and the purple of the first version.
+    /// sRGB, 0 to 1: #FF2D95, #F0302B, #2F80FF, the purple of the first version, and #FFA200.
     public var components: (red: Double, green: Double, blue: Double) {
         switch self {
         case .pink: (1.0, 45.0 / 255, 149.0 / 255)
         case .red: (240.0 / 255, 48.0 / 255, 43.0 / 255)
         case .blue: (47.0 / 255, 128.0 / 255, 1.0)
         case .purple: (0.69, 0.45, 1.0)
+        case .orange: (1.0, 162.0 / 255, 0)
         }
     }
 
@@ -111,15 +115,20 @@ public enum SketchKey: Equatable, Sendable {
     ]
 }
 
-/// One stroke of a sketch. Its number is drawn at its start and names it in the text.
+/// One mark of a sketch: a stroke, or the strokes of a word or an arrow. Its number is drawn at its start and
+/// names it in the text.
 public struct SketchMark: Equatable, Sendable, Codable {
     public let number: Int
     /// Which of the sketch's displays it was drawn on.
     public let screen: Int
+    /// The points of all its strokes, in the order they were drawn.
     public let points: [SketchPoint]
     public let color: SketchColor
+    /// Where in `points` each stroke after the first one begins.
+    public let breaks: [Int]
 
-    public init(number: Int, screen: Int, points: [SketchPoint], color: SketchColor = .pink) {
+    public init(number: Int, screen: Int, points: [SketchPoint], color: SketchColor = .pink, breaks: [Int] = []) {
+        self.breaks = breaks
         self.number = number
         self.screen = screen
         self.points = points
@@ -127,7 +136,7 @@ public struct SketchMark: Equatable, Sendable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case number, screen, points, color
+        case number, screen, points, color, breaks
     }
 
     /// A mark kept before there were colours has none in its file: it was purple.
@@ -136,13 +145,20 @@ public struct SketchMark: Equatable, Sendable, Codable {
         number = try values.decode(Int.self, forKey: .number)
         screen = try values.decode(Int.self, forKey: .screen)
         points = try values.decode([SketchPoint].self, forKey: .points)
+        let count = points.count
         color = try values.decodeIfPresent(SketchColor.self, forKey: .color) ?? .purple
+        // One kept before strokes were put together is a single stroke.
+        breaks = try (values.decodeIfPresent([Int].self, forKey: .breaks) ?? []).filter { $0 > 0 && $0 < count }.sorted()
+    }
+
+    public var strokes: [ArraySlice<SketchPoint>] {
+        zip([0] + breaks, breaks + [points.count]).map { points[$0..<$1] }
     }
 
     public var start: SketchPoint { points.first ?? SketchPoint(x: 0, y: 0) }
     public var end: SketchPoint { points.last ?? start }
 
-    /// The smallest rectangle around the stroke.
+    /// The smallest rectangle around its strokes.
     public var box: (x: Double, y: Double, width: Double, height: Double) {
         let xs = points.map(\.x), ys = points.map(\.y)
         guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return (0, 0, 0, 0) }
@@ -183,8 +199,10 @@ public enum SketchPill {
     /// A dot has its number beside it, a little above. A stroke has it at the first of a short, fixed list
     /// of places that is clear of the stroke's line and of its end: beside the start, around the start, then
     /// outside the stroke's box. Where none is clear, the one with the most room. Always inside the display,
-    /// and always the same for the same points. `textWidth` is the width of the number as it is drawn.
-    public static func rect(points: [SketchPoint], textWidth: Double, displayWidth: Double, displayHeight: Double) -> SketchRect {
+    /// and always the same for the same points. It keeps off the numbers in `others`, before it keeps off its
+    /// own line. `textWidth` is the width of the number as it is drawn.
+    public static func rect(points: [SketchPoint], textWidth: Double, displayWidth: Double, displayHeight: Double,
+                            others: [SketchRect] = []) -> SketchRect {
         let width = max(22, textWidth + 12)
         func placed(_ centerX: Double, _ centerY: Double) -> SketchRect {
             SketchRect(x: min(max(centerX - width / 2, 2), displayWidth - width - 2),
@@ -192,7 +210,13 @@ public enum SketchPill {
         }
         guard let start = points.first, let end = points.last else { return placed(0, 0) }
         let beside = placed(start.x + 8 + width / 2, start.y - 6 - height / 2)
-        guard points.contains(where: { hypot($0.x - start.x, $0.y - start.y) > dot }) else { return beside }
+        func overlaps(_ rect: SketchRect) -> Bool {
+            others.contains {
+                rect.x < $0.x + $0.width && $0.x < rect.x + rect.width && rect.y < $0.y + $0.height && $0.y < rect.y + rect.height
+            }
+        }
+        let isDot = !points.contains { hypot($0.x - start.x, $0.y - start.y) > dot }
+        if isDot, !overlaps(beside) { return beside }
 
         // From the pill's middle: half its diagonal and the room, so that no corner comes closer.
         let reach = hypot(width, height) / 2 + clearance
@@ -215,9 +239,10 @@ public enum SketchPill {
             let toEnd = hypot(middle.x - end.x, middle.y - end.y)
             return min(line - reach, toEnd - reach - (clearanceToEnd - clearance))
         }
-        var best = beside
-        var most = room(beside)
-        for candidate in candidates {
+        let free = candidates.filter { !overlaps($0) }
+        var best = free.first ?? beside
+        var most = room(best)
+        for candidate in free {
             let free = room(candidate)
             if free >= 0 { return candidate }
             if free > most {
@@ -253,7 +278,15 @@ public struct SketchScreen: Equatable, Sendable, Codable {
 
 /// The marks of a sketch while it is drawn. The mode's panels only show what this decides.
 public struct SketchBoard: Equatable, Sendable {
+    /// A stroke belongs to the last mark if it begins this soon after it, in seconds, and this near to it, in
+    /// points. In Alexander's sketch of 2026-12-27, 18:43, the letters of a word were about 10 points apart and
+    /// buttons that were struck out one by one 38 and more.
+    public static let pause = 1.5
+    public static let nearby = 24.0
+
     public private(set) var marks: [SketchMark] = []
+    /// When the last stroke ended.
+    private var ended = -Double.infinity
 
     public init() {}
 
@@ -261,19 +294,44 @@ public struct SketchBoard: Equatable, Sendable {
     public var count: Int { marks.count }
 
     /// The next number is one more than the last mark's, so a stroke that was taken back leaves no gap.
-    /// A stroke without a point is no mark.
+    /// A stroke without a point is no mark. `began` and `ended` are seconds on any one clock.
     @discardableResult
-    public mutating func add(points: [SketchPoint], screen: Int, color: SketchColor = .pink) -> SketchMark? {
+    public mutating func add(points: [SketchPoint], screen: Int, color: SketchColor = .pink,
+                             began: Double = .infinity, ended: Double = -.infinity) -> SketchMark? {
         guard !points.isEmpty else { return nil }
+        defer { self.ended = ended }
+        if let last = marks.last, last.screen == screen, last.color == color, began - self.ended <= SketchBoard.pause,
+           last.strokes.contains(where: { SketchBoard.gap(Array($0), points) <= SketchBoard.nearby }) {
+            let mark = SketchMark(number: last.number, screen: screen, points: last.points + points, color: color,
+                                  breaks: last.breaks + [last.points.count])
+            marks[marks.count - 1] = mark
+            return mark
+        }
         let mark = SketchMark(number: (marks.last?.number ?? 0) + 1, screen: screen, points: points, color: color)
         marks.append(mark)
         return mark
     }
 
-    /// Takes the last stroke away.
+    /// Takes the last stroke away, and its mark with the last one of it.
     @discardableResult
     public mutating func undo() -> SketchMark? {
-        marks.popLast()
+        guard let last = marks.popLast() else { return nil }
+        if let start = last.breaks.last {
+            marks.append(SketchMark(number: last.number, screen: last.screen, points: Array(last.points[..<start]), color: last.color,
+                                    breaks: last.breaks.dropLast()))
+        }
+        return last
+    }
+
+    /// The least distance between two strokes, from the points of each to the line of the other.
+    private static func gap(_ one: [SketchPoint], _ other: [SketchPoint]) -> Double {
+        func least(_ points: [SketchPoint], _ line: [SketchPoint]) -> Double {
+            points.map { point in
+                zip(line, line.dropFirst()).map { SketchPill.distance(point, $0, $1) }.min()
+                    ?? hypot(point.x - line[0].x, point.y - line[0].y)
+            }.min() ?? .infinity
+        }
+        return min(least(one, other), least(other, one))
     }
 
     /// The count in the mode's bar.
@@ -395,7 +453,7 @@ public enum SketchText {
             ]
             for mark in marks {
                 let box = mark.box
-                lines.append("\(mark.number) · \(mark.color.rawValue) · stroke from (\(whole(mark.start.x)), \(whole(mark.start.y))) to "
+                lines.append("\(mark.number) · \(mark.color.rawValue) · \(mark.breaks.isEmpty ? "stroke" : "\(mark.breaks.count + 1) strokes") from (\(whole(mark.start.x)), \(whole(mark.start.y))) to "
                     + "(\(whole(mark.end.x)), \(whole(mark.end.y))), box "
                     + "(\(whole(box.x)), \(whole(box.y)), \(whole(box.width)), \(whole(box.height)))")
             }

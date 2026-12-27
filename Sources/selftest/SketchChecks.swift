@@ -196,6 +196,53 @@ func runSketchChecks() {
         && LauncherStatus.sketch(.on).badge != nil && LauncherStatus.sketch(.off).badge != nil,
            "the menu's button must say on or off, as a mark and in words")
 
+    // Strokes that belong together are one mark. Letters lie close and follow at once; buttons that are struck
+    // out one by one are as quick, but further apart.
+    var quick = SketchBoard()
+    var clock = 100.0
+    @discardableResult
+    func draw(_ points: [SketchPoint], after wait: Double = 0.4, color: SketchColor = .red) -> Int? {
+        clock += wait
+        defer { clock += 0.3 }
+        return quick.add(points: points, screen: 0, color: color, began: clock, ended: clock + 0.3)?.number
+    }
+    for letter in 0..<4 {
+        let x = 100 + Double(letter) * 40
+        draw([point(x, 100), point(x + 30, 100), point(x + 30, 140), point(x, 140)])
+    }
+    expect(quick.count == 1 && quick.marks[0].strokes.count == 4 && quick.marks[0].box.width == 150, "a word of four letters must be one mark, it is \(quick.count)")
+    for row in 0..<2 {
+        for column in 0..<3 {
+            let x = 600 + Double(column) * 68, y = 110 + Double(row) * 76
+            draw([point(x, y), point(x + 28, y + 24), point(x + 4, y + 20)])
+        }
+    }
+    expect(quick.marks.map(\.number) == Array(1...7), "six buttons struck out one by one must keep six numbers, the marks are \(quick.marks.map(\.number))")
+    draw([point(300, 400), point(500, 400)])
+    draw([point(480, 385), point(500, 400), point(480, 415)])
+    expect(quick.count == 8 && quick.marks[7].strokes.count == 2, "an arrow and its head must be one mark")
+    expect(SketchText.text(SketchRecord(number: 1, date: date, screens: screens, marks: [quick.marks[7]], images: [], hasScreenshot: false),
+                           folder: "/tmp/sketch", timeZone: utc).contains("8 · red · 2 strokes from (300, 400) to (480, 415), box (300, 385, 200, 30)"),
+           "the text must say how many strokes a mark has")
+    if let data = try? JSONEncoder().encode(quick.marks[7]) {
+        expect((try? JSONDecoder().decode(SketchMark.self, from: data)) == quick.marks[7], "a mark of two strokes must read back as it was written")
+    }
+    quick.undo()
+    expect(quick.count == 8 && quick.marks[7].breaks.isEmpty && quick.marks[7].end == point(500, 400), "Undo must take the head alone")
+    quick.undo()
+    expect(quick.count == 7, "Undo must take the mark with its last stroke")
+    draw([point(300, 400), point(500, 400)])
+    draw([point(480, 385), point(500, 400)], after: 2)
+    draw([point(480, 415), point(500, 400)], color: .blue)
+    expect(quick.count == 10, "a stroke after a pause and one in another colour must be marks of their own")
+    var numbers: [SketchRect] = []
+    for shift in 0..<5 {
+        let x = 200 + Double(shift) * 6
+        let place = SketchPill.rect(points: [point(x, 300), point(x + 40, 340)], textWidth: 8, displayWidth: 1470, displayHeight: 956, others: numbers)
+        expect(!numbers.contains { abs($0.x - place.x) < 22 && abs($0.y - place.y) < 20 }, "number \(shift + 1) stands on another one")
+        numbers.append(place)
+    }
+
     // The pad: a shape is taken by its lines, moved, turned by its end and scaled in any step.
     var pad = SketchPad()
     pad.add(.arrow, width: 600, height: 400)
@@ -232,7 +279,9 @@ func runSketchChecks() {
     pad.release()
     expect(pad.items.count == 3 && pad.items[2].points == [point(40, 40), point(60, 40), point(80, 50)] && pad.shape(at: point(60, 40)) == nil,
            "a drag on empty paper must draw a stroke, and others can be drawn over it")
-    expect(pad.text(width: 600, height: 400).hasSuffix("\n3 · stroke from (40, 40) to (80, 50)"), "the words of the pad read\n\(pad.text(width: 600, height: 400))")
+    expect(pad.text(width: 600, height: 400).hasSuffix("\n3 · pink · stroke from (40, 40) to (80, 50)"), "the words of the pad read\n\(pad.text(width: 600, height: 400))")
+    expect(pad.items.map(\.color) == [.orange, .orange, .pink] && pad.words(1).hasPrefix("2 · orange · right angle"),
+           "shapes must be orange and strokes pink, on the paper and in words")
     pad.select(1)
     pad.remove()
     expect(pad.items.map(\.kind) == [.arrow, .stroke] && pad.selected == nil, "Remove must take the selected shape")
@@ -264,7 +313,7 @@ func runSketchChecks() {
     } catch {
         fail("sketch: the store could not save: \(error)")
     }
-    print("ok    sketch: numbers without gaps, Undo, a number clear of its stroke, "
+    print("ok    sketch: numbers without gaps, one for a word and one for each of six buttons, Undo, a number clear of its stroke, "
         + "keys with one meaning each, text in points with colour and photo reason, one folder each")
     print("ok    sketch colours: " + contrasts.joined(separator: "; ") + "; pink and red \(Int(apart)) steps apart")
 }
