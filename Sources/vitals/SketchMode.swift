@@ -96,7 +96,7 @@ final class SketchMode: NSObject {
     private var board = SketchBoard()
     private var pen = SketchPen()
     /// The stroke that is being drawn, in points of its display.
-    private var stroke: (screen: Int, points: [SketchPoint], color: SketchColor)?
+    private var stroke: (screen: Int, points: [SketchPoint], color: SketchColor, began: Double)?
     /// Counts the pictures begun, so that an answer meant for an earlier one is dropped.
     private var session = 0
     private var finishing = false
@@ -228,7 +228,7 @@ final class SketchMode: NSObject {
         case .begin(let place):
             drawsOnPad = pad?.rightPressed(NSPoint(x: place.x, y: place.y)) == true
             guard !drawsOnPad, !finishing, let index = panels.firstIndex(where: { $0.holds(place) }) else { return }
-            stroke = (index, [panels[index].local(place)], pen.color)
+            stroke = (index, [panels[index].local(place)], pen.color, ProcessInfo.processInfo.systemUptime)
             bar?.say(SketchText.hint)
             refresh()
         case .extend(let place):
@@ -245,7 +245,8 @@ final class SketchMode: NSObject {
     private func endStroke() {
         guard let stroke else { return }
         self.stroke = nil
-        board.add(points: stroke.points, screen: stroke.screen, color: stroke.color)
+        board.add(points: stroke.points, screen: stroke.screen, color: stroke.color,
+                  began: stroke.began, ended: ProcessInfo.processInfo.systemUptime)
         pen.strokeDrawn()
         refresh()
     }
@@ -602,11 +603,14 @@ final class SketchCanvas: NSView {
             bounds.fill()
         }
         for mark in marks {
-            draw(stroke: mark.points, color: mark.color)
+            for stroke in mark.strokes { draw(stroke: Array(stroke), color: mark.color) }
         }
         if let live { draw(stroke: live.0, color: live.1) }
+        var numbers: [SketchRect] = []
         for mark in marks {
-            drawNumber(mark)
+            let place = pill(of: mark, others: numbers)
+            numbers.append(place)
+            drawNumber(mark, at: place)
         }
     }
 
@@ -616,10 +620,10 @@ final class SketchCanvas: NSView {
     ]
 
     /// Where a mark's number stands. The core works it out.
-    private func pill(of mark: SketchMark) -> SketchRect {
+    private func pill(of mark: SketchMark, others: [SketchRect]) -> SketchRect {
         let textWidth = ("\(mark.number)" as NSString).size(withAttributes: SketchCanvas.numberAttributes).width
         return SketchPill.rect(points: mark.points, textWidth: Double(textWidth),
-                               displayWidth: Double(bounds.width), displayHeight: Double(bounds.height))
+                               displayWidth: Double(bounds.width), displayHeight: Double(bounds.height), others: others)
     }
 
     private func draw(stroke points: [SketchPoint], color: SketchColor) {
@@ -644,10 +648,9 @@ final class SketchCanvas: NSView {
 
     /// A small white pill near the stroke's start, clear of the stroke's own line. The number is the mark's
     /// name in the text.
-    private func drawNumber(_ mark: SketchMark) {
+    private func drawNumber(_ mark: SketchMark, at place: SketchRect) {
         let text = "\(mark.number)" as NSString
         let size = text.size(withAttributes: SketchCanvas.numberAttributes)
-        let place = pill(of: mark)
         let rect = NSRect(x: place.x, y: place.y, width: place.width, height: place.height)
         let shape = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
         NSColor.white.setFill()

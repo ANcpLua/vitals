@@ -32,6 +32,10 @@
   - **A little saved counted as recovery.** A pause ends with 36 ms in the purse. If the first pause had begun a little below zero and the guard then looked a second or more late, the two minutes began again.
   - **The end could reach nobody.** It could fall into one of the short turns in which no window is held, and then the two minutes began again as well.
   - **Checks.** `check` plays 2000 windows beside a guard that looks late, and fails without either half of the change.
+- **Sketch: one number for a word.** Each stroke had a number, so a word written by hand had one for each letter, and they lay on each other (Alexander's sketch of 18:43).
+  - **Together.** A stroke that begins within 1.5 seconds of the last one, at most 24 points from it and in its colour, belongs to the same mark. The text says `4 strokes from ...`. Buttons struck out one by one keep a number each. **Undo** takes stroke by stroke.
+  - **Numbers** keep off each other.
+  - **Checks.** `selftest` draws an invented word, an arrow and six buttons. **Not proven yet:** writing on the installed app.
 - **Sketch: a pad for arrows and right angles.** The **Sketch** button in the menu opens a window of paper that stays open; Control+Option+H alone switches drawing on the screen (Alexander, 2026-12-26: "wenn man auf sketch drückt öffnet sich nur ein "design" ui", "quasi wie ein scratchpad für zeichner").
   - **Shapes.** A button or a key puts an arrow or a right angle on the paper. The right mouse button moves it, scrolling or pinching changes its size in any step, its white dot turns it, and **Remove** takes it away.
   - **The window** can be moved by its paper, and **Lock position** keeps it in its place while its size can still be changed. Nothing on it is saved. **Copy** gives a picture and the same in words.
