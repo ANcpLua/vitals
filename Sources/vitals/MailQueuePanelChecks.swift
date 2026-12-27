@@ -1077,7 +1077,7 @@ enum MailQueuePanelChecks {
         var images: [(name: String, image: NSBitmapImageRep)] = []
         func draw(_ name: String, _ appearance: NSAppearance.Name) throws {
             panel.appearance = NSAppearance(named: appearance)
-            panel.setContentSize(NSSize(width: 860, height: 800))
+            panel.setContentSize(NSSize(width: 860, height: 900))
             settle(0.8)
             guard let content = panel.contentView,
                   let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }
