@@ -962,13 +962,14 @@ private struct AgentMailBrowser: View {
                                 .keyboardShortcut(.return, modifiers: .command)
                                 .disabled(!model.canSend)
                         }
+                        // Beside the agents, so that a receipt takes no height from their list.
+                        if let delivery = model.delivery {
+                            ScrollView {
+                                Text(delivery).frame(maxWidth: .infinity, alignment: .leading)
+                            }.frame(maxHeight: 84).font(.callout).textSelection(.enabled)
+                        }
                     }.frame(minWidth: 260).padding(.leading, 8)
                 }.disabled(model.sending)
-                if let delivery = model.delivery {
-                    ScrollView {
-                        Text(delivery).frame(maxWidth: .infinity, alignment: .leading)
-                    }.frame(maxHeight: 54).font(.callout).textSelection(.enabled)
-                }
             }
             .padding(EdgeInsets(top: 12, leading: 16, bottom: 10, trailing: 16))
             .frame(height: Self.messageHeight(in: height, questions: showsQuestions))
