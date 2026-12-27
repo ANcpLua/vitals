@@ -243,7 +243,10 @@ private func checkAgyWindows() {
         let everyone = [GeminiSession(environment: .antigravity, sessionId: j, pid: single, status: .idle),
                         GeminiSession(environment: .antigravity, sessionId: a, pid: server, status: .working, isSharedServer: true)]
         let kept = AgySessionExit.endAll([everyone[1]], home: home, agyPIDs: [server, single], mail: mail, agy: nil, wait: 0.2)
-        guard kept.server == .stillRunning, alive(server), alive(single) else { fail("without agy the server must be said to run on: \(kept)") }
+        // agent-mail signed the chat out, but it goes on at the server.
+        guard kept == .init(closed: 0, total: 1, server: .stillRunning), !kept.isComplete, signedOut() == ["@neon-a"], alive(server), alive(single) else {
+            fail("a chat on a server that runs on is not closed: \(kept)")
+        }
         // An agy that refuses is an answer: nobody waits for the server then.
         let refusing = home.root.appendingPathComponent("refusing"), asking = Date()
         try "#!/bin/sh\nexit 1\n".write(to: refusing, atomically: true, encoding: .utf8)
@@ -251,8 +254,10 @@ private func checkAgyWindows() {
         let refused = AgySessionExit.endAll([], home: home, agyPIDs: [server], mail: mail, agy: refusing.path, wait: 30)
         guard refused.server == .stillRunning, alive(server), Date().timeIntervalSince(asking) < 20 else { fail("a refused stop must be said at once: \(refused)") }
         _ = signedOut()
-        let all = AgySessionExit.endAll(everyone, home: home, agyPIDs: [server, single], mail: mail, agy: agy.path)
-        guard all == .init(closed: 2, total: 2, server: .stopped), !alive(server), !alive(single), alive(named), signedOut() == ["@neon-a"],
+        // Another server is not stopped, so its chat is not closed.
+        let elsewhere = GeminiSession(environment: .antigravity, sessionId: c, pid: named, status: .idle, isSharedServer: true)
+        let all = AgySessionExit.endAll(everyone + [elsewhere], home: home, agyPIDs: [server, single, named], mail: mail, agy: agy.path)
+        guard all == .init(closed: 2, total: 3, server: .stopped), !alive(server), !alive(single), alive(named), signedOut() == ["@neon-a"],
               (try? String(contentsOf: asked, encoding: .utf8)) == "server stop\n",
               AgySessionExit.endAll([], home: home, agyPIDs: [named], mail: mail, agy: agy.path).server == .none else {
             fail("Close all must end every chat and the server that the file names, and no other: \(all)")

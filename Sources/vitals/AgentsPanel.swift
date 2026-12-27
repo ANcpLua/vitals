@@ -378,14 +378,15 @@ private struct AgentsBrowser: View {
             }
 
             let agyCount = store.section.agySessions.count
-            if agyCount > 0 || store.closedAgyNote != nil {
+            if agyCount > 0 || store.closingAgy || store.closedAgyNote != nil {
                 HStack(spacing: 8) {
-                    if agyCount > 0 {
+                    if agyCount > 0 || store.closingAgy {
                         let armed = (store.closeAgyArmedUntil ?? .distantPast) > Date()
+                        let title = store.closingAgy ? "Closing…" : store.section.closeAllAgyTitle(asking: armed)
                         Button {
                             store.closeAllAgyClicked()
                         } label: {
-                            Text(store.closingAgy ? "Closing…" : store.section.closeAllAgyTitle(asking: armed))
+                            Text(title)
                                 .font(.system(size: 11, weight: .semibold))
                         }
                         .buttonStyle(.bordered)
@@ -394,6 +395,7 @@ private struct AgentsBrowser: View {
                         .disabled(store.closingAgy)
                         .help("Click twice: closes every agy chat, stops the agy server and copies the commands that reopen the chats")
                         .accessibilityLabel("Close all agy chats")
+                        .accessibilityValue(title)
                     }
                     if let note = store.closedAgyNote {
                         Text(note).font(.caption).foregroundStyle(.secondary)
