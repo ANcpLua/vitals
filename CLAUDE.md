@@ -117,8 +117,12 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   app's windows until `app_release`, and another session's proof waited for that release.
 - A window that returns after a restart can lie behind the app in front, and so can one that was
   opened earlier. **Progress checklists** returns behind it. **Message agents** does too, unless
-  text was begun in it and it had the keyboard: then it comes to the front (since 2026-12-26, not
-  yet shown on the installed app). On 2026-12-26 at 07:22 a click and seven typed characters meant
+  text was begun in it, it had the keyboard and no key went down anywhere on the Mac for 30
+  seconds: then it comes to the front with the keyboard in its text. The window says what it did in
+  the log, when it opens and when it returns, and again 2 and 8 seconds later, without any text:
+  `log show --last 5m --predicate 'subsystem == "dev.ancplua.vitals" AND category == "message-window"'`.
+  On 2026-12-27 at 19:50 the installed app wrote there after a restart that the window was key and
+  the text had the keyboard; a letter typed then was not tried. On 2026-12-26 at 07:22 a click and seven typed characters meant
   for **Message agents** went to a Finder window that covered it. The first character was a space,
   which opens Quick Look there, the letters moved Finder's selection, and a private document of
   Alexander's very likely opened as a preview. Before a proof types, it clicks the window's title
@@ -191,7 +195,8 @@ mail that no agent reads (agent-mail lists it only for Vitals and Alexander's ow
 opens the archive on the test queue alone.
 Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours;
 **Progress checklists** and **Message agents** come back, the latter with the text begun in it,
-and in front with the keyboard if it had it and text stood in it. Before
+and in front with the keyboard if it had it, text stood in it and no key went down anywhere for 30
+seconds. Before
 it swaps a running app, `./install.sh` waits until no key has gone to a window of Vitals for 30
 seconds, five minutes at most, so an install right after a proof that typed there sits for up to
 30 seconds (since 2026-12-26, `vitals typing-pause`). In

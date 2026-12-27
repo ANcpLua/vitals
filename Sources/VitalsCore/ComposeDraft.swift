@@ -49,7 +49,12 @@ public struct ComposeDraft: Codable, Equatable, Sendable {
     /// Whether the window takes the keyboard again when it returns after a restart: only where somebody was
     /// typing in it. Returned behind the app in front and without the keyboard, it let the keys that followed a
     /// pause go to that app. A window that only stood open stays behind and takes no key meant for another app.
-    public func takesKeyboardBack(hadKeyboard: Bool) -> Bool { hadKeyboard && !isEmpty }
+    /// So does one whose human types somewhere else by now: while Vitals was away the keyboard went to another
+    /// app, and a key there within the last typing pause says that it is in use.
+    /// - Parameter seconds: Since a key last went down anywhere on the Mac.
+    public func takesKeyboardBack(hadKeyboard: Bool, sinceLastKey seconds: TimeInterval) -> Bool {
+        hadKeyboard && !isEmpty && seconds >= TypingPause.quiet
+    }
 
     /// A reply's text is kept for the one who asked and for nobody else. "All agents" and ticks from before the
     /// reply stay out of the file: after a restart the text would otherwise stand in Compose, one key away from

@@ -418,15 +418,26 @@ enum AgentMailPanelChecks {
         func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3)) }
         AccessoryApplication.keyboardTurn()
         let shown = AgentMailPanel(model: orphan, mail: noMail(), remembering: scratch.defaults)
-        shown.restoreIfLeftOpen()
+        shown.restoreIfLeftOpen(sinceLastKey: 60)
         guard !shown.isVisible else { throw CommandError.failure("Message agents appeared on start though it was never opened.") }
         shown.open()
         settle()
         guard shown.isKeyWindow else { throw CommandError.failure("Message agents did not get the keyboard when it was opened.") }
+        // Whoever opens the window types at once: the letter goes into the message's text. On 2026-12-27 the
+        // installed app had the window key after its button, and a letter typed then reached no text.
+        guard let fresh = shown.firstResponder as? NSTextView else {
+            throw CommandError.failure("Message agents opened without the keyboard in the message's text: \(String(describing: shown.firstResponder))")
+        }
+        fresh.insertText("k", replacementRange: fresh.selectedRange())
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        guard orphan.draft == "k" else {
+            throw CommandError.failure("A letter typed right after Message agents opened did not reach the message: \(orphan.draft)")
+        }
+        orphan.draft = ""
         // The process ends here in a real restart: no close() runs, and nothing takes the keyboard from the window.
         // It had the keyboard, but no text stood in it.
         let empty = AgentMailPanel(model: orphan, mail: noMail(), remembering: scratch.defaults)
-        empty.restoreIfLeftOpen()
+        empty.restoreIfLeftOpen(sinceLastKey: 60)
         settle()
         guard empty.isVisible, !empty.isKeyWindow, shown.isKeyWindow, empty.contentView != nil else {
             throw CommandError.failure("Message agents did not return after a restart, or took the keyboard though no text was begun in it.")
@@ -436,7 +447,7 @@ enum AgentMailPanelChecks {
         try store.save(ComposeDraft(text: "Test body"))
         let typing = start()
         let typed = AgentMailPanel(model: typing, mail: noMail(), remembering: scratch.defaults)
-        typed.restoreIfLeftOpen()
+        typed.restoreIfLeftOpen(sinceLastKey: 60)
         settle()
         guard typed.isKeyWindow, let editor = typed.firstResponder as? NSTextView, editor.string == "Test body",
               editor.selectedRange() == NSRange(location: 9, length: 0) else {
@@ -459,6 +470,15 @@ enum AgentMailPanelChecks {
             throw CommandError.failure("A letter typed after the restart did not go to the end of the text: \(typing.draft)")
         }
         typing.draft = "Test body"
+        // Text stands in it and it had the keyboard, but a key went down somewhere three seconds ago: while
+        // Vitals was away somebody went on typing in another app, and the window takes nothing from them.
+        let busy = AgentMailPanel(model: typing, mail: noMail(), remembering: scratch.defaults)
+        busy.restoreIfLeftOpen(sinceLastKey: 3)
+        settle()
+        guard busy.isVisible, !busy.isKeyWindow, typed.isKeyWindow else {
+            throw CommandError.failure("A window that returned after a restart took the keyboard though a key had just gone to another app.")
+        }
+        busy.orderOut(nil)
         shown.orderOut(nil)
         // Text stands in it, but another window had the keyboard when Vitals ended.
         let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled, .nonactivatingPanel],
@@ -468,7 +488,7 @@ enum AgentMailPanelChecks {
         guard !typed.isKeyWindow else { throw CommandError.failure("Another window did not take the keyboard in the self-test.") }
         typed.orderOut(nil)
         let behind = AgentMailPanel(model: typing, mail: noMail(), remembering: scratch.defaults)
-        behind.restoreIfLeftOpen()
+        behind.restoreIfLeftOpen(sinceLastKey: 60)
         settle()
         guard behind.isVisible, !behind.isKeyWindow, other.isKeyWindow else {
             throw CommandError.failure("A window with text that had no keyboard before the restart took it after.")
@@ -476,7 +496,7 @@ enum AgentMailPanelChecks {
         other.close()
         behind.close()
         let closed = AgentMailPanel(model: typing, mail: noMail(), remembering: scratch.defaults)
-        closed.restoreIfLeftOpen()
+        closed.restoreIfLeftOpen(sinceLastKey: 60)
         guard !closed.isVisible else { throw CommandError.failure("A Message agents window that was closed returned after a restart.") }
         typing.draft = ""
 

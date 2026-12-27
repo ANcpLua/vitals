@@ -645,36 +645,48 @@ final class AgentMailPanel: NSPanel {
         // A status-menu selection can leave the other application active.
         // Raise the composer once at its current level; pinning remains independent.
         orderFrontRegardless()
+        // Whoever opens the window wants to write, so the keyboard goes into the message's text. On 2026-12-27
+        // the window had the keyboard after its button, and a letter typed then reached Vitals and no text.
+        model.resumesTyping = true
+        sayState("opened")
     }
 
     /// An update restarts Vitals, which closes every window. Show this one again where it was, with the text
     /// begun in it. Where somebody was typing in it, it comes to the front with the keyboard in the text, at its
     /// end, so that the next keys go on there. Otherwise it stays behind the application the human is working in
     /// and takes no key that was meant for that one.
-    func restoreIfLeftOpen() {
+    /// - Parameter seconds: Since a key last went down anywhere on the Mac.
+    func restoreIfLeftOpen(sinceLastKey seconds: TimeInterval) {
         guard let defaults, defaults.bool(forKey: Self.openKey), !isVisible else { return }
         if !(contentView is NSHostingView<AgentMailBrowser>) { contentView = makeContentView() }
         model.setPanelOpen(true)
         mail.onOpen()
-        guard model.composed.takesKeyboardBack(hadKeyboard: defaults.bool(forKey: Self.keyboardKey)) else {
-            return orderFront(nil)
+        guard model.composed.takesKeyboardBack(hadKeyboard: defaults.bool(forKey: Self.keyboardKey), sinceLastKey: seconds) else {
+            orderFront(nil)
+            return sayState("returned behind")
         }
         makeKeyAndOrderFront(nil)
         orderFrontRegardless()
         model.resumesTyping = true
         sayState("returned with the keyboard")
+    }
+
+    /// What an agent can read without the screen, now and 2 and 8 seconds later: `log show --last 5m --predicate
+    /// 'subsystem == "dev.ancplua.vitals" AND category == "message-window"'`. On 2026-12-26 the window came back
+    /// key after two real updates and letters typed then did not reach the text, which no check showed. No text
+    /// is logged, and a check's window says nothing: its lines stood between the app's on 2026-12-27.
+    private func sayState(_ moment: String) {
+        guard defaults === UserDefaults.standard else { return }
+        logState(moment)
         for seconds in [2, 8] {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(seconds))
-                self?.sayState("\(seconds) s later")
+                self?.logState("\(moment), \(seconds) s later")
             }
         }
     }
 
-    /// What an agent can read without the screen: `log show --last 5m --predicate 'subsystem ==
-    /// "dev.ancplua.vitals" AND category == "message-window"'`. On 2026-12-26 the window came back key after two
-    /// real updates and letters typed then did not reach the text, which no check showed. No text is logged.
-    private func sayState(_ moment: String) {
+    private func logState(_ moment: String) {
         let responder = firstResponder.map { String(describing: type(of: $0)) } ?? "none"
         Self.log.notice("""
             \(moment, privacy: .public): key \(self.isKeyWindow, privacy: .public), visible \(self.isVisible, privacy: .public), \

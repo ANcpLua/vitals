@@ -194,7 +194,9 @@ Mac that only you can read (`~/Library/Application Support/Vitals/message-draft.
 window keeps them, and so does a restart of Vitals: a window that was open comes back where it
 was, with the text in it. If it had the keyboard and text stood in it, it comes to the front with
 the keyboard at the end of your text, so the next keys go on there. Otherwise it stays behind the
-app you are working in. A tick comes back when its agent
+app you are working in, and it does so too when a key went down anywhere on the Mac in the last
+30 seconds: then you are typing somewhere else by now. When you open the window, by its button
+or its key, the keyboard is in the message's text, so you can type at once. A tick comes back when its agent
 stands under **Can be reached** again, which can take a moment right after a restart. A reply comes
 back as a reply while its request is still open in the inbox; otherwise its text stands there
 with nobody chosen. The file is removed when the message has gone out or you delete its
