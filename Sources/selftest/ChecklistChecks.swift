@@ -60,16 +60,16 @@ func runChecklistChecks() {
         expect(single.itemAdder(for: single.items[0].id) == agent && single.itemAdder(for: helperItem) == helper,
                "itemAdder did not return each item's author")
         let one = WaitingWatch.notice(for: single.waiting)
-        expect(one?.title == "Waiting for you" && one?.message == "Human: choose · Test agent · Release",
+        expect(one?.title == "If you like" && one?.message == "choose · Test agent · Release",
                "the banner for one item is wrong: \(one?.message ?? "nil")")
         let anonymous = ChecklistWaiting(list: single.id, title: "Release", workspace: "", item: single.items[0].id,
                                          text: "Human: choose", createdBy: nil)
-        expect(WaitingWatch.notice(for: [anonymous])?.message == "Human: choose · Release",
+        expect(WaitingWatch.notice(for: [anonymous])?.message == "choose · Release",
                "the banner without a creator fell back wrongly")
         try single.add("Human: sign", actor: agent)
         try single.add("Human: read", actor: agent)
         let three = WaitingWatch.notice(for: single.waiting)
-        expect(three?.title == "3 new items wait for you" && three?.message == "Human: choose, and 2 more",
+        expect(three?.title == "3 new under I have time" && three?.message == "choose, and 2 more",
                "the banner for several items is wrong")
         expect(WaitingWatch.notice(for: []) == nil, "an empty change made a banner")
     } catch {
@@ -466,7 +466,7 @@ func runChecklistWebChatChecks() {
             let added = WaitingWatch.notice(for: bell.update([own]))?.message
             try own.apply(.assign(own.items[0].id, toHuman: true), actor: author, kind: { _ in nil })
             let assigned = WaitingWatch.notice(for: bell.update([own]))?.message
-            expect(added == "Human: approve the deploy · \(name) · Trip" && assigned == "Pack · \(name) · Trip",
+            expect(added == "approve the deploy · \(name) · Trip" && assigned == "Pack · \(name) · Trip",
                    "the banner reads \(added ?? "nothing") and \(assigned ?? "nothing")")
         }
     } catch {

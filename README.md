@@ -89,12 +89,24 @@ so they outlast the 128 changes of **Activity**: its first wording and its newes
 read them with `vitals checklist show ID --audit`. Of an item reworded before that day the
 folder has what **Activity** still told, and a wording nobody can date or name any more says so.
 
-**Waiting for you** at the top of the window collects the open items that need you from
-every checklist: a decision, a sign-in, a check only you can make. A tick there is saved in the item's own list, and the item stays visible
-until you select something else, so a slip can be taken back. Inside a list these items
-are grouped under **For you**, the rest under **For agents**. Right-click an item to
-assign it to yourself or to hand it back. Agents mark such an item by starting its text
-with `Human:`.
+**I have time** at the top of the window, and as a button of its own in the menu, collects what you can do from
+every checklist: a decision, a sign-in, a check only you can make. It stands in three areas below each other. **We are
+stuck** is red: somebody's work stands still until you did it, and the card says which. **Would help** is yellow, and
+**If you like** is green, which is what an item is without a word from anybody. Each has a form and its words beside
+the colour. Inside an area the one that holds up most stands first, counted through the items that wait for it in turn,
+and after that the older one. The order stays while the window has the keyboard. You and every agent can change the
+colour of every item, on the card or with `vitals checklist ask`, and the card says who did. An agent's red has to name
+an open item that waits, and turns yellow by itself once all of them are done.
+
+A card says in one sentence what to do, how long it takes and what it is good for, and shows numbered steps one at a
+time. Commits, pull requests and rule tags are left out. **Raw** at the top right shows every text in the window as the
+agents read it, with the folder and **Activity**; it is off again at every opening. While an agent rewords or splits an
+item it is grey with a lock, says until when, and keeps its last finished text. Agents read the same board with
+`vitals checklist board`.
+
+A tick is saved in the item's own list, and the item stays visible until you select something else, so a slip can be
+taken back. Inside a list these items are grouped under **For you**, the rest under **For agents**. Right-click an item
+to assign it to yourself or to hand it back. Agents mark such an item by starting its text with `Human:`.
 
 A click on an item is told to the chat that wrote the line, or else to the one that made the list,
 a web or cloud chat included, and a line under the item says what came of it before you wait for
@@ -106,16 +118,22 @@ does not act on it at once and somebody else made the list, that chat is told as
 writer is, and the line names both, the one that acts first. A change a web chat makes itself is told to the list's maker, not
 back to the chat.
 
-When an item did not work for you, press **Hand back** on its row in **Waiting for you** and
+When you want help with an item, press **Do it with me** on its card. **Message agents** opens with the agent that
+wrote the item, or else the one that made the list or a warm one in its folder, and with a message that asks it to go
+through the item with you step by step. You press **Send**, go on in that agent's chat and say what you did. The agent
+ticks the item, or only the part you did and shortens the item to what is left. On held and stopped mail only your own
+tick counts, so the button is not there.
+
+When an item did not work for you, press **Hand back** on its card under **I have time** and
 say why. The item goes back to the agents, and what you wrote lands on its list as an item
 for them: `Handed back "choose the release day": it was a Sunday`. Return sends it, Escape
 or **Cancel** drops it, and an empty reason hands the item back without a note.
 
 When an agent puts a new item
-in front of you, Vitals shows a banner and plays a sound, and a click on the banner opens
-**Waiting for you**. The banner names who put the item there. macOS asks once whether Vitals may send notifications. The bell at the bottom of the
+in front of you, Vitals shows a banner, and a click on it opens **I have time**. It rings only when the item is red,
+also when an older one turns red, so the sound always means that somebody is stuck. The banner names who put the item there. macOS asks once whether Vitals may send notifications. The bell at the bottom of the
 checklist window holds the one choice for this: no notification, a banner without sound,
-or a banner with one of the system sounds, which plays when you choose it. The banner
+or a banner with one of the system sounds for red, which plays when you choose it. The banner
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
 to yourself in Vitals stays quiet; one a web chat puts in front of you is announced.
 
@@ -188,7 +206,7 @@ heading that stays at the top as a bar while its rows scroll:
   yet (`being removed`).
 - **Read, no answer yet**: a request its recipient has read and not answered.
 - **Waiting for you**: held and stopped mail. It is listed to be read; you release, drop,
-  continue or dismiss it in **Waiting for you** of the checklist window, as before.
+  continue or dismiss it under **I have time** in the checklist window.
 - **Removed, can be put back**: mail you removed, for the 10 minutes in which **Undo** puts it
   back (`removed`). No count includes it.
 
@@ -233,7 +251,7 @@ until the relay answers: removed, **already read**, or **no longer at the relay*
 comes for a mail the chat read long ago. Vitals keeps the question across a lost link and a
 restart and asks again until the answer comes. The button is there for mail to a web chat only
 while the relay link is on and its relay takes mail back. There is no button for a mail its
-chat was shown, for held and stopped mail, which **Waiting for you** decides, and for
+chat was shown, for held and stopped mail, which is decided under **I have time**, and for
 agent-mail's own records such as a dead letter; the window says why in each case.
 
 **Message** on an agent's card, in the menu and in the **Agents** window, opens **Message agents** with that agent

@@ -2,6 +2,16 @@
 
 ## 2026-12-27
 
+- **I have time replaces Waiting for you.** Alexander read long lines with commits and addresses and could not see where their help counts most. The board says it in their words and in the order that helps.
+  - **Three areas below each other.** Red **We are stuck**, yellow **Would help**, green **If you like**, each with a form and words. An item is green until somebody says otherwise. Alexander and every agent can change every colour, and the card says who did.
+  - **Red has a reason.** An agent names the open items that stand still (`--blocks`), else Vitals refuses and suggests yellow. Red turns yellow by itself once they are done. Inside an area the item that holds up most open work stands first, counted over any number of steps, then the older one.
+  - **Short words.** One sentence, about how long, what it is good for, and numbered steps one at a time. **Raw** at the top right shows the texts as the agents read them, for the whole window, and is off at every opening. Names that a program made up are said only there.
+  - **Drafts.** An item that an agent is rewording is grey with a lock, keeps its last finished text and does not count. It ends by itself.
+  - **Do it with me** opens **Message agents** with the agent that wrote the item, else the list's maker, else a warm one in its folder. Nothing goes out before **Send**. It is not there on held and stopped mail.
+  - **The bell rings for red alone,** with **Hero** where no sound was chosen, also when an older item turns red. Yellow and green come as a silent banner. Every new item rang before.
+  - **CLI.** `ask`, `draft`, `ready`, `title` and `board` are new, `add` and `edit` take the same options, and a receipt for an item that waits for Alexander has `words`. Nothing that was printed before is gone or renamed. Web chats cannot set a colour yet.
+  - **The launcher** has a button **I have time** without a count. It has a mark only while something is red.
+  - **Not proven yet:** the clicks and the sound on the installed app.
 - **The guard ends a wild window after two minutes, not sometimes after four.** Its check failed twice in one CI run on 2026-12-26 and passed in the next. The window was held to its share all the time, only its end came late. The guard is not switched on yet.
   - **A little saved counted as recovery.** A pause ends with 36 ms in the purse. If the first pause had begun a little below zero and the guard then looked a second or more late, the two minutes began again.
   - **The end could reach nobody.** It could fall into one of the short turns in which no window is held, and then the two minutes began again as well.
