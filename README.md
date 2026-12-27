@@ -160,7 +160,7 @@ why, and whom the message did not go to. An agent that refuses the mail is named
 and the others still get it. An agent you ticked that has gone quiet or out of reach since gets
 nothing, loses its tick and is named under "Left out".
 
-What you begin in **Compose** is kept. Half a second after a change, while there is text, the
+A text you begin is kept. Half a second after a change, while there is text, the
 text, the agents you ticked, **All agents**, **Request a reply**, the two filters and **Send as** are in a file on this
 Mac that only you can read (`~/Library/Application Support/Vitals/message-draft.json`). Closing the
 window keeps them, and so does a restart of Vitals: a window that was open comes back where it
@@ -168,12 +168,12 @@ was, with the text in it. If it had the keyboard and text stood in it, it comes 
 the keyboard at the end of your text, so the next keys go on there. Otherwise it stays behind the
 app you are working in. A tick comes back when its agent
 stands under **Can be reached** again, which can take a moment right after a restart. A reply comes
-back as a reply while its request is still open in the inbox; otherwise its text stands in
-**Compose** with nobody chosen. The file is removed when the message has gone out or you delete its
+back as a reply while its request is still open in the inbox; otherwise its text stands there
+with nobody chosen. The file is removed when the message has gone out or you delete its
 text, and nothing of it leaves the Mac. It stays, like the draft in the window, when you cancel the
 prompt, a reply fails, or an agent you ticked by name refuses the mail. The text of **Chat about this** is not kept.
 
-In **Inbox**, a line from `@agent-mail` is agent-mail's own word that mail of yours reached nobody,
+Under **For you**, a line from `@agent-mail` is agent-mail's own word that mail of yours reached nobody,
 for example a request that nobody answered within a day or that its recipient closed.
 
 **Send as** decides what the agents make of it:
@@ -190,7 +190,7 @@ Vitals names those chats. `vitals human-key` prints the public key that agent-ma
 run ([setup](docs/agent-setup.md)).
 
 **Request a reply** tracks the request until the recipient answers or it expires.
-Incoming messages appear in **Inbox**. **Lock window in front** keeps the window in front of other apps.
+Incoming messages appear under **For you** in the list below. **Lock window in front** keeps the window in front of other apps.
 
 The lower half of **Message agents** is the mail (one page since 2026-12-27, before that the tabs
 Compose, Inbox and Questions and a window **Mail queue**). It shows what the agents wrote to each other and what
