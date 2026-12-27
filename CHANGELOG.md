@@ -49,7 +49,8 @@
   - **The window** can be moved by its paper, and **Lock position** keeps it in its place while its size can still be changed. Nothing on it is saved. **Copy** gives a picture and the same in words.
   - **Glowing orange.** Shapes are orange like the sun and strokes pink, so that a shape stands out from what is drawn (Alexander, 18:22).
   - **Both at once.** While drawing on the screen is on, a right drag that begins on the paper belongs to the paper.
-  - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. **Not proven yet:** the pad on the installed app.
+  - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. Clicked on the installed app, 19:33: the menu's button, both shapes, moving and turning with the left button, **Bigger**, **Smaller**, **Lock position**, **Copy**, **Remove** and **Clear**. **Not proven yet:** the right mouse button on the paper, its keys and VoiceOver.
+  - **Position locked.** The button turned blue but kept the name **Lock position**. It now says **Position locked**.
 
 ## 2026-12-26
 

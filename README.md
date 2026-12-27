@@ -546,8 +546,9 @@ off again and throws away what was not finished with **Done**. After a restart o
 
 Each mark gets a number in a white pill near its start, clear of its own line, of its end and of the
 other numbers. A stroke that begins within 1.5 seconds of the last one, close to it and in its colour, belongs to
-the same mark, so a word or an arrow with its head has one number. **Undo** still takes stroke by stroke. One bar above the Dock says what the keys do, counts the marks and has **Undo**, **Clear**,
-**Done** and **Turn off**. It can be dragged, takes no keyboard from the app in front and is never in a photo.
+the same mark, so a word or an arrow with its head has one number. **Undo** still takes stroke by stroke.
+One bar above the Dock says what the keys do, counts the marks and has **Undo**, **Clear**, **Done** and
+**Turn off**. It can be dragged, takes no keyboard from the app in front and is never in a photo.
 
 You type in other apps meanwhile, so every key of Sketch is held with Control and Option:
 

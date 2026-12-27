@@ -592,7 +592,7 @@ actions:
     does: keeps the window where it stands. Its size can still be changed. Another action than lock_window and lock_panel
     uses:
       - {window: Sketch pad, file: SketchPadPanel.swift, code: 'NSButton(title: "Lock position"'}
-      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'alternateTitle = "Position locked"'}
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: ': "Position locked"'}
 
   draw_on_screen:
     label: Draw on screen

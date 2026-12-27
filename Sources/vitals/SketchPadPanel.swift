@@ -92,7 +92,6 @@ final class SketchPadPanel: NSPanel {
             toggle.toolTip = help
             toggle.setAccessibilityHelp(help)
         }
-        lock.alternateTitle = "Position locked"
 
         func row(_ leading: [NSButton], _ trailing: [NSButton]) -> NSStackView {
             let row = NSStackView()
@@ -150,6 +149,8 @@ final class SketchPadPanel: NSPanel {
 
     @objc private func lockPressed(_ sender: Any?) {
         isMovable = lock.state == .off
+        // A push button never shows its alternateTitle (seen on the installed app, 2026-12-27).
+        lock.title = isMovable ? "Lock position" : "Position locked"
     }
 
     @objc private func copyPressed(_ sender: Any?) {
