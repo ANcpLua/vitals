@@ -25,6 +25,7 @@
 - **Sketch: a pad for arrows and right angles.** The **Sketch** button in the menu opens a window of paper that stays open; Control+Option+H alone switches drawing on the screen (Alexander, 2026-12-26: "wenn man auf sketch drückt öffnet sich nur ein "design" ui", "quasi wie ein scratchpad für zeichner").
   - **Shapes.** A button or a key puts an arrow or a right angle on the paper. The right mouse button moves it, scrolling or pinching changes its size in any step, its white dot turns it, and **Remove** takes it away.
   - **The window** can be moved by its paper, and **Lock position** keeps it in its place while its size can still be changed. Nothing on it is saved. **Copy** gives a picture and the same in words.
+  - **Orange.** Shapes are yellow-orange and strokes pink, so that a shape stands out from what is drawn (Alexander, 18:22).
   - **Both at once.** While drawing on the screen is on, a right drag that begins on the paper belongs to the paper.
   - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. **Not proven yet:** the pad on the installed app.
 

@@ -17,6 +17,9 @@ public enum SketchColor: String, Sendable, Codable, CaseIterable {
     case pink, red, blue
     /// What every mark had before there were colours. It cannot be chosen.
     case purple
+    /// The shapes on the sketch pad, so that they stand out from what is drawn (Alexander, 2026-12-27). The pen
+    /// cannot take it.
+    case orange
 
     /// The colours the pen can take, in the order a click on the bar's button goes through them.
     public static let choices: [SketchColor] = [.pink, .red, .blue]
@@ -31,13 +34,14 @@ public enum SketchColor: String, Sendable, Codable, CaseIterable {
         return SketchColor.choices[(index + 1) % SketchColor.choices.count]
     }
 
-    /// sRGB, 0 to 1: #FF2D95, #F0302B, #2F80FF, and the purple of the first version.
+    /// sRGB, 0 to 1: #FF2D95, #F0302B, #2F80FF, the purple of the first version, and #FFAA1D.
     public var components: (red: Double, green: Double, blue: Double) {
         switch self {
         case .pink: (1.0, 45.0 / 255, 149.0 / 255)
         case .red: (240.0 / 255, 48.0 / 255, 43.0 / 255)
         case .blue: (47.0 / 255, 128.0 / 255, 1.0)
         case .purple: (0.69, 0.45, 1.0)
+        case .orange: (1.0, 170.0 / 255, 29.0 / 255)
         }
     }
 

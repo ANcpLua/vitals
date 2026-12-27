@@ -232,7 +232,9 @@ func runSketchChecks() {
     pad.release()
     expect(pad.items.count == 3 && pad.items[2].points == [point(40, 40), point(60, 40), point(80, 50)] && pad.shape(at: point(60, 40)) == nil,
            "a drag on empty paper must draw a stroke, and others can be drawn over it")
-    expect(pad.text(width: 600, height: 400).hasSuffix("\n3 · stroke from (40, 40) to (80, 50)"), "the words of the pad read\n\(pad.text(width: 600, height: 400))")
+    expect(pad.text(width: 600, height: 400).hasSuffix("\n3 · pink · stroke from (40, 40) to (80, 50)"), "the words of the pad read\n\(pad.text(width: 600, height: 400))")
+    expect(pad.items.map(\.color) == [.orange, .orange, .pink] && pad.words(1).hasPrefix("2 · orange · right angle"),
+           "shapes must be orange and strokes pink, on the paper and in words")
     pad.select(1)
     pad.remove()
     expect(pad.items.map(\.kind) == [.arrow, .stroke] && pad.selected == nil, "Remove must take the selected shape")

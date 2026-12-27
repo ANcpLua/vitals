@@ -15,6 +15,7 @@ public struct SketchPad: Equatable, Sendable {
         /// point of a stroke.
         public fileprivate(set) var points: [SketchPoint]
 
+        public var color: SketchColor { kind == .stroke ? .pink : .orange }
         public var start: SketchPoint { points.first ?? SketchPoint(x: 0, y: 0) }
         public var end: SketchPoint { points.last ?? start }
         public var length: Double { hypot(end.x - start.x, end.y - start.y) }
@@ -151,7 +152,7 @@ public struct SketchPad: Equatable, Sendable {
     public func words(_ index: Int) -> String {
         let item = items[index]
         func round(_ place: SketchPoint) -> String { "(\(Int(place.x.rounded())), \(Int(place.y.rounded())))" }
-        return "\(index + 1) · \(item.kind.rawValue) from \(round(item.start)) to \(round(item.end))"
+        return "\(index + 1) · \(item.color.rawValue) · \(item.kind.rawValue) from \(round(item.start)) to \(round(item.end))"
     }
 
     public func text(width: Double, height: Double) -> String {
