@@ -349,6 +349,7 @@ A main agent, one that nobody stands above, is a card: a semantic left accent ba
 
 The **Clean** default scope keeps the list calm while keeping everything reachable in one click:
 - Non-detached Claude Code sessions waiting on a cold prompt cache sit behind **`+N cold`** with a two-click **`Close N cold`** pill beside it: the first click asks, the second ends those sessions and copies the handoff prompt (how many were closed and why, each one's name, folder, log files and resume line, and the task to read the logs, find what is unfinished or forgotten, and remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it). **Exit** on a cold Claude card copies the same prompt for that session.
+- **`Close all N agy`** ends every `agy` chat at once, those a filter hides too. The first click asks and names how many are working; the second closes their windows, signs them out of agent-mail, runs `agy server stop` and copies the commands that open them again.
 - Switching to **`All N`** shows every agent; **`Details`** opens and closes every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, the same filters and cards, plus **Show in Finder** to jump to a transcript `.jsonl` in Finder.
 - **`Copy all`** always exports **every** agent (cold sessions too) with full labeled headers (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). The quick **Copy** icon gives the same full record for that one agent.
 
@@ -360,7 +361,8 @@ In the terminal, `vitals gemini [--usage]` lists detected `agy` and `gemini.app`
 ## Hosted agents
 
 Vitals can open an outbound WebSocket to a hosted agents relay you run. The
-relay mirrors checklist contents and the agent-mail roster. Vitals commits
+relay mirrors checklist contents and the agent-mail roster. Only what changed goes out: Vitals names every list with a short tag, the relay asks
+for those it lacks, and after that a changed list travels alone. Vitals commits
 checklist edits locally and runs mail through the installed `agent-mail` with
 `--cloud` support. Remote mailboxes appear as `@cloud-NAME` under **Agents** while their last call is within two
 hours, when no last call is recorded yet, or while they have open requests or unread mail (showing
@@ -416,8 +418,8 @@ and point it at an owner-only token file. **Hosted agents** is off by default.
 Press the **RELAY** pill, the first button of the menu, and choose **Turn on** or
 **Turn off** in the window to change the link immediately. The pill is grey while off, amber
 while connecting, green when connected and red when the link token is missing. The window shows **Not set up**, **Off**,
-**Connecting**, or the time the relay connected. Turning the link off clears the
-relay's checklist mirror and cancels pending mail waits; the relay keeps the last roster
+**Connecting**, or the time the relay connected. Turning the link off hides the
+relay's checklist mirror at once, which the relay clears ten minutes later, and cancels pending mail waits; the relay keeps the last roster
 and the two instruction files in its database and marks them with their time.
 After a network change Vitals pings the relay and reconnects only when no pong
 arrives within five seconds.

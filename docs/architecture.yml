@@ -325,6 +325,14 @@ actions:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Closing…"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Close cold sessions"'}
 
+  close_all_agy:
+    label: Close all N agy
+    does: ends every agy chat and stops the agy server. The second click confirms
+    uses:
+      - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Close all agy chats"'}
+      - {window: Agents, file: AgentsPanel.swift, code: 'accessibilityLabel("Close all agy chats")'}
+      - {window: menu, file: ClaudeSectionModel.swift, code: '"Close all \(all.count) agy"'}
+
   hide_today:
     label: Hide today
     does: hides a web chat's row until tomorrow. The chat goes on
