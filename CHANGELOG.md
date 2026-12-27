@@ -2,11 +2,13 @@
 
 ## 2026-12-27
 
-- **An agent reads 20 mails or lists at a time, not all of them.** Alexander saw an agent query about 50 mails, more than it must or should know. What a command prints goes into the agent's context and costs tokens with every answer after it.
-  - **`vitals mail-queue`** names the 20 mails that have waited longest. The counts stay whole, and `mailsLeftOut` says how many are missing. Web chats had this limit since 2026-12-26.
-  - **`vitals checklist list`** prints the 20 lists changed last. **`show`** prints about 30,000 bytes: open items first, then the newest done ones. What is left out stands on stderr, so stdout stays the same JSON.
-  - **`--unlimited`** prints all, for an orchestrator that needs it. `show --audit` is whole as before.
-  - **Elsewhere.** The relay and agent-mail got the same limit on the same day.
+- **Five faults that showed in use.** Neon read the code and found them.
+  - **Transcripts: agy chats stay apart.** All chats on the shared `agy` server have its process, so Vitals took them for one chat and listed their transcripts together. Now the conversation decides there. Chats that were mixed already come apart with the next scan. No file leaves the ledger; that of a chat that is gone stays in the old entry.
+  - **MCP servers: Probe tools now ends.** A server that said nothing held the probe for ever. Now it says so after 25 seconds.
+  - **MCP servers: the second click turns the first one round.** In the open window it repeated the first.
+  - **X Clips are committed again** when name and mail stand only in the global Git settings, which Git could not find. The next clip also commits what was only staged.
+  - **Close N cold? and Exit? go away after five seconds,** in the menu too. They stood there although a click only asked again.
+  - **Checks.** `selftest`, `mcp-selftest` and `menu-overflow-selftest` hold all five. **Not proven yet:** the clicks on the installed app.
 - **I have time replaces Waiting for you.** Alexander read long lines with commits and addresses and could not see where their help counts most. The board says it in their words and in the order that helps.
   - **Three areas below each other.** Red **We are stuck**, yellow **Would help**, green **If you like**, each with a form and words. An item is green until somebody says otherwise. Alexander and every agent can change every colour, and the card says who did.
   - **Red has a reason.** An agent names the open items that stand still (`--blocks`), else Vitals refuses and suggests yellow. Red turns yellow by itself once they are done. Inside an area the item that holds up most open work stands first, counted over any number of steps, then the older one.
@@ -50,6 +52,11 @@
   - **The window** can be moved by its paper, and **Lock position** keeps it in its place while its size can still be changed. Nothing on it is saved. **Copy** gives a picture and the same in words.
   - **Both at once.** While drawing on the screen is on, a right drag that begins on the paper belongs to the paper.
   - **Checks.** `selftest` holds the shapes, the drags and the sizes on invented paper. **Not proven yet:** the pad on the installed app.
+- **An agent reads 20 mails or lists at a time, not all of them.** Alexander saw an agent query about 50 mails, more than it must or should know. What a command prints goes into the agent's context and costs tokens with every answer after it.
+  - **`vitals mail-queue`** names the 20 mails that have waited longest. The counts stay whole, and `mailsLeftOut` says how many are missing. Web chats had this limit since 2026-12-26.
+  - **`vitals checklist list`** prints the 20 lists changed last. **`show`** prints about 30,000 bytes: open items first, then the newest done ones. What is left out stands on stderr, so stdout stays the same JSON.
+  - **`--unlimited`** prints all, for an orchestrator that needs it. `show --audit` is whole as before.
+  - **Elsewhere.** The relay and agent-mail got the same limit on the same day.
 
 ## 2026-12-26
 

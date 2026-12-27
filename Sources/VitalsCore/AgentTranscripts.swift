@@ -282,6 +282,9 @@ public struct AgentTranscriptObservation: Equatable, Sendable {
     public let subagents: [SubagentTranscript]
     public let customTitle: String?
     public let observedAt: Date
+    /// The process has other chats too, as the shared `agy` server does, so it says nothing about which files
+    /// belong together. Then `pid` and `processStartedAt` are nil.
+    public let sharesProcess: Bool
 
     public init(
         harness: String,
@@ -293,11 +296,13 @@ public struct AgentTranscriptObservation: Equatable, Sendable {
         ancestorFiles: [TranscriptLink] = [],
         subagents: [SubagentTranscript] = [],
         customTitle: String? = nil,
-        observedAt: Date
+        observedAt: Date,
+        sharesProcess: Bool = false
     ) {
         self.harness = harness.lowercased()
-        self.pid = pid
-        self.processStartedAt = processStartedAt
+        self.sharesProcess = sharesProcess
+        self.pid = sharesProcess ? nil : pid
+        self.processStartedAt = sharesProcess ? nil : processStartedAt
         self.hostSessionId = hostSessionId.flatMap { $0.isEmpty ? nil : $0 }
         self.sessionId = sessionId
         self.currentFile = currentFile
@@ -308,6 +313,21 @@ public struct AgentTranscriptObservation: Equatable, Sendable {
             return trimmed.isEmpty ? nil : trimmed
         }
         self.observedAt = observedAt
+    }
+
+    /// One `agy` chat. On the shared server its conversation alone says what belongs to it.
+    public init(agy session: GeminiSession, currentFile: TranscriptLink?, observedAt: Date) {
+        self.init(
+            harness: "agy",
+            pid: session.pid,
+            processStartedAt: session.processStartedAt,
+            sessionId: session.sessionId,
+            currentFile: currentFile,
+            subagents: session.subagents,
+            customTitle: session.title,
+            observedAt: observedAt,
+            sharesProcess: session.isSharedServer
+        )
     }
 }
 
@@ -419,6 +439,7 @@ public struct TranscriptEntityLedger: Codable, Equatable, Sendable {
     ) -> AgentTranscriptGroup {
         let normalizedSession = observation.sessionId.lowercased()
         let ancestorSessionIds = Set(observation.ancestorFiles.map { $0.sessionId.lowercased() }.filter { !$0.isEmpty })
+        if observation.sharesProcess { separate(observation) }
 
         var matchIndices: [Int] = []
         for (index, entity) in entities.enumerated() where entity.harness == observation.harness {
@@ -581,6 +602,50 @@ public struct TranscriptEntityLedger: Codable, Equatable, Sendable {
             let anyMain = entity.files.contains { fileExists($0.path) }
             let anySub = entity.subagents.contains { fileExists($0.path) }
             return !anyMain && !anySub
+        }
+    }
+
+    /// Until 2026-12-27 all chats of a shared server were one entity. Moves what belongs to the observed chat into
+    /// an entity of its own. The rest stays where it is, so no file is lost.
+    private mutating func separate(_ observation: AgentTranscriptObservation) {
+        let session = observation.sessionId.lowercased()
+        guard !session.isEmpty else { return }
+        for index in entities.indices where entities[index].harness == observation.harness
+            && entities[index].sessionIds.contains(where: { $0.lowercased() == session })
+            && entities[index].files.contains(where: { $0.sessionId.lowercased() != session }) {
+            var rest = entities[index]
+            var family: Set<String> = [session]
+            var own: [SubagentTranscript] = []
+            let observed = Set(observation.subagents.map(\.path))
+            while true {
+                let next = rest.subagents.filter { observed.contains($0.path) || family.contains($0.parentSessionId.lowercased()) }
+                if next.isEmpty { break }
+                own += next
+                family.formUnion(next.map { $0.id.lowercased() })
+                rest.subagents.removeAll { next.contains($0) }
+            }
+            let files = rest.files.filter { $0.sessionId.lowercased() == session }
+            let ids = rest.sessionIds.filter { family.contains($0.lowercased()) }
+            rest.files.removeAll { $0.sessionId.lowercased() == session }
+            rest.sessionIds.removeAll { family.contains($0.lowercased()) }
+            // The title was that of the chat seen last, which can be any of them.
+            rest.stickyCustomTitle = rest.files.first?.knownTitle
+            if rest.currentSessionId.lowercased() == session, let first = rest.files.first {
+                rest.currentSessionId = first.sessionId
+                rest.currentPath = first.path
+            }
+            entities[index] = rest
+            entities.append(Entity(
+                id: "\(observation.harness):session:\(session)",
+                harness: observation.harness,
+                sessionIds: ids,
+                currentSessionId: observation.sessionId,
+                currentPath: files.first?.path,
+                files: files,
+                subagents: own,
+                stickyCustomTitle: files.first?.knownTitle,
+                lastSeenAt: rest.lastSeenAt
+            ))
         }
     }
 
