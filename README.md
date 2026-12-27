@@ -417,8 +417,8 @@ and point it at an owner-only token file. **Hosted agents** is off by default.
 Press the **RELAY** pill, the first button of the menu, and choose **Turn on** or
 **Turn off** in the window to change the link immediately. The pill is grey while off, amber
 while connecting, green when connected and red when the link token is missing. The window shows **Not set up**, **Off**,
-**Connecting**, or the time the relay connected. Turning the link off clears the
-relay's checklist mirror and cancels pending mail waits; the relay keeps the last roster
+**Connecting**, or the time the relay connected. Turning the link off hides the
+relay's checklist mirror at once, which the relay clears ten minutes later, and cancels pending mail waits; the relay keeps the last roster
 and the two instruction files in its database and marks them with their time.
 After a network change Vitals pings the relay and reconnects only when no pong
 arrives within five seconds.

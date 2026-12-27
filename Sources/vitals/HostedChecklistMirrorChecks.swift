@@ -113,6 +113,24 @@ extension HostedAgentsChecks {
         try FileManager.default.removeItem(at: store.directory.appendingPathComponent("\(third).json"))
         guard try await next("checklists", "checklist_changes")?["removed"] as? [String] == [third] else { throw CommandError.failure("A deleted list was not taken back.") }
 
+        // A relay that restarted has nothing. It gets all lists again and the answer it waits for meanwhile.
+        for number in 1...6 {
+            let id = try store.create(title: "Long \(number)", workspace: "", actor: agent).id
+            for step in 0..<25 { _ = try store.add("\(step) " + String(repeating: "x", count: 1_900), to: id, actor: agent) }
+        }
+        relay.drop()
+        let named = try store.lists().map(\.id)
+        try await snapshotNames(named)
+        relay.send(#"{"type":"checklists_wanted","ids":\#(named)}"#)
+        relay.send(#"{"type":"call","id":"\#(UUID().uuidString)","deadline_ms":\#(Int64((Date().timeIntervalSince1970 + 10) * 1_000)),"operation":{"name":"mail_read","arguments":{"chat":"alpha"}}}"#)
+        relay.send(roster)
+        var order: [String] = []
+        while order.filter({ $0 == "checklist_changes" }).count < 2 || !order.contains("result"), let frame = try await next("checklist_changes", "result") {
+            order.append(frame["type"] as? String ?? "")
+        }
+        guard order.contains("result"), order.count > 2 else { throw CommandError.failure("The lists or the answer did not come: \(order)") }
+        for id in named where id != first { try FileManager.default.removeItem(at: store.directory.appendingPathComponent("\(id).json")) }
+
         // A relay from before 2026-12-27 does not ask, and gets all lists, with each change again.
         relay.drop()
         try await snapshotNames([first])

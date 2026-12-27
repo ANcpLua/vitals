@@ -476,9 +476,7 @@ private final class HostedAgentsConnection {
             await drainMailBridge()
             for await _ in signals.stream {
                 try Task.checkCancellation()
-                let replies = results
-                results.removeAll()
-                for reply in replies { try await send(reply) }
+                try await sendResults()
                 let changes = dirty
                 dirty = []
                 var needsOutboundDrain = false
@@ -513,15 +511,15 @@ private final class HostedAgentsConnection {
                 if changes.contains(.mailBridge) || needsOutboundDrain {
                     await drainMailBridge()
                 }
-                if !results.isEmpty {
-                    let queued = results
-                    results.removeAll()
-                    for frame in queued { try await send(frame) }
-                }
+                try await sendResults()
             }
         } catch {
             if !Task.isCancelled { HostedAgentsLink.log.debug("Hosted agents link stopped sending") }
         }
+    }
+
+    private func sendResults() async throws {
+        while !results.isEmpty { try await send(results.removeFirst()) }
     }
 
     private func sendChecklists(_ lists: [WorkChecklist]) async throws {
@@ -531,7 +529,11 @@ private final class HostedAgentsConnection {
             break
         case .has(let tags):
             let changes = try await mirror.changes(lists, relayHas: tags)
-            for frame in changes.frames { try await send(frame) }
+            for frame in changes.frames {
+                // A web chat waits for its answer while many lists go out.
+                try await sendResults()
+                try await send(frame)
+            }
             relayLists = .has(changes.tags)
         case .whole(let sent):
             let revisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
