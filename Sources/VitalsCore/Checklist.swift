@@ -101,6 +101,7 @@ public enum HostedChecklistChange: Sendable, Equatable {
     case edit(String, text: String)
     case remove(String)
     case assign(String, toHuman: Bool)
+    case ask(String, ChecklistAsk)
 }
 
 /// One wording an item had: what it said, and who gave it that wording when. Date and author are nil
@@ -453,8 +454,8 @@ public enum ChecklistError: String, LocalizedError, Sendable {
     case invalidFile = "The checklist file has an unsupported format or inconsistent identity."
     case mailList = "Vitals keeps this list for agent mail. Tick or remove its items in the app."
     case mailClick = "On the agent-mail lists a chat can only tick or remove a dead letter. Held mail and hop-limit mail wait for Alexander's click in Vitals."
-    case redWithoutReason = "Red needs --blocks with at least one open item that cannot go on before this one is done. Without one, use yellow."
-    case unknownBlocks = "Every item in --blocks must be another open item. Give the whole IDs, as `vitals checklist show` prints them."
+    case redWithoutReason = "Red names in blocks at least one open item that cannot go on before this one is done. Without one, use yellow."
+    case unknownBlocks = "Every item in blocks must be another open item. Give the whole IDs, as `vitals checklist show` prints them."
     case notWaiting = "Only an open item that waits for Alexander has a colour or holds up others."
     case invalidMinutes = "Give the minutes as a whole number of 1 or more."
     case drafted = "Another agent is changing this item now. Its draft says until when."
@@ -804,7 +805,7 @@ public struct WorkChecklist: Codable, Sendable {
     /// A hosted chat's change. On the two agent-mail lists it may only tick or remove a dead
     /// letter; `kind` names what an item stands for, and an item without a known kind is refused.
     public mutating func apply(_ change: HostedChecklistChange, actor: ChecklistActor,
-                               kind: (String) -> AgentMailItemKind?, date: Date = Date()) throws {
+                               kind: (String) -> AgentMailItemKind?, open: Set<String> = [], date: Date = Date()) throws {
         if isKeptForAgentMail {
             switch change {
             case .check(let itemID):
@@ -812,7 +813,7 @@ public struct WorkChecklist: Codable, Sendable {
             case .remove(let itemID):
                 // As a local agent, a chat without a known platform removes nothing here.
                 guard actor.settles(kind(itemID)) else { throw ChecklistError.mailClick }
-            case .add, .uncheck, .edit, .assign:
+            case .add, .uncheck, .edit, .assign, .ask:
                 throw ChecklistError.mailClick
             }
         }
@@ -822,6 +823,7 @@ public struct WorkChecklist: Codable, Sendable {
         case .uncheck(let itemID): try set(false, item: itemID, actor: actor, date: date)
         case .edit(let itemID, let text): try edit(item: itemID, text: text, actor: actor, date: date)
         case .assign(let itemID, let toHuman): try assign(item: itemID, toHuman: toHuman, actor: actor, date: date)
+        case .ask(let itemID, let ask): try self.ask(ask, item: itemID, open: open, actor: actor, date: date)
         case .remove(let itemID):
             try requireOpen(actor)
             try take(item: itemID, actor: actor, date: date, keepingText: true)

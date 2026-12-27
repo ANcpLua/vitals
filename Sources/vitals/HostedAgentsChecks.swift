@@ -148,6 +148,36 @@ enum HostedAgentsChecks {
             throw CommandError.failure("A cloud call assigned an item by its text.")
         } catch HostedAgentsProtocol.RelayError.invalidArguments {}
 
+        // A hosted chat says how much an item needs Alexander. Red without anything that waits is refused in words.
+        guard try HostedAgentsProtocol.snapshotFrame(checklists: [Any](), roster: [Any](), rules: [String: Any]())
+            .contains("\"checklist_ask\":true") else {
+            throw CommandError.failure("The snapshot does not say that this Vitals takes ask.")
+        }
+        _ = try await assign("assign_human", item: marker)
+        let build = try store.add("Build", to: list.id, actor: .user).items.last!.id
+        func ask(_ fields: String) async throws -> ChecklistItem? {
+            let operation = try JSONDecoder().decode(HostedAgentsProtocol.Operation.self, from: Data("""
+            {"name":"checklist_update","arguments":{"chat":"test","action":"ask","list":"\(list.id)","item":"\(marker)","via":"claude.ai"\(fields)}}
+            """.utf8))
+            _ = try await operation.run(store: store, mail: mail, deadline: .now + 5)
+            return try store.load(list.id).items.first { $0.id == marker }
+        }
+        do {
+            _ = try await ask(",\"colour\":\"red\"")
+            throw CommandError.failure("A cloud call made an item red without a reason.")
+        } catch ChecklistError.redWithoutReason {}
+        let asked = try await ask(",\"colour\":\"red\",\"blocks\":[\"\(build)\"],\"short\":\"Pick one\",\"minutes\":5")
+        guard asked?.light?.colour == .red, asked?.light?.by == .hosted(chat: "test", via: "claude.ai"),
+              asked?.blocks == [build], asked?.short == "Pick one", asked?.minutes == 5,
+              try await ask(",\"short\":\"\"")?.short == nil else {
+            throw CommandError.failure("A cloud call did not set the colour, the sentence or what waits.")
+        }
+        do {
+            _ = try await ask("")
+            throw CommandError.failure("An ask that says nothing was accepted.")
+        } catch HostedAgentsProtocol.RelayError.invalidArguments {}
+        _ = try await assign("assign_agents", item: marker)
+
         let helper = directory.appendingPathComponent("agent-mail")
         try Data("""
         #!/bin/sh

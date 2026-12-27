@@ -9,7 +9,7 @@
   - **Drafts.** An item that an agent is rewording is grey with a lock, keeps its last finished text and does not count. It ends by itself.
   - **Do it with me** opens **Message agents** with the agent that wrote the item, else the list's maker, else a warm one in its folder. Nothing goes out before **Send**. It is not there on held and stopped mail.
   - **The bell rings for red alone,** with **Hero** where no sound was chosen, also when an older item turns red. Yellow and green come as a silent banner. Every new item rang before.
-  - **CLI.** `ask`, `draft`, `ready`, `title` and `board` are new, `add` and `edit` take the same options, and a receipt for an item that waits for Alexander has `words`. Nothing that was printed before is gone or renamed. Web chats cannot set a colour yet.
+  - **CLI.** `ask`, `draft`, `ready`, `title` and `board` are new, `add` and `edit` take the same options, and a receipt for an item that waits for Alexander has `words`. Nothing that was printed before is gone or renamed. Web chats set the same with the action `ask` of `checklist_update`.
   - **The launcher** has a button **I have time** without a count. It has a mark only while something is red.
   - **Not proven yet:** the clicks and the sound on the installed app.
 - **One name for the same button.** Alexander found that buttons for the same action had different names from window to window. What the buttons do is unchanged.

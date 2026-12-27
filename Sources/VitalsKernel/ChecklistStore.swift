@@ -143,7 +143,8 @@ public struct ChecklistStore: Sendable {
     /// A hosted chat's change; ``WorkChecklist/apply(_:actor:kind:date:)`` holds its rules.
     public func apply(_ change: HostedChecklistChange, to id: String, actor: ChecklistActor,
                       kind: (String) -> AgentMailItemKind?) throws -> WorkChecklist {
-        try update(id) { try $0.apply(change, actor: actor, kind: kind) }
+        let named = if case .ask(_, let ask) = change { ask } else { ChecklistAsk() }
+        return try update(id, naming: named) { try $0.apply(change, actor: actor, kind: kind, open: $1) }
     }
 
     public func finish(_ id: String, actor: ChecklistActor) throws -> WorkChecklist {
