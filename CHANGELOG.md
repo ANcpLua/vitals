@@ -25,7 +25,7 @@
   - **Checks.** `hosted-agents-selftest` plays both kinds of relay: what it lacks, a change before it answered, one change alone, a break with a deletion meanwhile, and all lists for the older one. The relay's own tests cover the other side.
 - **Agents: Close all agy.** Alexander closed `agy` chats in the terminal and their cards stayed: on the shared server a chat goes on without its window, and agent-mail keeps it signed in for up to 24 hours.
   - **The button.** **Close all N agy** stands in the menu and in the **Agents** window. The first click asks and says how many are working. The second closes every `agy` window, signs the chats out of agent-mail, runs `agy server stop`, and copies the commands that open the chats again. It counts every `agy` chat, those a filter hides too.
-  - **What it says afterwards.** How many were closed, and whether the server stopped or still runs.
+  - **What it says afterwards.** How many were closed, and whether the server stopped or still runs. A chat on a server counts as closed only when that server is gone (at first also when it had only been signed out).
   - **Checks.** `selftest` ends stand-in chats and a stand-in server, and leaves another server alone. `menu-overflow-selftest` holds both clicks in the menu and the window. **Not proven yet:** the clicks on the installed app, and stopping the real server through Vitals.
 - **One name for the same button.** Alexander found that buttons for the same action had different names from window to window. What the buttons do is unchanged.
   - **Show in Finder** in place of Reveal, Reveal in Finder and Open Archive (now **Show archive in Finder**).
