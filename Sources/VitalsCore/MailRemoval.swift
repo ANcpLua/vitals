@@ -272,7 +272,7 @@ public enum MailRemoval {
         // Nobody waits for mail in the archive: agent-mail told its asker when it archived it.
         // Alexander's own request tells nobody: they see the removal themselves.
         guard !mail.isArchived, mail.kind == .request, mail.senderID != "human:local" else { return "Nobody is told." }
-        return "After that \(mail.sender), which asked for an answer, is told if its chat is still there."
+        return "When the time for Undo is over, \(mail.sender), which asked for an answer, is told if its chat is still there."
     }
 
     /// What the window says of an opened mail that is no longer in the queue. Vitals knows why

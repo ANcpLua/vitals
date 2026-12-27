@@ -97,7 +97,7 @@ enum PreviewCommands {
                 entry("system", "System", "System", .pill(calm ? "GREEN" : "RED"),
                       .system(pressure: calm ? .green : .red, networkPerProcess: !calm)),
                 entry("placement", "Placement", "Placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
-                entry("checklists", "Progress checklists", "Checklists", .symbol("checklist"), .checklists(waiting: calm ? 0 : 2)),
+                entry("checklists", "Progress checklists", "Checklists", .symbol("checklist"), .checklists(open: calm ? 3 : 12)),
                 entry("clipboard", "Clipboard", "Clipboard", .symbol("doc.on.clipboard.fill"),
                       LauncherStatus(calm ? .neutral : .bad, calm ? "200 entries" : "200 entries · macOS denies pasteboard access")),
                 entry("keys", "API keys", "API keys", .symbol("key.fill"),
@@ -115,7 +115,7 @@ enum PreviewCommands {
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
                       LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips")),
-                entry("sketch", "Sketch", "Sketch", .symbol("pencil"), .sketch(calm ? .off : .ready))
+                entry("sketch", "Sketch", "Sketch", .symbol("pencil"), .sketch(calm ? .off : .on))
             ]
         }
         // One adapter beside the built-in features, as adapters/README.md describes it.
@@ -123,13 +123,11 @@ enum PreviewCommands {
         board.take("disk\t{\"text\": \"81 % of the disk is used\", \"state\": \"look\", \"rows\": [{\"text\": \"Projects\", \"detail\": \"212 GB\"}, {\"text\": \"Library\", \"detail\": \"96 GB\"}]}")
         let said = board.entries["disk"]
         let disk = entry("adapter.disk", "Disk", "Disk", .symbol("internaldrive"), .adapter(said))
-        // The launcher is 388 points wide above a list of agents and 352 beside the quota block.
-        let launchers = [("launcher-calm", entries(calm: true), MenuBarController.menuWidth),
-                         ("launcher-attention", entries(calm: false), MenuBarController.menuWidth),
-                         ("launcher-beside-quota", entries(calm: false), 352),
-                         ("launcher-adapter", entries(calm: true) + [disk], MenuBarController.menuWidth)]
-        for (name, buttons, width) in launchers {
-            let launcher = LauncherView(entries: buttons, width: width) {}
+        let launchers = [("launcher-calm", entries(calm: true)),
+                         ("launcher-attention", entries(calm: false)),
+                         ("launcher-adapter", entries(calm: true) + [disk])]
+        for (name, buttons) in launchers {
+            let launcher = LauncherView(entries: buttons, width: MenuBarController.launcherWidth) {}
             let container = NSView(frame: launcher.frame)
             container.appearance = NSAppearance(named: .darkAqua)
             container.wantsLayer = true
@@ -153,10 +151,14 @@ enum PreviewCommands {
         for (name, image) in checklists { try write(image, name) }
         let mailQueue = try MailQueuePanelChecks.previewImages()
         for (name, image) in mailQueue { try write(image, name) }
+        let now = Date()
+        let quotas = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "SAMPLE", detail: ""),
+                                             usage: .unavailable("invented agents"), capturedAt: now)
+        try SessionsPreview.write(SessionsPreview.samples(now: now, telemetry: quotas), to: directory.appendingPathComponent("agents-menu.png"))
         let messages = try MainActor.assumeIsolated { try AgentMailPanelChecks.writePreviews(to: directory) }
         let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
             + mailQueue.map(\.name)
-            + messages
+            + ["agents-menu"] + messages
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }
 

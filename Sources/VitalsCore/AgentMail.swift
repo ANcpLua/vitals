@@ -95,6 +95,8 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     public let openRequests: Int
     /// The address of the chat its work order reports to, as `@name`.
     public let reportTo: String?
+    /// Whether everyone its work order reports to has the report. Nil without an order, or when the order asks for none.
+    public let reported: Bool?
     /// Who gave whom the order down to this agent, itself last (`@local-45`, `@localWorker-47`). Empty before
     /// agent-mail knew it.
     public let chain: [String]
@@ -111,6 +113,13 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     /// The one name to show for this inbox.
     public var messagingName: String { address.isEmpty ? name : address }
     public var harnessKind: AgentHarness { AgentHarness(rawValue: harness) }
+    /// What stays behind when this chat is ended now, for the question between the two clicks of **Exit**. Short,
+    /// because a narrow card says it in one button.
+    public func leftBehind(unread: Int) -> String? {
+        let mails = unread > 0 ? "\(unread) unread \(unread == 1 ? "mail" : "mails")" : nil
+        let parts = [mails, reported == false ? "a report owed" : nil].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
     /// Hosted relay mailboxes carry `name = "cloud-<label>"`; repeating `label` beneath `@name` is noise.
     public var hasRedundantCloudLabel: Bool {
         harnessKind == .cloud && name.lowercased() == "cloud-\(label.lowercased())"
@@ -120,7 +129,7 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
                 address: String = "", ref: String = "", aliases: [String] = [],
                 via: String? = nil, lastCallAt: Date? = nil,
                 reachable: Bool? = nil, signedOut: Date? = nil,
-                unreadCount: Int = 0, openRequests: Int = 0, reportTo: String? = nil, chain: [String] = [],
+                unreadCount: Int = 0, openRequests: Int = 0, reportTo: String? = nil, reported: Bool? = nil, chain: [String] = [],
                 parked: Bool = false, oneshot: Bool = false) {
         self.name = name
         self.label = label
@@ -141,13 +150,14 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         self.unreadCount = max(0, unreadCount)
         self.openRequests = max(0, openRequests)
         self.reportTo = reportTo
+        self.reported = reported
         self.chain = chain
         keys = ([name, address] + aliases).filter { !$0.isEmpty }.map { $0.lowercased() }
     }
 
     enum CodingKeys: String, CodingKey {
         case name, label, harness, session, live, cwd, address, ref, aliases, via, lastCallAt
-        case reachable, signedOut, unreadCount, openRequests, reportTo, chain, parked, oneshot
+        case reachable, signedOut, unreadCount, openRequests, reportTo, reported, chain, parked, oneshot
     }
 
     public init(from decoder: Decoder) throws {
@@ -172,6 +182,7 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
                   unreadCount: try values.decodeIfPresent(Int.self, forKey: .unreadCount) ?? 0,
                   openRequests: try values.decodeIfPresent(Int.self, forKey: .openRequests) ?? 0,
                   reportTo: try values.decodeIfPresent(String.self, forKey: .reportTo),
+                  reported: try values.decodeIfPresent(Bool.self, forKey: .reported),
                   chain: try values.decodeIfPresent([String].self, forKey: .chain) ?? [],
                   parked: try values.decodeIfPresent(Bool.self, forKey: .parked) ?? false,
                   oneshot: try values.decodeIfPresent(Bool.self, forKey: .oneshot) ?? false)
@@ -199,6 +210,7 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
         if unreadCount > 0 { try container.encode(unreadCount, forKey: .unreadCount) }
         if openRequests > 0 { try container.encode(openRequests, forKey: .openRequests) }
         try container.encodeIfPresent(reportTo, forKey: .reportTo)
+        try container.encodeIfPresent(reported, forKey: .reported)
         if !chain.isEmpty { try container.encode(chain, forKey: .chain) }
         if parked { try container.encode(parked, forKey: .parked) }
         if oneshot { try container.encode(oneshot, forKey: .oneshot) }

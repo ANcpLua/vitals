@@ -665,6 +665,7 @@ do {
 runSealedCoreChecks()
 runNumberChecks()
 runChecklistChecks()
+runChecklistGroupChecks()
 runLauncherChecks()
 runSketchChecks()
 runProcessTitleChecks()
@@ -688,6 +689,7 @@ runAgentSessionCopyChecks()
 runTranscriptLedgerChecks()
 runMailQueueChecks()
 runMailArchiveChecks()
+runMailContactChecks()
 runComposeDraftChecks()
 
 do {

@@ -5,38 +5,6 @@ import VitalsKernel
 
 @MainActor
 extension ChecklistPanel {
-    /// What decides the click on "YOU n": the item is there exactly while something waits, and its
-    /// button's own action opens the person's items. The click itself is proven on the installed app.
-    private static func waitingItemSelftest() throws {
-        final class Opened { var count = 0 }
-        let opened = Opened()
-        // A status bar of its own keeps the check out of the menu bar on screen.
-        let waiting = WaitingStatusItem(statusBar: NSStatusBar()) { opened.count += 1 }
-        guard waiting.button == nil else {
-            throw CommandError.failure("The menu bar had a waiting button with nothing waiting.")
-        }
-        waiting.update(waiting: 2)
-        guard let button = waiting.button else {
-            throw CommandError.failure("Two waiting items made no button in the menu bar.")
-        }
-        guard button.image?.isTemplate == true, button.title.isEmpty, button.toolTip == nil,
-              button.accessibilityLabel() == "2 items waiting for you" else {
-            throw CommandError.failure("The waiting button is not a template capsule with its count as the accessibility label and no tooltip.")
-        }
-        guard button.target === waiting, let action = button.action, button.sendAction(action, to: button.target),
-              opened.count == 1 else {
-            throw CommandError.failure("The waiting button's own action did not open the person's items.")
-        }
-        waiting.update(waiting: 1)
-        guard waiting.button === button, button.accessibilityLabel() == "1 item waiting for you" else {
-            throw CommandError.failure("A changed count replaced the waiting button or kept the old label.")
-        }
-        waiting.update(waiting: 0)
-        guard waiting.button == nil else {
-            throw CommandError.failure("The waiting button stayed in the menu bar with nothing waiting.")
-        }
-    }
-
     static func selectionSelftest() throws {
         guard ChecklistSelection(persisted: nil) == nil,
               ChecklistSelection(persisted: "") == nil,
@@ -241,9 +209,8 @@ extension ChecklistPanel {
                    "The block did not collect exactly the person's open items from both lists.")
         let readings = NumberFormatChecks.statusTitle()
         try expect(readings.hasSuffix("G") && !readings.contains("YOU"),
-                   "The menu bar readings are \"\(readings)\"; the count has an item of its own.")
+                   "The menu bar readings are \"\(readings)\"; they count nothing else.")
         try NumberFormatChecks.checkStatusBarDisk()
-        try waitingItemSelftest()
         try alertSelftest()
 
         model.selection = .forYou
@@ -298,6 +265,67 @@ extension ChecklistPanel {
                    "Handing an item back without a reason added an item or left it with the person.")
     }
 
+    /// Going from one list to another costs the same however often it was done. Measured in the time this thread
+    /// computed, and once more in a new view when it looks slower, because the Mac can move the check to its slow
+    /// cores halfway. Both lists are of one project, so each switch also draws its tag and the button that hands
+    /// its lists to an agent.
+    private static func switchingSelftest() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ChecklistStore(directory: directory)
+        let agent = ChecklistActor(name: "Test agent", human: false)
+        let lists = try ["First list", "Second list"].map {
+            try store.create(title: $0, workspace: "/Users/sample/Projects/example", actor: agent).id
+        }
+        let panel = ChecklistPanel(store: store)
+        panel.model.handOver = { _ in }
+        panel.open()
+        defer { panel.close() }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        guard panel.model.lists.count == 2,
+              panel.model.lists.allSatisfy({ panel.model.handover(with: $0)?.lists.count == 2 }) else {
+            throw CommandError.failure("Two open lists of one project can't be handed to an agent together.")
+        }
+        // The second block goes above the first, and another reader of the folder sees it there.
+        let before = panel.model.layout.lists
+        panel.model.arrange(panel.model.layout.moving(from: 2, to: 1))
+        guard panel.model.layout.lists == before.reversed(), try store.blocks().order == before.reversed(),
+              try store.lists().count == 2 else {
+            throw CommandError.failure("A moved block did not stay where it was put.")
+        }
+        // Without a readable arrangement every list is still there, in the store's order.
+        let file = store.directory.appendingPathComponent("blocks")
+        try Data("no arrangement".utf8).write(to: file)
+        guard try store.blocks() == ChecklistBlocks(), try store.lists().count == 2 else {
+            throw CommandError.failure("A broken arrangement took lists away.")
+        }
+        try FileManager.default.removeItem(at: file)
+        guard try store.blocks() == ChecklistBlocks(), try store.lists().count == 2 else {
+            throw CommandError.failure("A missing arrangement took lists away.")
+        }
+        /// The quickest of ten switches.
+        func quickest() -> UInt64 {
+            (0..<10).map { turn in
+                let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                panel.model.select(.list(lists[turn % 2]))
+                panel.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.001))
+                return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
+            }.min() ?? 0
+        }
+        var slower = 0.0
+        for _ in 0..<2 {
+            panel.contentView = nil
+            panel.attachContentIfNeeded()
+            _ = quickest()
+            let first = quickest()
+            for _ in 0..<8 { _ = quickest() }
+            slower = Double(quickest()) / Double(max(first, 1))
+            if slower < 2 { return }
+        }
+        throw CommandError.failure(String(format: "After a hundred switches between checklists, one takes %.1f times as long.", slower))
+    }
+
     /// A restart of the menu app must bring back an open panel with its selection, and leave a closed one closed.
     private static func restartSelftest(store: ChecklistStore, selecting id: String) throws {
         guard let scratch = ScratchDefaults() else {
@@ -337,6 +365,7 @@ extension ChecklistPanel {
         guard after.contentView is NSHostingView<ChecklistBrowser> else {
             throw CommandError.failure("Reopening the checklist panel did not reattach its SwiftUI view.")
         }
+        try switchingSelftest()
         after.close()
         guard visibility.events == [true, true, false, true, false] else {
             throw CommandError.failure("Checklist visibility callbacks fired unexpectedly: \(visibility.events).")
@@ -361,7 +390,9 @@ extension ChecklistPanel {
                                    archive: ChecklistArchiveWriter(directory: directory.appendingPathComponent("archive")))
         panel.updatePeers([
             AgentMailPeer(name: "claude-example-1234", label: "example", harness: "claude", session: "s1",
-                          live: true, cwd: "/work", address: "example-lead", aliases: ["claude-example-1234"])
+                          live: true, cwd: "/work", address: "example-lead", aliases: ["claude-example-1234"]),
+            AgentMailPeer(name: "neon-example-5678", label: "px-example", harness: "agy", session: "s2",
+                          live: false, cwd: "/work", address: "localOrchestrator-282", aliases: ["garden-agent", "first-gardener"])
         ])
         panel.alphaValue = 0
         panel.attachContentIfNeeded()
@@ -372,7 +403,7 @@ extension ChecklistPanel {
         }
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
         let deadline = Date(timeIntervalSinceNow: 10)
-        while panel.model.lists.count < 3, Date() < deadline { settle(0.05) }
+        while panel.model.lists.count < 14, Date() < deadline { settle(0.05) }
         panel.model.select(.forYou)
         panel.orderFront(nil)
         func shot() throws -> NSBitmapImageRep {
@@ -402,7 +433,7 @@ extension ChecklistPanel {
         if waiting.count > 1 { notices[waiting[1]] = [ChecklistTickNotice(recipient: "helper-agent", reach: .unreachable)] }
         panel.model.noteTold(notices)
         var images: [(name: String, image: NSBitmapImageRep)] = []
-        for (suffix, appearance, width) in [("", NSAppearance.Name.darkAqua, 720.0), ("-light", .aqua, 900)] {
+        for (suffix, appearance, width) in [("", NSAppearance.Name.darkAqua, 1120.0), ("-light", .aqua, 1360)] {
             panel.appearance = NSAppearance(named: appearance)
             panel.setContentSize(NSSize(width: width, height: 620))
             panel.model.select(.forYou)
@@ -410,12 +441,42 @@ extension ChecklistPanel {
             panel.model.handingBack = pressed
             images.append(("waiting-for-you-hand-back" + suffix, try shot()))
             panel.model.select(.list(first))
+            // Tall enough for the last block and the finished list.
+            panel.setContentSize(NSSize(width: width, height: 900))
             images.append(("checklist" + suffix, try shot()))
         }
+        images.append(("checklist-colours", try colours()))
         return images
     }
 
-    /// Three invented lists as files. The last one is as a Vitals from before 2026-12-23 left it: no dates
+    /// A block in every colour, with something left and done, on a dark and on a light sidebar.
+    private static func colours() throws -> NSBitmapImageRep {
+        let agent = ChecklistActor(name: "garden-agent", human: false)
+        var left = try WorkChecklist(title: "Example: water the beds", workspace: "", actor: agent)
+        for number in 1...4 { try left.add("Bed \(number)", actor: agent) }
+        var done = try WorkChecklist(title: "Example: mend the fence", workspace: "", actor: agent)
+        try done.add("Do the work", actor: agent)
+        try done.set(true, item: done.items[0].id, actor: agent)
+        func column(_ ground: Color) -> some View {
+            VStack(spacing: 6) {
+                ForEach(0...ChecklistShade.all.count, id: \.self) { number in
+                    HStack(spacing: 6) {
+                        ForEach([left, done], id: \.id) { list in
+                            ChecklistRow(list: list, creator: "@localOrchestrator-282", otherNames: "px-example · formerly garden-agent",
+                                         live: list.id == left.id, selected: false, isBlock: true, shade: .of(number))
+                        }
+                    }
+                }
+            }
+            .padding(12).frame(width: 800).background(ground)
+        }
+        let renderer = ImageRenderer(content: HStack(spacing: 0) { column(Color(white: 0.15)); column(Color(white: 0.95)) })
+        renderer.scale = 2
+        guard let image = renderer.cgImage else { throw CocoaError(.fileWriteUnknown) }
+        return NSBitmapImageRep(cgImage: image)
+    }
+
+    /// Invented lists as files. The third is as a Vitals from before 2026-12-23 left it: no dates
     /// on the items, and an activity that no longer goes back to when they were added.
     /// - Returns: The first list, and the item in it to hand back.
     private static func writePreviewLists(to directory: URL) throws -> (list: String, item: String) {
@@ -438,7 +499,7 @@ extension ChecklistPanel {
         try first.edit(item: pressed, text: "Human: press the new button and say whether its window opens",
                        actor: lead, date: ago(hours: 1))
 
-        var second = try WorkChecklist(title: "Example: tidy the notes", workspace: "~/Projects/notes", actor: lead,
+        var second = try WorkChecklist(title: "Example: tidy the notes", workspace: "~/Projects/example", actor: lead,
                                        date: ago(days: 380))
         try second.add("Human: choose the release day", actor: helper, date: ago(days: 379))
 
@@ -452,11 +513,27 @@ extension ChecklistPanel {
         }
         try third.edit(item: third.items[0].id, text: "Human: read the notes on page 2", actor: helper, date: ago(days: 20))
 
+        // A second project, a list without one, one that is all ticked and one that is finished.
+        let gardener = ChecklistActor(name: "garden-agent", human: false)
+        var gardens = [("Example: water the beds", "~/Projects/garden"), ("Example: order the seeds", "~/Projects/garden"),
+                          ("Buy stamps", ""), ("Example: mend the fence", "~/Projects/garden"),
+                          ("Example: last year's harvest", "~/Projects/garden")]
+        // Enough blocks of one colour under each other to see where one ends.
+        for number in 1...6 { gardens.append(("Example: a longer title that needs a second line, bed \(number)", "~/Projects/garden")) }
+        var others = try gardens.enumerated().map { number, list -> WorkChecklist in
+            var made = try WorkChecklist(title: list.0, workspace: list.1, actor: list.1.isEmpty ? helper : gardener,
+                                         date: ago(days: Double(400 + number)))
+            try made.add("Do the work", actor: gardener, date: ago(days: 399))
+            return made
+        }
+        for index in 3...4 { try others[index].set(true, item: others[index].items[0].id, actor: gardener, date: ago(days: 398)) }
+        try others[4].finish(actor: gardener, date: ago(days: 397))
+
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
-        for list in [first, second, third] {
+        for list in [first, second, third] + others {
             var file = try JSONSerialization.jsonObject(with: encoder.encode(list)) as? [String: Any] ?? [:]
             if list.id == third.id, let items = file["items"] as? [[String: Any]] {
                 file["items"] = items.map { $0.filter { !["addedAt", "addedBy", "changedAt"].contains($0.key) } }

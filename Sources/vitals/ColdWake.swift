@@ -35,17 +35,22 @@ enum ColdWake {
 
     /// The cache state from the tail of the session's transcript, as the Agents menu reads it.
     static func cache(of peer: AgentMailPeer, home: ClaudeHome = ClaudeHome(), now: Date = .now) -> Cache? {
-        guard peer.harnessKind == .claude, !peer.cwd.isEmpty, !peer.session.isEmpty,
-              !peer.session.contains("/"), ![".", ".."].contains(peer.session) else { return nil }
-        let transcript = home.root.appendingPathComponent("projects")
-            .appendingPathComponent(ClaudeTranscripts.slug(peer.cwd))
-            .appendingPathComponent(peer.session + ".jsonl")
+        guard let transcript = transcript(of: peer, home: home) else { return nil }
         let settings = try? Data(contentsOf: home.settingsURL)
         let configured = CacheTTLConfig.parse(settings: settings, environment: ProcessInfo.processInfo.environment).main
         guard let text = ClaudeTranscripts.tail(transcript),
               let cache = PromptCacheParser.parse(text, subagent: false, configured: configured) else { return nil }
         return Cache(idle: max(0, now.timeIntervalSince(cache.lastRequestAt)), warm: cache.isWarm(now: now),
                      recacheTokens: cache.recacheTokens)
+    }
+
+    /// Where Claude Code keeps the session's conversation, whether or not the file is there.
+    static func transcript(of peer: AgentMailPeer, home: ClaudeHome = ClaudeHome()) -> URL? {
+        guard peer.harnessKind == .claude, !peer.cwd.isEmpty, !peer.session.isEmpty,
+              !peer.session.contains("/"), ![".", ".."].contains(peer.session) else { return nil }
+        return home.root.appendingPathComponent("projects")
+            .appendingPathComponent(ClaudeTranscripts.slug(peer.cwd))
+            .appendingPathComponent(peer.session + ".jsonl")
     }
 
     /// "2 h 14 min" or "47 min".

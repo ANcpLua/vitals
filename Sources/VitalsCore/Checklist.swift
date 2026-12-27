@@ -269,6 +269,13 @@ public struct ChecklistSummary: Encodable, Sendable {
     public let completedCount: Int
     public let waitingForHuman: Int
     public let createdBy: ChecklistActor?
+    /// The project whose colour an open list has in the window. Left out for a list without one.
+    public var group: String?
+    /// Its place among the blocks in the window, from 1. Left out for a finished list and one that is all ticked.
+    public var place: Int?
+
+    /// Every item is ticked, and nobody has finished the list yet.
+    public var allTicked: Bool { finishedAt == nil && itemCount > 0 && completedCount == itemCount }
 
     public init(_ list: WorkChecklist) {
         id = list.id
@@ -485,14 +492,37 @@ public struct WorkChecklist: Codable, Sendable {
         case .webChat(let name): platform = " (\(name))"
         case .agent: break
         }
-        let target = AgentMailPeer.target(actor.name)
-        if let peer = peers.first(where: { (platform.isEmpty || $0.harnessKind == .cloud) && $0.answers(to: target) }) {
+        if let peer = peer(of: actor, among: peers) {
             let bare = actor.name.trimmingCharacters(in: .whitespaces)
             let stripped = bare.hasPrefix("@") ? String(bare.dropFirst()) : bare
             let renamed = peer.messagingName.lowercased() != stripped.lowercased()
             return ("@" + peer.messagingName + platform, renamed ? "created as \(actor.name)" : nil, peer.live)
         }
         return (actor.label, nil, false)
+    }
+
+    private static func peer(of actor: ChecklistActor, among peers: [AgentMailPeer]) -> AgentMailPeer? {
+        let target = AgentMailPeer.target(actor.name)
+        let onWeb = if case .webChat = actor.origin { true } else { false }
+        return peers.first { (!onWeb || $0.harnessKind == .cloud) && $0.answers(to: target) }
+    }
+
+    /// What else the author goes by: the chat's title, then the names it had before. The list keeps the one it was
+    /// made under, and agent-mail the others. The inbox's own ID is no name anybody gave.
+    public static func otherNames(
+        of actor: ChecklistActor, peers: [AgentMailPeer], titles: [String: String] = [:]
+    ) -> (title: String?, former: [String]) {
+        guard actor.origin != .click, let peer = peer(of: actor, among: peers) else { return (nil, []) }
+        var known: Set = [peer.messagingName.lowercased(), peer.name.lowercased(), ""]
+        func fresh(_ name: String) -> String? {
+            let bare = name.trimmingCharacters(in: .whitespaces)
+            let plain = bare.hasPrefix("@") ? String(bare.dropFirst()) : bare
+            // A hosted chat's label is its address without the prefix.
+            guard !known.contains("cloud-" + plain.lowercased()), known.insert(plain.lowercased()).inserted else { return nil }
+            return plain
+        }
+        let title = fresh(titles[peer.name] ?? peer.label)
+        return (title, ([actor.name] + peer.aliases).compactMap(fresh))
     }
 
     /// The two lists the app keeps for agent mail. Each item there stands for a held or an
@@ -740,25 +770,6 @@ public struct WaitingWatch: Sendable {
             return ("Waiting for you", "\(text) · \(first.title)")
         }
         return ("\(items.count) new items wait for you", "\(text), and \(items.count - 1) more")
-    }
-}
-
-/// What the menu bar says about the checklist items that wait for the person: a button of its
-/// own, there exactly while something waits.
-public struct WaitingBadge: Equatable, Sendable {
-    public let count: Int
-
-    public init?(waiting: Int) {
-        guard waiting > 0 else { return nil }
-        count = waiting
-    }
-
-    /// Short, for the menu bar.
-    public var title: String { "YOU \(count)" }
-
-    /// What VoiceOver and other tools read instead of the short title.
-    public var accessibilityLabel: String {
-        count == 1 ? "1 item waiting for you" : "\(count) items waiting for you"
     }
 }
 

@@ -374,7 +374,7 @@ public enum Sampler {
         return path.isEmpty ? nil : path
     }
 
-    static func footprint(_ pid: pid_t) -> UInt64? {
+    package static func footprint(_ pid: pid_t) -> UInt64? {
         var usage = rusage_info_v4()
         let result = withUnsafeMutablePointer(to: &usage) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {

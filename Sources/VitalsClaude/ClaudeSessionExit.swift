@@ -12,9 +12,17 @@ public enum ClaudeSessionExit {
 
     /// One shell line that resumes the session in its folder, under the name it had.
     public static func resumeCommand(_ session: ClaudeSession) -> String {
-        func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let command = "cd \(quoted(session.cwd)) && claude --resume \(quoted(session.sessionId))"
+        let command = resumeCommand(sessionID: session.sessionId, cwd: session.cwd)
         return session.registryName.map { "\(command) --name \(quoted($0))" } ?? command
+    }
+
+    /// The same for a session that ended, of which only its ID and folder are known.
+    public static func resumeCommand(sessionID: String, cwd: String) -> String {
+        "cd \(quoted(cwd)) && claude --resume \(quoted(sessionID))"
+    }
+
+    private static func quoted(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// A session whose terminal is gone is blocked writing to it and never gets to the

@@ -2,18 +2,15 @@ import AppKit
 import VitalsClaude
 import VitalsCore
 
-/// PNG of the section + stacked agent cards on the menu's dark material, for `vitals sessions-preview`.
+/// PNG of the quotas and the agents' columns on the menu's dark material, for `vitals sessions-preview`.
 @MainActor
 enum SessionsPreview {
     static func write(_ model: ClaudeSectionModel, options: AgentViewOptions = AgentViewOptions(), to url: URL) throws {
-        let wide = model.usesMultiColumnLayout(for: options)
         let width = model.menuWidth(for: options)
-        let usageHeader: NSView? = wide ? ClaudeUsagePanelView(model: model, width: width) : nil
-        let header = ClaudeSectionView(model: model, width: width, options: options, showsUsageSection: !wide)
-        let content = header.buildContentViews()
+        let header = ClaudeSectionView(model: model, width: width, options: options)
+        let parts = ([ClaudeUsagePanelView(model: model, width: width), header, header.buildContentView()] as [NSView?]).compactMap { $0 }
         let pad: CGFloat = 10
-        let usageH = usageHeader?.frame.height ?? 0
-        let totalHeight = usageH + header.frame.height + content.reduce(0) { $0 + $1.frame.height } + pad * 2
+        let totalHeight = parts.reduce(0) { $0 + $1.frame.height } + pad * 2
         let bounds = NSRect(x: 0, y: 0, width: width + pad * 2, height: totalHeight)
         let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
@@ -22,15 +19,7 @@ enum SessionsPreview {
         container.layer?.backgroundColor = NSColor(srgbRed: 0.14, green: 0.14, blue: 0.155, alpha: 1).cgColor
 
         var y = bounds.height - pad
-        if let usageHeader {
-            y -= usageHeader.frame.height
-            usageHeader.frame.origin = NSPoint(x: pad, y: y)
-            container.addSubview(usageHeader)
-        }
-        y -= header.frame.height
-        header.frame.origin = NSPoint(x: pad, y: y)
-        container.addSubview(header)
-        for view in content {
+        for view in parts {
             y -= view.frame.height
             view.frame.origin = NSPoint(x: pad, y: y)
             container.addSubview(view)

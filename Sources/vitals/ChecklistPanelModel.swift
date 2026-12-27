@@ -33,7 +33,40 @@ enum ChecklistPane {
 @MainActor
 final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var lists: [WorkChecklist] = []
+    /// The open lists as stacks of blocks, one stack for each project.
+    @Published private(set) var layout = ChecklistLayout()
+    private var blocks = ChecklistBlocks()
+    /// The project each open list belongs to, by the list's ID.
+    var groups: [String: ChecklistGroups.Group] { layout.groups }
+
+    /// Puts the blocks into a new arrangement and keeps it. Nil changes nothing.
+    func arrange(_ arrangement: ChecklistBlocks?) {
+        guard let arrangement else { return }
+        do {
+            try store.save(arrangement)
+            blocks = arrangement
+            layOut()
+        } catch {
+            editError = error.localizedDescription
+        }
+    }
+
+    private func layOut() { layout = ChecklistLayout(lists.map { ChecklistSummary($0) }, blocks: blocks) }
+    /// The width of the column with the blocks, once somebody has dragged its edge.
+    @Published var sidebarWidth: Double?
+    var keepSidebarWidth: (@MainActor (Double) -> Void)?
+    /// Opens a message with the open lists of a project, or nil for a window that writes to nobody.
+    var handOver: (@MainActor (ChecklistHandover) -> Void)?
+    /// What goes to one agent together with this list.
+    func handover(with list: WorkChecklist) -> ChecklistHandover? {
+        guard handOver != nil, let project = groups[list.id] else { return nil }
+        // Asked at every switch between lists, so only the project's own lists are read, not the finished ones.
+        return ChecklistHandover(with: list.id, lists: lists.filter { groups[$0.id] == project }.map { ChecklistSummary($0) },
+                                 groups: groups)
+    }
     @Published private(set) var peers: [AgentMailPeer] = []
+    /// What each agent's chat is called, by its inbox, as on the cards of the Agents board.
+    @Published private(set) var titles: [String: String] = [:]
     @Published private(set) var loadError: String?
     @Published var editError: String?
     @Published var lastArchived: URL?
@@ -124,6 +157,10 @@ final class ChecklistPanelModel: ObservableObject {
         if peers != updated { peers = updated }
     }
 
+    func updateTitles(_ updated: [String: String]) {
+        if titles != updated { titles = updated }
+    }
+
     /// What came of telling the agents about clicks: the line under each item says whom Vitals told and whether
     /// that chat acts on it now, so Alexander knows before they wait for it.
     func noteTold(_ notices: [String: [ChecklistTickNotice]]) {
@@ -175,6 +212,7 @@ final class ChecklistPanelModel: ObservableObject {
 
     func releaseData() {
         lists.removeAll()
+        layout = ChecklistLayout()
         tickedHere.removeAll()
         told.removeAll()
         creating = false
@@ -186,6 +224,8 @@ final class ChecklistPanelModel: ObservableObject {
     private func reload() {
         do {
             lists = try store.lists()
+            blocks = try store.blocks()
+            layOut()
             let valid: Bool
             switch selection {
             case .forYou: valid = showsForYou
@@ -208,6 +248,7 @@ final class ChecklistPanelModel: ObservableObject {
             } else {
                 lists.insert(result, at: 0)
             }
+            layOut()
             editError = nil
             return result
         } catch {

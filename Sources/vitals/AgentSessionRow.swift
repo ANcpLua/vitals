@@ -175,6 +175,25 @@ struct AgentSessionRow: Equatable, Identifiable {
         }
     }
 
+    /// Whom **Message** on the card writes to: an agent that agent-mail takes mail for.
+    var messagePeer: AgentMailPeer? {
+        peer.flatMap { $0.name != "human" && AgentMailReach($0).takesMail ? $0 : nil }
+    }
+
+    /// The one place that says whether a card offers **Exit**, and for which process or chat.
+    var exitKey: String? {
+        switch subject {
+        case .claude(let session, _) where session.kind == "interactive": "claude:\(session.sessionId)"
+        case .antigravity(let gemini, let peer): gemini.exitKey(getsMail: peer?.reachable == true)
+        default: nil
+        }
+    }
+
+    /// What this agent leaves behind when it is ended now: mail it has not read, and a report it owes.
+    func leftBehind() -> String? {
+        peer.flatMap { $0.leftBehind(unread: MailQueueStore(url: MailQueueStore.configured().url).unread(for: "\($0.harness):\($0.session)")) }
+    }
+
     var session: ClaudeSession? {
         if case .claude(let session, _) = subject { return session }
         return nil

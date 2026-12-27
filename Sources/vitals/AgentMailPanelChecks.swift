@@ -49,6 +49,7 @@ enum AgentMailPanelChecks {
         try wait { !model.listing }
         guard model.working.map(\.name) == ["first", "second"] else { throw CommandError.failure("Unexpected selectable addresses.") }
         try checkRecipientFilters(model)
+        try checkWriteAboutMail(model)
         guard model.mode == .signed else { throw CommandError.failure("Send does not start as Alexander's own word.") }
         model.mode = .mail
         model.draft = "Test body"
@@ -125,11 +126,12 @@ enum AgentMailPanelChecks {
             chat("claude-example-0d", "localWorker-44", reachable=False),
             chat("neon-example-0e", "localWorker-45", harness="agy", live=True),
             chat("claude-example-0f", "localOrchestrator-46"),
+            chat("neon-example-1a", "localOrchestrator-47", harness="agy"),
             chat("cloud-example-coordinator", "cloud-07", harness="cloud", reachable=False, cwd="", via="claude.ai", lastCallAt=ago(90)),
             chat("cloud-example-notes", "cloud-08", harness="cloud", reachable=False, cwd="", via="gemini-web", lastCallAt=ago(2900)),
             dict(name="human", label="human", harness="human", session="local", cwd="/example", live=True),
         ]
-        states = {"claude-example-0a": "delivered", "claude-example-0b": "woke", "claude-example-0c": "parked"}
+        states = {"claude-example-0a": "delivered", "claude-example-0b": "woke", "claude-example-0c": "parked", "neon-example-1a": "woke"}
         if args == ["list", "--json", "--snapshot"]:
             out = roster
         elif args == ["--human", "read", "--retain-replies"]:
@@ -146,13 +148,27 @@ enum AgentMailPanelChecks {
         let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory)
         let now = Date()
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
-        model.setActivity(AgentMailActivity(subagentSessions: ["neon-example-0e"], lastActive: [
+        let activity = AgentMailActivity(subagentSessions: ["neon-example-0e"], lastActive: [
             "claude-example-0a": ago(1), "claude-example-0b": ago(12), "claude-example-0c": ago(25),
-            "claude-example-0d": ago(5), "neon-example-0e": ago(2), "claude-example-0f": ago(200),
+            "claude-example-0d": ago(5), "neon-example-0e": ago(2), "claude-example-0f": ago(200), "neon-example-1a": ago(20),
             "cloud-example-coordinator": ago(90), "cloud-example-notes": ago(2900),
-        ]))
+        ])
         model.refreshRoster()
         try wait { !model.listing && !model.peers.isEmpty }
+        func session(_ id: String, _ pid: Int32, _ status: ClaudeSession.Status, _ title: String) -> ClaudeSession {
+            ClaudeSession(pid: pid, sessionId: id, name: title, status: status, cwd: "/example/project", startedAt: ago(90), updatedAt: now, version: nil)
+        }
+        model.setSection(ClaudeSectionModel(
+            telemetry: model.section.telemetry,
+            sessions: ClaudeSessionsSnapshot(sessions: [
+                session("claude-example-0a", 41, .busy, "Sort the example files"), session("claude-example-0b", 42, .idle, "Draw the example map"),
+                session("claude-example-0c", 43, .idle, "Read the example notes"),
+            ], capturedAt: now), now: now, gemini: [
+                GeminiSession(environment: .antigravity, sessionId: "neon-example-1a", pid: 47, title: "px-example-with-a-longer-title",
+                              model: "gemini-4-neon-xhigh", status: .idle, cwd: "/example/project", lastActiveAt: ago(234), lastContext: 160_000,
+                              cache: ImplicitCache(lastRequestAt: ago(234), requests: 40, hitRatio: 0.9, recacheTokens: 160_000)),
+            ], peers: model.peers))
+        model.setActivity(activity)
         model.mode = .mail
         model.toAll = true
         model.draft = "Going to sleep. Work on without me and put what needs me on a Human line."
@@ -463,6 +479,67 @@ enum AgentMailPanelChecks {
     /// conversations, and "Ignore agents on this Mac without a response for 60 min or more" drops agents
     /// quiet for an hour or longer, or with no visible activity unless they are live. Whoever a filter drops, and
     /// whoever can't be reached though it was active within the hour, stands under "Left out" with the reason.
+    /// **Mail queue** opens Compose for one agent. A quiet one is ticked with the filter still on, "All agents"
+    /// leaves it out again, and a text that is begun stays.
+    private static func checkWriteAboutMail(_ model: AgentMailModel) throws {
+        guard let idle = model.peers.first(where: { $0.name == "idle" }),
+              let first = model.peers.first(where: { $0.name == "first" }) else {
+            throw CommandError.failure("The invented roster lost its agents.")
+        }
+        model.showingInbox = true
+        model.write(to: idle, beginning: "About a mail:\n\n")
+        guard !model.showingInbox, model.selection == ["idle"], model.skipQuiet, model.draft == "About a mail:\n\n",
+              !model.canSend, model.contact?.name == "idle", model.contact?.state == .wakes else {
+            throw CommandError.failure("Compose did not open for the quiet agent of a mail: \(model.selection) \(String(describing: model.contact)).")
+        }
+        // Nothing was typed: the next mail takes its place.
+        model.write(to: first, beginning: "About another mail:\n\n")
+        guard model.selection == ["first"], model.draft == "About another mail:\n\n", model.contact?.state == .works else {
+            throw CommandError.failure("An untouched line about a mail was kept for the next one.")
+        }
+        model.write(to: idle, beginning: "About a mail:\n\n")
+        model.draft += "Please answer."
+        guard model.canSend else { throw CommandError.failure("A text about a mail can't be sent.") }
+        model.write(to: first, beginning: "About another mail:\n\n")
+        guard model.selection == ["idle"], model.draft.hasSuffix("Please answer."), model.delivery != nil else {
+            throw CommandError.failure("A text that was begun was replaced.")
+        }
+        model.toAll = true
+        guard !model.recipients.contains(where: { $0.name == "idle" }), model.contact == nil else {
+            throw CommandError.failure("All agents would wake the quiet agent of a mail.")
+        }
+        model.toAll = false
+        model.draft = ""
+        model.write(to: nil, beginning: "About an invented mail:\n\n")
+        guard model.selection.isEmpty, !model.canSend else {
+            throw CommandError.failure("A mail of the test queue ticked an agent.")
+        }
+        model.draft = ""
+        // A whole message can go out as it is, once somebody is ticked.
+        model.write(to: nil, beginning: "Read these lists.", whole: true, nobody: "Nobody is warm.")
+        guard model.delivery == "Nobody is warm.", !model.canSend else {
+            throw CommandError.failure("A message without an agent can be sent, or does not say why nobody is ticked.")
+        }
+        model.selection = ["first"]
+        guard model.canSend else { throw CommandError.failure("A whole message can't be sent as it is.") }
+        // Message on a card: that agent alone, no reply asked for, and a text somebody began stays.
+        model.requestReply = true
+        model.write(to: model.peers.first { $0.name == "second" }, beginning: AgentMailModel.keepWarm, whole: true, asksReply: false)
+        guard model.selection == ["second"], model.draft == AgentMailModel.keepWarm, !model.requestReply, model.canSend else {
+            throw CommandError.failure("Message on a card ticks \(model.selection) with “\(model.draft)”.")
+        }
+        model.draft = "My own words"
+        model.write(to: model.peers.first { $0.name == "first" }, beginning: AgentMailModel.keepWarm, whole: true, asksReply: false)
+        guard model.selection == ["second"], model.draft == "My own words" else {
+            throw CommandError.failure("Message on a card took a text that was begun.")
+        }
+        model.selection = []
+        model.draft = ""
+        guard model.selection.isEmpty, !model.recipients.contains(where: { $0.name == "idle" }) else {
+            throw CommandError.failure("The agent of a mail stayed chosen after its text was gone.")
+        }
+    }
+
     private static func checkRecipientFilters(_ model: AgentMailModel) throws {
         func names() -> [String] { model.recipients.map(\.name) }
         func leftOut() -> [String] { model.audience.leftOut.map { "\($0.peer.name): \($0.reason(now: .now))" } }

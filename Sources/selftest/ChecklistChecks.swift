@@ -72,14 +72,6 @@ func runChecklistChecks() {
         expect(three?.title == "3 new items wait for you" && three?.message == "Human: choose, and 2 more",
                "the banner for several items is wrong")
         expect(WaitingWatch.notice(for: []) == nil, "an empty change made a banner")
-
-        expect(WaitingBadge(waiting: 0) == nil && WaitingBadge(waiting: -1) == nil,
-               "the menu bar got a waiting button with nothing waiting")
-        let two = WaitingBadge(waiting: 2)
-        expect(two?.title == "YOU 2" && two?.accessibilityLabel == "2 items waiting for you",
-               "the waiting button for two items reads \(two?.title ?? "nothing") and \(two?.accessibilityLabel ?? "nothing")")
-        expect(WaitingBadge(waiting: 1)?.accessibilityLabel == "1 item waiting for you",
-               "the waiting button counts one item in the plural")
     } catch {
         fail("checklist watch: \(error.localizedDescription)")
     }
@@ -188,6 +180,13 @@ func runChecklistTextChecks() {
         let shown = WorkChecklist.displayCreator(agent, peers: [renamedPeer])
         if shown.label != "@release-lead" || shown.detail != "created as Test agent" || !shown.isLive {
             fail("checklist creator roster lookup failed: \(shown)")
+        }
+        let titled = WorkChecklist.otherNames(of: agent, peers: [renamedPeer], titles: ["claude-orig-1234": "px-example"])
+        let labelled = WorkChecklist.otherNames(of: agent, peers: [renamedPeer])
+        let unknown = WorkChecklist.otherNames(of: agent, peers: [])
+        if titled.title != "px-example" || titled.former != ["Test agent"] || labelled.title != "orig"
+            || unknown.title != nil || !unknown.former.isEmpty {
+            fail("an agent's other names: \(titled), \(labelled), \(unknown)")
         }
         // The archive folder's name strips the Human: prefix, ends in the item's short ID and tells a second one apart.
         let sampleItem = list.items.first!

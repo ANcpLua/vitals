@@ -162,6 +162,8 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   **Me** in **Messages** ends at such a prompt for Touch ID or the login password ("Vitals is
   trying to send ... as you"). Left unanswered, the window says **Not sent: you didn't confirm
   it.** and no mail leaves (2026-12-26).
+- The tool's `hold_key` holds a key without repeating it: Down, held for 1.5 seconds, moved the
+  **Mail queue** list by one row (2026-12-26). What a held key does is Alexander's to try.
 
 For the clipboard panel, prove and show interactions on a test history, because the real one can
 hold secrets: `defaults write dev.ancplua.vitals ClipboardStoreDirectory -string /absolute/folder`

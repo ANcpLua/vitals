@@ -15,12 +15,15 @@ final class HotKey {
     }
 
     static let keyV = UInt32(kVK_ANSI_V)
+    static let keyH = UInt32(kVK_ANSI_H)
 
     private static var handlers: [UInt32: @MainActor () -> Void] = [:]
     private static var installed = false
     private var reference: EventHotKeyRef?
+    private let id: UInt32
 
     init?(keyCode: UInt32, modifiers: Modifiers, id: UInt32, handler: @escaping @MainActor () -> Void) {
+        self.id = id
         Self.installHandlerIfNeeded()
         let hotKeyID = EventHotKeyID(signature: 0x5654_4C53, id: id) // 'VTLS'
         var reference: EventHotKeyRef?
@@ -29,6 +32,25 @@ final class HotKey {
         else { return nil }
         self.reference = reference
         Self.handlers[id] = handler
+    }
+
+    func remove() {
+        guard let reference else { return }
+        UnregisterEventHotKey(reference)
+        self.reference = nil
+        Self.handlers[id] = nil
+    }
+
+    /// Hands over the hot keys that wait in the event queue. An open menu takes its events from the queue by
+    /// itself and leaves these there until it closes.
+    static func deliverPending() {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var event: EventRef?
+        while ReceiveNextEvent(1, &spec, 0, true, &event) == noErr, let pending = event {
+            SendEventToEventTarget(pending, GetApplicationEventTarget())
+            ReleaseEvent(pending)
+            event = nil
+        }
     }
 
     private static func installHandlerIfNeeded() {

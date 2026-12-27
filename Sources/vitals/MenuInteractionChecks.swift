@@ -19,6 +19,7 @@ enum MenuInteractionChecks {
         try checkAgentRows()
         try checkGeminiAgentRows()
         try checkTranscriptsMenu()
+        try checkReadingMemory()
         try checkRegistryEvents()
         try checkFirstRunBurn()
         try checkServersAndTools()
@@ -77,10 +78,10 @@ enum MenuInteractionChecks {
 
         let cleanLanes = model.displayedLanes(for: AgentViewOptions())
         guard cleanLanes.map(\.lane) == [.claudeCode, .antigravity, .claudeWeb, .geminiWeb],
-              model.usesMultiColumnLayout(for: AgentViewOptions()),
               model.menuWidth(for: AgentViewOptions()) == 1_144,
               model.menuWidth(for: AgentViewOptions(), maxWidth: 900) == 900,
-              model.menuWidth(for: AgentViewOptions(layout: .list)) == MenuBarController.menuWidth else {
+              // Nobody there: the launcher and the quotas still stand side by side.
+              ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now).menuWidth(for: AgentViewOptions()) == 674 else {
             throw CommandError.failure("Multi-lane grouping or adaptive width clamping failed for 4 lanes.")
         }
         // Verify MenuTopRowView pairs the 352pt LauncherView beside ClaudeUsagePanelView without overlap.
@@ -96,7 +97,7 @@ enum MenuInteractionChecks {
         @MainActor final class Log { var copied: [String] = []; var ended: [[Int32]] = [] }
         let log = Log()
         let boardWidth = model.menuWidth(for: AgentViewOptions())
-        let view = ClaudeSectionView(model: model, width: boardWidth, options: AgentViewOptions(), showsUsageSection: false)
+        let view = ClaudeSectionView(model: model, width: boardWidth)
         view.copyText = { log.copied.append($0) }
         view.endSessions = { sessions, finished in
             log.ended.append(sessions.map(\.pid))
@@ -108,25 +109,12 @@ enum MenuInteractionChecks {
               let board = menu.items[1].view as? AgentsBoardView,
               board.columns.map(\.lane) == [.claudeCode, .antigravity, .claudeWeb, .geminiWeb],
               board.allCards.count == cleanRows.count else {
-            throw CommandError.failure("Columns mode did not render 4 platform lane columns with \(cleanRows.count) cards.")
+            throw CommandError.failure("The menu did not render 4 platform lane columns with \(cleanRows.count) cards.")
         }
         // A new reading of the same agents changes the cards that are there.
         guard view.update(SessionsPreview.samples(now: now.addingTimeInterval(1), telemetry: telemetry)),
               menu.items[1].view === board, board.allCards.count == cleanRows.count else {
             throw CommandError.failure("The columns were built anew for a reading of the same agents.")
-        }
-
-        // Switching to List mode renders each card as its own menu item cleanly.
-        guard let layoutBtn = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Toggle platform columns or single list" }) else {
-            throw CommandError.failure("Multi-lane header did not expose the Columns/List toggle button.")
-        }
-        layoutBtn.press()
-        guard view.viewOptions.layout == .list, menu.items.count == 1 + cleanRows.count else {
-            throw CommandError.failure("Switching to List mode did not flatten the board into individual card items.")
-        }
-        layoutBtn.press()
-        guard view.viewOptions.layout == .columns, menu.items.count == 2 else {
-            throw CommandError.failure("Switching back to Columns mode did not restore the multi-lane board.")
         }
 
         guard let close = view.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Close cold sessions" }),
@@ -168,7 +156,8 @@ enum MenuInteractionChecks {
                         + view.subviews.filter { !$0.isHidden }.flatMap(texts)) + [view.accessibilityLabel() ?? ""]
                 }
                 let shown = texts(card)
-                if let name = foreign.first(where: { name in shown.contains { $0.contains(name) } }) {
+                // The details of an open card may name what it was called before.
+                if let name = foreign.first(where: { name in shown.contains { $0.contains(name) && !(expanded && $0.hasPrefix("formerly ")) } }) {
                     throw CommandError.failure("The board shows \(name) beside the mail address of \(model.boardName(row)): \(shown).")
                 }
                 let name = model.boardName(row)
@@ -193,6 +182,16 @@ enum MenuInteractionChecks {
                     guard card.resumeButton.isHidden == (!expanded || command == nil), copied == (expanded ? command : nil) else {
                         throw CommandError.failure("The details of \(name) copy \(copied ?? "nothing") to resume it.")
                     }
+                }
+                // Message writes to this agent, on the card or among a helper's details, and lies inside the card.
+                var written: String?
+                card.onMessage = { written = $0.name }
+                card.messageButton.press()
+                let offered = row.messagePeer != nil && (expanded || !place.isHelper)
+                guard card.messageButton.isHidden != offered, written == row.messagePeer?.name,
+                      !offered || (card.messageButton.superview?.bounds.contains(card.messageButton.frame) == true
+                                   && card.messageButton.accessibilityLabel() == "Message @\(row.messagePeer?.messagingName ?? "")") else {
+                    throw CommandError.failure("Message on \(name) writes to \(written ?? "nobody") from \(card.messageButton.frame).")
                 }
                 switch place {
                 case .main(let name):
@@ -347,6 +346,20 @@ enum MenuInteractionChecks {
               ["Copy", "Copy log", "Reveal", "Exit"].allSatisfy({ name in open.contains { $0.label == name } }) else {
             throw CommandError.failure("An open card in the window offers \(open.map(\.label)).")
         }
+        func exit() -> NSRect? {
+            _ = buttons()
+            let frame = NSSelectorFromString("accessibilityFrame")
+            let button = elements(content).first { ask($0, "accessibilityRole") == "AXButton" && ask($0, "accessibilityLabel")?.hasPrefix("Exit") == true } as AnyObject?
+            guard let button, button.responds(to: frame), let method = button.method(for: frame) else { return nil }
+            return unsafeBitCast(method, to: (@convention(c) (AnyObject, Selector) -> NSRect).self)(button, frame)
+        }
+        let place = exit()
+        panel.store.leftBehind = { _ in "1 unread mail" }
+        panel.store.exitClicked(for: mains[0])
+        let asking = exit()
+        guard let place, let asking, asking.minY == place.minY, elements(content).contains(where: { ask($0, "accessibilityValue")?.hasPrefix("Exit leaves") == true || ask($0, "accessibilityLabel")?.hasPrefix("Exit leaves") == true }) else {
+            throw CommandError.failure("The question of Exit moved the button away from the pointer: \(String(describing: place)) to \(String(describing: asking))")
+        }
         // The cache line draws its gauge; the cells that stand for it are for plain text only.
         let spoken = elements(content).filter { ask($0, "accessibilityRole") == "AXStaticText" }.flatMap { [ask($0, "accessibilityLabel"), ask($0, "accessibilityValue")].compactMap(\.self) }
         guard spoken.contains(where: { $0.hasPrefix("cache ● ") && $0.contains("left") }), !spoken.contains(where: { $0.contains("▓") || $0.contains("░") }) else {
@@ -403,7 +416,7 @@ enum MenuInteractionChecks {
             entry("relay", .pill(LauncherStatus.RelayLink.connected.word), .relay(.connected, label: "Connected since 21:52")),
             entry("system", .pill("YELLOW"), .system(pressure: .yellow, networkPerProcess: false)),
             entry("placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
-            entry("checklists", .symbol("checklist"), .checklists(waiting: 2)),
+            entry("checklists", .symbol("checklist"), .checklists(open: 2)),
             entry("keys", .symbol("key.fill"), LauncherStatus(.attention, "3 missing · 6 need attention", count: 9)),
             entry("transcripts", .symbol("doc.text.fill"), .transcripts(files: 0))
         ]
@@ -428,7 +441,7 @@ enum MenuInteractionChecks {
                 throw CommandError.failure("The launcher button \(entry.id) is not one accessibility element with its name, state and role.")
             }
         }
-        guard launcher.buttons[3].accessibilityValue() as? String == "2 for you",
+        guard launcher.buttons[3].accessibilityValue() as? String == "2 open lists",
               launcher.buttons[3].accessibilityPerformPress(), log.events == ["dismiss", "open checklists"] else {
             throw CommandError.failure("A press on a launcher button did not close the menu and then open its feature: \(log.events).")
         }
@@ -452,8 +465,8 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Left and Return did not press the fifth launcher button: \(log.events).")
         }
         var changed = entries
-        changed[3] = entry("checklists", .symbol("checklist"), .checklists(waiting: 0))
-        guard launcher.update(changed), launcher.buttons[3].accessibilityValue() as? String == "nothing waits for you",
+        changed[3] = entry("checklists", .symbol("checklist"), .checklists(open: 1))
+        guard launcher.update(changed), launcher.buttons[3].accessibilityValue() as? String == "1 open list",
               !launcher.update(Array(changed.dropLast())) else {
             throw CommandError.failure("The launcher did not update a button in place, or kept its buttons when a feature left.")
         }
@@ -787,36 +800,36 @@ enum MenuInteractionChecks {
         let section = ClaudeSectionView(model: model, width: MenuBarController.menuWidth)
         let menu = NSMenu()
         section.add(to: menu)
-        // All 7 agents render immediately as card items (no "Show more" fold button).
-        guard menu.items.count == 8,
-              let card = menu.items[1].view as? AgentCardView,
+        func cards() -> [AgentCardView] { (menu.items.last?.view as? AgentsBoardView)?.allCards ?? [] }
+        // One platform is one column, with all 7 agents in it.
+        guard menu.items.count == 2, cards().count == 7, let card = cards().first,
               card.accessibilityLabel() == "@reviewer",
-              menu.items.dropFirst(2).allSatisfy({ ($0.view as? AgentCardView)?.accessibilityLabel() == "Not in the mail list" }),
+              cards().dropFirst().allSatisfy({ $0.accessibilityLabel() == "Not in the mail list" }),
               let collapsedValue = card.accessibilityValue() as? String,
               collapsedValue.contains("asks you") else {
-            throw CommandError.failure("The redesigned Agents section did not render all seven cards directly: items=\(menu.items.count).")
+            throw CommandError.failure("The redesigned Agents section did not render all seven cards directly: \(cards().count).")
         }
         let collapsedHeight = card.frame.height
         guard card.accessibilityPerformPress(),
-              let expandedCard = menu.items[1].view as? AgentCardView,
+              let expandedCard = cards().first,
               expandedCard.frame.height > collapsedHeight,
               let expandedValue = expandedCard.accessibilityValue() as? String,
               expandedValue.contains("Cache expiry not reported") else {
             throw CommandError.failure("Expanding a card in place did not reveal its detail drawer.")
         }
-        // Details toggle expands every card and Compact restores compact cards.
-        guard let density = section.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Toggle detailed agent cards" }) else {
+        // Details expands every card, says that it is on, and pressed again closes them.
+        guard let density = section.subviews.compactMap({ $0 as? PillButton }).first(where: { $0.accessibilityLabel() == "Details of every agent" }) else {
             throw CommandError.failure("Missing Details density toggle button.")
         }
         density.press()
         guard section.viewOptions.showAllDetails,
-              let firstExpanded = menu.items[1].view as? AgentCardView,
+              let firstExpanded = cards().first,
               firstExpanded.frame.height > collapsedHeight else {
             throw CommandError.failure("Details toggle did not expand all agent cards.")
         }
         density.press()
         guard !section.viewOptions.showAllDetails else {
-            throw CommandError.failure("Compact toggle did not restore compact cards.")
+            throw CommandError.failure("Details did not close the cards again.")
         }
 
         // Verify the standalone SwiftUI AgentsPanel model (search, scope, Copy all).
@@ -889,7 +902,8 @@ enum MenuInteractionChecks {
             burns: sample.burns, caches: sample.caches, peers: [renamed])
         let labeled = named.rows.first.map { named.detailLines($0, width: 320).map(\.plain) } ?? []
         guard let row = named.rows.first, row.primary(title: named.title(row)) == "@Onboarding-guide",
-              !labeled.contains(where: { $0.contains("Track prompt") || $0.contains("0123456789") || $0.contains("example-6b") }),
+              !labeled.contains(where: { $0.contains("Track prompt") || $0.contains("0123456789") }),
+              labeled.contains("formerly example-6b"),
               row.record(title: named.title(row)).hasPrefix("@Onboarding-guide") else {
             throw CommandError.failure("A renamed session does not lead with its mail address, or shows another name: \(labeled).")
         }
@@ -1068,7 +1082,7 @@ enum MenuInteractionChecks {
               copyAllButton.accessibilityPerformPress(),
               let allText = copiedAll,
               allText.contains("Address & harness: @neon-example-0123456789 · agy\nModel & effort: neon xhigh\nState & PID: working · pid 55001\n"),
-              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (18%) ctx\nCache stats: cache ◐ 22m idle (no TTL) · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
+              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (35%) ctx\nCache stats: cache ◐ 22m idle (no TTL) · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
               !allText.contains("Fixture Web Chat"),
               allText.contains("Address & harness: @cloud-neon-web-1a2b · gemini.app · cloud\nState: hosted · hosted relay inbox") else {
             throw CommandError.failure("Copy all did not emit labeled multi-block headers: \(copiedAll ?? "nil")")
@@ -1178,12 +1192,12 @@ enum MenuInteractionChecks {
         }
         rowView.update(agyRow, model: model, expanded: true)
         guard !rowView.exitButton.isHidden, rowView.exitButton.currentTitle == "Exit", rowView.hideButton.isHidden,
-              model.compactContext(agyRow).text == "×6 · 18%",
-              (rowView.accessibilityValue() as? String)?.contains("×6 · 180k (18%) ctx") == true,
+              model.compactContext(agyRow).text == "35%",
+              (rowView.accessibilityValue() as? String)?.contains("\n180k (35%) ctx") == true,
               rowView.copyButton.accessibilityPerformPress(),
               agyCopied == model.copyText(for: agyRow), agyCopied?.contains("Model & effort: neon xhigh") == true,
               rowView.toolTip == nil else {
-            throw CommandError.failure("Standalone agy cards must offer Exit when expanded, show 1M-base percentage, and copy labeled headers.")
+            throw CommandError.failure("Standalone agy cards must offer Exit when expanded, show how near the chat is to its compaction, and copy labeled headers.")
         }
         rowView.exitButton.press()
         guard endedAgy.isEmpty, rowView.exitButton.currentTitle == "Exit?" else {
@@ -1231,16 +1245,46 @@ enum MenuInteractionChecks {
             detachedView.update(attachedModel.rows[0], model: attachedModel, expanded: true)
             guard detachedView.exitButton.isHidden != offered,
                   !attachedModel.copyText(for: attachedModel.rows[0]).contains("55099"),
-                  (AgentsPanelModel(section: attachedModel).exitKey(for: attachedModel.rows[0]) != nil) == offered else {
+                  (attachedModel.rows[0].exitKey != nil) == offered else {
                 throw CommandError.failure("A shared-server card offers Exit when its window is known, and only then: \(String(describing: window))")
             }
         }
-        let usageSection = ClaudeSectionView(model: detachedModel, width: MenuBarController.menuWidth)
+        // A chat without a window has Exit while mail wakes it, and the question says what stays behind.
+        let mailedModel = ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now, gemini: [detachedSession], peers: [
+            AgentMailPeer(name: "neon-example-d", label: "x", harness: "agy", session: detachedSession.sessionId, live: true, cwd: "/example")
+        ])
+        let leaves = "12 unread mails, a report owed"
+        var signedOut: [String] = []
+        let mailedView = AgentCardView(width: 290)
+        mailedView.copyText = { _ in }
+        mailedView.leftBehind = { _ in leaves }
+        mailedView.endAgySession = { session, finished in
+            signedOut.append(session.sessionId)
+            finished(.stillInMail)
+        }
+        mailedView.update(mailedModel.rows[0], model: mailedModel, expanded: true)
+        mailedView.exitButton.press()
+        mailedView.layoutSubtreeIfNeeded()
+        guard signedOut.isEmpty, mailedView.exitButton.currentTitle == "Exit? \(leaves)", mailedView.drawerCopyButton.isHidden,
+              mailedView.exitButton.frame.width > 220 else {
+            throw CommandError.failure("The question of Exit must say what stays behind: \(mailedView.exitButton.currentTitle)")
+        }
+        mailedView.exitButton.press()
+        guard signedOut == [detachedSession.sessionId], mailedView.exitButton.currentTitle == "Still gets mail", !mailedView.drawerCopyButton.isHidden else {
+            throw CommandError.failure("Exit on a chat without a window must sign it out, and say when that failed: \(mailedView.exitButton.currentTitle)")
+        }
+        let window = AgentsPanelModel(section: mailedModel)
+        window.leftBehind = { _ in leaves }
+        window.exitClicked(for: mailedModel.rows[0])
+        guard window.exitLeaves == leaves, window.isExitArmed(for: mailedModel.rows[0].exitKey ?? "") else {
+            throw CommandError.failure("The Agents window must say what Exit leaves behind.")
+        }
+        let usageSection = ClaudeUsagePanelView(model: detachedModel, width: 320)
         usageSection.layoutSubtreeIfNeeded()
         let metricBars = usageSection.subviews.compactMap { $0 as? MetricBarView }
         guard metricBars.count == 2,
               metricBars.map({ $0.accessibilityLabel() }) == ["Gemini · 5-hour", "Gemini · Weekly"] else {
-            throw CommandError.failure("Compact Gemini quota bars did not render in ClaudeSectionView: \(metricBars.count)")
+            throw CommandError.failure("Compact Gemini quota bars did not render beside the launcher: \(metricBars.count)")
         }
 
         let claudeSession = ClaudeSession(
@@ -1261,9 +1305,30 @@ enum MenuInteractionChecks {
         let claudeRow = claudeModel.rows[0]
         rowView.update(claudeRow, model: claudeModel, expanded: false)
         guard claudeModel.compactContext(claudeRow).text == "100%",
-              (rowView.accessibilityValue() as? String)?.contains("last context 1.0M (100%)") == true else {
+              (rowView.accessibilityValue() as? String)?.contains("1.0M (100%) ctx") == true else {
             throw CommandError.failure("Claude cards must show token usage with 1M-base percentage.")
         }
+    }
+
+    /// One scan over many logs must not keep the bytes of all of them until it ends.
+    private static func checkReadingMemory() throws {
+        let home = ClaudeHome(root: FileManager.default.temporaryDirectory.appendingPathComponent("vitals-reading-\(UUID().uuidString)", isDirectory: true))
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        let now = Date()
+        let sessions = (1...32).map { ClaudeSession(pid: $0, sessionId: "log-\($0)", name: "log", status: .idle, cwd: "/example", startedAt: now, updatedAt: now, version: nil) }
+        let folder = home.root.appendingPathComponent("projects/\(ClaudeTranscripts.slug("/example"))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let megabyte = Data(String(repeating: #"{"type":"example","text":"\#(String(repeating: "x", count: 990))"}"# + "\n", count: 1_100).utf8)
+        for session in sessions { try megabyte.write(to: folder.appendingPathComponent("\(session.sessionId).jsonl")) }
+        func used() throws -> Int {
+            guard let bytes = Sampler.footprint(getpid()) else { throw CommandError.failure("The memory of this process could not be read.") }
+            return Int(bytes) / 1_048_576
+        }
+        let before = try used(), read = SessionTranscriptScanner.bytesRead.withLock { $0 }
+        _ = SessionTranscriptScanner().scan(sessions, autoFix: [:], home: home, now: now)
+        let kept = try used() - before
+        guard SessionTranscriptScanner.bytesRead.withLock({ $0 }) - read > 30 << 20 else { throw CommandError.failure("The invented logs were not read.") }
+        guard kept < 16 else { throw CommandError.failure("Reading 32 logs of 1 MB kept \(kept) MB until the scan ended.") }
     }
 
     private static func checkTranscriptsMenu() throws {

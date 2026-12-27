@@ -22,9 +22,8 @@ can list it and an agent operates the same menu and windows as you
 
 A click on the readings in the menu bar opens the menu. It holds three things: the launcher grid of
 buttons, the Claude and Gemini usage block with the **Agents** board, and **Quit Vitals**.
-When two or more platforms have visible agents matching the active filter (**Claude Code**, **agy**, **claude.ai**, **gemini.google.com**),
-**Agents** groups them into side-by-side platform columns (with the 352pt launcher grid beside the quota panel at the top);
-switching to single-column list mode or having only one visible platform uses the 388pt single-column layout, with no **Show n more sessions** fold button.
+The launcher stands on the left, the quotas beside it, and below them **Agents** has a column for each platform
+with agents that match the filter (**Claude Code**, **agy**, **claude.ai**, **gemini.google.com**). This is the only layout.
 
 Each button opens its feature in a window of its own and shows the feature's state without
 opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! wants a look,
@@ -35,7 +34,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | **RELAY ON** pill | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up |
 | Pressure pill (**GREEN**, **YELLOW**, **RED**) | System: CPU, memory and disk, the top processes with 60 s of history, the network switch | memory pressure |
 | Placement | the hotspot placement window | nothing; it measures only while open |
-| Checklists | Progress checklists | how many items wait for you |
+| Checklists | Progress checklists | how many lists are open |
 | Clipboard | the clipboard history | what stops the history, if anything |
 | API keys | the key register as a list | keys that are missing or want a look |
 | Dotfiles | the dotfiles checks | in sync, or how many checks failed |
@@ -45,7 +44,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save Manually |
-| Sketch | nothing: it switches Sketch on, straight into drawing, and off again | whether Sketch is on |
+| Sketch | nothing: it switches Sketch on and off, and the menu stays open | whether Sketch is on |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -55,8 +54,16 @@ work. In the open menu the arrow keys move between the buttons and Return presse
 
 ## Follow the work
 
-Press **Checklists** to open **Progress checklists** and see active and finished work. Check or uncheck an
-item, or add a line to steer the agent working on that list. Under each item stands when it was added,
+Press **Checklists** to open **Progress checklists** and see active and finished work. The open
+lists of a project are blocks of one colour, stacked under its name. Drag a block to put it elsewhere, also into
+another project's stack, which it then belongs to; drag the name to move the whole stack. ⌥↑ and
+⌥↓ move the selected block, and VoiceOver has actions for it. Your order stays until you change it, and new
+lists come first in their stack. Agents read the order and cannot change it. A block says what is left, such as `4 left`, and whose list it is: the
+agent's address, below it the title of its chat and the names it had before. Drag the edge
+beside the blocks to make them wider or narrower. Lists whose items are all ticked stand under **All ticked** until
+somebody finishes them. **Hand 5 open lists of vitals to one agent…** puts the project's open lists into one
+message for one warm agent, so that you need not wake a cold one for each list. Check or uncheck an item, or add a line to steer the
+agent working on that list. Under each item stands when it was added,
 by whom, and when it last changed, so nobody has to write that into its text. For an item from before
 2026-12-23 the dates and the name come from **Activity**, which keeps a list's last 128 changes, and
 what it no longer holds is left out. **Activity** shows who
@@ -83,8 +90,7 @@ read them with `vitals checklist show ID --audit`. Of an item reworded before th
 folder has what **Activity** still told, and a wording nobody can date or name any more says so.
 
 **Waiting for you** at the top of the window collects the open items that need you from
-every checklist: a decision, a sign-in, a check only you can make. The badge on the
-**Checklists** button shows their number. A tick there is saved in the item's own list, and the item stays visible
+every checklist: a decision, a sign-in, a check only you can make. A tick there is saved in the item's own list, and the item stays visible
 until you select something else, so a slip can be taken back. Inside a list these items
 are grouped under **For you**, the rest under **For agents**. Right-click an item to
 assign it to yourself or to hand it back. Agents mark such an item by starting its text
@@ -105,17 +111,16 @@ say why. The item goes back to the agents, and what you wrote lands on its list 
 for them: `Handed back "choose the release day": it was a Sunday`. Return sends it, Escape
 or **Cancel** drops it, and an empty reason hands the item back without a note.
 
-While two such items are open, the menu bar shows a button of its own next to the readings:
-**YOU 2** in a filled capsule. One click on it opens them. The readings open the menu as
-before. When an agent puts a new item
+When an agent puts a new item
 in front of you, Vitals shows a banner and plays a sound, and a click on the banner opens
-the same view. The banner names who put the item there. macOS asks once whether Vitals may send notifications. The bell at the bottom of the
+**Waiting for you**. The banner names who put the item there. macOS asks once whether Vitals may send notifications. The bell at the bottom of the
 checklist window holds the one choice for this: no notification, a banner without sound,
 or a banner with one of the system sounds, which plays when you choose it. The banner
 carries the sound, so Do Not Disturb or another Focus silences both. An item you assign
 to yourself in Vitals stays quiet; one a web chat puts in front of you is announced.
 
-**Message agents…** opens your mailbox, `@human`. Select one or several addresses, or choose
+**Message agents…** opens your mailbox, `@human`. The recipients are the cards of the **Agents** window, grouped
+like there; a card's **›** shows its long address and folder. Select one or several, or choose
 **All agents**, which mails every agent under **Can be reached** directly, idle ones included.
 Only an agent that agent-mail can deliver to stands there, and each row says how the mail gets to
 it: a working agent reads it at its next step, **Mail wakes it** for an idle one with a waiter,
@@ -231,6 +236,25 @@ while the relay link is on and its relay takes mail back. There is no button for
 chat was shown, for held and stopped mail, which **Waiting for you** decides, and for
 agent-mail's own records such as a dead letter; the window says why in each case.
 
+**Message** on an agent's card, in the menu and in the **Agents** window, opens **Message agents** with that agent
+ticked and a text that asks for a single dot, which keeps its cache warm. Nothing goes out before **Send**, and a
+text you had begun there stays. For a helper the button is among its details.
+
+**Message @agent** writes to the recipient about the selected mail (since 2026-12-26). It opens
+**Message agents** with that agent ticked and a line that names the mail by sender, time and ID.
+The line quotes nothing, because under your signature another agent's words would read as yours.
+Nothing goes out before you press **Send**, and a message you had begun there stays. Beside the
+button stands what a message meets, and **Message agents** says it again above **Send**:
+
+- **Working** or **Idle**: it reads the message at its next step, or the message wakes it.
+- **Cold**: the message wakes it too, and it reads its whole context again at full price. The line
+  says for how long it has been idle and about how many tokens that is.
+- **Idle, and nothing wakes it**, or a **web or cloud chat**: it reads the message with its next turn.
+- **Ended**: agent-mail takes no mail for it. If no process has a Claude Code session open
+  and this Mac still has its conversation, **Copy reopen command** stands in the button's place. Run the command in a
+  terminal; once the session is back, you can message it.
+- **No longer there**, or not reachable: the line says so and there is no button.
+
 With the keyboard, the arrow keys move through the list, and Tab goes from the list to the
 mail's text, to each button and back to the list; Shift-Tab goes the other way and Space
 presses the button in focus. This holds whether the macOS setting **Keyboard navigation** is on
@@ -321,11 +345,11 @@ question and relevant context, identify its answer under its own address, and le
 
 **Agents** lists each working mailbox alongside tracked Claude Code sessions and detected Gemini Neon and Helium sessions across two Google environments: local Antigravity CLI (`agy`, discovered from held `presence/*.lock` files, `daemon/cli-server.json` for detached shared-server sessions, `annotations/*.pbtxt`, `conversation_summaries.db` and `transcript.jsonl`; its cache line reports elapsed idle time, empirical warmth bands without a fake TTL countdown, eviction misses and `CHECKPOINT` compactions separately, because `agy` reports no cache lifetime) and web chats: relay mailboxes such as `@cloud-neon-*`, and those added by their address with **+**. An open `https://gemini.google.com/app/<id>` tab has no mail address and is no row there; `vitals gemini` lists it (`gemini.app`, read from running Chromium browsers' `Session_*` logs with no Apple Events or Accessibility permissions).
 
-A main agent, one that nobody stands above, is a card: a semantic left accent bar, its address from the mail roster (`@localOrchestrator-45`), below it small the chat's title, a quick **Copy** icon, a tinted state pill with a mark (`▶ working`, `? asks you`, `? needs you`, `✓ done`, `○ open`, `hosted` or `✕ closed`), a harness/model badge, short workspace, context usage and a compact cache chip (a drawn gauge and remaining minutes for Claude Code, or a warmth dot and elapsed idle age for `agy`). Subagents that run inside it are a count in the card. An agent that somebody stands above is one indented line: `↳` below its main agent, `◦` when that one is not in the column. agent-mail says who gave whom the order; where it says nothing, the agent that started the process decides. An agent that is not in the mail roster says **Not in the mail list** in a dashed frame. The details hold a button that copies `claude --resume <ID>` for the conversation. Critical states (`Terminal closed` or Auto-fix PR status) show a tinted alert strip. Clicking a card (or toggling **Details** in the filter bar) expands its drawer in place with full workspace and PID, full cache stats and hints, transcript `.jsonl` summary, and action buttons (**Copy**, **Copy log**, two-click **Exit** for terminal Claude and `agy`, or **Hide today** for hosted/web chats). An `agy` chat on the shared local server says **shared server** and, when it is certain which process it is, the pid of its own terminal window. **Exit** then ends that window alone: the conversation stays on the server, and the copied command opens it again. Its card says **detached on shared server** as long as the chat works or agent-mail can reach it. Without a certain window there is no **Exit**, and the server is never ended. `vitals end-session PID` does the same exit flow from the terminal and prints the resume line; `vitals gemini` shows the window pid it takes.
+A main agent, one that nobody stands above, is a card: a semantic left accent bar, its address from the mail roster (`@localOrchestrator-45`), below it small the chat's title, a quick **Copy** icon, a tinted state pill with a mark (`▶ working`, `? asks you`, `? needs you`, `✓ done`, `○ open`, `hosted` or `✕ closed`), a harness/model badge, short workspace, context usage and a compact cache chip (a drawn gauge and remaining minutes for Claude Code, or a warmth dot and elapsed idle age for `agy`). Subagents that run inside it are a count in the card. An agent that somebody stands above is one indented line: `↳` below its main agent, `◦` when that one is not in the column. agent-mail says who gave whom the order; where it says nothing, the agent that started the process decides. An agent that is not in the mail roster says **Not in the mail list** in a dashed frame. The details hold a button that copies `claude --resume <ID>` for the conversation. Critical states (`Terminal closed` or Auto-fix PR status) show a tinted alert strip. Clicking a card (or toggling **Details** in the filter bar) expands its drawer in place with full workspace and PID, full cache stats and hints, transcript `.jsonl` summary, and action buttons (**Copy**, **Copy log**, two-click **Exit** for terminal Claude and `agy`, or **Hide today** for hosted/web chats). An `agy` chat on the shared local server says **shared server** and, when it is certain which process it is, the pid of its own terminal window. **Exit** then ends that window alone and signs the chat out of agent-mail, so that mail does not wake it on the server. The conversation stays there, and the copied command opens it again. A chat whose window is gone already says **detached on shared server**; it has **Exit** as long as mail reaches it, which then only signs it out. Without a certain window there is no other **Exit**, and the server is never ended. Between the two clicks **Exit** says what stays behind: mail the agent has not read (agent-mail keeps it for a day and then puts it into your archive) and a report it still owes. `vitals end-session PID` does the same exit flow from the terminal and prints the resume line; `vitals gemini` shows the window pid it takes.
 
 The **Clean** default scope keeps the list calm while keeping everything reachable in one click:
 - Non-detached Claude Code sessions waiting on a cold prompt cache sit behind **`+N cold`** with a two-click **`Close N`** pill beside it: the first click asks, the second ends those sessions and copies the handoff prompt (how many were closed and why, each one's name, folder, log files and resume line, and the task to read the logs, find what is unfinished or forgotten, and remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it). **Exit** on a cold Claude card copies the same prompt for that session.
-- Switching to **`All N`** shows every agent; the layout toggle (**`List`** with a list icon in wide multi-column mode, switching to an icon-only columns toggle at 388pt in single-column list mode, and hidden when fewer than two platforms are visible) switches between side-by-side platform columns (**Claude Code**, **agy**, **claude.ai**, **gemini.google.com**) and a single vertical list; **`Details` / `Compact`** toggles every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, an icon-only columns/list segmented picker, the same filters and cards, plus **Reveal** to jump to a transcript `.jsonl` in Finder.
+- Switching to **`All N`** shows every agent; **`Details`** opens and closes every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, the same filters and cards, plus **Reveal** to jump to a transcript `.jsonl` in Finder.
 - **`Copy all`** always exports **every** agent (cold sessions too) with full labeled headers (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). The quick **Copy** icon gives the same full record for that one agent.
 
 **Needs you** marks a blocked turn. **Asks you** marks a pending question
@@ -495,28 +519,43 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 
 ## Sketch
 
-Press **Sketch** in the menu to show an agent what you mean on the screen. Every display gets a
-transparent panel, above windows and menus, and a bar above the Dock that shows the mode. The app
-in front stays in front. There is no system-wide hot key.
+Press **Sketch** in the menu, or Control+Option+H anywhere, to show an agent what you mean on the
+screen. While Sketch is on, dragging with the **right mouse button** draws, over every app, over the
+Vitals windows and over the open Vitals menu. Everything else is as it was: left clicks, scrolling and
+the keyboard go to the apps, and a short right click opens their menus. The same press switches Sketch
+off again and throws away what was not finished with **Done**. After a restart of Vitals it is off.
 
-Sketch stays on between pictures. The button in the menu switches it on, straight into drawing, and
-off again, and it is marked while Sketch is on. **Done** and **Cancel** end one picture and leave
-Sketch on: a small bar above the Dock says what **Done** did and has **Draw** for the next picture
-and **Off**. While only that bar stands there, the screen is yours. The bar can be dragged, takes
-no keyboard from the app in front and is never in a photo. The pen keeps its colour until Sketch is
-switched off, and after a restart of Vitals Sketch is off.
+Each stroke gets a number in a white pill near its start, clear of the stroke's own line and of its
+end. One bar above the Dock says what the keys do, counts the marks and has **Undo**, **Clear**,
+**Done** and **Off**. It can be dragged, takes no keyboard from the app in front and is never in a photo.
 
-Mouse down, drag and up is a stroke, and each stroke gets a number in a white pill near its start,
-clear of the stroke's own line and of its end. A click on a free spot is a dot with a number, and a
-click on a number is nothing. **Undo** takes the last stroke away. **Cancel** or Escape throws the
-picture away: nothing is kept and the clipboard stays as it is. **Done** without a stroke does the same. Tab
-moves between the buttons, with Keyboard navigation off too.
+You type in other apps meanwhile, so every key of Sketch is held with Control and Option:
 
-There is one pen, and it is pink, which reads best on the dark ground of a picture without a photo.
-While the mode is open, Shift+R is pink, Shift+R twice is red and Shift+B is blue. The button in the
-bar shows the colour as a dot and a word and goes to the next one on a click. A stroke keeps the
-colour it began with, and every sketch starts with pink. A colour has no meaning of its own: the
-text names it as a word.
+| Key | What it does |
+| --- | --- |
+| Control+Option+H | Sketch on and off |
+| Control+Option+Return | **Done** |
+| Control+Option+Z | **Undo** |
+| Control+Option+R | pink, and twice in a row red |
+| Control+Option+B | blue |
+
+A click on a button of the bar closes an open menu, as every click beside a menu does. The keys leave
+it open, so a picture of a menu is finished with Control+Option+Return. The pen starts with pink, which
+reads best on the dark ground of a picture without a photo, and a stroke keeps the colour it began with.
+A colour has no meaning of its own: the text names it as a word.
+
+The mouse button is taken by a small app of its own, `~/Applications/Vitals Sketch.app`
+([sketch-mouse](sketch-mouse/main.c)). It runs only while Sketch is on. Since macOS 27.3 an app that takes a
+mouse button must be allowed to control the whole Mac. Give that to **Vitals Sketch** and not to Vitals: open
+System Settings, Privacy & Security, **System & App Protection Override**, press **+**, pick **Vitals Sketch**
+in the Applications folder of your home and choose **Override System Protections**.
+
+Vitals starts other programs, which could use a right of its own. Vitals Sketch starts none, takes no
+arguments and no commands, never sees a key and only says where the right button drags. The right belongs
+to its exact binary, so a changed one does not have it, and `install.sh` replaces the app only when its
+sources change. What remains: any program of yours can open Vitals Sketch, listen in place of Vitals and
+learn where the right button drags, or keep those drags from the apps. It can also connect to Vitals in
+place of Vitals Sketch and put strokes into your picture, so look at a sketch before you send it.
 
 **Done** keeps the sketch in a folder of its own under
 `~/Library/Application Support/Vitals/sketches` (`sketch.json` and a PNG for each display with
@@ -539,12 +578,10 @@ sketch and no picture: they stay in that folder until you delete them, and a num
 so an old text in a chat cannot point at a newer picture.
 
 The photo of the screen under the strokes comes from `lootpov still`, because lootpov has the
-right to record the screen. Vitals is signed ad hoc, would lose such a right with every install,
-and never records by itself. The sentence above the buttons says before the first stroke whether a
-photo will come. Where none comes (lootpov is off, macOS does not let it record, it does not know
-`still` yet, or it does not answer in two seconds), the picture shows the strokes and their numbers
-on a dark ground, and the text and the small bar after **Done** say so. Nothing of Sketch runs while it is
-off, and in no state does it have a timer.
+right to record the screen and Vitals has not. Where none comes (lootpov is off, macOS does not let it
+record, or it does not answer in two seconds), the picture shows the strokes and their numbers on a
+dark ground, and the text and the bar say so. Nothing of Sketch runs while it is off, apart from the
+one hot key.
 
 ## X Clips
 

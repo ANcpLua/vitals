@@ -21,8 +21,9 @@ enum ChecklistCommand {
       watch ID REVISION [--human]
 
     Commands print JSON. List returns a top-level array of open summaries by default (id, title,
-    workspace, revision, finishedAt, counts; --all includes finished lists; --workspace filters to
-    one path). Show prints the checklist object and its items[] (id, text, done, forHuman) without
+    workspace, revision, finishedAt, counts, group, the project it stands with in the window,
+    left out where none is clear, and place, its place there from 1, left out for a list that is all
+    ticked or finished; --all includes finished lists; --workspace filters to one path). Show prints the checklist object and its items[] (id, text, done, forHuman) without
     activity history. --audit includes recent activity and says on each item when it was added, by
     whom, and when its text, its tick or whose it is last changed (addedAt, addedBy, changedAt,
     each left out where unknown), and what it said before it was reworded (wordings[] with number,
@@ -69,7 +70,8 @@ enum ChecklistCommand {
             switch command {
             case "list":
                 let workspace = options.workspace.map(Self.standardizedWorkspace)
-                try printJSON(store.summaries(includeFinished: options.includeAll, workspace: workspace))
+                let summaries = try placed(store.summaries(), blocks: store.blocks())
+                try printJSON(ChecklistSummary.filter(summaries, includeFinished: options.includeAll, workspace: workspace))
             case "create":
                 let workspace = Self.standardizedWorkspace(options.workspace ?? FileManager.default.currentDirectoryPath)
                 let created = try store.create(title: values[0], workspace: workspace, actor: options.actor)
@@ -131,6 +133,18 @@ enum ChecklistCommand {
         } catch {
             Printer.err("vitals checklist: \(error.localizedDescription)")
             return 1
+        }
+    }
+
+    /// The lists with the project and the place that the window shows.
+    private static func placed(_ lists: [ChecklistSummary], blocks: ChecklistBlocks) -> [ChecklistSummary] {
+        let layout = ChecklistLayout(lists, blocks: blocks)
+        let places = Dictionary(uniqueKeysWithValues: layout.lists.enumerated().map { ($1, $0 + 1) })
+        return lists.map { list in
+            var list = list
+            list.group = layout.groups[list.id]?.name
+            list.place = places[list.id]
+            return list
         }
     }
 

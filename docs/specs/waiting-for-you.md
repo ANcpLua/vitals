@@ -6,6 +6,8 @@ date: "2026-11-30"
 
 # Waiting for you
 
+**YOU n in the menu bar was taken out on 2026-12-26**, with the count on the **Checklists** button.
+
 **Built, and in use since 2026-11-30** (`74d6c14`, `bbc89ef`). Three things came after this spec: the
 count is a menu bar button of its own (`330ebf2`, 2026-12-09), **Hand back** returns an item to the
 agents with a reason (`6c97e95`, 2026-12-10), and under each item stands when it was added, by whom and

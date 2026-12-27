@@ -33,6 +33,16 @@ final class MailQueueModel: ObservableObject {
     /// Takes a mail back, or nil for a window that only reads.
     private let remover: MailRemover?
     private var removerWatch: AnyCancellable?
+    /// Looks up whether a mail's recipient can be written to, or nil for a window without that button.
+    private let contacts: MailContactReader?
+    /// Opens Message agents for the recipient, with a line about the mail.
+    var write: @MainActor (QueuedMail, AgentMailPeer) -> Void = { _, _ in }
+    /// The recipient of the opened mail as agent-mail lists it now, or nil until it is known.
+    @Published private(set) var contact: MailContact?
+    @Published private(set) var contactProblem: String?
+    private var contactInbox: String?
+    private var contactAsked = Date.distantPast
+    private var contactTask: Task<Void, Never>?
     /// The relay link or an answer changed while the window was covered.
     private var staleWhileCovered = false
     /// Whether the window can be seen. A covered window reads nothing.
@@ -92,7 +102,7 @@ final class MailQueueModel: ObservableObject {
     /// - Parameter currentName: The roster's present name for a stored one, or nil to keep it.
     /// - Parameter defaults: Where the lock is remembered.
     init(store: MailQueueStore, isTestQueue: Bool = false, remover: MailRemover? = nil,
-         currentName: @escaping @MainActor (String) -> String? = { _ in nil },
+         contacts: MailContactReader? = nil, currentName: @escaping @MainActor (String) -> String? = { _ in nil },
          pause: Duration = .seconds(2), remembering defaults: UserDefaults = .standard,
          writePasteboard: @escaping @MainActor (String) -> Void = { text in
              NSPasteboard.general.clearContents()
@@ -101,6 +111,7 @@ final class MailQueueModel: ObservableObject {
         self.store = store
         self.isTestQueue = isTestQueue
         self.remover = remover
+        self.contacts = contacts
         self.currentName = currentName
         self.pause = pause
         self.writePasteboard = writePasteboard
@@ -180,6 +191,8 @@ final class MailQueueModel: ObservableObject {
         watch?.cancel()
         watch = nil
         removerWatch = nil
+        contactTask?.cancel()
+        contactTask = nil
         readAgain = false
         selection = nil
         keepsRemoved = false
@@ -274,6 +287,10 @@ final class MailQueueModel: ObservableObject {
             return
         }
         if !loaded { loaded = true }
+        // The open mail's recipient may have begun or ended a turn: that is a change in the store too.
+        if let inbox = contactInbox, now.timeIntervalSince(contactAsked) > 30 {
+            contactTask = Task { [weak self] in _ = await self?.lookUp(inbox) }
+        }
         guard let selection else { return }
         if let current = listed.first(where: { $0.id == selection }) {
             if opened != current { opened = current }
@@ -287,6 +304,57 @@ final class MailQueueModel: ObservableObject {
         notice = nil
         openedLeft = false
         opened = selection.flatMap { id in listed.first { $0.id == id } }
+        findContact()
+    }
+
+    /// The recipient of the opened mail, a moment after it was opened, so that the arrow keys can pass by.
+    private func findContact() {
+        let mail = opened.flatMap { $0.kind.isPeerMail ? $0 : nil }
+        guard contacts != nil, mail?.recipientID != contactInbox else { return }
+        contactTask?.cancel()
+        contactTask = nil
+        contact = nil
+        contactProblem = nil
+        contactInbox = mail?.recipientID
+        guard let inbox = contactInbox else { return }
+        contactTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            _ = await self?.lookUp(inbox)
+        }
+    }
+
+    private func lookUp(_ inbox: String) async -> AgentMailPeer? {
+        guard let contacts else { return nil }
+        contactAsked = Date()
+        do {
+            let found = try await contacts.find(inbox)
+            guard isOpen, contactInbox == inbox else { return nil }
+            contact = found.contact
+            contactProblem = nil
+            return found.peer
+        } catch {
+            guard isOpen, contactInbox == inbox else { return nil }
+            contact = nil
+            contactProblem = "agent-mail did not say how it is: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    var offersContact: Bool { contacts != nil }
+
+    /// Asks once more how the recipient is and opens Message agents for it. An agent that ended meanwhile is
+    /// said to have ended, and nothing opens.
+    func message(about mail: QueuedMail) {
+        Task { [weak self] in
+            guard let self, let peer = await self.lookUp(mail.recipientID), self.contact?.takesMail == true else { return }
+            self.write(mail, peer)
+        }
+    }
+
+    func copyReopen(_ command: String) {
+        writePasteboard(command)
+        notice = "Copied the command"
     }
 
     /// A long message's mail carries its first line; this is all of it once it was read.
@@ -412,6 +480,9 @@ final class MailQueueFeature {
     private var counting = false
     private let unseen: Bool
     private let remover: MailRemover
+    private let contacts: MailContactReader?
+    /// Opens Message agents with a line about a mail, for its recipient, or for nobody on a test queue.
+    var write: (@MainActor (AgentMailPeer?, String) -> Void)?
 
     var onStatusChange: (@MainActor () -> Void)?
     /// The roster's present name for a name a mail was sent under.
@@ -429,12 +500,15 @@ final class MailQueueFeature {
         self.unseen = unseen
         if let remover {
             self.remover = remover
+            contacts = nil
         } else if configuration.isTest {
             let folder = configuration.url.deletingLastPathComponent()
             let waiting = MailRetractionStore(url: folder.appendingPathComponent("mail-retractions.json"))
             self.remover = MailRemover(mail: AgentMailClient(state: folder), center: MailRetractCenter(store: waiting))
+            contacts = MailContactReader(client: AgentMailClient(state: folder))
         } else {
             self.remover = MailRemover()
+            contacts = MailContactReader()
         }
     }
 
@@ -506,7 +580,11 @@ final class MailQueueFeature {
     private func makePanel() -> MailQueuePanel {
         let names = currentName
         let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: isTestQueue, remover: remover,
-                                   currentName: names)
+                                   contacts: contacts, currentName: names)
+        let isTestQueue = isTestQueue
+        model.write = { [weak self] mail, peer in
+            self?.write?(isTestQueue ? nil : peer, MailContact.reference(to: mail))
+        }
         let panel = MailQueuePanel(model: model, autosave: !unseen)
         if unseen { panel.alphaValue = 0 }
         panel.onClosed = { [weak self, weak panel] in
@@ -1205,6 +1283,7 @@ private struct MailQueueDetailView: View {
                 }
             }
             removal(keepsRow: removed)
+            if model.offersContact, mail.kind.isPeerMail { contact }
             HStack(spacing: 8) {
                 MailQueueButton("Copy text") { model.copyText(of: mail) }
                 if let notice = model.notice {
@@ -1224,6 +1303,33 @@ private struct MailQueueDetailView: View {
             }
         }
         .padding(12)
+    }
+
+    /// Writing to the recipient about this mail: the button, and beside it what a message meets there. An agent
+    /// that ended has the command that opens it again in the button's place.
+    private var contact: some View {
+        HStack(spacing: 8) {
+            if let command = model.contact?.reopen {
+                MailQueueButton("Copy reopen command", help: "Opens the conversation of \(mail.recipient) again in a terminal.",
+                                keyboardGoesTo: .text) { model.copyReopen(command) }
+            } else if model.contact?.takesMail != false {
+                MailQueueButton("Message \(mail.recipient)", help: "Opens Message agents with a line about this mail. Nothing is sent yet.",
+                                keyboardGoesTo: .text) { model.message(about: mail) }
+            }
+            if let state = model.contact {
+                Label(state.sentence, systemImage: state.symbol)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+            } else if let problem = model.contactProblem {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(minHeight: MailQueueButton.height)
     }
 
     /// Taking the mail back: what went wrong with the last attempt, why there is no button, and

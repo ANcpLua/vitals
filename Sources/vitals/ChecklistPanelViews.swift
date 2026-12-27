@@ -13,7 +13,9 @@ struct ChecklistBrowser: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HSplitView {
+            GeometryReader { window in
+              let width = ChecklistSidebar.width(chosen: model.sidebarWidth, window: window.size.width)
+              HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
                         model.creating = true
@@ -21,6 +23,7 @@ struct ChecklistBrowser: View {
                         Label("New checklist", systemImage: "plus")
                     }
                     .keyboardShortcut("n")
+                    .controlSize(.large)
                     .padding(12)
 
                     List(selection: Binding<ChecklistSelection?>(
@@ -33,17 +36,37 @@ struct ChecklistBrowser: View {
                         }
                     )) {
                         if model.showsForYou {
-                            Section("For you") {
-                                Label("Waiting for you", systemImage: "person")
-                                    .badge(model.waitingCount)
+                            Section {
+                                let selected = !model.creating && model.selection == .forYou
+                                // The list's own icon and badge keep a dark colour on the selected row.
+                                HStack(spacing: 6) {
+                                    Image(systemName: "person")
+                                    Text("Waiting for you").lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text("\(model.waitingCount)").monospacedDigit()
+                                }
+                                    .font(ChecklistRow.titleFont)
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel("Waiting for you, \(model.waitingCount)")
+                                    .foregroundStyle(selected ? Color.white : Color.primary)
+                                    .modifier(ChecklistBlock(shade: .none, selected: selected, isPlain: !selected))
                                     .help("Open items that wait for you, collected from every checklist.")
                                     .tag(ChecklistSelection.forYou)
+                            } header: {
+                                Text("For you").font(ChecklistRow.lineFont.weight(.semibold))
                             }
                         }
-                        section("In progress", lists: model.lists.filter { $0.finishedAt == nil })
-                        section("Finished", lists: model.lists.filter { $0.finishedAt != nil })
+                        blocks
+                        // Nothing is left to do in these, and nobody has pressed Finish.
+                        section("All ticked", lists: model.lists.filter(\.allTicked), areBlocks: true)
+                        section("Finished", lists: model.lists.filter { $0.finishedAt != nil }, areBlocks: false)
                     }
                     .listStyle(.sidebar)
+                    .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                        guard press.modifiers.contains(.option), case .list(let id) = model.selection else { return .ignored }
+                        step(.list(id), up: press.key == .upArrow)
+                        return .handled
+                    }
 
                     Menu {
                         Picker("Notification", selection: Binding(
@@ -75,9 +98,12 @@ struct ChecklistBrowser: View {
                     .help("How Vitals tells you when an agent puts a new item in front of you. Choosing a sound plays it.")
                     .padding(12)
                 }
-                .frame(minWidth: 150, idealWidth: 190, maxWidth: 290)
+                .frame(width: width)
 
-                Group {
+                ChecklistSidebarEdge(width: width, window: window.size.width, model: model)
+                    .zIndex(1)
+
+                VStack(spacing: 0) {
                     switch model.activePane {
                     case .forYou:
                         ForYouDetail(model: model)
@@ -93,7 +119,9 @@ struct ChecklistBrowser: View {
                         Spacer()
                     }
                 }
-                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+              }
+              .coordinateSpace(.named(ChecklistSidebarEdge.space))
             }
             if let saved = model.lastArchived {
                 Divider()
@@ -144,37 +172,262 @@ struct ChecklistBrowser: View {
         }
     }
 
+    /// Each project is a stack of blocks. Dragging a block moves it, dragging a name its whole stack.
     @ViewBuilder
-    private func section(_ heading: String, lists: [WorkChecklist]) -> some View {
-        if !lists.isEmpty {
-            Section(heading) {
-                ForEach(lists, id: \.id) { list in
-                    let shown = list.creator.map { WorkChecklist.displayCreator($0, peers: model.peers) }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(list.title)
-                            .lineLimit(2)
-                        if let shown {
-                            HStack(spacing: 4) {
-                                if shown.isLive {
-                                    Circle()
-                                        .fill(Color.green)
-                                        .frame(width: 5, height: 5)
-                                }
-                                Text(shown.label)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
+    private var blocks: some View {
+        let entries = model.layout.entries
+        if !entries.isEmpty {
+            let lists = Dictionary(model.lists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            Section {
+                ForEach(entries, id: \.self) { entry in
+                    switch entry {
+                    case .project(let name):
+                        stackName(name, entry: entry)
+                    case .list(let id):
+                        if let list = lists[id] {
+                            row(list, isBlock: true)
+                                .accessibilityAction(named: "Move up") { step(entry, up: true) }
+                                .accessibilityAction(named: "Move down") { step(entry, up: false) }
                         }
                     }
-                    .help(shown.map { "\(list.title)\nCreated by \($0.label)" + ($0.detail.map { " (\($0))" } ?? "") } ?? list.title)
-                    .accessibilityLabel(shown.map { "\(list.title), created by \($0.label)" } ?? list.title)
-                    .tag(ChecklistSelection.list(list.id))
                 }
+                .onMove { source, target in
+                    guard let first = source.first else { return }
+                    model.arrange(model.layout.moving(from: first, to: target))
+                }
+            } header: {
+                Text("In progress").font(ChecklistRow.lineFont.weight(.semibold))
             }
         }
     }
+
+    private func step(_ entry: ChecklistLayout.Entry, up: Bool) {
+        model.arrange(model.layout.moving(entry, up: up))
+    }
+
+    private func stackName(_ name: String, entry: ChecklistLayout.Entry) -> some View {
+        Text(name.isEmpty ? "No project" : name)
+            .font(ChecklistRow.lineFont.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+            .contentShape(Rectangle())
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 2, trailing: 4))
+            .selectionDisabled()
+            .help("Drag to move the whole stack.")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityAction(named: "Move stack up") { step(entry, up: true) }
+            .accessibilityAction(named: "Move stack down") { step(entry, up: false) }
+    }
+
+    @ViewBuilder
+    private func section(_ heading: String, lists: [WorkChecklist], areBlocks: Bool) -> some View {
+        if !lists.isEmpty {
+            Section {
+                ForEach(lists, id: \.id) { row($0, isBlock: areBlocks) }
+            } header: {
+                Text(heading).font(ChecklistRow.lineFont.weight(.semibold))
+            }
+        }
+    }
+
+    private func row(_ list: WorkChecklist, isBlock: Bool) -> some View {
+        let shown = list.creator.map { WorkChecklist.displayCreator($0, peers: model.peers) }
+        let group = model.groups[list.id]
+        let other = list.creator.map { otherNamesLine($0, model: model, under: group?.name) } ?? ""
+        let selected = !model.creating && model.selection == .list(list.id)
+        return ChecklistRow(list: list, creator: shown?.label, otherNames: other, live: shown?.isLive ?? false, selected: selected,
+                            isBlock: isBlock, shade: ChecklistShade.of(group?.shade))
+            .help(shown.map { "\(list.title)\nCreated by \($0.label)" + (other.isEmpty ? "" : "\n\(other)") } ?? list.title)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken(list, creator: shown?.label, otherNames: other, live: shown?.isLive ?? false, project: group?.name))
+            // Room between the blocks, because those of one stack have one colour.
+            .listRowInsets(isBlock ? EdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2) : nil)
+            .tag(ChecklistSelection.list(list.id))
+    }
+
+    private func spoken(_ list: WorkChecklist, creator: String?, otherNames: String, live: Bool, project: String?) -> String {
+        var words = list.title
+        if let left = list.leftText { words += ", \(left)" }
+        if let creator { words += ", created by \(creator)" + (live ? ", running" : "") }
+        if !otherNames.isEmpty { words += ", \(otherNames)" }
+        if let project { words += ", project \(project)" }
+        return words
+    }
+}
+
+private extension Color {
+    init(_ colour: ChecklistShade.RGB) {
+        self.init(.sRGB, red: colour.red, green: colour.green, blue: colour.blue)
+    }
+}
+
+/// The edge between the blocks and the open list. Dragging it, its arrow keys and VoiceOver change the width, which
+/// stays until somebody changes it again.
+private struct ChecklistSidebarEdge: View {
+    static let space = "checklists"
+    let width: Double
+    let window: Double
+    let model: ChecklistPanelModel
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor))
+            .frame(width: 1)
+            // A line to look at, and room to take hold of it that leaves no gap beside the column.
+            .contentShape(Rectangle().inset(by: -4))
+            .pointerStyle(.columnResize)
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.space))
+                .onChanged { model.sidebarWidth = fitting($0.location.x) }
+                .onEnded { keep($0.location.x) })
+            .focusable(interactions: .activate)
+            .onKeyPress(.leftArrow) { keep(width - 20); return .handled }
+            .onKeyPress(.rightArrow) { keep(width + 20); return .handled }
+            .help("Drag to make the blocks wider or narrower.")
+            .accessibilityElement()
+            .accessibilityLabel("Width of the checklists column")
+            .accessibilityValue("\(Int(width)) points")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: keep(width + 20)
+                case .decrement: keep(width - 20)
+                @unknown default: break
+                }
+            }
+    }
+
+    private func fitting(_ width: Double) -> Double { ChecklistSidebar.width(chosen: width, window: window) }
+
+    private func keep(_ width: Double) {
+        let fitted = fitting(width)
+        model.sidebarWidth = fitted
+        model.keepSidebarWidth?(fitted)
+    }
+}
+
+/// The title of the agent's chat and the names it had before, in one line.
+/// - Parameter heading: The project's name above the block. A chat that is called the same would only repeat it.
+@MainActor
+private func otherNamesLine(_ creator: ChecklistActor, model: ChecklistPanelModel, under heading: String? = nil) -> String {
+    let names = WorkChecklist.otherNames(of: creator, peers: model.peers, titles: model.titles)
+    let title = names.title.flatMap { $0.lowercased() == heading?.lowercased() ? nil : $0 }
+    let former = names.former.isEmpty ? nil : "formerly " + names.former.joined(separator: ", ")
+    return [title, former].compactMap(\.self).joined(separator: " · ")
+}
+
+/// One list in the sidebar: a block in its project's colour, or a plain row when it is finished. A block says in
+/// badges what is left and whose list it is, and below them what else that agent is called.
+struct ChecklistRow: View {
+    let list: WorkChecklist
+    let creator: String?
+    let otherNames: String
+    let live: Bool
+    let selected: Bool
+    let isBlock: Bool
+    let shade: ChecklistShade
+
+    // Half as large again as the text beside them: the blocks are what one looks for here.
+    static let titleFont = Font.system(size: 20)
+    static let lineFont = Font.system(size: 15)
+
+    var body: some View {
+        // A finished list is a plain row until it is selected.
+        let isPlain = !isBlock && !selected
+        VStack(alignment: .leading, spacing: 6) {
+            Text(list.title).font(Self.titleFont.weight(isPlain ? .regular : .medium)).lineLimit(3)
+            HStack(spacing: 7) {
+                if let left = list.leftText {
+                    badge(left, symbol: list.items.allSatisfy(\.done) ? "checkmark" : nil, isPlain: isPlain,
+                          words: Color(shade.ground), ground: Color(shade.counter))
+                        .fixedSize()
+                }
+                if let creator {
+                    // A darker ground than the block's, on which the counter colour stands out even more.
+                    badge(creator, symbol: live ? "bolt.fill" : nil, isPlain: isPlain,
+                          words: Color(shade.counter), ground: Color.black.opacity(0.35))
+                }
+            }
+            if !otherNames.isEmpty {
+                Text(otherNames).font(Self.lineFont).lineLimit(2).foregroundStyle(isPlain ? Color.secondary : Color.white)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(isPlain ? Color.primary : Color.white)
+        .modifier(ChecklistBlock(shade: shade, selected: selected, isPlain: isPlain))
+    }
+
+    @ViewBuilder
+    private func badge(_ text: String, symbol: String?, isPlain: Bool, words: Color, ground: Color) -> some View {
+        let label = HStack(spacing: 3) {
+            if let symbol { Image(systemName: symbol) }
+            Text(text).lineLimit(1).truncationMode(.middle)
+        }
+        if isPlain {
+            label.font(Self.lineFont).foregroundStyle(.secondary)
+        } else {
+            label.font(Self.lineFont.weight(.semibold))
+                .foregroundStyle(words)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(ground))
+        }
+    }
+}
+
+/// The ground of a row: its project's colour, or grey without one, and a thick white edge when it is selected.
+private struct ChecklistBlock: ViewModifier {
+    let shade: ChecklistShade
+    let selected: Bool
+    /// Without a ground, but with the same room around the words.
+    let isPlain: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        content
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(shape.fill(isPlain ? Color.clear : Color(shade.ground)))
+            .overlay {
+                if selected {
+                    // The dark line keeps the white edge apart from a light sidebar.
+                    shape.inset(by: 1).strokeBorder(Color.white, lineWidth: 2.5)
+                    shape.strokeBorder(Color.black.opacity(0.8), lineWidth: 1)
+                } else if !isPlain {
+                    shape.strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+                }
+            }
+            .background { if selected { NoListHighlight() } }
+            .contentShape(shape)
+    }
+}
+
+/// Turns off the list's own highlight, which showed as a dark slab around the selected block. SwiftUI has no
+/// setting for it (macOS 27.0), so the row looks up the table it stands in.
+private struct NoListHighlight: NSViewRepresentable {
+    final class Finder: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            turnOff()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func turnOff() {
+            var view = superview
+            while let current = view {
+                if let table = current as? NSTableView {
+                    if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+                    return
+                }
+                view = current.superview
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ view: Finder, context: Context) { view.turnOff() }
 }
 
 private struct NewChecklistForm: View {
@@ -258,6 +511,10 @@ private struct ChecklistDetail: View {
             if let creator = list.creator {
                 let shown = WorkChecklist.displayCreator(creator, peers: model.peers)
                 CreatorBadge(creator: creator, shown: shown, prefix: "Created by", selectable: true)
+                let other = otherNamesLine(creator, model: model)
+                if !other.isEmpty {
+                    Text(other).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
             }
             if !list.workspace.isEmpty {
                 Label(list.workspace, systemImage: "folder")
@@ -280,6 +537,12 @@ private struct ChecklistDetail: View {
                 } else {
                     Button("Reopen") { model.save { try $0.reopen(list.id, actor: .user) } }
                 }
+            }
+            if let handover = model.handover(with: list) {
+                Button("Hand \(handover.lists.count) open lists of \(handover.project) to one agent…") {
+                    model.handOver?(handover)
+                }
+                .help("Opens Message agents with these lists and a warm agent that knows them. Nothing is sent yet.")
             }
             let mine = list.items.filter(\.forHuman)
             let others = list.items.filter { !$0.forHuman }

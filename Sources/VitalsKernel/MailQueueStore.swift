@@ -183,6 +183,14 @@ public final class MailQueueStore: @unchecked Sendable {
         return result
     }
 
+    /// How many mails an inbox (`agy:<conversation>`, `claude:<session>`) has not read. Zero without a readable store.
+    public func unread(for inbox: String) -> Int {
+        guard case .success(let snapshot)? = read(includeText: false) else { return 0 }
+        return snapshot.rows.filter {
+            $0.recipientID.lowercased() == inbox.lowercased() && !$0.seen && ["active", "parked"].contains($0.state)
+        }.count
+    }
+
     /// The full text of a long message, which agent-mail keeps under its SHA-256, or nil when the
     /// store has none of that name or its text does not match the name.
     public func longText(sha256: String) -> String? {

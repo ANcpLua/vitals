@@ -7,7 +7,9 @@ import VitalsKernel
 /// the features from the list in `slices` and keeps the readings, the alarms and the timers.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
-    static let menuWidth: CGFloat = 388
+    static let launcherWidth: CGFloat = 352
+    /// The narrowest the menu gets: the launcher, and beside it quotas that can still be read.
+    static let menuWidth: CGFloat = 580
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
@@ -34,20 +36,25 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let transcripts = TranscriptsMenu()
     private let adapters = AdapterSlices()
     private let mailQueue = MailQueueFeature()
+    private let contacts = MailContactReader()
     private let clipboard: ClipboardMonitor = {
         let store = ClipboardMonitor.configuredStore()
         return ClipboardMonitor(url: store.url, isTestHistory: store.isTest)
     }()
     private lazy var clipboardPanel = ClipboardPanel(monitor: clipboard)
     private var clipboardHotKey: HotKey?
+    private var sketchHotKey: HotKey?
     private var checklistPanelLoaded = false
     private lazy var checklistPanel: ChecklistPanel = {
         checklistPanelLoaded = true
         let panel = ChecklistPanel(remembering: .standard)
         panel.updatePeers(agentMail.peers)
         panel.onVisibilityChange = { [weak self] open in
-            self?.agentMail.setChecklistOpen(open)
+            guard let self else { return }
+            agentMail.setChecklistOpen(open)
+            if open { checklistPanel.updateTitles(claude.model().titlesByPeerName) }
         }
+        panel.model.handOver = { [weak self] handover in self?.handOver(handover) }
         return panel
     }()
 
@@ -57,7 +64,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         hostedAgents.slice,
         system.slice,
         PlacementPanel.slice(toggle: { [weak self] in self?.placementPanel.toggle() }),
-        ChecklistPanel.slice(waiting: { [weak self] in self?.checklistsWaiting ?? 0 },
+        ChecklistPanel.slice(openLists: { [weak self] in self?.openChecklists ?? 0 },
                              open: { [weak self] in self?.checklistPanel.open() }),
         clipboard.slice(hotkey: { [weak self] in self?.clipboardHotKey == nil ? nil : "⌃⇧V" },
                         open: { [weak self] in self?.clipboardPanel.toggle() }),
@@ -70,26 +77,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         transcripts.slice,
         XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
         SketchMode.slice(state: { [weak self] in self?.sketchMode.state ?? .off },
-                         press: { [weak self] in self?.sketchMode.menuPressed() })
+                         press: { [weak self] in self?.sketchMode.toggle() })
     ]
 
     /// The features above, then a button for each adapter (`adapters/README.md`).
     private var launcherEntries: [LauncherEntry] { (slices + adapters.slices).compactMap { $0.entry() } }
 
-    /// Kept current by a watch on the checklist folder, for the menu bar, the launcher and the banner.
-    private var checklistsWaiting = 0
+    /// Kept current by a watch on the checklist folder, for the launcher and the banner.
+    private var openChecklists = 0
     private let checklistStore = ChecklistStore()
     private var checklistWatch: DispatchSourceFileSystemObject?
     private var checklistReloadTask: Task<Void, Never>?
     private var checklistReloadDirty = false
-    private lazy var waitingItem: WaitingStatusItem = {
-        let item = WaitingStatusItem { [weak self] in self?.checklistPanel.openForYou() }
-        item.readings = { [weak self] in
-            guard let window = self?.statusItem.button?.window, let screen = window.screen ?? NSScreen.main else { return nil }
-            return (Double(screen.frame.maxX - window.frame.minX), window.occlusionState.contains(.visible))
-        }
-        return item
-    }()
     private var waitingWatch = WaitingWatch(
         known: UserDefaults.standard.stringArray(forKey: WaitingAlert.knownKey).map(Set.init))
     private let humanEventDispatcher = ChecklistHumanEventDispatcher()
@@ -138,6 +137,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         clipboardHotKey = HotKey(keyCode: HotKey.keyV, modifiers: [.control, .shift], id: 1) { [weak self] in
             self?.clipboardPanel.toggle()
         }
+        sketchHotKey = HotKey(keyCode: HotKey.keyH, modifiers: [.control, .option], id: 2) { [weak self] in
+            self?.sketchMode.toggle()
+        }
 
         // A feature whose state changes while the menu is open redraws its button.
         let launcherChanged: @MainActor () -> Void = { [weak self] in self?.updateLauncher() }
@@ -149,7 +151,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         mcp.onChange = launcherChanged
         adapters.start(onChange: launcherChanged)
         mailQueue.onStatusChange = launcherChanged
+        sketchMode.onStatusChange = launcherChanged
         mailQueue.currentName = { [weak self] name in self?.agentMail.shownName(name) }
+        mailQueue.write = { [weak self] peer, reference in
+            guard let self else { return }
+            mailWindow().open()
+            agentMail.write(to: peer, beginning: reference)
+        }
         mcp.sessionDirectories = { [weak self] in self?.claude.sessionDirectories ?? [] }
         transcripts.model = { [weak self] in self?.claude.model() }
         system.onVisibilityChange = { [weak self] visible in
@@ -180,9 +188,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.onChange = { [weak self] in
             guard let self else { return }
             let current = claude.model()
-            agentMail.setRowStatuses(current.statusByPeerName)
-            agentMail.setActivity(current.mailActivity)
+            agentMail.setSection(current)
             transcripts.refreshWindow()
+            if checklistPanelLoaded, checklistPanel.isVisible { checklistPanel.updateTitles(current.titlesByPeerName) }
             if self.agentsPanel?.isInView == true {
                 self.agentsPanel?.update(current)
             }
@@ -261,10 +269,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     if self.waitingWatch.known != previousKnown {
                         UserDefaults.standard.set(self.waitingWatch.known.map(Array.init), forKey: WaitingAlert.knownKey)
                     }
-                    let waiting = lists.reduce(0) { $0 + $1.waitingForHuman.count }
-                    if waiting != self.checklistsWaiting {
-                        self.checklistsWaiting = waiting
-                        self.waitingItem.update(waiting: waiting)
+                    let open = lists.filter { $0.finishedAt == nil && !$0.allTicked }.count
+                    if open != self.openChecklists {
+                        self.openChecklists = open
                         self.updateLauncher()
                     }
                     if let notice = WaitingWatch.notice(for: new) {
@@ -404,40 +411,33 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     /// The menu holds three things: the launcher, the Claude + Agents block and Quit.
-    /// When >= 2 platform lanes are shown in Columns mode, the untouched 352pt Launcher sits beside
-    /// the Claude/Gemini quota panel so the multi-lane Agents board fills the width below cleanly.
+    /// The launcher stands beside the Claude and Gemini quotas, and the agents' columns fill the width below.
     private func render() {
         let options = menuIsOpen ? activeAgentViewOptions : AgentViewOptions()
         let model = claude.model()
-        let wide = model.usesMultiColumnLayout(for: options)
         let targetWidth = model.menuWidth(for: options, maxWidth: maxMenuWidth)
 
         clearMenu()
         menu.minimumWidth = targetWidth
         let entries = launcherEntries
-        let launcherWidth: CGFloat = wide ? 352 : targetWidth
-        let launcher = LauncherView(entries: entries, width: launcherWidth) { [weak self] in
+        let launcher = LauncherView(entries: entries, width: Self.launcherWidth) { [weak self] in
             self?.menu.cancelTracking()
         }
         launcherView = launcher
 
-        let refreshText = Self.refreshCaption(claude.refreshHint)
-        if wide {
-            let usage = ClaudeUsagePanelView(model: model, width: max(220, targetWidth - launcherWidth - 8))
-            usage.onRefresh = { [weak self] in self?.claude.manualRefresh() }
-            usage.setRefreshHint(refreshText)
-            usagePanelView = usage
-            let topRow = MenuTopRowView(launcher: launcher, usagePanel: usage, width: targetWidth)
-            menu.addItem(.wrapping(topRow, width: targetWidth))
-            menu.addItem(.separator())
-        } else {
-            menu.addItem(.wrapping(launcher, width: targetWidth))
-            menu.addItem(.separator())
-        }
+        let usage = ClaudeUsagePanelView(model: model, width: targetWidth - Self.launcherWidth - 8)
+        usage.onRefresh = { [weak self] in self?.claude.manualRefresh() }
+        usage.setRefreshHint(Self.refreshCaption(claude.refreshHint))
+        usagePanelView = usage
+        menu.addItem(.wrapping(MenuTopRowView(launcher: launcher, usagePanel: usage, width: targetWidth), width: targetWidth))
+        menu.addItem(.separator())
 
-        let view = ClaudeSectionView(model: model, width: targetWidth, options: options, showsUsageSection: !wide)
-        view.onRefresh = { [weak self] in self?.claude.manualRefresh() }
+        let view = ClaudeSectionView(model: model, width: targetWidth, options: options)
         view.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
+        view.onMessage = { [weak self] peer in
+            self?.menu.cancelTracking()
+            self?.keepWarm(peer)
+        }
         view.onOptionsChange = { [weak self] updated in self?.activeAgentViewOptions = updated }
         view.onRequestRebuild = { [weak self] in self?.render() }
         view.onOpenWindow = { [weak self] in
@@ -446,7 +446,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             self.menu.cancelTracking()
             self.openAgentsWindow(options: carryOptions)
         }
-        view.setRefreshHint(refreshText)
         claudeView = view
         view.add(to: menu, options: options)
         menu.addItem(.separator())
@@ -467,19 +466,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard menuIsOpen else { return }
         let model = prebuilt ?? claude.model()
         let targetWidth = model.menuWidth(for: activeAgentViewOptions, maxWidth: maxMenuWidth)
-        let wide = model.usesMultiColumnLayout(for: activeAgentViewOptions)
-        let refreshText = Self.refreshCaption(claude.refreshHint)
-        if wide != (usagePanelView != nil) {
-            render()
-            return
-        }
-        usagePanelView?.setRefreshHint(refreshText)
-        if let usagePanelView, !usagePanelView.update(model) {
-            render()
-            return
-        }
-        claudeView?.setRefreshHint(refreshText)
-        if claudeView?.update(model, options: activeAgentViewOptions, targetWidth: targetWidth) != true { render() }
+        usagePanelView?.setRefreshHint(Self.refreshCaption(claude.refreshHint))
+        guard usagePanelView?.update(model) == true,
+              claudeView?.update(model, options: activeAgentViewOptions, targetWidth: targetWidth) == true else { return render() }
     }
 
     private func openAgentsWindow(options: AgentViewOptions) {
@@ -490,6 +479,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 if self.agentsPanel == nil {
                     let panel = AgentsPanel(initialModel: snapshot)
                     panel.store.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
+                    panel.store.onMessage = { [weak self] peer in self?.keepWarm(peer) }
                     panel.onVisibilityChange = { [weak self] visible in
                         guard let self else { return }
                         self.agentMail.setAgentsOpen(visible)
@@ -531,6 +521,29 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.mailWindow().open()
                 self.claude.refreshSessions()
             }
+        }
+    }
+
+    /// Message agents for one agent, with the text that keeps its cache warm. Only **Send** sends it.
+    private func keepWarm(_ peer: AgentMailPeer) {
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.mailWindow().open()
+                self.agentMail.write(to: peer, beginning: AgentMailModel.keepWarm, whole: true, asksReply: false)
+                self.claude.refreshSessions()
+            }
+        }
+    }
+
+    /// The open lists of one project, for a warm agent that knows them. No cold one is suggested.
+    private func handOver(_ handover: ChecklistHandover) {
+        Task { [weak self] in
+            let found = try? await self?.contacts.all(where: handover.knows)
+            guard let self else { return }
+            mailWindow().open()
+            agentMail.write(to: handover.agent(among: found ?? []), beginning: handover.message, whole: true,
+                            nobody: "No warm agent knows these lists, so nobody is ticked. Tick one, or paste the text into a new session.")
         }
     }
 

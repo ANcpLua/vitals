@@ -562,11 +562,14 @@ public enum GeminiSessionStore {
             liveTranscriptPaths.insert(transcriptURL.path)
             let annotationTitle = cachedAnnotationTitle(at: annotationURL)
             let summaryTitle = summary?.title.flatMap { $0.isEmpty ? nil : $0 }
-            let facts = cachedTranscript(at: transcriptURL).facts(
-                now: now,
-                summaryStatus: summary?.status,
-                summaryUpdatedAt: summary?.lastModifiedAt
-            )
+            // A pool of its own, because what `FileHandle` read stays until the pool ends: up to 4 MB for every chat.
+            let facts = autoreleasepool {
+                cachedTranscript(at: transcriptURL).facts(
+                    now: now,
+                    summaryStatus: summary?.status,
+                    summaryUpdatedAt: summary?.lastModifiedAt
+                )
+            }
             let pid: Int32? = isDetached ? sharedServer?.pid : lockPaths[id].flatMap { owners[$0] }
             let isShared = isDetached || pid.map { pid in
                 servers.contains { $0.pid == pid } || mainChats[pid, default: []].count > 1
@@ -714,7 +717,7 @@ public enum GeminiSessionStore {
         // An agy sends its standard error to its own log. It opens other windows' logs too, but only to read them.
         let paths = agyPIDs.compactMap { pid in openPath(pid, STDERR_FILENO).map { (pid, $0) } }.filter { $0.1.hasPrefix(logs) }
         windowLogCache.withLock { cache in cache = cache.filter { known in paths.contains { $0.1 == known.key } } }
-        return AgyWindow.byConversation(paths.map { AgyWindow(pid: $0.0, log: windowLog(at: $0.1)) })
+        return AgyWindow.byConversation(paths.map { path in AgyWindow(pid: path.0, log: autoreleasepool { windowLog(at: path.1) }) })
     }
 
     /// Reads only what the log has gained since the last look, up to its last whole line.
