@@ -15,7 +15,7 @@ public struct SketchPad: Equatable, Sendable {
         /// point of a stroke.
         public fileprivate(set) var points: [SketchPoint]
 
-        public var color: SketchColor { kind == .stroke ? .pink : .yellow }
+        public var color: SketchColor { kind == .stroke ? .pink : .orange }
         public var start: SketchPoint { points.first ?? SketchPoint(x: 0, y: 0) }
         public var end: SketchPoint { points.last ?? start }
         public var length: Double { hypot(end.x - start.x, end.y - start.y) }
