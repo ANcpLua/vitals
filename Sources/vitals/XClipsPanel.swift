@@ -388,11 +388,11 @@ private struct XClipsView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Open Archive") {
+            Button("Show archive in Finder") {
                 model.reveal(model.store.archiveRoot)
             }
             .controlSize(.small)
-            .accessibilityLabel("Reveal X Clips archive folder in Finder")
+            .accessibilityLabel("Show the X Clips archive in Finder")
         }
     }
 
@@ -462,7 +462,7 @@ private struct XClipsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Save Manually") {
+                        Button("Save manually") {
                             model.saveManualClip()
                         }
                         .disabled(!model.canSaveManual)
@@ -529,20 +529,20 @@ private struct XClipsView: View {
             }
 
             HStack(spacing: 8) {
-                Button("Copy Path") {
+                Button("Copy path") {
                     model.copyPostPath(result.postMarkdownURL)
                 }
                 .accessibilityLabel("Copy post.md path")
 
-                Button("Copy Folder") {
+                Button("Copy folder path") {
                     model.copyFolderPath(result.folderURL)
                 }
                 .accessibilityLabel("Copy clip folder path")
 
-                Button("Reveal in Finder") {
+                Button("Show in Finder") {
                     model.reveal(result.postMarkdownURL)
                 }
-                .accessibilityLabel("Reveal post.md in Finder")
+                .accessibilityLabel("Show post.md in Finder")
 
                 Spacer()
             }
@@ -627,17 +627,17 @@ private struct XClipsView: View {
                                         .truncationMode(.tail)
                                 }
                                 Spacer()
-                                Button("Copy Path") {
+                                Button("Copy path") {
                                     model.copyRecentPath(entry)
                                 }
                                 .controlSize(.small)
                                 .accessibilityLabel("Copy path for @\(entry.authorHandle) \(entry.postID)")
 
-                                Button("Reveal") {
+                                Button("Show in Finder") {
                                     model.revealRecent(entry)
                                 }
                                 .controlSize(.small)
-                                .accessibilityLabel("Reveal @\(entry.authorHandle) \(entry.postID) in Finder")
+                                .accessibilityLabel("Show @\(entry.authorHandle) \(entry.postID) in Finder")
                             }
                             .padding(.vertical, 4)
                             .padding(.horizontal, 6)

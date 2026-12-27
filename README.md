@@ -43,7 +43,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Messages | your mailbox, `@human` | nothing yet |
 | Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
-| X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save Manually |
+| X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
 | Sketch | nothing: it switches Sketch on and off, and the menu stays open | whether Sketch is on |
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
@@ -173,7 +173,7 @@ Vitals names those chats. `vitals human-key` prints the public key that agent-ma
 run ([setup](docs/agent-setup.md)).
 
 **Request a reply** tracks the request until the recipient answers or it expires.
-Incoming messages appear in **Inbox**. **Keep on top** pins the window above other apps.
+Incoming messages appear in **Inbox**. **Lock window in front** keeps the window in front of other apps.
 
 **Mail queue** shows what the agents wrote to each other and what nobody has read or answered
 yet, and lets you take a mail back while it is unread. Your own mailbox is not in it. The window
@@ -345,11 +345,12 @@ question and relevant context, identify its answer under its own address, and le
 
 **Agents** lists each working mailbox alongside tracked Claude Code sessions and detected Gemini Neon and Helium sessions across two Google environments: local Antigravity CLI (`agy`, discovered from held `presence/*.lock` files, `daemon/cli-server.json` for detached shared-server sessions, `annotations/*.pbtxt`, `conversation_summaries.db` and `transcript.jsonl`; its cache line reports elapsed idle time, empirical warmth bands without a fake TTL countdown, eviction misses and `CHECKPOINT` compactions separately, because `agy` reports no cache lifetime) and web chats: relay mailboxes such as `@cloud-neon-*`, and those added by their address with **+**. An open `https://gemini.google.com/app/<id>` tab has no mail address and is no row there; `vitals gemini` lists it (`gemini.app`, read from running Chromium browsers' `Session_*` logs with no Apple Events or Accessibility permissions).
 
-A main agent, one that nobody stands above, is a card: a semantic left accent bar, its address from the mail roster (`@localOrchestrator-45`), below it small the chat's title, a quick **Copy** icon, a tinted state pill with a mark (`▶ working`, `? asks you`, `? needs you`, `✓ done`, `○ open`, `hosted` or `✕ closed`), a harness/model badge, short workspace, context usage and a compact cache chip (a drawn gauge and remaining minutes for Claude Code, or a warmth dot and elapsed idle age for `agy`). Subagents that run inside it are a count in the card. An agent that somebody stands above is one indented line: `↳` below its main agent, `◦` when that one is not in the column. agent-mail says who gave whom the order; where it says nothing, the agent that started the process decides. An agent that is not in the mail roster says **Not in the mail list** in a dashed frame. The details hold a button that copies `claude --resume <ID>` for the conversation. Critical states (`Terminal closed` or Auto-fix PR status) show a tinted alert strip. Clicking a card (or toggling **Details** in the filter bar) expands its drawer in place with full workspace and PID, full cache stats and hints, transcript `.jsonl` summary, and action buttons (**Copy**, **Copy log**, two-click **Exit** for terminal Claude and `agy`, or **Hide today** for hosted/web chats). An `agy` chat on the shared local server says **shared server** and, when it is certain which process it is, the pid of its own terminal window. **Exit** then ends that window alone and signs the chat out of agent-mail, so that mail does not wake it on the server. The conversation stays there, and the copied command opens it again. A chat whose window is gone already says **detached on shared server**; it has **Exit** as long as mail reaches it, which then only signs it out. Without a certain window there is no other **Exit**, and the server is never ended. Between the two clicks **Exit** says what stays behind: mail the agent has not read (agent-mail keeps it for a day and then puts it into your archive) and a report it still owes. `vitals end-session PID` does the same exit flow from the terminal and prints the resume line; `vitals gemini` shows the window pid it takes.
+A main agent, one that nobody stands above, is a card: a semantic left accent bar, its address from the mail roster (`@localOrchestrator-45`), below it small the chat's title, a quick **Copy** icon, a tinted state pill with a mark (`▶ working`, `? asks you`, `? needs you`, `✓ done`, `○ open`, `hosted` or `✕ closed`), a harness/model badge, short workspace, context usage and a compact cache chip (a drawn gauge and remaining minutes for Claude Code, or a warmth dot and elapsed idle age for `agy`). Subagents that run inside it are a count in the card. An agent that somebody stands above is one indented line: `↳` below its main agent, `◦` when that one is not in the column. agent-mail says who gave whom the order; where it says nothing, the agent that started the process decides. An agent that is not in the mail roster says **Not in the mail list** in a dashed frame. The details hold a button that copies `claude --resume <ID>` for the conversation. Critical states (`Terminal closed` or Auto-fix PR status) show a tinted alert strip. Clicking a card (or toggling **Details** in the filter bar) expands its drawer in place with full workspace and PID, full cache stats and hints, transcript `.jsonl` summary, and action buttons (**Copy**, **Copy path**, two-click **Exit** for terminal Claude and `agy`, or **Hide today** for hosted/web chats). An `agy` chat on the shared local server says **shared server** and, when it is certain which process it is, the pid of its own terminal window. **Exit** then ends that window alone and signs the chat out of agent-mail, so that mail does not wake it on the server. The conversation stays there, and the copied command opens it again. A chat whose window is gone already says **detached on shared server**; it has **Exit** as long as mail reaches it, which then only signs it out. Without a certain window there is no other **Exit**, and the server is never ended. Between the two clicks **Exit** says what stays behind: mail the agent has not read (agent-mail keeps it for a day and then puts it into your archive) and a report it still owes. `vitals end-session PID` does the same exit flow from the terminal and prints the resume line; `vitals gemini` shows the window pid it takes.
 
 The **Clean** default scope keeps the list calm while keeping everything reachable in one click:
-- Non-detached Claude Code sessions waiting on a cold prompt cache sit behind **`+N cold`** with a two-click **`Close N`** pill beside it: the first click asks, the second ends those sessions and copies the handoff prompt (how many were closed and why, each one's name, folder, log files and resume line, and the task to read the logs, find what is unfinished or forgotten, and remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it). **Exit** on a cold Claude card copies the same prompt for that session.
-- Switching to **`All N`** shows every agent; **`Details`** opens and closes every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, the same filters and cards, plus **Reveal** to jump to a transcript `.jsonl` in Finder.
+- Non-detached Claude Code sessions waiting on a cold prompt cache sit behind **`+N cold`** with a two-click **`Close N cold`** pill beside it: the first click asks, the second ends those sessions and copies the handoff prompt (how many were closed and why, each one's name, folder, log files and resume line, and the task to read the logs, find what is unfinished or forgotten, and remove hobbling as <https://claude.dev/blog/unhobbling-agent-harnesses/> describes it). **Exit** on a cold Claude card copies the same prompt for that session.
+- **`Close all N agy`** ends every `agy` chat at once, those a filter hides too. The first click asks and names how many are working; the second closes their windows, signs them out of agent-mail, runs `agy server stop` and copies the commands that open them again.
+- Switching to **`All N`** shows every agent; **`Details`** opens and closes every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, the same filters and cards, plus **Show in Finder** to jump to a transcript `.jsonl` in Finder.
 - **`Copy all`** always exports **every** agent (cold sessions too) with full labeled headers (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`, and `Transcript paths`). The quick **Copy** icon gives the same full record for that one agent.
 
 **Needs you** marks a blocked turn. **Asks you** marks a pending question
@@ -360,7 +361,8 @@ In the terminal, `vitals gemini [--usage]` lists detected `agy` and `gemini.app`
 ## Hosted agents
 
 Vitals can open an outbound WebSocket to a hosted agents relay you run. The
-relay mirrors checklist contents and the agent-mail roster. Vitals commits
+relay mirrors checklist contents and the agent-mail roster. Only what changed goes out: Vitals names every list with a short tag, the relay asks
+for those it lacks, and after that a changed list travels alone. Vitals commits
 checklist edits locally and runs mail through the installed `agent-mail` with
 `--cloud` support. Remote mailboxes appear as `@cloud-NAME` under **Agents** while their last call is within two
 hours, when no last call is recorded yet, or while they have open requests or unread mail (showing
@@ -416,8 +418,8 @@ and point it at an owner-only token file. **Hosted agents** is off by default.
 Press the **RELAY** pill, the first button of the menu, and choose **Turn on** or
 **Turn off** in the window to change the link immediately. The pill is grey while off, amber
 while connecting, green when connected and red when the link token is missing. The window shows **Not set up**, **Off**,
-**Connecting**, or the time the relay connected. Turning the link off clears the
-relay's checklist mirror and cancels pending mail waits; the relay keeps the last roster
+**Connecting**, or the time the relay connected. Turning the link off hides the
+relay's checklist mirror at once, which the relay clears ten minutes later, and cancels pending mail waits; the relay keeps the last roster
 and the two instruction files in its database and marks them with their time.
 After a network change Vitals pings the relay and reconnects only when no pong
 arrives within five seconds.
@@ -482,8 +484,8 @@ its capture time, newest first; text sits in a fenced block byte for byte, label
 `images/`. The panel shows the path and **Show in Finder**. Vitals never deletes an export.
 
 **Clear history** exports first and then deletes exactly what it exported. If the export
-fails, nothing is deleted. To clear without leaving a copy, choose **Clear History Without
-Export…** from the ⋯ menu and confirm. To remove one entry, right-click or Control-click it
+fails, nothing is deleted. To clear without leaving a copy, choose **Clear history without
+export…** from the ⋯ menu and confirm. To remove one entry, right-click or Control-click it
 and choose **Remove**, or select it and press ⌘⌫.
 
 History is stored with owner-only access in `clipboard.sqlite` and `clipboard-images` under
@@ -527,7 +529,7 @@ off again and throws away what was not finished with **Done**. After a restart o
 
 Each stroke gets a number in a white pill near its start, clear of the stroke's own line and of its
 end. One bar above the Dock says what the keys do, counts the marks and has **Undo**, **Clear**,
-**Done** and **Off**. It can be dragged, takes no keyboard from the app in front and is never in a photo.
+**Done** and **Turn off**. It can be dragged, takes no keyboard from the app in front and is never in a photo.
 
 You type in other apps meanwhile, so every key of Sketch is held with Control and Option:
 
@@ -597,7 +599,7 @@ to `/opt/homebrew/bin/yt-dlp` or `/usr/local/bin/yt-dlp` if a direct MP4 is miss
 writes `post.md`, `meta.json`, and `assets/` under `clips/<YYYY-MM-DD>-<handle>-<post_id>/`,
 rebuilds `INDEX.md`, and copies the `post.md` path to the clipboard. For login-walled posts, the
 **Manual fallback** section writes the same layout from pasted text. After either **Extract** or
-**Save Manually** saves locally, Vitals asynchronously runs `git add`, `git commit`, and
+**Save manually** saves locally, Vitals asynchronously runs `git add`, `git commit`, and
 `git push` against any configured git remote on `~/RiderProjects/x-clips` while keeping video
 binaries (`*.mp4`, `*.mov`, `*.m4v`, `*.webm`, `*.mkv`) gitignored locally; offline or missing
 remotes surface a non-fatal inline warning without failing the local clip.
@@ -610,7 +612,7 @@ remotes surface a non-fatal inline warning without failing the local clip.
 | Stay awake | Hold the Mac awake always, with the lid closed or with an external display attached. Lid and display modes allow closed-lid operation with an external display. Always also allows it without one. On battery the built-in screen may sleep while the Mac stays awake, and at 10% charge or at the macOS low battery warning Vitals holds nothing, so a closed Mac sleeps. `defaults write dev.ancplua.vitals awakeBatteryFloor -int 20` moves the floor and `0` turns it off. |
 | MCP servers | Inspect Claude Code's servers and cached tool names. Click a server to change its state for a project. |
 | API keys | See credential presence and the latest authentication evidence, one key per row with its results under it. See [credential checks](docs/agent-setup.md#verify-results). |
-| Dotfiles | The button shows **In sync** or how many checks failed. The window lists deployed files, Brewfile dependencies and the checkout's upstream status. Results are reused for five minutes. **Check Again** refreshes them immediately. |
+| Dotfiles | The button shows **In sync** or how many checks failed. The window lists deployed files, Brewfile dependencies and the checkout's upstream status. Results are reused for five minutes. **Check again** refreshes them immediately. |
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
 `vitals adapters`, `vitals checklist list`, `vitals mail-queue` or `vitals dotfiles` for the

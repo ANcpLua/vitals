@@ -63,7 +63,7 @@ extension HostedAgentsChecks {
 
         // The snapshot offers the two actions; a relay that does not see it keeps them back.
         let snapshot = try JSONSerialization.jsonObject(
-            with: Data(Wire.snapshotFrame(checklists: [Any](), roster: [Any](), rules: [Any]()).utf8)) as? [String: Any]
+            with: Data(Wire.snapshotFrame(tags: [:], roster: [Any](), rules: [Any]()).utf8)) as? [String: Any]
         try expect(snapshot?["checklist_edit"] as? Bool == true, "the snapshot does not offer edit and remove.")
 
         // An ordinary list: who counts as the person, and what the arguments may be.
@@ -341,13 +341,13 @@ extension HostedAgentsChecks {
                 throw CommandError.failure("A web chat's tick over the link on \(message) was answered with \(reply).")
             }
         }
-        // The relay hands every item field on to web chats, so neither frame with lists carries the items' dates.
-        for type in ["snapshot", "checklists"] {
-            let sent = try JSONSerialization.jsonObject(with: Data(await frame("\"type\":\"\(type)\"").utf8)) as? [String: Any]
-            let items = (sent?["checklists"] as? [[String: Any]] ?? []).flatMap { $0["items"] as? [[String: Any]] ?? [] }
-            guard !items.isEmpty, items.allSatisfy({ Set($0.keys) == ["id", "text", "done", "forHuman"] }) else {
-                throw CommandError.failure("The link's \(type) frame has no items, or other fields on them: \(items).")
-            }
+        // The relay hands every item field on to web chats, so the frame with lists does not carry the items' dates. One
+        // that says nothing of `checklist_changes` gets them all in one.
+        relay.send(#"{"type":"hosted_roster","inboxes":[]}"#)
+        let sent = try JSONSerialization.jsonObject(with: Data(await frame("\"type\":\"checklists\"").utf8)) as? [String: Any]
+        let items = (sent?["checklists"] as? [[String: Any]] ?? []).flatMap { $0["items"] as? [[String: Any]] ?? [] }
+        guard !items.isEmpty, items.allSatisfy({ Set($0.keys) == ["id", "text", "done", "forHuman"] }) else {
+            throw CommandError.failure("The link's frame with every list has no items, or other fields on them: \(items).")
         }
         // The bridge reads the tick after the answer; it still must not touch agent-mail's held queue.
         try await Task.sleep(for: .milliseconds(500))

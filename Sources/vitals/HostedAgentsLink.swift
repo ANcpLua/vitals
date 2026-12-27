@@ -133,6 +133,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
     private var backoff: Task<Void, Never>?
     private var offlineBridgeTask: Task<Void, Never>?
     private var offlineBridgeNeedsRerun = false
+    private let mirror = Wire.ChecklistMirror()
     private var connection: HostedAgentsConnection?
     private var previousPath: NWPath?
 
@@ -261,7 +262,7 @@ final class HostedAgentsLink: HostedAgentsLinkControl {
                 var request = URLRequest(url: configuration.url)
                 request.setValue("Bearer " + configuration.token, forHTTPHeaderField: "Authorization")
                 let connected = HostedAgentsConnection(request: request, store: store, mail: mail,
-                                                       bridge: bridge, linkStore: linkStore, database: database,
+                                                       bridge: bridge, linkStore: linkStore, database: database, mirror: mirror,
                                                        retracts: retracts,
                                                        states: { [weak self] in self?.rosterWatch.states },
                                                        onReady: { onStatus($0) })
@@ -322,8 +323,17 @@ private final class HostedAgentsConnection {
     private var lastRules: HostedRules?
     private var rulesSignature: [String] = []
     private var lastInbound = ContinuousClock.now
-    private var sentRevisions: [String: Int] = [:]
-    private var checklistsFrame = Wire.ChecklistsFrame()
+    private let mirror: Wire.ChecklistMirror
+    /// What this relay has of the checklists.
+    private enum RelayLists {
+        /// The snapshot named the lists by these tags, and the relay has not answered yet.
+        case asked([String: String])
+        /// It has these, by tag, and takes changes.
+        case has([String: String])
+        /// It is from before 2026-12-27 and takes all lists at once. It has them in these revisions.
+        case whole([String: Int])
+    }
+    private var relayLists = RelayLists.asked([:])
     private var onReady: ((Date) -> Void)?
     private var mailWaits: [String: Task<Void, Never>] = [:]
     private var closed = false
@@ -333,7 +343,7 @@ private final class HostedAgentsConnection {
 
     init(request: URLRequest, store: ChecklistStore, mail: AgentMailClient,
          bridge: AgentMailBridge, linkStore: AgentMailLinkStore, database: MailDatabase,
-         retracts: MailRetractCenter, states: @escaping () -> [MailInboxState]?,
+         mirror: Wire.ChecklistMirror, retracts: MailRetractCenter, states: @escaping () -> [MailInboxState]?,
          onReady: @escaping (Date) -> Void) {
         self.retracts = retracts
         let settings = URLSessionConfiguration.ephemeral
@@ -346,6 +356,7 @@ private final class HostedAgentsConnection {
         self.mail = mail
         self.bridge = bridge
         self.linkStore = linkStore
+        self.mirror = mirror
         outboundReader = MailDatabaseReader(url: database.url)
         self.states = states
         self.onReady = onReady
@@ -450,15 +461,14 @@ private final class HostedAgentsConnection {
                 HostedAgentsLink.log.error("Initial checklist bridge replay failed: \(error.localizedDescription, privacy: .public)")
             }
             let lists = (try? await loadChecklists()) ?? initialLists
+            let tags = try await mirror.tags(lists)
             let peers = try await reachablePeers(named: true)
             // The relay serves the Mac's rules to hosted chats (`mac_rules`). They ride in the
             // snapshot, which a relay build without that tool ignores.
             rulesSignature = HostedRules.signature()
             let rules = HostedRules.read()
-            try await send(Wire.snapshotFrame(
-                checklists: try Wire.json(lists.map(Wire.mirror)), roster: try Wire.json(peers), rules: rules.frame
-            ))
-            sentRevisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
+            relayLists = .asked(tags)
+            try await send(Wire.snapshotFrame(tags: tags, roster: try Wire.json(peers), rules: rules.frame))
             lastRoster = peers
             HostedAgentsLink.log.notice("Snapshot pushed to the relay (\(peers.count) reachable)")
             noteRules(rules)
@@ -466,9 +476,7 @@ private final class HostedAgentsConnection {
             await drainMailBridge()
             for await _ in signals.stream {
                 try Task.checkCancellation()
-                let replies = results
-                results.removeAll()
-                for reply in replies { try await send(reply) }
+                try await sendResults()
                 let changes = dirty
                 dirty = []
                 var needsOutboundDrain = false
@@ -481,12 +489,7 @@ private final class HostedAgentsConnection {
                     } catch {
                         HostedAgentsLink.log.error("Checklist bridge action failed: \(error.localizedDescription, privacy: .public)")
                     }
-                    let refreshed = (try? await loadChecklists()) ?? lists
-                    let revisions = Dictionary(uniqueKeysWithValues: refreshed.map { ($0.id, $0.revision) })
-                    if revisions != sentRevisions {
-                        try await send(checklistsFrame.text(refreshed))
-                        sentRevisions = revisions
-                    }
+                    try await sendChecklists((try? await loadChecklists()) ?? lists)
                 }
                 if !changes.isDisjoint(with: [.roster, .states]) {
                     let peers = try await reachablePeers(named: changes.contains(.roster))
@@ -508,14 +511,35 @@ private final class HostedAgentsConnection {
                 if changes.contains(.mailBridge) || needsOutboundDrain {
                     await drainMailBridge()
                 }
-                if !results.isEmpty {
-                    let queued = results
-                    results.removeAll()
-                    for frame in queued { try await send(frame) }
-                }
+                try await sendResults()
             }
         } catch {
             if !Task.isCancelled { HostedAgentsLink.log.debug("Hosted agents link stopped sending") }
+        }
+    }
+
+    private func sendResults() async throws {
+        while !results.isEmpty { try await send(results.removeFirst()) }
+    }
+
+    private func sendChecklists(_ lists: [WorkChecklist]) async throws {
+        switch relayLists {
+        case .asked:
+            // The relay's answer marks the lists again.
+            break
+        case .has(let tags):
+            let changes = try await mirror.changes(lists, relayHas: tags)
+            for frame in changes.frames {
+                // A web chat waits for its answer while many lists go out.
+                try await sendResults()
+                try await send(frame)
+            }
+            relayLists = .has(changes.tags)
+        case .whole(let sent):
+            let revisions = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0.revision) })
+            guard revisions != sent else { return }
+            try await send(mirror.whole(lists))
+            relayLists = .whole(revisions)
         }
     }
 
@@ -544,11 +568,22 @@ private final class HostedAgentsConnection {
                     let inboxes = message.inboxes ?? []
                     relayBlobMax = message.blobMax
                     retracts.linkSaid(retract: message.retract == true)
+                    if case .asked = relayLists, message.checklistChanges != true {
+                        relayLists = .whole([:])
+                        mark(.checklists)
+                    }
                     if let payload = try? Wire.syncPayload(inboxes, relayBlobMax: relayBlobMax) {
                         _ = try? await mail.syncHosted(payload)
                     }
                     // Also sends the long messages the drain at connect held back.
                     mark(.mailBridge)
+                case .checklistsWanted:
+                    guard case .asked(var tags) = relayLists else { continue }
+                    // It has these under another tag or not at all, and waits for each of them.
+                    let wanted = Set((message.ids ?? []).map { $0.lowercased() })
+                    for id in tags.keys where wanted.contains(id.lowercased()) { tags[id] = "" }
+                    relayLists = .has(tags)
+                    mark(.checklists)
                 case .outboundAck:
                     guard let key = message.key, let status = message.status else { continue }
                     inFlightOutboundKeys.remove(key)

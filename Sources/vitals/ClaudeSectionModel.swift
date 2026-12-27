@@ -295,7 +295,7 @@ struct ClaudeSectionModel: Equatable {
     }
 
     /// A non-detached Claude Code session waiting on a cold prompt cache: its next turn would read
-    /// its whole context again at full price. Clean mode tucks these behind `+N cold` / `Close N`.
+    /// its whole context again at full price. Clean mode tucks these behind `+N cold` / `Close N cold`.
     func isCold(_ row: AgentSessionRow) -> Bool {
         guard case .claude(let session, _) = row.subject,
               !isDetachedWorker(row),
@@ -306,6 +306,20 @@ struct ClaudeSectionModel: Equatable {
 
     /// Cold non-detached Claude Code sessions eligible for one-click handoff close.
     var coldRows: [AgentSessionRow] { rows.filter(isCold) }
+
+    /// Every `agy` chat of this Mac, helpers and those a filter hides too: what **Close all agy** ends.
+    var agySessions: [GeminiSession] { rows.compactMap(\.gemini).filter { $0.environment == .antigravity } }
+
+    /// The button's words. The question names the chats that would lose a running turn.
+    func closeAllAgyTitle(asking: Bool) -> String {
+        let all = agySessions
+        guard asking else { return "Close all \(all.count) agy" }
+        let working = all.filter(\.status.isWorking).count
+        return "Close all \(all.count) agy?" + (working > 0 ? " \(working) working" : "")
+    }
+
+    /// The commands that open the closed chats again, one line each.
+    var agyResumeCommands: String { agySessions.map { AgySessionExit.resumeCommand($0, serverStopped: true) }.joined(separator: "\n") }
 
     /// The cold ones that Clean leaves out. An agent without a name waits for a role, cold or not, and a main agent
     /// stays while somebody works for it.
@@ -365,7 +379,7 @@ struct ClaudeSectionModel: Equatable {
         return attached
     }
 
-    /// Primary transcript path (if any) for quick Copy log / Reveal actions.
+    /// Primary transcript path (if any) for quick Copy path / Show in Finder actions.
     func primaryTranscriptPath(for row: AgentSessionRow) -> String? {
         transcriptGroup(for: row)?.current?.path
     }
