@@ -848,7 +848,7 @@ struct MailQueueView: View {
                             .font(.headline)
                         Text(model.showsArchive
                             ? "agent-mail moves a chat's unread mail here a day after the chat ended. No chat reads it, and only you remove it."
-                            : "Your own mailbox is in Messages, and held mail is decided in Waiting for you.")
+                            : "Your own mailbox is in Messages, and held mail is decided under I have time.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

@@ -1,13 +1,13 @@
 import AppKit
 
 /// How Vitals tells the person that an agent put a new checklist item in front of them.
-/// One choice holds everything: off, a banner without sound, or a banner with a named sound.
+/// One choice holds everything: off, a banner without sound, or a banner that also rings when the item is red.
 enum WaitingAlert {
     static let key = "ChecklistWaitingAlert"
     static let knownKey = "ChecklistWaitingKnown"
     static let off = "off"
     static let silent = "silent"
-    static let standard = "Glass"
+    static let standard = "Hero"
 
     /// The system's alert sounds, read from disk so a later macOS brings its own.
     static let sounds: [String] = {
@@ -26,7 +26,7 @@ enum WaitingAlert {
         switch choice {
         case off: "New items for you: no notification"
         case silent: "New items for you: banner, no sound"
-        default: "New items for you: banner and \(choice)"
+        default: "New items for you: banner, and \(choice) when we are stuck"
         }
     }
 
@@ -41,9 +41,9 @@ enum WaitingAlert {
     }
 
     @MainActor
-    static func announce(title: String, message: String, defaults: UserDefaults = .standard) {
+    static func announce(title: String, message: String, rings: Bool, defaults: UserDefaults = .standard) {
         let choice = choice(defaults)
         guard choice != off else { return }
-        AppNotifications.shared.announce(title: title, message: message, sound: sound(choice), target: .waiting)
+        AppNotifications.shared.announce(title: title, message: message, sound: rings ? sound(choice) : nil, target: .waiting)
     }
 }

@@ -55,6 +55,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             if open { checklistPanel.updateTitles(claude.model().titlesByPeerName) }
         }
         panel.model.handOver = { [weak self] handover in self?.handOver(handover) }
+        panel.model.getHelp = { [weak self] help in self?.getHelp(help) }
         return panel
     }()
 
@@ -66,6 +67,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         PlacementPanel.slice(toggle: { [weak self] in self?.placementPanel.toggle() }),
         ChecklistPanel.slice(openLists: { [weak self] in self?.openChecklists ?? 0 },
                              open: { [weak self] in self?.checklistPanel.open() }),
+        ChecklistPanel.boardSlice(stuck: { [weak self] in self?.boardIsStuck ?? false },
+                                  open: { [weak self] in self?.checklistPanel.openBoard() }),
         clipboard.slice(hotkey: { [weak self] in self?.clipboardHotKey == nil ? nil : "⌃⇧V" },
                         open: { [weak self] in self?.clipboardPanel.toggle() }),
         credentials.slice,
@@ -85,6 +88,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     /// Kept current by a watch on the checklist folder, for the launcher and the banner.
     private var openChecklists = 0
+    private var boardIsStuck = false
     private let checklistStore = ChecklistStore()
     private var checklistWatch: DispatchSourceFileSystemObject?
     private var checklistReloadTask: Task<Void, Never>?
@@ -126,7 +130,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if ChecklistPanel.wasLeftOpen(in: .standard) { checklistPanel.restoreIfLeftOpen() }
         AppNotifications.shared.onOpen = { [weak self] target in
             switch target {
-            case .waiting: self?.checklistPanel.openForYou()
+            case .waiting: self?.checklistPanel.openBoard()
             case .menu: self?.statusItem.button?.performClick(nil)
             }
         }
@@ -270,12 +274,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                         UserDefaults.standard.set(self.waitingWatch.known.map(Array.init), forKey: WaitingAlert.knownKey)
                     }
                     let open = lists.filter { $0.finishedAt == nil && !$0.allTicked }.count
-                    if open != self.openChecklists {
+                    let stuck = ChecklistBoard(lists).isStuck
+                    if open != self.openChecklists || stuck != self.boardIsStuck {
                         self.openChecklists = open
+                        self.boardIsStuck = stuck
                         self.updateLauncher()
                     }
                     if let notice = WaitingWatch.notice(for: new) {
-                        WaitingAlert.announce(title: notice.title, message: notice.message)
+                        WaitingAlert.announce(title: notice.title, message: notice.message, rings: notice.rings)
                     }
                     let told = await self.humanEventDispatcher.dispatch(lists: lists)
                     if !told.isEmpty, self.checklistPanelLoaded { self.checklistPanel.noteTold(told) }
@@ -544,6 +550,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             mailWindow().open()
             agentMail.write(to: handover.agent(among: found ?? []), beginning: handover.message, whole: true,
                             nobody: "No warm agent knows these lists, so nobody is ticked. Tick one, or paste the text into a new session.")
+        }
+    }
+
+    /// One item that waits for Alexander, for an agent that goes through it with them in its own chat.
+    private func getHelp(_ help: ChecklistHelp) {
+        Task { [weak self] in
+            let found = try? await self?.contacts.all(where: help.knows)
+            guard let self else { return }
+            let helper = help.agent(among: found ?? [])
+            let title = helper.flatMap { self.claude.model().titlesByPeerName[$0.name] }.map { " (\($0))" } ?? ""
+            mailWindow().open()
+            agentMail.write(to: helper, beginning: help.message, whole: true, asksReply: false,
+                            nobody: "Whoever wrote this item is gone or cold, and no warm agent works in its folder. "
+                                + "Tick any agent, or paste the text into a new session.",
+                            note: helper.map { "After Send, go on in the chat of @\($0.messagingName)\(title)." })
         }
     }
 

@@ -3,9 +3,10 @@ name: vitals-checklist
 description: >-
   Use when starting, resuming, updating or finishing multi-step work tracked on
   a shared Vitals checklist on this Mac: vitals checklist create, list, show,
-  add, check, edit, remove, assign, waiting, changes, watch, finish or reopen,
+  add, ask, board, draft, check, edit, remove, assign, waiting, changes, watch,
+  finish or reopen,
   setting VITALS_CHECKLIST_ACTOR, recording background jobs or subagents, adding
-  or handling Human: lines in Waiting for you, reading [vitals] wakeup lines, or
+  or handling Human: lines under I have time, reading [vitals] wakeup lines, or
   reacting to Hand back notes from Alexander or a web chat. For finding or
   storing API keys and credentials use vitals-keys; for direct session-to-session
   messages use agent-messaging.
@@ -75,7 +76,7 @@ vitals checklist check "$list_id" "$item_id"
   steering is accounted for, run `vitals checklist finish "$list_id"`; use
   `vitals checklist reopen "$list_id"` if that work resumes.
 
-## Human lines and Waiting for you
+## Human lines and I have time
 
 Add a `Human:` line only for steps `~/.claude/CLAUDE.md` leaves to Alexander ("What stays
 Alexander's" and "Websites and apps"):
@@ -91,23 +92,48 @@ Alexander's" and "Websites and apps"):
 Any agent may add a `Human:` line directly, workers included; with a `Report to:` line,
 also mail the line to each report target. Choices an agent can make on its own (release
 day, implementation detail, routine cleanup) stay under your Vollmacht and go on agent
-lines with the reading noted. Vitals gathers every `Human:` line into **Waiting for
-you** and announces each new one with a banner and sound (the menu bar has not counted
-them since 2026-12-26), so keep records, results, notes, and agent decisions on agent lines.
+lines with the reading noted. Vitals gathers every `Human:` line under **I have
+time** and announces each new one with a banner, which rings for red alone, so keep records, results, notes, and agent decisions on agent lines.
 
 ```sh
 vitals checklist add "$list_id" "Human: confirm the passkey prompt in Chrome for the GitHub App"
 vitals checklist assign "$list_id" "$item_id" human
 ```
 
+Alexander reads a short form of the line and not your text (since 2026-12-27). A line helps
+them when no agent can settle it, and when they see at a glance what to do:
+
+```sh
+vitals checklist add "$list_id" "Human: Say which garden gets the shed. 1. Open both drawings. 2. Tell me the one you like." \
+  --why "The wood is ordered for one of them" --minutes 5 --light red --blocks "$waiting_item"
+```
+
+- **Words.** They see `--short`, or else the first sentence, then steps written as
+  `1. ... 2. ...` one at a time. Commit, pull request and `Rule:` go to the end or into
+  brackets, where they are left out. The receipt's `words` is what they read; when it has
+  `hints`, reword the line with `edit`. `vitals checklist title ID SHORT` does it for a list.
+- **Colour.** Green is the standard. Yellow would help. Red means that named work stands
+  still: `--blocks` takes at least one open item ID from any list, and red falls back to
+  yellow once they are done. Red rings on the Mac. Anybody may correct a colour with
+  `vitals checklist ask "$list_id" "$item_id" --light yellow`, also on a line of another agent.
+- **While you reword or split a line**, run `vitals checklist draft "$list_id" "$item_id" "splitting it"`
+  first. It is grey for them then, keeps the last text and does not count. Your `edit` ends
+  it, so does `ready`, and it ends by itself after 10 minutes.
+- `vitals checklist board` prints what they see, in their order.
 - `assign` with `human` or `agents` moves an existing item. Each item's `forHuman` shows
   whose it is, and `vitals checklist waiting` lists open items waiting on Alexander (with
   `waitingBy`).
 - Agents may also check or edit a `Human:` line (for example, once Alexander confirms in
   chat that it is done).
+- **"I have time now and need your help with this item":** Alexander pressed **Do it with
+  me** on a `Human:` line (since 2026-12-26). Stop what can wait and lead them through it
+  in your own chat: what it is about in plain words, then one step at a time. Tick
+  the line yourself once they say in their own words that it is done, and don't ask them
+  to. Mostly they do a part of it: `add` that part as a line and `check` it, then `edit`
+  the `Human:` line down to what is left. An edit sends no new banner.
 - **Ticks and Hand back:** accept a tick on a `Human:` line (from the app or a web chat)
   as completed work, and an untick as back in scope. Assigning a `Human:` line back to
-  `agents` hands it to you; since 2026-12-10 **Hand back** in **Waiting for you** does
+  `agents` hands it to you; since 2026-12-10 **Hand back** on the line does
   that and adds Alexander's reason to the list as an agent item,
   `Handed back "<start of the line>": <reason>` — read it as what failed for them,
   reproduce it on their path, and answer on the list.

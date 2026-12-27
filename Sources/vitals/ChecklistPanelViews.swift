@@ -35,26 +35,25 @@ struct ChecklistBrowser: View {
                             }
                         }
                     )) {
-                        if model.showsForYou {
-                            Section {
-                                let selected = !model.creating && model.selection == .forYou
-                                // The list's own icon and badge keep a dark colour on the selected row.
-                                HStack(spacing: 6) {
-                                    Image(systemName: "person")
-                                    Text("Waiting for you").lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Text("\(model.waitingCount)").monospacedDigit()
+                        Section {
+                            let selected = !model.creating && model.selection == .board
+                            // The list's own icon keeps a dark colour on the selected row.
+                            HStack(spacing: 6) {
+                                Image(systemName: "figure.wave")
+                                Text("I have time").lineLimit(1)
+                                Spacer(minLength: 4)
+                                if model.board.isStuck {
+                                    Image(systemName: ChecklistColour.red.symbol)
+                                    Text("stuck")
                                 }
-                                    .font(ChecklistRow.titleFont)
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel("Waiting for you, \(model.waitingCount)")
-                                    .foregroundStyle(selected ? Color.white : Color.primary)
-                                    .modifier(ChecklistBlock(shade: .none, selected: selected, isPlain: !selected))
-                                    .help("Open items that wait for you, collected from every checklist.")
-                                    .tag(ChecklistSelection.forYou)
-                            } header: {
-                                Text("For you").font(ChecklistRow.lineFont.weight(.semibold))
                             }
+                            .font(ChecklistRow.titleFont)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("I have time" + (model.board.isStuck ? ", we are stuck on something" : ""))
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .modifier(ChecklistBlock(shade: .none, selected: selected, isPlain: !selected))
+                            .help("What you can do, from every checklist.")
+                            .tag(ChecklistSelection.board)
                         }
                         blocks
                         // Nothing is left to do in these, and nobody has pressed Finish.
@@ -104,9 +103,17 @@ struct ChecklistBrowser: View {
                     .zIndex(1)
 
                 VStack(spacing: 0) {
+                    HStack {
+                        Spacer()
+                        Toggle("Raw", isOn: $model.raw)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .help("Shows every text as the agents read it. Off again when you open the window the next time.")
+                    }
+                    .padding(EdgeInsets(top: 10, leading: 20, bottom: 0, trailing: 20))
                     switch model.activePane {
-                    case .forYou:
-                        ForYouDetail(model: model)
+                    case .board:
+                        ChecklistBoardPane(model: model)
                     case .list(let list):
                         ChecklistDetail(model: model, list: list)
                             .id(list.id)
@@ -238,7 +245,7 @@ struct ChecklistBrowser: View {
         let group = model.groups[list.id]
         let other = list.creator.map { otherNamesLine($0, model: model, under: group?.name) } ?? ""
         let selected = !model.creating && model.selection == .list(list.id)
-        return ChecklistRow(list: list, creator: shown?.label, otherNames: other, live: shown?.isLive ?? false, selected: selected,
+        return ChecklistRow(list: list, title: model.title(list), creator: shown?.label, otherNames: other, live: shown?.isLive ?? false, selected: selected,
                             isBlock: isBlock, shade: ChecklistShade.of(group?.shade))
             .help(shown.map { "\(list.title)\nCreated by \($0.label)" + (other.isEmpty ? "" : "\n\(other)") } ?? list.title)
             .accessibilityElement(children: .ignore)
@@ -249,7 +256,7 @@ struct ChecklistBrowser: View {
     }
 
     private func spoken(_ list: WorkChecklist, creator: String?, otherNames: String, live: Bool, project: String?) -> String {
-        var words = list.title
+        var words = model.title(list)
         if let left = list.leftText { words += ", \(left)" }
         if let creator { words += ", created by \(creator)" + (live ? ", running" : "") }
         if !otherNames.isEmpty { words += ", \(otherNames)" }
@@ -311,7 +318,7 @@ private struct ChecklistSidebarEdge: View {
 /// - Parameter heading: The project's name above the block. A chat that is called the same would only repeat it.
 @MainActor
 private func otherNamesLine(_ creator: ChecklistActor, model: ChecklistPanelModel, under heading: String? = nil) -> String {
-    let names = WorkChecklist.otherNames(of: creator, peers: model.peers, titles: model.titles)
+    let names = WorkChecklist.otherNames(of: creator, peers: model.peers, titles: model.titles, forAgents: model.raw)
     let title = names.title.flatMap { $0.lowercased() == heading?.lowercased() ? nil : $0 }
     let former = names.former.isEmpty ? nil : "formerly " + names.former.joined(separator: ", ")
     return [title, former].compactMap(\.self).joined(separator: " · ")
@@ -321,6 +328,7 @@ private func otherNamesLine(_ creator: ChecklistActor, model: ChecklistPanelMode
 /// badges what is left and whose list it is, and below them what else that agent is called.
 struct ChecklistRow: View {
     let list: WorkChecklist
+    let title: String
     let creator: String?
     let otherNames: String
     let live: Bool
@@ -336,7 +344,7 @@ struct ChecklistRow: View {
         // A finished list is a plain row until it is selected.
         let isPlain = !isBlock && !selected
         VStack(alignment: .leading, spacing: 6) {
-            Text(list.title).font(Self.titleFont.weight(isPlain ? .regular : .medium)).lineLimit(3)
+            Text(title).font(Self.titleFont.weight(isPlain ? .regular : .medium)).lineLimit(3)
             HStack(spacing: 7) {
                 if let left = list.leftText {
                     badge(left, symbol: list.items.allSatisfy(\.done) ? "checkmark" : nil, isPlain: isPlain,
@@ -503,7 +511,7 @@ private struct ChecklistDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(list.title)
+            Text(model.title(list))
                 .font(.title2.weight(.semibold))
                 .lineLimit(3)
                 .textSelection(.enabled)
@@ -516,7 +524,7 @@ private struct ChecklistDetail: View {
                     Text(other).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
-            if !list.workspace.isEmpty {
+            if model.raw, !list.workspace.isEmpty {
                 Label(list.workspace, systemImage: "folder")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -552,11 +560,13 @@ private struct ChecklistDetail: View {
                 }
                 if !mine.isEmpty { Section("For you") { rows(mine) } }
                 if !others.isEmpty { Section(mine.isEmpty ? "Items" : "For agents") { rows(others) } }
-                DisclosureGroup("Activity", isExpanded: $showsActivity) {
-                    if list.audit.isEmpty {
-                        Text("No recent activity").foregroundStyle(.secondary)
-                    } else {
-                        activity
+                if model.raw {
+                    DisclosureGroup("Activity", isExpanded: $showsActivity) {
+                        if list.audit.isEmpty {
+                            Text("No recent activity").foregroundStyle(.secondary)
+                        } else {
+                            activity
+                        }
                     }
                 }
             }
@@ -581,7 +591,7 @@ private struct ChecklistDetail: View {
         ForEach(items, id: \.id) { item in
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Toggle(item.text, isOn: Binding(
+                    Toggle(model.text(item, in: list), isOn: Binding(
                         get: { item.done },
                         set: { done in model.save { try $0.set(done, item: item.id, in: list.id, actor: .user) } }
                     ))
@@ -635,111 +645,7 @@ private struct ChecklistDetail: View {
     }
 }
 
-/// The person's open items from every list in one place. A tick is saved in the item's own list.
-private struct ForYouDetail: View {
-    @ObservedObject var model: ChecklistPanelModel
-    @ViewState private var reason = ""
-    @FocusState private var focusesReason: Bool
-
-    private func handBack(_ item: ChecklistItem, in list: String) {
-        model.handBack(item: item, in: list, reason: reason)
-        model.handingBack = nil
-        reason = ""
-    }
-
-    var body: some View {
-        let groups = model.forYouGroups
-        let open = model.waitingCount
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Waiting for you").font(.title2.weight(.semibold))
-            Text(open == 0 ? "Nothing is waiting for you"
-                 : "\(open) open \(open == 1 ? "item" : "items") in \(groups.count) \(groups.count == 1 ? "checklist" : "checklists")")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            List {
-                ForEach(groups) { group in
-                    Section {
-                        ForEach(group.items, id: \.id) { item in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Toggle(item.text, isOn: Binding(
-                                        get: { item.done },
-                                        set: { done in model.setFromForYou(done, item: item.id, in: group.list.id) }
-                                    ))
-                                    .toggleStyle(.checkbox)
-                                    .disabled(group.list.finishedAt != nil)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    if group.list.finishedAt == nil, !item.done, model.handingBack != item.id {
-                                        // The way to say "this did not work" sits on the row, not in a
-                                        // menu behind a right-click.
-                                        Button("Hand back") {
-                                            reason = ""
-                                            model.handingBack = item.id
-                                            focusesReason = true
-                                        }
-                                        .buttonStyle(.link)
-                                        .accessibilityLabel("Hand back \(item.text)")
-                                    }
-                                    if group.list.finishedAt == nil {
-                                        ChecklistRemoveButton(item: item) { model.remove(item: item, from: group.list) }
-                                    }
-                                }
-                                ItemHistoryCaption(item: item, peers: model.peers)
-                                if let notices = model.told[item.id], !notices.isEmpty { TickNoticeCaption(notices: notices) }
-                                if model.handingBack == item.id {
-                                    HStack(spacing: 8) {
-                                        TextField("What did not work?", text: $reason)
-                                            .textFieldStyle(.roundedBorder)
-                                            .focused($focusesReason)
-                                            .onSubmit { handBack(item, in: group.list.id) }
-                                            .accessibilityLabel("Reason for handing back, read by the agents")
-                                        Button("Hand back") { handBack(item, in: group.list.id) }
-                                        Button("Cancel") {
-                                            model.handingBack = nil
-                                            reason = ""
-                                        }
-                                        .keyboardShortcut(.cancelAction)
-                                    }
-                                    .padding(.leading, 22)
-                                }
-                            }
-                            .contextMenu {
-                                Button("Copy") { Clipboard.copy(item.text) }
-                                Button("Hand to agents") {
-                                    model.assign(item: item.id, toHuman: false, in: group.list.id)
-                                }
-                                .disabled(group.list.finishedAt != nil)
-                                Divider()
-                                Button("Remove (move to Downloads)", role: .destructive) {
-                                    model.remove(item: item, from: group.list)
-                                }
-                                .disabled(group.list.finishedAt != nil)
-                            }
-                        }
-                    } header: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Button(group.list.title) { model.selection = .list(group.list.id) }
-                                .buttonStyle(.link)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                                .help("Show this checklist")
-                            if let creator = group.list.creator {
-                                let shown = WorkChecklist.displayCreator(creator, peers: model.peers)
-                                CreatorBadge(creator: creator, shown: shown, prefix: "Created by")
-                            }
-                        }
-                        .padding(.bottom, 2)
-                    }
-                }
-            }
-            .listStyle(.inset)
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
-private struct ChecklistRemoveButton: View {
+struct ChecklistRemoveButton: View {
     let item: ChecklistItem
     let action: () -> Void
 
@@ -759,15 +665,16 @@ private struct ChecklistRemoveButton: View {
 
 /// Under an item Alexander clicked: whom Vitals told and whether somebody acts on it now. When nobody does, the
 /// line stands out by its symbol and by words in the text's own colour, not by a colour alone.
-private struct TickNoticeCaption: View {
+struct TickNoticeCaption: View {
     let notices: [ChecklistTickNotice]
+    var inset: CGFloat = 22
 
     var body: some View {
         let text = ChecklistTickNotice.line(notices)
         Label(text, systemImage: ChecklistTickNotice.symbol(notices))
             .font(.caption)
             .foregroundStyle(notices.contains(where: \.reach.actsNow) ? .secondary : .primary)
-            .padding(.leading, 22)
+            .padding(.leading, inset)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isStaticText)
             .accessibilityLabel(text)
@@ -776,9 +683,10 @@ private struct TickNoticeCaption: View {
 
 /// When and by whom an item was added and when it last changed, so that no agent has to write it
 /// into the text. It stands on every row, in a colour of its own.
-private struct ItemHistoryCaption: View {
+struct ItemHistoryCaption: View {
     let item: ChecklistItem
     let peers: [AgentMailPeer]
+    var inset: CGFloat = 22
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -793,7 +701,7 @@ private struct ItemHistoryCaption: View {
             }
             .font(.caption2)
             .foregroundStyle(Color(nsColor: scheme == .dark ? Palette.historyOnDark : Palette.historyOnLight))
-            .padding(.leading, 22)
+            .padding(.leading, inset)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isStaticText)
             .accessibilityLabel((parts + [origin?.caption].compactMap(\.self)).joined(separator: ", "))

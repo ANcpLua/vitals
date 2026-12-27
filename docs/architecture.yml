@@ -109,6 +109,13 @@ features:
     window: ChecklistPanel
     files: [ChecklistPanel.swift, ChecklistPanelModel.swift, ChecklistPanelViews.swift, ChecklistHumanEvents.swift, WaitingAlert.swift]
     cli: [checklist]
+  board:
+    name: I have time
+    caption: I have time
+    shows: a mark only while something is red
+    window: ChecklistPanel
+    files: [ChecklistBoardViews.swift]
+    cli: [checklist board]
   clipboard:
     name: Clipboard
     caption: Clipboard
@@ -201,6 +208,7 @@ actions:
     afterwards: Copied
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Copy")'}
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Copy")'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy", accessibility: "Copy full agent details"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "", accessibility: "Copy agent details"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'copiedFlash ? "Copied" : "Copy"'}
@@ -274,6 +282,7 @@ actions:
     not: [Delete]
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove (move to Downloads)"'}
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Remove (move to Downloads)"'}
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove")'}
       - {window: Mail queue, file: MailQueuePanel.swift, code: 'removeTitle = "Remove"'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'NSButton(title: "Remove"'}
@@ -368,6 +377,7 @@ actions:
     does: leaves without doing it
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Cancel")'}
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Cancel")'}
       - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("Cancel reply")'}
       - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("Cancel")'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'title: "Cancel"'}
@@ -439,13 +449,34 @@ actions:
     label: Hand back
     does: gives an item that waits for Alexander back to the agents, with a reason
     uses:
-      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Hand back")'}
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Hand back")'}
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Hand back", action'}
+
+  do_it_with_me:
+    label: Do it with me
+    does: opens Message agents with an agent that goes through the item with Alexander. Nothing is sent yet
+    uses:
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Do it with me")'}
+
+  step:
+    label: Back, Next
+    does: shows the step before or after, one at a time
+    uses:
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Back")'}
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Next")'}
+
+  raw:
+    label: Raw
+    does: shows every text in the window as the agents read it, while it is on
+    uses:
+      - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Toggle("Raw"'}
 
   assign:
     label: Assign to me, and Hand to agents
     does: says who does an item, without a reason
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: '"Hand to agents" : "Assign to me"'}
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Hand to agents")'}
 
   switch:
     label: Turn on, Turn off
@@ -709,7 +740,8 @@ words:
   Helium: {means: an agy chat on the Gemini model Helium}
   "@human": {means: Alexander's mailbox}
   "Human:": {means: the start of a checklist item that waits for Alexander}
-  waiting for you: {means: "every open Human: item, from all checklists"}
+  I have time: {means: "every open Human: item, from all checklists, sorted by how much it needs Alexander", before: Waiting for you}
+  red, yellow, green: {means: "an open Human: item holds up named work, would help, or is for when Alexander likes"}
   slice: {means: a built-in feature with its button and window}
   adapter: {means: a feature as a small program outside the app's code}
 

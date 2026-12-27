@@ -62,9 +62,27 @@ public struct ChecklistStore: Sendable {
         }
     }
 
-    public func add(_ text: String, to id: String, forHuman: Bool? = nil,
+    public func add(_ text: String, to id: String, forHuman: Bool? = nil, ask: ChecklistAsk = ChecklistAsk(),
                     actor: ChecklistActor) throws -> WorkChecklist {
-        try update(id) { try $0.add(text, forHuman: forHuman, actor: actor) }
+        try update(id, naming: ask) { try $0.add(text, forHuman: forHuman, ask: ask, open: $1, actor: actor) }
+    }
+
+    /// What an item says beside its text; ``WorkChecklist/ask(_:item:open:actor:date:)`` holds the rules.
+    public func ask(_ ask: ChecklistAsk, item itemID: String, in id: String, actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id, naming: ask) { try $0.ask(ask, item: itemID, open: $1, actor: actor) }
+    }
+
+    public func draft(item itemID: String, doing: String, minutes: Int, in id: String,
+                      actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.draft(item: itemID, doing: doing, minutes: minutes, actor: actor) }
+    }
+
+    public func ready(item itemID: String, in id: String, actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.ready(item: itemID, actor: actor) }
+    }
+
+    public func describe(_ id: String, short: String, actor: ChecklistActor) throws -> WorkChecklist {
+        try update(id) { try $0.describe(short: short, actor: actor) }
     }
 
     public func assign(item itemID: String, toHuman: Bool, in id: String,
@@ -74,16 +92,19 @@ public struct ChecklistStore: Sendable {
 
     /// Every open item that waits for the person, in the display order of the lists.
     public func waiting() throws -> [ChecklistWaiting] {
-        try lists(\.waiting).flatMap { $0 }
+        ChecklistBoard.waiting(try lists())
     }
 
     public func set(_ done: Bool, item itemID: String, in id: String, actor: ChecklistActor) throws -> WorkChecklist {
         try update(id) { try $0.set(done, item: itemID, actor: actor) }
     }
 
-    public func edit(item itemID: String, text: String, in id: String,
+    public func edit(item itemID: String, text: String, ask: ChecklistAsk = ChecklistAsk(), in id: String,
                      actor: ChecklistActor) throws -> WorkChecklist {
-        try update(id) { try $0.edit(item: itemID, text: text, actor: actor) }
+        try update(id, naming: ask) {
+            try $0.edit(item: itemID, text: text, actor: actor)
+            try $0.ask(ask, item: itemID, open: $1, actor: actor)
+        }
     }
 
     public func remove(item itemID: String, in id: String, actor: ChecklistActor) throws -> WorkChecklist {
@@ -122,7 +143,8 @@ public struct ChecklistStore: Sendable {
     /// A hosted chat's change; ``WorkChecklist/apply(_:actor:kind:date:)`` holds its rules.
     public func apply(_ change: HostedChecklistChange, to id: String, actor: ChecklistActor,
                       kind: (String) -> AgentMailItemKind?) throws -> WorkChecklist {
-        try update(id) { try $0.apply(change, actor: actor, kind: kind) }
+        let named = if case .ask(_, let ask) = change { ask } else { ChecklistAsk() }
+        return try update(id, naming: named) { try $0.apply(change, actor: actor, kind: kind, open: $1) }
     }
 
     public func finish(_ id: String, actor: ChecklistActor) throws -> WorkChecklist {
@@ -169,10 +191,23 @@ public struct ChecklistStore: Sendable {
     }
 
     private func update(_ id: String, mutation: (inout WorkChecklist) throws -> Void) throws -> WorkChecklist {
+        try update(id, naming: ChecklistAsk()) { list, _ in try mutation(&list) }
+    }
+
+    /// - Parameter mutation: Gets the open items of every list too, read under the same lock, where `ask` names some.
+    private func update(_ id: String, naming ask: ChecklistAsk,
+                        mutation: (inout WorkChecklist, Set<String>) throws -> Void) throws -> WorkChecklist {
         try withLock(O_EXLOCK) { folder in
             var list = try read(id, from: folder)
             let revision = list.revision
-            try mutation(&list)
+            var open: Set<String> = []
+            if ask.namesOthers {
+                let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                let lists = try files.filter { $0.pathExtension == "json" }
+                    .map { try read($0.deletingPathExtension().lastPathComponent, from: folder) }
+                open = Set(ChecklistBoard.openItems(lists).keys)
+            }
+            try mutation(&list, open)
             if list.revision != revision { try write(list, to: folder) }
             return list
         }
