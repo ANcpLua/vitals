@@ -120,7 +120,7 @@ enum HostedAgentsChecks {
                 throw CommandError.failure("A missing mail store is not told to the relay in words without a path.")
             }
         }
-        guard try HostedAgentsProtocol.snapshotFrame(checklists: [Any](), roster: [Any](), rules: [String: Any]())
+        guard try HostedAgentsProtocol.snapshotFrame(tags: [:], roster: [Any](), rules: [String: Any]())
             .contains("\"mail_queue\":true") else {
             throw CommandError.failure("The snapshot does not say that this Vitals takes the call mail_queue.")
         }
@@ -149,7 +149,7 @@ enum HostedAgentsChecks {
         } catch HostedAgentsProtocol.RelayError.invalidArguments {}
 
         // A hosted chat says how much an item needs Alexander. Red without anything that waits is refused in words.
-        guard try HostedAgentsProtocol.snapshotFrame(checklists: [Any](), roster: [Any](), rules: [String: Any]())
+        guard try HostedAgentsProtocol.snapshotFrame(tags: [:], roster: [Any](), rules: [String: Any]())
             .contains("\"checklist_ask\":true") else {
             throw CommandError.failure("The snapshot does not say that this Vitals takes ask.")
         }
@@ -264,6 +264,7 @@ enum HostedAgentsChecks {
         try await checkV2ProtocolAndBridge(directory: directory)
         try await checkLongMail(directory: directory, store: store)
         try await checkHeartbeatDrain(directory: directory)
+        try await checkChecklistMirror(directory: directory)
         try await checkRosterMirrorOnLazySignOut(directory: directory)
         try await checkRetract(directory: directory)
         try await checkHumanChecklistEvents(directory: directory)
@@ -283,26 +284,10 @@ enum HostedAgentsChecks {
         }
 
         // The snapshot tells the relay the longest hosted text this Vitals takes.
-        let snapshot = try object(Wire.snapshotFrame(checklists: [Any](), roster: [Any](), rules: [Any]()))
+        let snapshot = try object(Wire.snapshotFrame(tags: [:], roster: [Any](), rules: [Any]()))
         guard snapshot["type"] as? String == "snapshot", snapshot["version"] as? Int == 2,
               snapshot["blob_max"] as? Int == 262_144, Wire.blobMax == 262_144 else {
             throw CommandError.failure("The snapshot does not name blob_max 262144: \(snapshot)")
-        }
-
-        // The frame with every checklist says what encoding all of them says, and encodes only what changed.
-        let agent = ChecklistActor(name: "Test agent", human: false)
-        var lists = try (1...4).map { try WorkChecklist(title: "List \($0) \"ä/b\"", workspace: "/example", actor: agent) }
-        var frame = Wire.ChecklistsFrame()
-        for change in 0..<3 {
-            if change > 0 { try lists[change].add("Step \(change)", actor: agent) }
-            if change == 2 { lists.remove(at: 0) }
-            let whole = try object(Wire.encode("checklists", fields: ["checklists": Wire.json(lists.map(Wire.mirror))]))
-            guard try object(frame.text(lists)) as NSDictionary == whole as NSDictionary, frame.encodings == 4 + change else {
-                throw CommandError.failure("The checklists frame after \(change) changes differs, or encoded \(frame.encodings) lists.")
-            }
-        }
-        guard try object(frame.text([]))["checklists"] as? [String] == [] else {
-            throw CommandError.failure("The checklists frame without a list is not an empty one.")
         }
 
         // hosted_roster with and without the relay's blob_max (a relay before 2026-12-11 sends none).

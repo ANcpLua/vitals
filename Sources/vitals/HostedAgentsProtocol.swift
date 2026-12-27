@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import VitalsCore
 import VitalsKernel
@@ -36,30 +37,70 @@ enum HostedAgentsProtocol {
     private static func data(_ value: some Encodable) throws -> Data {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
+        // The same content is the same bytes after a restart too, so a list keeps its tag.
+        encoder.outputFormatting = .sortedKeys
         return try encoder.encode(value)
     }
 
-    /// The frame with every checklist. It goes out after each write to one of them, and they were 116
-    /// lists with 2 MB of JSON on 2026-12-10, so a list is encoded again only when it has a new revision.
-    struct ChecklistsFrame {
-        private var encoded: [String: (revision: Int, json: Data)] = [:]
+    /// The checklists as the relay mirrors them. A list is encoded again only when it has a new revision, also after
+    /// a reconnect: they were 313 lists with 6 MB of JSON on 2026-12-26.
+    actor ChecklistMirror {
+        private var entries: [String: (revision: Int, tag: String, json: Data)] = [:]
         private(set) var encodings = 0
+        /// About as many bytes go into one frame, so that answers and heartbeats get through between them.
+        static let frameBytes = 256 * 1024
 
-        mutating func text(_ lists: [WorkChecklist]) throws -> String {
-            var kept: [String: (revision: Int, json: Data)] = [:]
+        private func encode(_ lists: [WorkChecklist]) throws {
+            var kept: [String: (revision: Int, tag: String, json: Data)] = [:]
+            for list in lists {
+                if let entry = entries[list.id], entry.revision == list.revision {
+                    kept[list.id] = entry
+                    continue
+                }
+                let json = try HostedAgentsProtocol.data(mirror(list))
+                let tag = SHA256.hash(data: json).prefix(8).map { String(format: "%02x", $0) }.joined()
+                kept[list.id] = (list.revision, tag, json)
+                encodings += 1
+            }
+            entries = kept
+        }
+
+        /// Each list's ID with a tag that names its content: the relay asks only for those it lacks.
+        func tags(_ lists: [WorkChecklist]) throws -> [String: String] {
+            try encode(lists)
+            return entries.mapValues(\.tag)
+        }
+
+        /// What turns the relay's lists, given by their tags, into these: the new and changed ones, and the IDs of
+        /// those that are gone.
+        func changes(_ lists: [WorkChecklist], relayHas: [String: String]) throws -> (frames: [String], tags: [String: String]) {
+            try encode(lists)
+            let removed = relayHas.keys.filter { entries[$0] == nil }.sorted()
+            var frames: [String] = []
+            var set = Data()
+            func close(removing: [String] = []) throws {
+                let gone = String(decoding: try HostedAgentsProtocol.data(removing), as: UTF8.self)
+                frames.append(#"{"type":"checklist_changes","set":["# + String(decoding: set, as: UTF8.self) + #"],"removed":"# + gone + "}")
+                set = Data()
+            }
+            for list in lists {
+                guard let entry = entries[list.id], relayHas[list.id] != entry.tag else { continue }
+                if !set.isEmpty { set.append(44) }
+                set.append(Data(#"{"tag":"\#(entry.tag)","checklist":"#.utf8) + entry.json + Data("}".utf8))
+                if set.count >= Self.frameBytes { try close() }
+            }
+            if !set.isEmpty || !removed.isEmpty { try close(removing: removed) }
+            return (frames, entries.mapValues(\.tag))
+        }
+
+        /// Every checklist in one frame, for a relay from before 2026-12-27.
+        func whole(_ lists: [WorkChecklist]) throws -> String {
+            try encode(lists)
             var frame = Data(#"{"type":"checklists","checklists":["#.utf8)
             for (index, list) in lists.enumerated() {
-                var entry = encoded[list.id]
-                if entry?.revision != list.revision {
-                    entry = (list.revision, try HostedAgentsProtocol.data(mirror(list)))
-                    encodings += 1
-                }
-                guard let entry else { continue }
-                kept[list.id] = entry
                 if index > 0 { frame.append(44) }
-                frame.append(entry.json)
+                frame.append(entries[list.id]?.json ?? Data())
             }
-            encoded = kept
             frame.append(Data("]}".utf8))
             guard frame.count <= maxFrameBytes else { throw RelayError.frameTooLarge }
             return String(decoding: frame, as: UTF8.self)
@@ -135,6 +176,8 @@ enum HostedAgentsProtocol {
             case cancelRequest = "cancel_request"
             /// The relay's answer to `retract` (2026-12-24). It comes only to a Vitals that sent one.
             case retractAck = "retract_ack"
+            /// The lists this relay does not have as the snapshot's tags name them (2026-12-27).
+            case checklistsWanted = "checklists_wanted"
         }
 
         let type: Kind
@@ -154,9 +197,14 @@ enum HostedAgentsProtocol {
         /// On `hosted_roster`: true when the relay takes the frame `retract` (2026-12-24). A relay
         /// that leaves it out drops the link on that frame, so Vitals then sends none.
         let retract: Bool?
+        /// On `hosted_roster`: true when the relay takes single lists (2026-12-27). To one that leaves it out Vitals
+        /// sends every list with each change.
+        let checklistChanges: Bool?
+        let ids: [String]?
 
         enum CodingKeys: String, CodingKey {
-            case type, id, operation, inboxes, key, status, reason, items, retract
+            case type, id, operation, inboxes, key, status, reason, items, retract, ids
+            case checklistChanges = "checklist_changes"
             case deadlineMS = "deadline_ms"
             case errorCode = "error_code"
             case requestID = "request_id"
@@ -522,9 +570,11 @@ enum HostedAgentsProtocol {
     /// the relay passes them on only when it is true (2026-12-21). `mail_queue` tells it in the
     /// same way that this Vitals takes the call `mail_queue` (2026-12-26), and `checklist_ask` that it
     /// knows the checklist action `ask` (2026-12-27).
-    static func snapshotFrame(checklists: Any, roster: Any, rules: Any) throws -> String {
+    /// It names the checklists by their tags and holds none (2026-12-27): the relay hangs up on a snapshot that is
+    /// not there within five seconds, and all lists together were 6 MB.
+    static func snapshotFrame(tags: [String: String], roster: Any, rules: Any) throws -> String {
         try encode("snapshot", fields: [
-            "version": version, "checklists": checklists, "roster": roster, "rules": rules,
+            "version": version, "checklists": [Any](), "checklist_tags": tags, "roster": roster, "rules": rules,
             "blob_max": blobMax, "checklist_edit": true, "checklist_ask": true, "mail_queue": true
         ])
     }
