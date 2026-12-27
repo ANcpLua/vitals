@@ -1,7 +1,9 @@
 /// The key that opens a feature's window from any app, and closes it again: Control and Shift with one letter.
 ///
 /// macOS moves the selection in text with these two and A, B, E, F, N or P, and Y and Z change places between an
-/// English and a German keyboard, so no window has one of them. Control+Option belongs to VoiceOver.
+/// English and a German keyboard, so no window has one of them. D, J, O, Q, the period and the digits are
+/// Rider's on Alexander's Mac (read 2026-12-27).
+/// Control+Option belongs to VoiceOver.
 public struct WindowKey: Equatable, Sendable {
     /// The feature, as in `LauncherEntry.id`.
     public let feature: String
@@ -21,7 +23,7 @@ public struct WindowKey: Equatable, Sendable {
     /// As it stands under the button.
     public var sign: String { "⌃⇧\(letter)" }
     /// For VoiceOver, which may leave the signs out.
-    public var spoken: String { "Control Shift \(letter == "." ? "Period" : letter)" }
+    public var spoken: String { "Control Shift \(letter)" }
     /// What VoiceOver adds to the button.
     public var help: String { "\(spoken) opens and closes it from any app." }
     /// One line of `vitals hotkeys`.
@@ -37,9 +39,9 @@ public struct WindowKey: Equatable, Sendable {
         WindowKey("sketch", "Sketch", "S", 1),
         WindowKey("messages", "Message agents", "M", 46),
         WindowKey("relay", "Hosted agents", "H", 4),
-        WindowKey("placement", "Hotspot placement", "O", 31),
+        WindowKey("placement", "Hotspot placement", "R", 15),
         WindowKey("keys", "API keys", "K", 40),
-        WindowKey("dotfiles", "Dotfiles", ".", 47),
+        WindowKey("dotfiles", "Dotfiles", "G", 5),
         WindowKey("awake", "Stay awake", "W", 13),
         WindowKey("mcp", "MCP servers", "C", 8)
     ]

@@ -170,7 +170,7 @@ func runWindowKeyChecks() {
     guard Set(keys.map(\.letter)).count == keys.count, Set(keys.map(\.code)).count == keys.count,
           Set(keys.map(\.feature)).count == keys.count else { fail("window keys: two windows share a key") }
     guard keys.allSatisfy({ !"ABEFNPYZ".contains($0.letter) }) else { fail("window keys: a letter that text editing or a German keyboard needs") }
-    guard WindowKey.of("clipboard")?.sign == "⌃⇧V", WindowKey.of("dotfiles")?.spoken == "Control Shift Period",
+    guard WindowKey.of("clipboard")?.sign == "⌃⇧V", WindowKey.of("dotfiles")?.spoken == "Control Shift G",
           WindowKey.of("messages")?.line == "⌃⇧M  Control Shift M       Message agents", WindowKey.of("agents") == nil else {
         fail("window keys: \(keys.map(\.line))")
     }

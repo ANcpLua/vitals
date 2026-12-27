@@ -57,9 +57,9 @@ the button, VoiceOver reads it, and `vitals hotkeys` prints them all.
 | Key | Window | Key | Window |
 | --- | --- | --- | --- |
 | ⌃⇧V | Clipboard | ⌃⇧U | System |
-| ⌃⇧M | Messages | ⌃⇧O | Placement |
+| ⌃⇧M | Messages | ⌃⇧R | Placement |
 | ⌃⇧L | Checklists | ⌃⇧K | API keys |
-| ⌃⇧I | I have time | ⌃⇧. | Dotfiles |
+| ⌃⇧I | I have time | ⌃⇧G | Dotfiles |
 | ⌃⇧S | Sketch pad | ⌃⇧W | Stay awake |
 | ⌃⇧T | Transcripts | ⌃⇧C | MCP |
 | ⌃⇧X | X Clips | ⌃⇧H | Hosted |

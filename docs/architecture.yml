@@ -81,7 +81,7 @@ slice:
 keys:
   is: Control and Shift with one letter opens a feature's window from any app, and closes it when it has the keyboard
   type: WindowKey, printed by `vitals hotkeys`
-  not_used: A, B, E, F, N and P move the selection in text on macOS. Y and Z change places on a German keyboard
+  not_used: A, B, E, F, N and P move the selection in text on macOS. Y and Z change places on a German keyboard. D, J, O, Q, the period and the digits are Rider's
   apart: Control+Option belongs to VoiceOver. Only drawing on the screen has a key there, ⌃⌥H
 
 pages:
@@ -117,7 +117,7 @@ features:
   placement:
     name: Hotspot placement
     caption: Placement
-    key: ⌃⇧O
+    key: ⌃⇧R
     window: PlacementPanel
     files: [PlacementPanel.swift, PlacementTone.swift]
     cli: [placement]
@@ -152,7 +152,7 @@ features:
   dotfiles:
     name: Dotfiles
     caption: Dotfiles
-    key: ⌃⇧.
+    key: ⌃⇧G
     window: MenuListPanel
     files: [DotfilesMenu.swift, DotfilesCLI.swift]
     cli: [dotfiles]

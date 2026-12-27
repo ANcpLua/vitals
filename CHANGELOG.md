@@ -3,10 +3,11 @@
 ## 2026-12-27
 
 - **Every window has a key.** Alexander wants to open the windows by key. **Clipboard** alone had one, ⌃⇧V.
-  - **Control and Shift with one letter** opens a window from any app: M Messages, L Checklists, I I have time, S Sketch pad, T Transcripts, X X Clips, U System, O Placement, K API keys, period Dotfiles, W Stay awake, C MCP, H Hosted. The same key closes it.
+  - **Control and Shift with one letter** opens a window from any app: M Messages, L Checklists, I I have time, S Sketch pad, T Transcripts, X X Clips, U System, R Placement, K API keys, G Dotfiles, W Stay awake, C MCP, H Hosted. The same key closes it.
   - **A window behind another comes to the front** instead of closing, by key and by button. **Checklists**, **I have time** and **Messages** now close too when they have the keyboard; their buttons only opened before.
   - **Where it stands.** Under each button, in what VoiceOver reads there, and in `vitals hotkeys`. The buttons' rows are 11 points higher, which the quotas beside them already took.
   - **While the menu is open** a key closes the menu and opens the window at once. ⌃⇧V waited for the menu to close before.
+  - **No clash found.** On Alexander's Mac neither macOS nor Rider's active keymap uses one of the 14 keys (read from their settings on 2026-12-27).
   - **Checks.** `selftest` holds that no two windows share a key, and `scripts/test_catalog.py` compares the keys with the catalog. **Not proven yet:** the keys on the installed app.
 - **The menu's buttons stand on two pages.** Alexander wrote "Page 2" over a sketch of the menu and marked six buttons.
   - **Page 2** has **Hosted**, **Placement**, **API keys**, **Dotfiles**, **Stay awake** and **MCP**. All others stay on the first page, with **Messages** last, where the sketch's arrows point.
