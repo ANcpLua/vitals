@@ -127,6 +127,7 @@ struct ChecklistBrowser: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(model.selection == .board ? ChecklistBoardPane.paper : Color.clear)
               }
               .coordinateSpace(.named(ChecklistSidebarEdge.space))
             }

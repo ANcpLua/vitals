@@ -533,7 +533,7 @@ extension ChecklistPanel {
         try first.edit(item: pressed, text: "Human: press the new button and say whether its window opens",
                        actor: lead, date: ago(hours: 1))
 
-        try first.add("Human: Say which of the two gardens gets the shed (PR 12). Both are drawn. 1. Open the two drawings. "
+        try first.add("Human: Say which of the two gardens gets the shed (PR 12). Both are drawn. 1. Open **both drawings**. "
                       + "2. Look at the path to the gate. 3. Tell the agent the one you like. Rule: CLAUDE.md:58", actor: lead, date: ago(hours: 2))
         let shed = first.items[4].id
         let open = Set(first.items.filter { !$0.done }.map(\.id))

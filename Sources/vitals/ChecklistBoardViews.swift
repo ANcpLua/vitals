@@ -7,6 +7,7 @@ private typealias ViewState<Value> = SwiftUI.State<Value>
 /// "I have time": what Alexander can do, from every list, in three areas below each other. A tick is saved in the
 /// item's own list. An item has the whole width, because its text is what one reads here.
 struct ChecklistBoardPane: View {
+    static let paper = Color(.sRGB, red: 0.957, green: 0.949, blue: 0.937, opacity: 1)
     @ObservedObject var model: ChecklistPanelModel
 
     var body: some View {
@@ -14,7 +15,7 @@ struct ChecklistBoardPane: View {
             VStack(alignment: .leading, spacing: 14) {
                 if model.board.entries.isEmpty {
                     title
-                    BoardLilies().frame(maxWidth: 560).padding(.trailing, -20).frame(maxWidth: .infinity, alignment: .trailing)
+                    BoardLilies().frame(maxWidth: 560).frame(maxWidth: .infinity)
                     Text("Nothing needs you right now.").font(.title3).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                 } else {
@@ -27,7 +28,7 @@ struct ChecklistBoardPane: View {
                             ForEach(ChecklistColour.allCases.prefix(first + 1), id: \.self) { label($0) }
                         }
                         Spacer(minLength: 0)
-                        BoardLilies().frame(height: 130).padding(.trailing, -20)
+                        BoardLilies().frame(height: 90 + 20 * CGFloat(first))
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     ForEach(Array(ChecklistColour.allCases.enumerated()), id: \.element) { index, colour in
@@ -39,7 +40,6 @@ struct ChecklistBoardPane: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .background(Color(.sRGB, red: 0.957, green: 0.949, blue: 0.937, opacity: 1))
     }
 
     private var title: some View {
@@ -222,9 +222,9 @@ private struct ChecklistBoardCard: View {
             }
             .fixedSize()
             .accessibilityLabel("How urgent: \(entry.colour.title)")
-            if let light = item.light {
-                Text("set by \(name(light.by))").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-            }
+        }
+        if let light = item.light {
+            Text("Urgency set by \(name(light.by))").font(.caption).foregroundStyle(.secondary)
         }
         if model.handingBack == item.id {
             HStack(spacing: 8) {

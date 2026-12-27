@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// White lilies for "I have time": decoration alone. They are drawn from curves, do not move, and are nothing to
-/// VoiceOver. The spray comes in from the right edge.
+/// VoiceOver. The stems fade out at the right, because a scroll bar can stand
+/// between them and the edge.
 struct BoardLilies: View {
     static let size = CGSize(width: 320, height: 170)
 
@@ -10,6 +11,8 @@ struct BoardLilies: View {
             context.scaleBy(x: size.width / Self.size.width, y: size.height / Self.size.height)
             Self.draw(in: context)
         }
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
+                             startPoint: .leading, endPoint: .trailing))
         .aspectRatio(Self.size, contentMode: .fit)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
