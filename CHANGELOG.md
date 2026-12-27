@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+- **An agent reads 20 mails or lists at a time, not all of them.** Alexander saw an agent query about 50 mails, more than it must or should know. What a command prints goes into the agent's context and costs tokens with every answer after it.
+  - **`vitals mail-queue`** names the 20 mails that have waited longest. The counts stay whole, and `mailsLeftOut` says how many are missing. Web chats had this limit since 2026-12-26.
+  - **`vitals checklist list`** prints the 20 lists changed last. **`show`** prints about 30,000 bytes: open items first, then the newest done ones. What is left out stands on stderr, so stdout stays the same JSON.
+  - **`--unlimited`** prints all, for an orchestrator that needs it. `show --audit` is whole as before.
+  - **Elsewhere.** The relay and agent-mail got the same limit on the same day.
 - **I have time replaces Waiting for you.** Alexander read long lines with commits and addresses and could not see where their help counts most. The board says it in their words and in the order that helps.
   - **Three areas below each other.** Red **We are stuck**, yellow **Would help**, green **If you like**, each with a form and words. An item is green until somebody says otherwise. Alexander and every agent can change every colour, and the card says who did.
   - **Red has a reason.** An agent names the open items that stand still (`--blocks`), else Vitals refuses and suggests yellow. Red turns yellow by itself once they are done. Inside an area the item that holds up most open work stands first, counted over any number of steps, then the older one.
