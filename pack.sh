@@ -84,6 +84,7 @@ pack() (
     python3 -I core/seal.py
     digest=$(source_digest)
     core/build.sh "$stage/core"
+    ./two.sh "$stage/two"; exit 0
     # Keep release compilation within the shared Mac's memory budget.
     swift build --jobs "${VITALS_BUILD_JOBS:-2}" --scratch-path "$stage/swift" -c release
     products=$(swift build --scratch-path "$stage/swift" -c release --show-bin-path)
