@@ -2,6 +2,16 @@
 
 ## 2026-12-27
 
+- **I have time replaces Waiting for you.** Alexander read long lines with commits and addresses and could not see where their help counts most. The board says it in their words and in the order that helps.
+  - **Three areas below each other.** Red **We are stuck**, yellow **Would help**, green **If you like**, each with a form and words. An item is green until somebody says otherwise. Alexander and every agent can change every colour, and the card says who did.
+  - **Red has a reason.** An agent names the open items that stand still (`--blocks`), else Vitals refuses and suggests yellow. Red turns yellow by itself once they are done. Inside an area the item that holds up most open work stands first, counted over any number of steps, then the older one.
+  - **Short words.** One sentence, about how long, what it is good for, and numbered steps one at a time. **Raw** at the top right shows the texts as the agents read them, for the whole window, and is off at every opening. Names that a program made up are said only there.
+  - **Drafts.** An item that an agent is rewording is grey with a lock, keeps its last finished text and does not count. It ends by itself.
+  - **Do it with me** opens **Message agents** with the agent that wrote the item, else the list's maker, else a warm one in its folder. Nothing goes out before **Send**. It is not there on held and stopped mail.
+  - **The bell rings for red alone,** with **Hero** where no sound was chosen, also when an older item turns red. Yellow and green come as a silent banner. Every new item rang before.
+  - **CLI.** `ask`, `draft`, `ready`, `title` and `board` are new, `add` and `edit` take the same options, and a receipt for an item that waits for Alexander has `words`. Nothing that was printed before is gone or renamed. Web chats set the same with the action `ask` of `checklist_update`.
+  - **The launcher** has a button **I have time** without a count. It has a mark only while something is red.
+  - **Not proven yet:** the clicks and the sound on the installed app.
 - **A changed line sends one checklist to the relay, not all of them.** Every tick or edit by any agent sent all checklists with their activity: 5.8 MB for one line, measured on 2026-12-26 and again on 2026-12-27 with 327 lists.
   - **At a start it was worse.** The relay hangs up when the snapshot is not there within five seconds. On a slow line 6 MB are still under way by then, and Vitals began again from the front: 20.8 MB in the first minute after a restart on 2026-12-26.
   - **The change.** The snapshot names each list with a tag of its content and holds none. The relay (`658ec7b`, delivered on 2026-12-27 at 15:59) keeps what it has from the link before, also after a break halfway, and asks for the rest. Lists go out in frames of about 256 KB, so answers get through between them. A deleted list is named, and taken off the relay's mirror. Web chats see what they saw before, the activity of finished lists included; while lists are under way the relay says so instead of showing a part.

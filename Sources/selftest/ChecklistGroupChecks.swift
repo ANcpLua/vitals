@@ -108,6 +108,30 @@ func runChecklistGroupChecks() {
            && orchard?.agent(among: [(stranger, .works), (neighbour, .nextTurn), (maker, cold)]) == nil,
            "a cold agent, or one that knows nothing of the lists, is suggested")
 
+    // "Do it with me": the item's writer, else the list's maker, else a warm neighbour, and never a cold agent.
+    let writer = ChecklistActor(name: "writer", human: false)
+    if var work = try? WorkChecklist(title: "Prune", workspace: "/Users/sample/Projects/orchard", actor: ChecklistActor(name: "lead", human: false)) {
+        try? work.add("Human: choose the tree", actor: writer)
+        try? work.add("Sharpen the saw", actor: writer)
+        let help = ChecklistHelp(with: work.items[0], in: work)
+        let wrote = peer("writer")
+        expect(ChecklistHelp(with: work.items[1], in: work) == nil && help?.knows(wrote) == true && help?.knows(stranger) == false,
+               "help is offered for an agent's item, or to an agent that knows nothing of it")
+        expect(help?.agent(among: [(neighbour, .works), (maker, .wakes), (wrote, .nextTurn)])?.name == "writer"
+               && help?.agent(among: [(neighbour, .works), (maker, .wakes), (wrote, cold)])?.name == "lead"
+               && help?.agent(among: [(neighbour, .works), (maker, cold)])?.name == "near"
+               && help?.agent(among: [(neighbour, .nextTurn), (maker, cold)]) == nil, "the wrong agent helps")
+        expect(help?.message.contains("vitals checklist check \(work.id) \(work.items[0].id)") == true
+               && help?.message.contains("vitals checklist edit \(work.id) \(work.items[0].id)") == true
+               && help?.message.contains("Human: choose the tree") == true, "the message lacks the item, its tick or what to do with a part")
+        try? work.set(true, item: work.items[0].id, actor: writer)
+        expect(ChecklistHelp(with: work.items[0], in: work) == nil, "help is offered for a ticked item")
+    }
+    if var held = try? WorkChecklist(title: WorkChecklist.heldMailTitle, workspace: "", actor: writer) {
+        try? held.add("Release it", forHuman: true, actor: writer)
+        expect(held.items.first.map { ChecklistHelp(with: $0, in: held) == nil } == true, "an agent is asked to tick held mail")
+    }
+
     let agent = ChecklistActor(name: "lead", human: false)
     if var work = try? WorkChecklist(title: "Work", workspace: "/w", actor: agent) {
         expect(!work.allTicked, "a list without items counts as done")

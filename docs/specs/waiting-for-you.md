@@ -6,6 +6,9 @@ date: "2026-11-30"
 
 # Waiting for you
 
+**Replaced on 2026-12-27 by the board "I have time"** (`README.md`, `Sources/VitalsCore/ChecklistBoard.swift`).
+This is the record of what was there before.
+
 **YOU n in the menu bar was taken out on 2026-12-26**, with the count on the **Checklists** button.
 
 **Built, and in use since 2026-11-30** (`74d6c14`, `bbc89ef`). Three things came after this spec: the

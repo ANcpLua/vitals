@@ -8,8 +8,13 @@ enum ChecklistCommand {
       list [--all] [--workspace PATH]
       create TITLE [--workspace PATH] [--actor NAME] [--full]
       show ID [--audit]
-      add ID TEXT [--for-human] [--actor NAME] [--full]
-      edit ID ITEM TEXT [--actor NAME] [--full]
+      add ID TEXT [--for-human] [ASK] [--actor NAME] [--full]
+      edit ID ITEM TEXT [ASK] [--actor NAME] [--full]
+      ask ID ITEM ASK [--actor NAME] [--full]
+      draft ID ITEM DOING [--minutes N] [--actor NAME] [--full]
+      ready ID ITEM [--actor NAME] [--full]
+      title ID SHORT [--actor NAME] [--full]
+      board
       remove ID ITEM [--actor NAME] [--full]
       assign ID ITEM human|agents [--actor NAME] [--full]
       waiting
@@ -19,6 +24,19 @@ enum ChecklistCommand {
       reopen ID [--actor NAME] [--full]
       changes ID REVISION [--human]
       watch ID REVISION [--human]
+
+    ASK is one or more of
+      --short TEXT          the sentence Alexander reads in place of the text
+      --why TEXT            what it is good for
+      --minutes N           about how long it takes
+      --light COLOUR        red (we are stuck), yellow (would help) or green (if you like, the standard)
+      --blocks ITEM,ITEM    the open items, on any list, that cannot go on before this one is done
+    Anybody may set the colour. Red needs --blocks and falls back to yellow once all of them are done.
+    An empty text takes a part away. Edit drops --short unless it brings a new one.
+    Board prints what Alexander sees under "I have time", in that order. The receipt for an item that
+    waits for them has words: the headline, the steps, and hints where it says something only agents know.
+    Draft greys an item while you reword or split it (10 minutes, at most 60). Your next edit ends it,
+    and so does ready. Title gives a list a title for Alexander.
 
     Commands print JSON. List returns a top-level array of open summaries by default (id, title,
     workspace, revision, finishedAt, counts, group, the project it stands with in the window,
@@ -85,14 +103,30 @@ enum ChecklistCommand {
                 }
             case "add":
                 let updated = try store.add(values[1], to: values[0], forHuman: options.forHuman ? true : nil,
-                                            actor: options.actor)
+                                            ask: options.ask, actor: options.actor)
                 try printWrite(updated, full: options.fullOutput) {
                     guard let item = updated.items.last else { return .list(updated) }
                     return .item(item, in: updated)
                 }
             case "edit":
-                let updated = try store.edit(item: values[1], text: values[2], in: values[0], actor: options.actor)
+                let updated = try store.edit(item: values[1], text: values[2], ask: options.ask, in: values[0], actor: options.actor)
                 try printItemWrite(updated, itemID: values[1], full: options.fullOutput)
+            case "ask":
+                guard !options.ask.isEmpty else { throw UsageError("Say what to set: --short, --why, --minutes, --light or --blocks.") }
+                let updated = try store.ask(options.ask, item: values[1], in: values[0], actor: options.actor)
+                try printItemWrite(updated, itemID: values[1], full: options.fullOutput)
+            case "draft":
+                let updated = try store.draft(item: values[1], doing: values[2], minutes: options.ask.minutes ?? 10,
+                                              in: values[0], actor: options.actor)
+                try printItemWrite(updated, itemID: values[1], full: options.fullOutput)
+            case "ready":
+                let updated = try store.ready(item: values[1], in: values[0], actor: options.actor)
+                try printItemWrite(updated, itemID: values[1], full: options.fullOutput)
+            case "title":
+                let updated = try store.describe(values[0], short: values[1], actor: options.actor)
+                try printWrite(updated, full: options.fullOutput) { .list(updated) }
+            case "board":
+                try printJSON(ChecklistBoardReport.rows(store.lists()))
             case "remove":
                 let updated = try store.remove(item: values[1], in: values[0], actor: options.actor)
                 try printWrite(updated, full: options.fullOutput) { .removed(itemID: values[1], in: updated) }
@@ -180,6 +214,7 @@ enum ChecklistCommand {
         var includeAudit = false
         var fullOutput = false
         var actorName: String?
+        var ask = ChecklistAsk()
 
         var actor: ChecklistActor {
             let environment = ProcessInfo.processInfo.environment
@@ -188,15 +223,16 @@ enum ChecklistCommand {
         }
 
         init(command: String, arguments: ArraySlice<String>) throws {
-            let writes = ["create", "add", "edit", "remove", "assign", "check", "uncheck", "finish", "reopen"]
+            let writes = ["ask", "draft", "ready", "title", "create", "add", "edit", "remove", "assign", "check", "uncheck", "finish", "reopen"]
             let expected: Int
             switch command {
-            case "list", "waiting": expected = 0
+            case "list", "waiting", "board": expected = 0
             case "create", "show", "finish", "reopen": expected = 1
-            case "add", "remove", "check", "uncheck", "changes", "watch": expected = 2
-            case "edit", "assign": expected = 3
+            case "add", "remove", "check", "uncheck", "changes", "watch", "ask", "ready", "title": expected = 2
+            case "edit", "assign", "draft": expected = 3
             default: throw UsageError("Unknown command \(command).")
             }
+            let asks = ["add", "edit", "ask"].contains(command)
             var iterator = arguments.makeIterator()
             while let value = iterator.next() {
                 switch value {
@@ -214,6 +250,23 @@ enum ChecklistCommand {
                     fullOutput = true
                 case "--workspace" where ["create", "list"].contains(command):
                     workspace = try Self.optionValue(value, iterator: &iterator)
+                case "--short" where asks:
+                    ask.short = try Self.optionValue(value, iterator: &iterator, mayBeEmpty: true)
+                case "--why" where asks:
+                    ask.why = try Self.optionValue(value, iterator: &iterator, mayBeEmpty: true)
+                case "--minutes" where asks || command == "draft":
+                    guard let minutes = Int(try Self.optionValue(value, iterator: &iterator)), minutes > 0 else {
+                        throw UsageError(ChecklistError.invalidMinutes.rawValue)
+                    }
+                    ask.minutes = minutes
+                case "--light" where asks:
+                    guard let colour = ChecklistColour(rawValue: try Self.optionValue(value, iterator: &iterator)) else {
+                        throw UsageError("A light is red, yellow or green.")
+                    }
+                    ask.colour = colour
+                case "--blocks" where asks:
+                    ask.blocks = try Self.optionValue(value, iterator: &iterator, mayBeEmpty: true)
+                        .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
                 case "--actor" where writes.contains(command):
                     actorName = try Self.optionValue(value, iterator: &iterator)
                 case let flag where flag.hasPrefix("--"):
@@ -227,9 +280,10 @@ enum ChecklistCommand {
             }
         }
 
-        private static func optionValue(_ flag: String, iterator: inout ArraySlice<String>.Iterator) throws -> String {
+        private static func optionValue(_ flag: String, iterator: inout ArraySlice<String>.Iterator,
+                                        mayBeEmpty: Bool = false) throws -> String {
             guard let value = iterator.next(), !value.hasPrefix("--"),
-                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                  mayBeEmpty || !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw UsageError("Supply a value for \(flag).")
             }
             return value
