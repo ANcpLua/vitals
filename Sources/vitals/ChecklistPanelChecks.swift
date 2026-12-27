@@ -53,7 +53,7 @@ extension ChecklistPanel {
         try restartSelftest(store: store, selecting: second)
     }
 
-    /// The small line under an item stays readable on the list's ground, dark and light, and looks like
+    /// The small line under an item stays readable on the list's light ground, and looks like
     /// neither the text nor a link. 4.5:1 is what WCAG 2 asks of small text.
     private static func historyColorSelftest() throws {
         func channels(_ color: NSColor) -> [Double] {
@@ -65,7 +65,8 @@ extension ChecklistPanel {
                 sum + part.1 * (part.0 <= 0.04045 ? part.0 / 12.92 : pow((part.0 + 0.055) / 1.055, 2.4))
             }
         }
-        for (name, color) in [(NSAppearance.Name.darkAqua, Palette.historyOnDark), (.aqua, Palette.historyOnLight)] {
+        let color = Palette.history
+        for name in [NSAppearance.Name.aqua, .accessibilityHighContrastAqua] {
             var ratio = 0.0, apart = 0.0
             NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
                 let pair = [luminance(color), luminance(.controlBackgroundColor)].sorted()
@@ -429,7 +430,7 @@ extension ChecklistPanel {
         while panel.model.lists.count < 14, Date() < deadline { settle(0.05) }
         panel.model.select(.board)
         panel.orderFront(nil)
-        func shot() throws -> NSBitmapImageRep {
+        func shot(_ panel: ChecklistPanel) throws -> NSBitmapImageRep {
             settle(0.8)
             guard let content = panel.contentView,
                   let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }
@@ -456,22 +457,28 @@ extension ChecklistPanel {
         if waiting.count > 1 { notices[waiting[1]] = [ChecklistTickNotice(recipient: "helper-agent", reach: .unreachable)] }
         panel.model.noteTold(notices)
         var images: [(name: String, image: NSBitmapImageRep)] = []
-        for (suffix, appearance, width) in [("", NSAppearance.Name.darkAqua, 1120.0), ("-light", .aqua, 1360)] {
-            panel.appearance = NSAppearance(named: appearance)
+        for (suffix, width) in [("", 1120.0), ("-wide", 1360)] {
             panel.setContentSize(NSSize(width: width, height: 1000))
             panel.model.select(.board)
-            images.append(("board" + suffix, try shot()))
+            images.append(("board" + suffix, try shot(panel)))
             panel.model.handingBack = pressed
-            images.append(("board-hand-back" + suffix, try shot()))
+            images.append(("board-hand-back" + suffix, try shot(panel)))
             panel.model.handingBack = nil
             panel.model.raw = true
-            images.append(("board-raw" + suffix, try shot()))
+            images.append(("board-raw" + suffix, try shot(panel)))
             panel.model.raw = false
             panel.model.select(.list(first))
             // Tall enough for the last block and the finished list.
             panel.setContentSize(NSSize(width: width, height: 900))
-            images.append(("checklist" + suffix, try shot()))
+            images.append(("checklist" + suffix, try shot(panel)))
         }
+        let empty = ChecklistPanel(store: ChecklistStore(directory: directory.appendingPathComponent("empty")))
+        empty.alphaValue = 0
+        empty.attachContentIfNeeded()
+        empty.model.select(.board)
+        empty.orderFront(nil)
+        defer { empty.close() }
+        images.append(("board-empty", try shot(empty)))
         images.append(("checklist-colours", try colours()))
         return images
     }

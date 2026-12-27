@@ -29,7 +29,7 @@ enum ChecklistCommand {
       --short TEXT          the sentence Alexander reads in place of the text
       --why TEXT            what it is good for
       --minutes N           about how long it takes
-      --light COLOUR        red (we are stuck), yellow (would help) or green (if you like, the standard)
+      --light COLOUR        red (we are stuck), yellow (ready: waits only for Alexander) or green (if you like, the standard)
       --blocks ITEM,ITEM    the open items, on any list, that cannot go on before this one is done
     Anybody may set the colour. Red needs --blocks and falls back to yellow once all of them are done.
     An empty text takes a part away. Edit drops --short unless it brings a new one.

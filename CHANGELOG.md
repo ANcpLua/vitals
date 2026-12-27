@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+- **White lilies on I have time.** Alexander found the board warm and asked for white lilies. They are drawn in code (`BoardLilies.swift`), stand beside the title, larger when nothing needs you, do not move, and VoiceOver passes over them.
+  - **The window Progress checklists is always light,** on a dark Mac too, with a warm ground under the board. Alexander chose the light picture.
+  - **Ready** is the new name of yellow, which was **Would help** and left open who helps whom. The value `yellow` stays in the CLI.
+  - **How urgent** stands in front of the colour on a card, so it says what the menu sets.
+  - **No raw asterisks.** `**Name**` in a step is bold, and the headline has no marks. **Raw** shows the text as it is.
 - **I have time replaces Waiting for you.** Alexander read long lines with commits and addresses and could not see where their help counts most. The board says it in their words and in the order that helps.
   - **Three areas below each other.** Red **We are stuck**, yellow **Would help**, green **If you like**, each with a form and words. An item is green until somebody says otherwise. Alexander and every agent can change every colour, and the card says who did.
   - **Red has a reason.** An agent names the open items that stand still (`--blocks`), else Vitals refuses and suggests yellow. Red turns yellow by itself once they are done. Inside an area the item that holds up most open work stands first, counted over any number of steps, then the older one.

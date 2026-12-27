@@ -127,6 +127,11 @@ func runChecklistBoardChecks() {
         expect(dated.steps.isEmpty && dated.headline == "Come on 12. June or 1. July" && dated.rest == nil, "a date became a step: \(dated)")
         expect(ChecklistWords(text: "Human: merge PR 60 for @cloud-17 at 1a2b3c4").hints.count == 3, "a headline only agents can read gave no hint")
         expect(ChecklistWords(text: "Human: Rule: x").headline.isEmpty == false, "a text of a tag alone has no words")
+        let marked = ChecklistWords(text: "Human: Try **Raw** in `Vitals`. It is new. 1. Press **Raw**. 2. Look.")
+        expect(marked.headline == "Try Raw in Vitals" && marked.rest == "It is new.", "asterisks are left in \(marked)")
+        expect(ChecklistWords.pieces(marked.steps[0]).map(\.text) == ["Press ", "Raw", "."]
+               && ChecklistWords.pieces(marked.steps[0]).map(\.isBold) == [false, true, false], "a button's name is not bold in a step")
+        expect(ChecklistWords.pieces("a/**/b").map(\.text) == ["a/**/b"], "a path lost its asterisks")
         var held = try WorkChecklist(title: WorkChecklist.heldMailTitle, workspace: "", actor: agent)
         try held.add("Release it. All of it (PR 60)", forHuman: true, actor: agent)
         expect(ChecklistBoard([held]).entries.first?.words.headline == held.items[0].text, "held mail is not shown as it is written")

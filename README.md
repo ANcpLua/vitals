@@ -91,9 +91,10 @@ folder has what **Activity** still told, and a wording nobody can date or name a
 
 **I have time** at the top of the window, and as a button of its own in the menu, collects what you can do from
 every checklist: a decision, a sign-in, a check only you can make. It stands in three areas below each other. **We are
-stuck** is red: somebody's work stands still until you did it, and the card says which. **Would help** is yellow, and
-**If you like** is green, which is what an item is without a word from anybody. Each has a form and its words beside
-the colour. Inside an area the one that holds up most stands first, counted through the items that wait for it in turn,
+stuck** is red: somebody's work stands still until you did it, and the card says which. **Ready** is yellow: it is
+prepared and waits only for you. **If you like** is green, which is what an item is without a word from anybody. Each
+has a form and its words beside the colour. **How urgent** on a card changes it. The window is light on a dark Mac too.
+Inside an area the one that holds up most stands first, counted through the items that wait for it in turn,
 and after that the older one. The order stays while the window has the keyboard. You and every agent can change the
 colour of every item, on the card or with `vitals checklist ask`, and the card says who did. An agent's red has to name
 an open item that waits, and turns yellow by itself once all of them are done.

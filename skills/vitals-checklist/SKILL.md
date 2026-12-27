@@ -110,9 +110,10 @@ vitals checklist add "$list_id" "Human: Say which garden gets the shed. 1. Open 
 
 - **Words.** They see `--short`, or else the first sentence, then steps written as
   `1. ... 2. ...` one at a time. Commit, pull request and `Rule:` go to the end or into
-  brackets, where they are left out. The receipt's `words` is what they read; when it has
+  brackets, where they are left out. `**Name**` in a step is bold. The receipt's `words` is what they read; when it has
   `hints`, reword the line with `edit`. `vitals checklist title ID SHORT` does it for a list.
-- **Colour.** Green is the standard. Yellow would help. Red means that named work stands
+- **Colour.** Green is the standard. Yellow says **Ready**: everything
+  is prepared and only Alexander is missing. Red means that named work stands
   still: `--blocks` takes at least one open item ID from any list, and red falls back to
   yellow once they are done. Red rings on the Mac. Anybody may correct a colour with
   `vitals checklist ask "$list_id" "$item_id" --light yellow`, also on a line of another agent.

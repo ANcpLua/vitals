@@ -687,7 +687,6 @@ struct ItemHistoryCaption: View {
     let item: ChecklistItem
     let peers: [AgentMailPeer]
     var inset: CGFloat = 22
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let parts = item.history(adder: item.addedBy.map { WorkChecklist.displayCreator($0, peers: peers).label })
@@ -700,7 +699,7 @@ struct ItemHistoryCaption: View {
                 Label(parts.joined(separator: "\n"), systemImage: symbol)
             }
             .font(.caption2)
-            .foregroundStyle(Color(nsColor: scheme == .dark ? Palette.historyOnDark : Palette.historyOnLight))
+            .foregroundStyle(Color(nsColor: Palette.history))
             .padding(.leading, inset)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isStaticText)

@@ -12,26 +12,47 @@ struct ChecklistBoardPane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("I have time").font(.title.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 if model.board.entries.isEmpty {
+                    title
+                    BoardLilies().frame(maxWidth: 560).padding(.trailing, -20).frame(maxWidth: .infinity, alignment: .trailing)
                     Text("Nothing needs you right now.").font(.title3).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
                 } else {
-                    ForEach(ChecklistColour.allCases, id: \.self) { colour in
-                        let entries = model.board.entries(colour)
-                        // An empty area keeps its place and next to no room.
-                        ChecklistColourLabel(colour: colour, isEmpty: entries.isEmpty)
-                            .accessibilityAddTraits(.isHeader)
-                        ForEach(entries) { ChecklistBoardCard(model: model, entry: $0) }
+                    // The lilies stand beside the title and the labels down to the first card, so they cost it no room.
+                    let first = ChecklistColour.allCases.firstIndex { !model.board.entries($0).isEmpty } ?? 0
+                    HStack(alignment: .top, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            title
+                            Spacer(minLength: 0)
+                            ForEach(ChecklistColour.allCases.prefix(first + 1), id: \.self) { label($0) }
+                        }
+                        Spacer(minLength: 0)
+                        BoardLilies().frame(height: 130).padding(.trailing, -20)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    ForEach(Array(ChecklistColour.allCases.enumerated()), id: \.element) { index, colour in
+                        if index > first { label(colour) }
+                        ForEach(model.board.entries(colour)) { ChecklistBoardCard(model: model, entry: $0) }
                     }
                 }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .background(Color(.sRGB, red: 0.957, green: 0.949, blue: 0.937, opacity: 1))
+    }
+
+    private var title: some View {
+        Text("I have time").font(.title.weight(.semibold)).accessibilityAddTraits(.isHeader)
+    }
+
+    /// An empty area keeps its place and next to no room.
+    private func label(_ colour: ChecklistColour) -> some View {
+        ChecklistColourLabel(colour: colour, isEmpty: model.board.entries(colour).isEmpty).accessibilityAddTraits(.isHeader)
     }
 }
 
-/// A colour with its form and its words. Dark on the colour, so it reads the same on a dark and a light window.
+/// A colour with its form and its words.
 struct ChecklistColourLabel: View {
     let colour: ChecklistColour
     var isEmpty = false
@@ -151,7 +172,7 @@ private struct ChecklistBoardCard: View {
         if let rest = entry.words.rest { Text(rest).textSelection(.enabled) }
         VStack(alignment: .leading, spacing: 6) {
             Text("Step \(now + 1) of \(all.count)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(all[now]).font(.system(size: 15)).textSelection(.enabled)
+            Text(marked(all[now])).font(.system(size: 15)).textSelection(.enabled)
             HStack {
                 Button("Back") { step = now - 1 }
                     .disabled(now == 0)
@@ -160,6 +181,15 @@ private struct ChecklistBoardCard: View {
                     .disabled(now == all.count - 1)
                     .accessibilityLabel("Next step of \(entry.words.headline)")
             }
+        }
+    }
+
+    /// The names of buttons that agents write as `**Name**` are bold.
+    private func marked(_ text: String) -> AttributedString {
+        ChecklistWords.pieces(text).reduce(into: AttributedString()) { whole, piece in
+            var part = AttributedString(piece.text)
+            if piece.isBold { part.inlinePresentationIntent = .stronglyEmphasized }
+            whole += part
         }
     }
 
@@ -188,10 +218,10 @@ private struct ChecklistBoardCard: View {
                     .disabled(colour == entry.colour)
                 }
             } label: {
-                Label(entry.colour.title, systemImage: entry.colour.symbol)
+                Label("How urgent: \(entry.colour.title)", systemImage: entry.colour.symbol)
             }
             .fixedSize()
-            .accessibilityLabel("How much this needs you: \(entry.colour.title)")
+            .accessibilityLabel("How urgent: \(entry.colour.title)")
             if let light = item.light {
                 Text("set by \(name(light.by))").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
