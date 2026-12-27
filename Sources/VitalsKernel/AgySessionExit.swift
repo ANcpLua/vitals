@@ -116,7 +116,10 @@ public enum AgySessionExit {
         }
         let server = stopServer(home: home, agyPIDs: agyPIDs, agy: agy, wait: wait)
         if server == .stopped {
-            open.removeAll { $0.isSharedServer && signOut($0, mail) == .exited }
+            // A window that would not end is still there, whatever happened to its server.
+            open.removeAll { session in
+                session.isSharedServer && session.ownPID.map(processIsAlive) != true && signOut(session, mail) == .exited
+            }
         }
         return AllOutcome(closed: sessions.count - open.count, total: sessions.count, server: server)
     }
@@ -132,9 +135,15 @@ public enum AgySessionExit {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return .stillRunning }
-        let deadline = Date().addingTimeInterval(wait * 4)
-        while process.isRunning || processIsAlive(pid), Date() < deadline { usleep(100_000) }
-        if process.isRunning { process.terminate() }
+        // agy itself takes a second or two to start, and the server gets `wait` to go after it.
+        let latestAnswer = Date().addingTimeInterval(15)
+        while process.isRunning, Date() < latestAnswer { usleep(100_000) }
+        if process.isRunning {
+            process.terminate()
+        } else if process.terminationStatus == 0 {
+            let latestEnd = Date().addingTimeInterval(wait)
+            while processIsAlive(pid), Date() < latestEnd { usleep(100_000) }
+        }
         return processIsAlive(pid) ? .stillRunning : .stopped
     }
 

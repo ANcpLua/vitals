@@ -159,6 +159,11 @@ enum MenuInteractionChecks {
               closeAgy.currentTitle == "Closed \(chats.count) · server stopped" else {
             throw CommandError.failure("The second click did not close all agy chats: \(endedAgy), \(closeAgy.currentTitle).")
         }
+        // The last agents went with it: the line under the title says so, because the filter bar is gone.
+        let nobodyLeft = ClaudeSectionView(model: ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now), width: 674)
+        guard nobodyLeft.subviews.contains(where: { ($0 as? NSTextField)?.stringValue == "Closed \(chats.count) · server stopped" }) else {
+            throw CommandError.failure("With no agent left the menu does not say what Close all agy did.")
+        }
         ClaudeSectionView.closedAgyNote = nil
         // In the narrowest menu of two columns it still has room beside the cold buttons, with its question too.
         let narrow = ClaudeSectionView(model: model, width: 674)

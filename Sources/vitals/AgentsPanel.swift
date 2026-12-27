@@ -125,6 +125,9 @@ final class AgentsPanelModel: ObservableObject {
         guard let until = closeAgyArmedUntil, until > Date() else {
             closeAgyArmedUntil = Date().addingTimeInterval(5)
             closedAgyNote = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.1) { [weak self] in
+                if let until = self?.closeAgyArmedUntil, until <= Date() { self?.closeAgyArmedUntil = nil }
+            }
             return
         }
         closeAgyArmedUntil = nil

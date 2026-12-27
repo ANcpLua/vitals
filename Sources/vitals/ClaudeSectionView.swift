@@ -429,6 +429,10 @@ final class ClaudeSectionView: NSView {
             Self.closedAgyNote = nil
             applyFilterBar()
             needsLayout = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.1) { [weak self] in
+                self?.applyFilterBar()
+                self?.needsLayout = true
+            }
             return
         }
         closeAgyArmedUntil = nil
@@ -439,7 +443,7 @@ final class ClaudeSectionView: NSView {
         endAllAgy(all) { [weak self] outcome in
             ClaudeSectionView.closedAgyNote = (outcome.title, Date().addingTimeInterval(60))
             self?.closingAgy = false
-            self?.applyFilterBar()
+            self?.apply()
             self?.needsLayout = true
         }
     }
@@ -447,7 +451,7 @@ final class ClaudeSectionView: NSView {
     private func apply() {
         let turns = model.rows.map { model.status($0) }.filter { !$0.turnText.isEmpty && !$0.isHosted }.map(\.turn)
         let counts = Dictionary(grouping: turns, by: { $0 })
-        sessionsDetail.stringValue = model.rows.isEmpty ? "none running" : ClaudeSessionsSnapshot.Turn.summaryOrder.compactMap { turn in
+        sessionsDetail.stringValue = model.rows.isEmpty ? activeAgyNote ?? "none running" : ClaudeSessionsSnapshot.Turn.summaryOrder.compactMap { turn in
             counts[turn].map { "\($0.count) \(turn.rawValue)" }
         }.joined(separator: " · ")
         sessionsDetail.toolTip = sessionsDetail.stringValue
@@ -458,6 +462,11 @@ final class ClaudeSectionView: NSView {
         copyAllButton.toolTip = "Copy all \(model.rows.count) agents, cold ones too, with transcript paths"
         applyFilterBar()
         needsLayout = true
+    }
+
+    /// What Close all agy did, for a minute. With no agent left there is no filter bar, and the line above it says it.
+    private var activeAgyNote: String? {
+        Self.closedAgyNote.flatMap { $0.until > Date() ? $0.text : nil }
     }
 
     private func applyFilterBar() {
@@ -508,11 +517,11 @@ final class ClaudeSectionView: NSView {
         closeColdButton.setAccessibilityValue(closeColdButton.currentTitle)
 
         let askingAgy = (closeAgyArmedUntil ?? .distantPast) > Date()
-        let agyNote = (Self.closedAgyNote?.until ?? .distantPast) > Date() ? Self.closedAgyNote?.text : nil
+        let agyNote = activeAgyNote
         let agyTitle = closingAgy ? "closing…" : agyNote ?? model.closeAllAgyTitle(asking: askingAgy)
         closeAgyButton.setContent(symbol: nil, title: agyTitle)
-        closeAgyButton.accentTone = askingAgy ? .amber : .neutral
-        closeAgyButton.isActive = askingAgy
+        closeAgyButton.accentTone = askingAgy ? .amber : agyNote != nil ? .mint : .neutral
+        closeAgyButton.isActive = askingAgy || agyNote != nil
         closeAgyButton.isEnabled = !closingAgy && agyNote == nil
         closeAgyButton.isHidden = !hasRows || (model.agySessions.isEmpty && agyNote == nil && !closingAgy)
         closeAgyButton.setAccessibilityValue(agyTitle)
