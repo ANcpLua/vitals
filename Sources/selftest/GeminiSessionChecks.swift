@@ -129,7 +129,8 @@ private func checkAgyWindows() {
             guard flock(handle.fileDescriptor, LOCK_EX | LOCK_NB) == 0 else { fail("could not lock \(chat)") }
             return handle
         }
-        /// Waits for input that never comes.
+        /// Waits for input that never comes. Not with `/bin/sh`: it goes on as another program, and for up to 3 ms
+        /// meanwhile nobody can read its arguments, by which a server is known (red on CI, 2026-12-27).
         func start(_ path: String, _ arguments: [String] = [], out: FileHandle = .nullDevice, error: FileHandle = .nullDevice) throws -> Int32 {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
@@ -210,10 +211,10 @@ private func checkAgyWindows() {
         let c = "cccccccc-3333-4333-8333-cccccccccccc", d = "dddddddd-4444-4444-8444-dddddddddddd", e = "eeeeeeee-5555-4555-8555-eeeeeeeeeeee"
         let f = "ffffffff-6666-4666-8666-ffffffffffff", g = "99999999-7777-4777-8777-999999999999", h = "88888888-9999-4999-8999-888888888888"
         let i = "77777777-8888-4888-8888-777777777777"
-        let named = try start("/bin/sh", ["-c", "read line", "agy", "server", "run"], out: try lock(c))
+        let named = try start("/bin/bash", ["-c", "read line", "agy", "server", "run"], out: try lock(c))
         let full = try start("/bin/cat", out: try lock(d), error: try lock(e))
-        let remote = try start("/bin/sh", ["-c", "read line", "agy", "remote-control", "serve"], out: try lock(g))
-        let hub = try start("/bin/sh", ["-c", "read line", "agy", "--hub"], out: try lock(i))
+        let remote = try start("/bin/bash", ["-c", "read line", "agy", "remote-control", "serve"], out: try lock(g))
+        let hub = try start("/bin/bash", ["-c", "read line", "agy", "--hub"], out: try lock(i))
         let alone = try start("/bin/cat", out: try lock(f))
         // One that only the file names, while the command of another server says so too.
         let filed = try start("/bin/cat", out: try lock(h))
