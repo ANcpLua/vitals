@@ -302,12 +302,13 @@ final class SketchPadView: NSView {
     }
 }
 
-/// One item on the paper. A press selects a shape.
-@MainActor
+/// One item on the paper. A press selects a shape. AppKit declares an accessibility element's methods without
+/// an actor and calls them on the main thread, so the class has none either and its answers take the main actor.
 private final class SketchPadElement: NSAccessibilityElement {
     private weak var paper: SketchPadView?
     private let index: Int
 
+    @MainActor
     init(paper: SketchPadView, index: Int) {
         self.paper = paper
         self.index = index
@@ -318,10 +319,14 @@ private final class SketchPadElement: NSAccessibilityElement {
         setAccessibilityValue(paper.pad.selected == index ? "selected" : "")
     }
 
-    override func accessibilityFrame() -> NSRect { paper?.frame(of: index) ?? .zero }
+    override func accessibilityFrame() -> NSRect {
+        MainActor.assumeIsolated { [paper, index] in paper?.frame(of: index) ?? .zero }
+    }
 
     override func accessibilityPerformPress() -> Bool {
-        paper?.pad.select(index)
-        return paper?.pad.selected == index
+        MainActor.assumeIsolated { [paper, index] in
+            paper?.pad.select(index)
+            return paper?.pad.selected == index
+        }
     }
 }
