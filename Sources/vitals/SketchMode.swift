@@ -80,7 +80,11 @@ final class SketchMode: NSObject {
     private let store: SketchStore
     private let photoSource: any SketchPhotoSource
     private(set) var state = SketchState.off {
-        didSet { if state != oldValue { onStatusChange?() } }
+        didSet {
+            guard state != oldValue else { return }
+            onStatusChange?()
+            pad?.show(state)
+        }
     }
     var onStatusChange: (@MainActor () -> Void)?
     private var mouse: SketchMouse?
@@ -96,6 +100,9 @@ final class SketchMode: NSObject {
     /// Counts the pictures begun, so that an answer meant for an earlier one is dropped.
     private var session = 0
     private var finishing = false
+    /// The window behind the launcher's button. A right drag that begins on its paper belongs to it.
+    private var pad: SketchPadPanel?
+    private var drawsOnPad = false
 
     init(store: SketchStore = SketchStore(), photoSource: any SketchPhotoSource = LootpovSketchPhotoSource()) {
         self.store = store
@@ -103,16 +110,23 @@ final class SketchMode: NSObject {
         super.init()
     }
 
-    /// The launcher button says whether Sketch is on, and a press switches it. The menu stays open, so that
-    /// the menu itself can be drawn on.
+    /// The launcher button opens the pad, and says whether drawing on the screen is on.
     static func slice(state: @escaping @MainActor () -> SketchState, press: @escaping @MainActor () -> Void) -> LauncherSlice {
         LauncherSlice(id: "sketch") {
             LauncherEntry(id: "sketch", name: "Sketch", caption: "Sketch", face: .symbol("pencil"),
-                          status: .sketch(state()), keepsMenuOpen: true, open: press)
+                          status: .sketch(state()), open: press)
         }
     }
 
-    /// The Sketch button in the Vitals menu, and Control+Option+H.
+    /// The Sketch button in the Vitals menu.
+    func togglePad() {
+        let pad = pad ?? SketchPadPanel(toggleDrawing: { [weak self] in self?.toggle() })
+        self.pad = pad
+        pad.show(state)
+        pad.toggle()
+    }
+
+    /// Control+Option+H, and Draw on Screen on the pad.
     func toggle() {
         guard state != .on else {
             offPressed(nil)
@@ -212,15 +226,18 @@ final class SketchMode: NSObject {
             refresh()
             bar?.orderFrontRegardless()
         case .begin(let place):
-            guard !finishing, let index = panels.firstIndex(where: { $0.holds(place) }) else { return }
+            drawsOnPad = pad?.rightPressed(NSPoint(x: place.x, y: place.y)) == true
+            guard !drawsOnPad, !finishing, let index = panels.firstIndex(where: { $0.holds(place) }) else { return }
             stroke = (index, [panels[index].local(place)], pen.color)
             bar?.say(SketchText.hint)
             refresh()
         case .extend(let place):
+            if drawsOnPad { pad?.rightDragged(NSPoint(x: place.x, y: place.y)) }
             guard let screen = stroke?.screen else { return }
             stroke?.points.append(panels[screen].local(place))
             panels[screen].canvas.live = stroke.map { ($0.points, $0.color) }
         case .end:
+            if drawsOnPad { pad?.rightReleased() }
             endStroke()
         }
     }

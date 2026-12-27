@@ -434,7 +434,7 @@ extension LauncherStatus {
     /// The menu's button says whether Sketch is on, as a mark and in words.
     public static func sketch(_ state: SketchState) -> LauncherStatus {
         switch state {
-        case .off: LauncherStatus(.off, "off, draw on the screen")
+        case .off: LauncherStatus(.off, "off, opens the sketch pad")
         case .blocked: LauncherStatus(.off, "off, could not take the right mouse button")
         case .on: LauncherStatus(.good, "on, the right mouse button draws")
         }
