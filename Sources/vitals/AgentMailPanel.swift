@@ -713,7 +713,7 @@ private struct AgentMailBrowser: View {
                     Text("Questions · \(questions.pending.count)").tag("questions")
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 330)
                 Spacer()
-                Toggle("Keep on top", isOn: $pinned)
+                Toggle(WindowLock.label, isOn: $pinned)
                     .onChange(of: pinned) { _, value in setPinned(value) }
                 Button {
                     if model.showingQuestions { model.refreshRoster(); model.readInbox() }

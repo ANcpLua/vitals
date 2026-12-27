@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+- **One name for the same button.** Alexander found that buttons for the same action had different names from window to window. What the buttons do is unchanged.
+  - **Show in Finder** in place of Reveal, Reveal in Finder and Open Archive (now **Show archive in Finder**).
+  - **Copy path** in place of Copy log, which always copied the path, and of Copy Path. **Copy folder path** in place of Copy Folder.
+  - **Copy all** in place of COPY ALL, **Check again** in place of Re-check now, **Lock window in front** in place of Keep on top, **Close N cold** in place of Close N, **Turn off** in place of Off in Sketch, **Open System Settings** in place of Open Settings in the clipboard.
+  - **docs/architecture.yml** is the only source of the names. `scripts/test_catalog.py` stops the build when a button has a name that is not in it.
+  - **Not proven yet:** the renamed buttons on the installed app.
 - **The guard ends a wild window after two minutes, not sometimes after four.** Its check failed twice in one CI run on 2026-12-26 and passed in the next. The window was held to its share all the time, only its end came late. The guard is not switched on yet.
   - **A little saved counted as recovery.** A pause ends with 36 ms in the purse. If the first pause had begun a little below zero and the guard then looked a second or more late, the two minutes began again.
   - **The end could reach nobody.** It could fall into one of the short turns in which no window is held, and then the two minutes began again as well.
