@@ -546,7 +546,7 @@ reads best on the dark ground of a picture without a photo, and a stroke keeps t
 A colour has no meaning of its own: the text names it as a word.
 
 **The sketch pad.** The **Sketch** button in the menu opens a window of paper that stays open until it is
-closed. **Arrow** (A) and **Right angle** (R) put an orange shape on it; what you draw is pink. The right mouse button moves a shape by its
+closed. **Arrow** (A) and **Right angle** (R) put a glowing yellow shape on it; what you draw is pink. The right mouse button moves a shape by its
 lines and draws on empty paper; the left one also moves a shape, and moves the window by empty paper. The
 white dot at the end of the selected shape turns it and changes its length. Scrolling or pinching over a
 shape, **Bigger** (+) and **Smaller** (−) change its size without a largest one, the arrow keys move it and

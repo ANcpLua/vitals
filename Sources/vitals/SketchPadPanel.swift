@@ -248,7 +248,15 @@ final class SketchPadView: NSView {
         SketchCanvas.ground.setFill()
         bounds.fill()
         for item in pad.items {
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
             item.color.nsColor.setStroke()
+            if item.kind != .stroke {
+                let glow = NSShadow()
+                glow.shadowColor = item.color.nsColor
+                glow.shadowBlurRadius = 9
+                glow.set()
+            }
             for line in item.lines {
                 let path = NSBezierPath()
                 path.lineWidth = 3.5
