@@ -234,12 +234,13 @@ private func checkAgyWindows() {
 
         // Close all: the chat with a process of its own ends, then `agy server stop` ends the server with the chat that
         // had no window, which agent-mail signs out. The stand-in for agy notes its arguments and ends the server.
-        let server = try start("/bin/cat"), single = try start("/bin/cat", out: try lock(f)), asked = home.root.appendingPathComponent("asked")
+        let j = "66666666-aaaa-4aaa-8aaa-666666666666"
+        let server = try start("/bin/cat"), single = try start("/bin/cat", out: try lock(j)), asked = home.root.appendingPathComponent("asked")
         try Data(#"{"pid":\#(server)}"#.utf8).write(to: home.sharedServerURL)
         let agy = home.root.appendingPathComponent("agy")
         try "#!/bin/sh\necho \"$*\" >> '\(asked.path)'\nkill \(server)\n".write(to: agy, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: agy.path)
-        let everyone = [GeminiSession(environment: .antigravity, sessionId: f, pid: single, status: .idle),
+        let everyone = [GeminiSession(environment: .antigravity, sessionId: j, pid: single, status: .idle),
                         GeminiSession(environment: .antigravity, sessionId: a, pid: server, status: .working, isSharedServer: true)]
         let kept = AgySessionExit.endAll([everyone[1]], home: home, agyPIDs: [server, single], mail: mail, agy: nil, wait: 0.2)
         guard kept.server == .stillRunning, alive(server), alive(single) else { fail("without agy the server must be said to run on: \(kept)") }
