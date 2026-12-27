@@ -28,6 +28,11 @@
   - **Test queue.** **For you** shows one invented question then, and Alexander's own mail stays out of the window. **Reply** to it ticks nobody.
   - **Unchanged:** `vitals mail-queue` and the relay's tool print what they printed.
   - **Checks.** `menu-overflow-selftest` holds the rows, the mailbox with **Reply** and the keyboard. Proven on the installed `d2e1a88` on 2026-12-27 at 19:42 with real clicks on the test queue: twelve mails one after another, **Remove** and **Undo**, the archive, **Reply**, **Message @agent**, a begun text over closing and opening, a low window and Escape. One click, the first one after a restart, opened nothing. **Not proven yet:** what that click met, and whether it is the fault Alexander saw.
+- **White lilies on I have time.** Alexander found the board warm and asked for white lilies. They are drawn in code (`BoardLilies.swift`), stand beside the title, larger when nothing needs you, do not move, and VoiceOver passes over them.
+  - **The window Progress checklists is always light,** on a dark Mac too, with a warm ground under the board. Alexander chose the light picture.
+  - **Ready** is the new name of yellow, which was **Would help** and left open who helps whom. The value `yellow` stays in the CLI.
+  - **How urgent** stands in front of the colour on a card, so it says what the menu sets.
+  - **No raw asterisks.** `**Name**` in a step is bold, and the headline has no marks. **Raw** shows the text as it is.
 - **Five faults that showed in use.** Neon read the code and found them.
   - **Transcripts: agy chats stay apart.** All chats on the shared `agy` server have its process, so Vitals took them for one chat and listed their transcripts together. Now the conversation decides there. Chats that were mixed already come apart with the next scan. No file leaves the ledger; that of a chat that is gone stays in the old entry.
   - **MCP servers: Probe tools now ends.** A server that said nothing held the probe for ever. Now it says so after 25 seconds.

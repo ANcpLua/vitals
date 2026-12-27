@@ -51,6 +51,8 @@ final class ChecklistPanel: NSPanel {
             defer: false
         )
         title = "Progress checklists"
+        // Light also on a dark Mac: warm paper for "I have time", and the lists beside it do not switch with it.
+        appearance = NSAppearance(named: .aqua)
         model.isBeingRead = { [weak self] in self?.isKeyWindow == true }
         isReleasedWhenClosed = false
         hidesOnDeactivate = false

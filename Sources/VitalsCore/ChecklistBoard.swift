@@ -7,7 +7,7 @@ public enum ChecklistColour: String, Codable, Sendable, CaseIterable {
     public var title: String {
         switch self {
         case .red: "We are stuck"
-        case .yellow: "Would help"
+        case .yellow: "Ready"
         case .green: "If you like"
         }
     }
@@ -93,9 +93,10 @@ public struct ChecklistWords: Encodable, Sendable, Equatable {
 
     public init(text: String, short: String? = nil) {
         let plain = Self.plain(ChecklistArchive.stripHumanPrefix(text))
-        let (before, steps) = Self.steps(in: plain)
-        let first = Self.firstSentence(of: before.isEmpty ? steps.first ?? plain : before)
-        let headline = short ?? Self.cut(first)
+        let (start, steps) = Self.steps(in: plain)
+        let before = Self.unmarked(start)
+        let first = Self.firstSentence(of: before.isEmpty ? Self.unmarked(steps.first ?? plain) : before)
+        let headline = short.map(Self.unmarked) ?? Self.cut(first)
         // Behind "Human:" agents go on in lower case.
         self.headline = headline.prefix(1).uppercased() + headline.dropFirst()
         self.steps = steps
@@ -125,7 +126,7 @@ public struct ChecklistWords: Encodable, Sendable, Equatable {
     /// A list's title for Alexander.
     public static func title(_ list: WorkChecklist) -> String {
         if let short = list.short { return short }
-        let plain = plain(list.title)
+        let plain = unmarked(plain(list.title))
         return plain.isEmpty ? list.title : plain
     }
 
@@ -138,6 +139,15 @@ public struct ChecklistWords: Encodable, Sendable, Equatable {
         let clean = result.trimmingCharacters(in: .whitespacesAndNewlines)
         return clean.isEmpty ? text : clean
     }
+
+    /// The text in pieces, without the marks of Markdown for bold and code. A `**` without its other half stays.
+    public static func pieces(_ text: String) -> [(text: String, isBold: Bool)] {
+        let parts = text.replacingOccurrences(of: "`", with: "").components(separatedBy: "**")
+        guard !parts.count.isMultiple(of: 2) else { return [(parts.joined(separator: "**"), false)] }
+        return parts.enumerated().map { ($1, !$0.isMultiple(of: 2)) }.filter { !$0.0.isEmpty }
+    }
+
+    private static func unmarked(_ text: String) -> String { pieces(text).map(\.text).joined() }
 
     /// `1. … 2. …`, also in one line. The numbers have to count up from 1, so a date makes no step.
     private static func steps(in text: String) -> (before: String, steps: [String]) {

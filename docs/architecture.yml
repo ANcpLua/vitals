@@ -135,7 +135,7 @@ features:
     key: ⌃⇧I
     shows: a mark only while something is red
     window: ChecklistPanel
-    files: [ChecklistBoardViews.swift]
+    files: [ChecklistBoardViews.swift, BoardLilies.swift]
     cli: [checklist board]
   clipboard:
     name: Clipboard
@@ -494,6 +494,12 @@ actions:
     uses:
       - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Do it with me")'}
 
+  how_urgent:
+    label: "How urgent: and the colour's words"
+    does: opens the menu that sets an item's colour
+    uses:
+      - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Label("How urgent: \(entry.colour.title)"'}
+
   step:
     label: Back, Next
     does: shows the step before or after, one at a time
@@ -709,7 +715,7 @@ look:
     coral: broken or refused
     blue: neither good nor bad, such as a plain button, or a session that is watched
     secondary: off, or less important text
-    historyOnDark, historyOnLight: when and by whom a checklist item was added
+    history: when and by whom a checklist item was added
   tones:
     file: Sources/VitalsCore/Launcher.swift
     type: LauncherStatus.Tone
@@ -777,7 +783,7 @@ words:
   "@human": {means: Alexander's mailbox}
   "Human:": {means: the start of a checklist item that waits for Alexander}
   I have time: {means: "every open Human: item, from all checklists, sorted by how much it needs Alexander", before: Waiting for you}
-  red, yellow, green: {means: "an open Human: item holds up named work, would help, or is for when Alexander likes"}
+  red, yellow, green: {means: "an open Human: item holds up named work, is ready and waits only for Alexander, or is for when they like"}
   slice: {means: a built-in feature with its button and window}
   adapter: {means: a feature as a small program outside the app's code}
 
