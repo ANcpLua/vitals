@@ -319,17 +319,23 @@ public enum GeminiSessionStore {
         return parsed
     }
 
+    /// The server that `daemon/cli-server.json` names; nil when it is not running.
+    private static func filedServer(home: GeminiHome, agyPIDs: [Int32]) -> (pid: Int32, startedAt: Date)? {
+        guard let data = try? Data(contentsOf: home.sharedServerURL),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pid = (object["pid"] as? NSNumber)?.int32Value, pid > 1, agyPIDs.contains(pid) else { return nil }
+        let started = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
+        return (pid, started > 0 ? Date(timeIntervalSince1970: started) : .distantPast)
+    }
+
+    /// The server that `agy server stop` ends.
+    static func filedServerPID(home: GeminiHome, agyPIDs: [Int32]) -> Int32? { filedServer(home: home, agyPIDs: agyPIDs)?.pid }
+
     /// The shared local servers among the running `agy` processes, by pid: those whose command says so, and the one
     /// that `daemon/cli-server.json` names, which comes first. The file alone is not enough: it can be gone or old
     /// while the server lives, and a second home can have a server of its own.
     private static func sharedServers(home: GeminiHome, agyPIDs: [Int32]) -> [(pid: Int32, startedAt: Date)] {
-        var servers: [(pid: Int32, startedAt: Date)] = []
-        if let data = try? Data(contentsOf: home.sharedServerURL),
-           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let pid = (object["pid"] as? NSNumber)?.int32Value, agyPIDs.contains(pid) {
-            let started = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
-            servers.append((pid, started > 0 ? Date(timeIntervalSince1970: started) : .distantPast))
-        }
+        var servers = filedServer(home: home, agyPIDs: agyPIDs).map { [$0] } ?? []
         for pid in agyPIDs where pid != servers.first?.pid {
             let arguments = ProcessArguments.read(pid) ?? []
             // `--hub` and `acp` are no server for windows, but they host many chats in one process as well.
