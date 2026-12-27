@@ -53,7 +53,7 @@ extension LauncherStatus {
 
     /// No count: something that Alexander could do is no debt. Only a standstill marks the button.
     public static func board(stuck: Bool) -> LauncherStatus {
-        stuck ? LauncherStatus(.attention, "we are stuck on something") : LauncherStatus(.neutral, "nothing is stuck")
+        stuck ? LauncherStatus(.bad, "we are stuck on something") : LauncherStatus(.neutral, "nothing is stuck")
     }
 
     /// The clipboard row's words without its name: counts, the hotkey, then what is wrong.

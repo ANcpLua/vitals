@@ -83,7 +83,7 @@ func runChecklistBoardChecks() {
         expect(ChecklistWords(list.items[0]).headline == "Pick a tree", "the sentence for Alexander is not what they read")
         try list.edit(item: ids[0], text: "Human: choose the tree", actor: agent, date: during)
         expect(list.items[0].draft == nil && list.items[0].short == nil && list.items[0].why == "The saw is here"
-               && ChecklistWords(list.items[0]).headline == "choose the tree",
+               && ChecklistWords(list.items[0]).headline == "Choose the tree",
                "a new wording kept the draft or the old sentence, or lost what it is good for")
         try list.ask(ChecklistAsk(why: ""), item: ids[0], actor: agent)
         expect(list.items[0].why == nil && list.items[0].minutes == 5, "an empty text took nothing away, or too much")
@@ -106,7 +106,7 @@ func runChecklistBoardChecks() {
         _ = watch.update([ring])
         try ring.add("Human: sign. Then send it", actor: agent)
         let quiet = WaitingWatch.notice(for: watch.update([ring]))
-        expect(quiet?.rings == false && quiet?.title == "If you like" && quiet?.message == "sign · Test agent · Trip",
+        expect(quiet?.rings == false && quiet?.title == "If you like" && quiet?.message == "Sign · Test agent · Trip",
                "a green item rings, or reads \(quiet?.message ?? "nothing")")
         let pack = ring.items[0].id, sign = ring.items[1].id
         try ring.ask(ChecklistAsk(colour: .red, blocks: [pack]), item: sign, open: [pack, sign], actor: other)
@@ -124,7 +124,7 @@ func runChecklistBoardChecks() {
         expect(words.headline == "Try the new button" && words.steps == ["Open the menu.", "Press Board, and look."]
                && words.rest == "It should be quick:" && words.hints.isEmpty, "the words are \(words)")
         let dated = ChecklistWords(text: "Human: come on 12. June or 1. July")
-        expect(dated.steps.isEmpty && dated.headline == "come on 12. June or 1. July" && dated.rest == nil, "a date became a step: \(dated)")
+        expect(dated.steps.isEmpty && dated.headline == "Come on 12. June or 1. July" && dated.rest == nil, "a date became a step: \(dated)")
         expect(ChecklistWords(text: "Human: merge PR 60 for @cloud-17 at 1a2b3c4").hints.count == 3, "a headline only agents can read gave no hint")
         expect(ChecklistWords(text: "Human: Rule: x").headline.isEmpty == false, "a text of a tag alone has no words")
         var held = try WorkChecklist(title: WorkChecklist.heldMailTitle, workspace: "", actor: agent)

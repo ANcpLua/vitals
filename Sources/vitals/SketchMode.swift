@@ -685,7 +685,7 @@ final class SketchBar: NSPanel {
         undo = NSButton(title: "Undo", target: target, action: #selector(SketchMode.undoPressed(_:)))
         clear = NSButton(title: "Clear", target: target, action: #selector(SketchMode.clearPressed(_:)))
         done = NSButton(title: "Done", target: target, action: #selector(SketchMode.donePressed(_:)))
-        off = NSButton(title: "Off", target: target, action: #selector(SketchMode.offPressed(_:)))
+        off = NSButton(title: "Turn off", target: target, action: #selector(SketchMode.offPressed(_:)))
         settings = NSButton(title: "Open System Settings", target: target, action: #selector(SketchMode.settingsPressed(_:)))
         let size = SketchBar.size
         let area = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)

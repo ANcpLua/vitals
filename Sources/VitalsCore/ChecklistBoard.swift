@@ -95,7 +95,9 @@ public struct ChecklistWords: Encodable, Sendable, Equatable {
         let plain = Self.plain(ChecklistArchive.stripHumanPrefix(text))
         let (before, steps) = Self.steps(in: plain)
         let first = Self.firstSentence(of: before.isEmpty ? steps.first ?? plain : before)
-        headline = short ?? Self.cut(first)
+        let headline = short ?? Self.cut(first)
+        // Behind "Human:" agents go on in lower case.
+        self.headline = headline.prefix(1).uppercased() + headline.dropFirst()
         self.steps = steps
         // What the headline says already is not said again below it.
         let left = before.hasPrefix(headline) ? before.dropFirst(headline.count).drop { ".:".contains($0) } : before[...]

@@ -6,6 +6,7 @@ registry entries, clipboard contents, transcripts and checklist data on the Mac.
 
 | Task | Start here |
 | --- | --- |
+| Name a button, window or term, choose its look or where a file goes | [Architecture and catalog](docs/architecture.yml), the only source for names: change it there first, or `scripts/test_catalog.py` stops the build |
 | Start or resume multi-step work | [Progress checklist skill](skills/vitals-checklist/SKILL.md) |
 | Find or register a credential | [Credential registry skill](skills/vitals-keys/SKILL.md) |
 | Install on a new Mac, restore a registry or configure provider checks | [Setup and recovery](docs/agent-setup.md) |

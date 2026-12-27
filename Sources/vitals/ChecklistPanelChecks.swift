@@ -273,7 +273,7 @@ extension ChecklistPanel {
         guard let shownList = model.lists.first(where: { $0.id == list }), let item = shownList.items.first(where: { $0.id == early }) else {
             throw CommandError.failure("The panel lost the item for the board.")
         }
-        try expect(model.text(item, in: shownList) == "water the beds", "Alexander reads \(model.text(item, in: shownList)).")
+        try expect(model.text(item, in: shownList) == "Water the beds", "Alexander reads \(model.text(item, in: shownList)).")
         model.raw = true
         try expect(model.text(item, in: shownList) == "Human: water the beds", "Raw does not show the text as it is written.")
         model.raw = false

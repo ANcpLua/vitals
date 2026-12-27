@@ -166,7 +166,8 @@ private struct ChecklistBoardCard: View {
     @ViewBuilder
     private var actions: some View {
         HStack(spacing: 12) {
-            if let help = ChecklistHelp(with: item, in: list), let getHelp = model.getHelp {
+            // Not while the text is about to change.
+            if entry.draft == nil, let help = ChecklistHelp(with: item, in: list), let getHelp = model.getHelp {
                 Button("Do it with me") { getHelp(help) }
                     .help("Opens Message agents with an agent that goes through this with you. Nothing is sent yet.")
                     .accessibilityLabel("Do it with me: \(entry.words.headline)")
@@ -192,7 +193,7 @@ private struct ChecklistBoardCard: View {
             .fixedSize()
             .accessibilityLabel("How much this needs you: \(entry.colour.title)")
             if let light = item.light {
-                Text("set by \(name(light.by))").font(.caption).foregroundStyle(.secondary)
+                Text("set by \(name(light.by))").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
         }
         if model.handingBack == item.id {
@@ -221,12 +222,13 @@ private struct ChecklistBoardCard: View {
     /// Small: which list it is from, and who wrote it when.
     private var source: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Button(model.title(list)) { model.selection = .list(list.id) }
-                .buttonStyle(.link)
-                .font(.caption)
-                .lineLimit(model.raw ? 3 : 1)
-                .multilineTextAlignment(.leading)
-                .help("Show this checklist")
+            // A link button centres its second line.
+            Button { model.selection = .list(list.id) } label: {
+                Text(model.title(list)).font(.caption).foregroundStyle(.link)
+                    .lineLimit(model.raw ? nil : 1).multilineTextAlignment(.leading)
+            }
+            .buttonStyle(.plain)
+            .help("Show this checklist")
             ItemHistoryCaption(item: item, peers: model.peers, inset: 0)
             if model.raw {
                 Text("Item \(item.id)" + (item.blocks.map { " · blocks \($0.joined(separator: ", "))" } ?? ""))

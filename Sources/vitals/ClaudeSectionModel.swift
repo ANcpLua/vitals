@@ -295,7 +295,7 @@ struct ClaudeSectionModel: Equatable {
     }
 
     /// A non-detached Claude Code session waiting on a cold prompt cache: its next turn would read
-    /// its whole context again at full price. Clean mode tucks these behind `+N cold` / `Close N`.
+    /// its whole context again at full price. Clean mode tucks these behind `+N cold` / `Close N cold`.
     func isCold(_ row: AgentSessionRow) -> Bool {
         guard case .claude(let session, _) = row.subject,
               !isDetachedWorker(row),
@@ -365,7 +365,7 @@ struct ClaudeSectionModel: Equatable {
         return attached
     }
 
-    /// Primary transcript path (if any) for quick Copy log / Reveal actions.
+    /// Primary transcript path (if any) for quick Copy path / Show in Finder actions.
     func primaryTranscriptPath(for row: AgentSessionRow) -> String? {
         transcriptGroup(for: row)?.current?.path
     }

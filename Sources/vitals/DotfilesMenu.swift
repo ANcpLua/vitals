@@ -85,7 +85,7 @@ final class DotfilesMenu: NSObject, NSMenuDelegate {
             menu.addItem(.label(result.line, color: result.passed ? Palette.mint : Palette.amber))
         }
         if !results.isEmpty { menu.addItem(.separator()) }
-        let refresh = NSMenuItem(title: checking ? "Checking..." : "Check Again",
+        let refresh = NSMenuItem(title: checking ? "Checking…" : "Check again",
                                  action: #selector(check), keyEquivalent: "")
         refresh.target = self
         refresh.isEnabled = !checking

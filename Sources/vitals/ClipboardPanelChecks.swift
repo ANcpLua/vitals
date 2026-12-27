@@ -534,7 +534,7 @@ enum ClipboardPanelChecks {
         }
 
         // The way without a copy: behind the More menu and a second click.
-        guard panel.moreButton.numberOfItems == 2, panel.moreButton.item(at: 1)?.title == "Clear History Without Export…",
+        guard panel.moreButton.numberOfItems == 2, panel.moreButton.item(at: 1)?.title == "Clear history without export…",
               panel.confirmDeleteButton.isHiddenOrHasHiddenAncestor else {
             throw CommandError.failure("Clearing without a copy must sit in the More menu, off the default path.")
         }

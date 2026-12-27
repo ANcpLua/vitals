@@ -31,7 +31,7 @@ func runLauncherChecks() {
     expect(LauncherStatus.checklists(open: 2) == LauncherStatus(.neutral, "2 open lists")
                && LauncherStatus.checklists(open: 1).text == "1 open list" && LauncherStatus.checklists(open: 2).badge == nil,
            "the checklists button says more than how many lists are open")
-    expect(LauncherStatus.board(stuck: false).badge == nil && LauncherStatus.board(stuck: true).badge == "!",
+    expect(LauncherStatus.board(stuck: false).badge == nil && LauncherStatus.board(stuck: true).tone == .bad,
            "the button I have time counts, or hides that somebody is stuck")
 
     let present = KeyStatus(entry: KeyEntry(name: "one", storage: .reference("vault")), presence: .present,
