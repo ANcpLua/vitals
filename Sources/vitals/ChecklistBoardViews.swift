@@ -50,6 +50,7 @@ struct ChecklistColourLabel: View {
     }
 }
 
+@MainActor
 private extension ChecklistColour {
     var ground: Color {
         switch self {
