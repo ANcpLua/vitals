@@ -234,7 +234,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         typing.start()
         // An update restarts Vitals, which closes every window. Message agents comes back where it was, with
         // what was begun in it.
-        if AgentMailPanel.wasLeftOpen(in: .standard) { mailWindow().restoreIfLeftOpen() }
+        if AgentMailPanel.wasLeftOpen(in: .standard) {
+            mailWindow().restoreIfLeftOpen(sinceLastKey: TypingWatch.secondsSinceKeyAnywhere())
+        }
         refresh()
         Task { [weak self] in
             while !Task.isCancelled {
