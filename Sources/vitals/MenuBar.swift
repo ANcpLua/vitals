@@ -468,7 +468,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         claudeView = view
         let screen = statusItem.button?.window?.screen ?? NSScreen.main
-        view.boardLimit = MenuFit.boardLimit(screenHeight: screen?.visibleFrame.height ?? 800,
+        view.boardLimit = MenuFit.boardLimit(screenHeight: Double(screen?.visibleFrame.height ?? 800),
                                              above: topRow.frame.height + view.frame.height)
         view.add(to: menu, options: options, scrolled: scrolled)
         menu.addItem(.separator())
