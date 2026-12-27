@@ -599,8 +599,9 @@ final class AgentMailPanel: NSPanel {
         // The list draws the mailbox from its own model, so that a letter typed above redraws no row of it.
         inboxWatch = model.$inbox.sink { [weak mail] rows in mail?.inbox = rows }
         mail.reply = { [weak model] row in
-            model?.beginReply(row)
-            model?.resumesTyping = true
+            guard let model, !model.sending else { return }
+            model.beginReply(row)
+            model.resumesTyping = true
         }
         contentView = makeContentView()
         center()
