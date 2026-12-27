@@ -164,8 +164,8 @@ features:
   sketch:
     name: Sketch
     caption: Sketch
-    window: none, the button switches it on and off and the menu stays open
-    files: [SketchMode.swift, SketchCommand.swift]
+    window: SketchPadPanel, titled Sketch pad. Control+Option+H draws on the screen without it
+    files: [SketchPadPanel.swift, SketchMode.swift, SketchCommand.swift]
     cli: [sketch]
   agents:
     name: Agents
@@ -204,6 +204,7 @@ actions:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy", accessibility: "Copy full agent details"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "", accessibility: "Copy agent details"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'copiedFlash ? "Copied" : "Copy"'}
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Copy"'}
 
   copy_named:
     label: Copy + what
@@ -276,6 +277,7 @@ actions:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove")'}
       - {window: Mail queue, file: MailQueuePanel.swift, code: 'removeTitle = "Remove"'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'NSButton(title: "Remove"'}
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Remove"'}
 
   delete:
     label: Delete + what is lost
@@ -291,6 +293,7 @@ actions:
       - {window: Clipboard, file: ClipboardPanel.swift, code: '"Clear history"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Clear search"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Clear"'}
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Clear"'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: '"Clear history without export…"'}
 
   undo:
@@ -538,6 +541,33 @@ actions:
     does: sets how much the history keeps
     uses:
       - {window: Clipboard, file: ClipboardPanel.swift, code: '"Keep \(limit.title.lowercased())"'}
+
+  add_shape:
+    label: the shape's name
+    does: puts the shape on the paper of the sketch pad
+    uses:
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Arrow"'}
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Right angle"'}
+
+  shape_size:
+    label: Smaller, Bigger
+    does: changes the size of the selected shape
+    uses:
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Smaller"'}
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Bigger"'}
+
+  lock_position:
+    label: Lock position
+    does: keeps the window where it stands. Its size can still be changed. Another action than lock_window and lock_panel
+    uses:
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'NSButton(title: "Lock position"'}
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'alternateTitle = "Position locked"'}
+
+  draw_on_screen:
+    label: Draw on screen
+    does: switches drawing with the right mouse button on and off, as Control+Option+H does
+    uses:
+      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'NSButton(title: "Draw on screen"'}
 
   done:
     label: Done
