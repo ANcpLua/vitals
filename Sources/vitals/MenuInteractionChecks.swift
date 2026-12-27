@@ -1573,6 +1573,12 @@ enum MenuInteractionChecks {
               agentSub.items.contains(where: { $0.title.contains("Explore fixture") }) else {
             throw CommandError.failure("Transcripts submenu did not expose current, earlier and subagent .jsonl items.")
         }
+        // A tooltip covers the choices that open beside its item.
+        let files = agentSub.items.filter { $0.submenu != nil }
+        guard files.count == 3, files.allSatisfy({ $0.toolTip == nil && $0.submenu?.item(withTitle: "Show in Finder") != nil }),
+              files.first?.submenu?.items.first?.attributedTitle?.string.hasSuffix("22222222-2222-4222-8222-222222222222.jsonl") == true else {
+            throw CommandError.failure("A transcript file has a tooltip over its choices, or its choices do not show the path.")
+        }
         let emptyModel = ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now)
         guard !transcriptsMenu.update(model: emptyModel) else {
             throw CommandError.failure("TranscriptsMenu.update should request re-render when transcripts disappear.")
@@ -1758,6 +1764,10 @@ enum MenuInteractionChecks {
         guard let row = menu.items.first(where: { ($0.view as? MenuListRowContent)?.rowLabel == "fixture" }), let choices = row.submenu,
               let words = row.view as? MenuListRowContent else {
             throw CommandError.failure("The MCP server of this check has no row with choices.")
+        }
+        // A click recognizer of its own takes the click that opens the choices.
+        guard row.view?.gestureRecognizers.isEmpty == true else {
+            throw CommandError.failure("The MCP server's view takes the click that opens its choices.")
         }
         for (title, after) in [("✓ ~", "disabled"), ("○ ~ · disabled", "enabled"), ("✓ ~", "disabled")] {
             // What AppKit does when the choices open.
