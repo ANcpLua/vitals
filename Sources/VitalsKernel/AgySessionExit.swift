@@ -31,10 +31,11 @@ public enum AgySessionExit {
         }
     }
 
-    /// One shell line that resumes the Antigravity conversation in its folder.
-    public static func resumeCommand(_ session: GeminiSession) -> String {
+    /// One shell line that resumes the Antigravity conversation in its folder. `--server` fails when no server runs
+    /// (`agy help`, 2026-12-27), so after **Close all agy** the line goes without it, and agy's own setting decides.
+    public static func resumeCommand(_ session: GeminiSession, serverStopped: Bool = false) -> String {
         func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let base = session.isSharedServer
+        let base = session.isSharedServer && !serverStopped
             ? "agy --server --resume \(quoted(session.sessionId))"
             : "agy --resume \(quoted(session.sessionId))"
         if let cwd = session.cwd, !cwd.isEmpty {

@@ -319,7 +319,7 @@ struct ClaudeSectionModel: Equatable {
     }
 
     /// The commands that open the closed chats again, one line each.
-    var agyResumeCommands: String { agySessions.map(AgySessionExit.resumeCommand).joined(separator: "\n") }
+    var agyResumeCommands: String { agySessions.map { AgySessionExit.resumeCommand($0, serverStopped: true) }.joined(separator: "\n") }
 
     /// The cold ones that Clean leaves out. An agent without a name waits for a role, cold or not, and a main agent
     /// stays while somebody works for it.

@@ -278,6 +278,7 @@ private func checkAgySessionExit() {
     )
     guard AgySessionExit.resumeCommand(standalone) == #"cd '/Users/example/it'\''s here' && agy --resume 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'"#,
           AgySessionExit.resumeCommand(shared) == #"cd '/Users/example/repo' && agy --server --resume 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'"#,
+          AgySessionExit.resumeCommand(shared, serverStopped: true) == "cd '/Users/example/repo' && agy --resume '\(shared.sessionId)'",
           AgySessionExit.resumeCommand(noCwd) == #"agy --resume 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'"# else {
         fail("AgySessionExit.resumeCommand mismatch: \(AgySessionExit.resumeCommand(standalone))")
     }
