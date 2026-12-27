@@ -121,8 +121,10 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   seconds: then it comes to the front with the keyboard in its text. The window says what it did in
   the log, when it opens and when it returns, and again 2 and 8 seconds later, without any text:
   `log show --last 5m --predicate 'subsystem == "dev.ancplua.vitals" AND category == "message-window"'`.
-  On 2026-12-27 at 19:50 the installed app wrote there after a restart that the window was key and
-  the text had the keyboard; a letter typed then was not tried. On 2026-12-26 at 07:22 a click and seven typed characters meant
+  A window of the selftest writes nothing there (since 2026-12-27); before, the gate that runs ahead
+  of an install left lines of its own, so compare a line's process number with `pgrep -x vitals`.
+  On 2026-12-27 at 19:50 the installed app, by its process number, wrote there after a restart that
+  the window was key and the text had the keyboard; a letter typed then was not tried. On 2026-12-26 at 07:22 a click and seven typed characters meant
   for **Message agents** went to a Finder window that covered it. The first character was a space,
   which opens Quick Look there, the letters moved Finder's selection, and a private document of
   Alexander's very likely opened as a preview. Before a proof types, it clicks the window's title
