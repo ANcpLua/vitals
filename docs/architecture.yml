@@ -149,14 +149,8 @@ features:
     name: Message agents
     caption: Messages
     window: AgentMailPanel
-    files: [AgentMailPanel.swift, AgentMailBridge.swift, AgentMailObservation.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift]
-    cli: [poll-status, human-key]
-  mail-queue:
-    name: Mail queue
-    caption: Mail queue
-    window: MailQueuePanel
-    files: [MailQueuePanel.swift, MailRetractCenter.swift, MailContactReader.swift, MailQueueCommand.swift]
-    cli: [mail-queue]
+    files: [AgentMailPanel.swift, MailQueuePanel.swift, AgentMailBridge.swift, AgentMailObservation.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift, MailRetractCenter.swift, MailContactReader.swift, MailQueueCommand.swift]
+    cli: [poll-status, human-key, mail-queue]
   transcripts:
     name: Transcripts
     caption: Transcripts
@@ -219,8 +213,8 @@ actions:
     does: the same as Copy, in a window that has several things to copy
     symbol: as for copy
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Copy text"'}
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Copy reopen command"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Copy text"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Copy reopen command"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Copy the command that resumes this session"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Copied: paste it in a terminal"'}
       - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Copy relay passphrase"'}
@@ -284,7 +278,7 @@ actions:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove (move to Downloads)"'}
       - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Remove (move to Downloads)"'}
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove")'}
-      - {window: Mail queue, file: MailQueuePanel.swift, code: 'removeTitle = "Remove"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'removeTitle = "Remove"'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'NSButton(title: "Remove"'}
       - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Remove"'}
 
@@ -309,7 +303,7 @@ actions:
     label: Undo
     does: takes the last step back
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: 'undoTitle = "Undo"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'undoTitle = "Undo"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Undo"'}
 
   exit:
@@ -357,7 +351,7 @@ actions:
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Message", accessibility: "Message"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'Label("Message"'}
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Message \(mail.recipient)"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Message \(mail.recipient)"'}
 
   send:
     label: Send
@@ -370,7 +364,7 @@ actions:
     label: Reply
     does: answers the mail it stands on
     uses:
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("Reply")'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'MailQueueButton("Reply"'}
 
   cancel:
     label: Cancel
@@ -395,7 +389,7 @@ actions:
     symbol: arrow.clockwise
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'FlashLabel(text: "Refresh")'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: '"Refresh inbox"'}
+      - {window: Message agents, file: AgentMailPanel.swift, code: '"Refresh agents and mail"'}
 
   check_again:
     label: Check again
@@ -408,13 +402,12 @@ actions:
   lock_window:
     label: Lock window in front
     does: keeps the window in front of other apps
-    symbol: lock.open, locked lock.fill. Message agents has a checkbox
-    key: ⌘L in Mail queue
+    symbol: lock.open, locked lock.fill
+    key: ⌘L in Message agents
     type: WindowLock
     not: [Keep on top, Pin]
     uses:
-      - {window: Mail queue, file: ../VitalsCore/WindowLock.swift, code: '"Lock window in front"'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle(WindowLock.label'}
+      - {window: Message agents, file: ../VitalsCore/WindowLock.swift, code: '"Lock window in front"'}
 
   lock_panel:
     label: Lock panel open
@@ -433,7 +426,7 @@ actions:
     label: Show all, or Show all + what where it is not plain
     does: takes a filter off
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Show all mail"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Show all mail"'}
       - {window: Message agents, file: AgentQuestionsView.swift, code: '"Show all questions"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Show all", accessibility: "Show all agents"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Show all (\(store.section.rows.count))"'}
@@ -632,14 +625,14 @@ actions:
     label: Show the whole long message
     does: loads the text that is left out
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: '"Show the whole long message"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: '"Show the whole long message"'}
 
   archive:
     label: Show the archive, Show the queue
     does: turns the window to the archive and back
     uses:
-      - {window: Mail queue, file: MailQueuePanel.swift, code: 'showArchiveTitle = "Show the archive"'}
-      - {window: Mail queue, file: MailQueuePanel.swift, code: 'showQueueTitle = "Show the queue"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'showArchiveTitle = "Show the archive"'}
+      - {window: Message agents, file: MailQueuePanel.swift, code: 'showQueueTitle = "Show the queue"'}
 
   register:
     label: Create example keys.json, Restore saved registry, Test local credentials

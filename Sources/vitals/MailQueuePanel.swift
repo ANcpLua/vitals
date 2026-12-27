@@ -49,6 +49,20 @@ final class MailQueueModel: ObservableObject {
     var isInView: @MainActor () -> Bool = { true }
 
     @Published private(set) var queue = MailQueue.empty
+    /// What the list draws: the mail as it is now, or for a moment as it was. New mail comes in at the top and
+    /// read mail leaves, and each moved the rows under a pointer that was about to press one: the click then met
+    /// another mail, or the one that was selected already, and seemed to do nothing (2026-12-27).
+    @Published private(set) var drawn = MailQueue.empty
+    /// How long the rows stay where they are after the pointer moved over them or a mail was selected.
+    private let hold: Duration
+    private var heldUntil = ContinuousClock.now
+    private var settling: Task<Void, Never>?
+    /// Alexander's own mailbox, which stands above the mail between agents. The window fills it.
+    @Published var inbox: [AgentMailModel.InboxRow] = []
+    /// Turns Compose to an answer to a mail in that mailbox.
+    var reply: @MainActor (AgentMailModel.InboxRow) -> Void = { _ in }
+    /// The roster's present name for the sender of a mail in that mailbox.
+    func senderName(_ row: AgentMailModel.InboxRow) -> String { currentName(row.message.from) ?? row.message.from }
     /// Alexander's archive: mail that ended chats left unread. Its mail is read only while the
     /// window shows the archive; the queue needs how much it holds.
     @Published private(set) var archive = MailArchive.empty
@@ -103,7 +117,7 @@ final class MailQueueModel: ObservableObject {
     /// - Parameter defaults: Where the lock is remembered.
     init(store: MailQueueStore, isTestQueue: Bool = false, remover: MailRemover? = nil,
          contacts: MailContactReader? = nil, currentName: @escaping @MainActor (String) -> String? = { _ in nil },
-         pause: Duration = .seconds(2), remembering defaults: UserDefaults = .standard,
+         pause: Duration = .seconds(2), hold: Duration = .seconds(3), remembering defaults: UserDefaults = .standard,
          writePasteboard: @escaping @MainActor (String) -> Void = { text in
              NSPasteboard.general.clearContents()
              NSPasteboard.general.setString(text, forType: .string)
@@ -114,6 +128,7 @@ final class MailQueueModel: ObservableObject {
         self.contacts = contacts
         self.currentName = currentName
         self.pause = pause
+        self.hold = hold
         self.writePasteboard = writePasteboard
         self.defaults = defaults
         _lock = Published(initialValue: WindowLock(isLocked: defaults.bool(forKey: MailQueueModel.lockedKey)))
@@ -133,6 +148,33 @@ final class MailQueueModel: ObservableObject {
         return focus.map { current.only($0.inboxID) } ?? current
     }
 
+    /// The pointer moved over the list, or a mail was selected: its rows stay where they are for a moment.
+    func holdRows() {
+        heldUntil = .now + hold
+    }
+
+    /// Draws the mail as it is now, or once the rows are no longer held.
+    /// - Parameter atOnce: What Alexander pressed shows without waiting.
+    private func drawRows(atOnce: Bool = false) {
+        guard isOpen else { return }
+        if atOnce || drawn.isEmpty || ContinuousClock.now >= heldUntil {
+            settling?.cancel()
+            settling = nil
+            if atOnce { heldUntil = .now }
+            let current = shown
+            if drawn != current { drawn = current }
+        } else if settling == nil, drawn != shown {
+            settling = Task { [weak self] in
+                while let until = self?.heldUntil, ContinuousClock.now < until {
+                    try? await Task.sleep(until: until, clock: .continuous)
+                    guard !Task.isCancelled else { return }
+                }
+                self?.settling = nil
+                self?.drawRows()
+            }
+        }
+    }
+
     /// The archive as the window lists it, without the removed mail whose time for Undo is over.
     var shownArchive: MailArchive { archive.current(at: now) }
 
@@ -149,6 +191,7 @@ final class MailQueueModel: ObservableObject {
         showsArchive = on
         selection = nil
         if on { focus = nil } else { archive = .empty }
+        drawRows(atOnce: true)
         Task { await reload() }
     }
 
@@ -200,6 +243,9 @@ final class MailQueueModel: ObservableObject {
         archive = .empty
         archiveCount = nil
         queue = .empty
+        settling?.cancel()
+        settling = nil
+        drawn = .empty
         opened = nil
         openedLeft = false
         fullTexts = [:]
@@ -217,6 +263,7 @@ final class MailQueueModel: ObservableObject {
         if focus != nil { showArchive(false) }
         guard focus != self.focus else { return }
         self.focus = focus
+        drawRows(atOnce: true)
         if let selection, !shown.mails.contains(where: { $0.id == selection }) { self.selection = nil }
     }
 
@@ -255,6 +302,8 @@ final class MailQueueModel: ObservableObject {
         if let opened, !openedLeft, opened.place == .removed, !MailRemoval.canUndo(opened, now: now) {
             openedLeft = true
         }
+        // What changed while the rows were held, or only with the time, comes into the list now.
+        defer { drawRows(atOnce: problem != nil) }
         guard let result else { return }
         switch result {
         case .success(let snapshot):
@@ -303,7 +352,13 @@ final class MailQueueModel: ObservableObject {
     private func openSelection() {
         notice = nil
         openedLeft = false
+        holdRows()
         opened = selection.flatMap { id in listed.first { $0.id == id } }
+        // A held row can be of a mail that left meanwhile: it opens as it was and says so.
+        if opened == nil, !showsArchive, let left = drawn.mails.first(where: { $0.id == selection }) {
+            opened = left
+            openedLeft = true
+        }
         findContact()
     }
 
@@ -406,6 +461,7 @@ final class MailQueueModel: ObservableObject {
             self.announce(MailRemoval.sentence(of: outcome, for: mail))
             // Busy until the list knows it, so that the button never offers the same thing twice.
             await self.reloadToTheEnd()
+            self.drawRows(atOnce: true)
             self.removalBusy = nil
         }
     }
@@ -426,6 +482,7 @@ final class MailQueueModel: ObservableObject {
             guard let self else { return }
             self.announce(MailRemoval.sentence(of: restored.outcome, for: mail))
             await self.reloadToTheEnd()
+            self.drawRows(atOnce: true)
             self.removalBusy = nil
             // Mail to a web chat is back under a new ID: the selection follows it there.
             if let back = restored.back, back != mail.id, self.selection == mail.id,
@@ -467,66 +524,43 @@ extension QueuedMail.Place {
     }
 }
 
-/// The feature as the menu sees it: the launcher button with its count, and the window, which
-/// exists only while it is open.
+/// The mail between agents as the menu sees it: what the **Messages** button counts, and the list for its window.
 @MainActor
 final class MailQueueFeature {
     private let url: URL
     private let isTestQueue: Bool
-    private var panel: MailQueuePanel?
     private var summary = MailQueueSummary.empty
     private var unavailable: String?
     private var broken: String?
     private var counting = false
-    private let unseen: Bool
     private let remover: MailRemover
-    private let contacts: MailContactReader?
-    /// Opens Message agents with a line about a mail, for its recipient, or for nobody on a test queue.
+    private let contacts: MailContactReader
+    /// Turns Compose to a mail's recipient with a line about the mail, or to nobody on a test queue.
     var write: (@MainActor (AgentMailPeer?, String) -> Void)?
 
     var onStatusChange: (@MainActor () -> Void)?
     /// The roster's present name for a name a mail was sent under.
     var currentName: @MainActor (String) -> String? = { _ in nil }
 
-    /// - Parameter unseen: True makes the window transparent and leaves the application in front
-    ///   where it is, without a saved frame; the checks use it.
-    /// - Parameter remover: What takes a mail back, or nil for the Mac's agent-mail. A test queue
-    ///   gets agent-mail on its own folder and a center the relay link does not know, so nothing
-    ///   invented reaches the Mac's mailbox or the relay.
-    init(configuration: (url: URL, isTest: Bool) = MailQueueStore.configured(), unseen: Bool = false,
-         remover: MailRemover? = nil) {
+    /// A test queue gets agent-mail on its own folder and a center the relay link does not know, so nothing
+    /// invented reaches the Mac's mailbox or the relay.
+    init(configuration: (url: URL, isTest: Bool) = MailQueueStore.configured()) {
         url = configuration.url
         isTestQueue = configuration.isTest
-        self.unseen = unseen
-        if let remover {
-            self.remover = remover
-            contacts = nil
-        } else if configuration.isTest {
+        if configuration.isTest {
             let folder = configuration.url.deletingLastPathComponent()
             let waiting = MailRetractionStore(url: folder.appendingPathComponent("mail-retractions.json"))
-            self.remover = MailRemover(mail: AgentMailClient(state: folder), center: MailRetractCenter(store: waiting))
+            remover = MailRemover(mail: AgentMailClient(state: folder), center: MailRetractCenter(store: waiting))
             contacts = MailContactReader(client: AgentMailClient(state: folder))
         } else {
-            self.remover = MailRemover()
+            remover = MailRemover()
             contacts = MailContactReader()
         }
     }
 
-    var slice: LauncherSlice {
-        LauncherSlice(id: "mail-queue") { [weak self] in
-            guard let self else { return nil }
-            return LauncherEntry(
-                id: "mail-queue", name: "Mail queue", caption: "Mail queue", face: .symbol("tray.full.fill"),
-                status: .mailQueue(summary, unavailable: unavailable, broken: broken, testQueue: isTestQueue)
-            ) { [weak self] in self?.open() }
-        }
+    var status: LauncherStatus {
+        .mailQueue(summary, unavailable: unavailable, broken: broken, testQueue: isTestQueue)
     }
-
-    var isOpen: Bool { panel?.isVisible == true }
-    /// The open window's model, for the checks.
-    var openModel: MailQueueModel? { isOpen ? panel?.model : nil }
-    /// Whether the feature still holds a window.
-    var holdsWindow: Bool { panel != nil }
 
     /// Counts the queue for the button when the menu opens. It reads no mail text, keeps no
     /// connection, and nothing runs between two menus.
@@ -556,231 +590,15 @@ final class MailQueueFeature {
         }
     }
 
-    /// Opens the window on all mail, or brings it to the front.
-    func open() {
-        show(nil)
-    }
-
-    /// Opens the window on one chat's mail: what waits for it and what it asked.
-    func open(for peer: AgentMailPeer) {
-        show(MailQueueModel.Focus(peer))
-    }
-
-    func close() {
-        panel?.close()
-    }
-
-    private func show(_ focus: MailQueueModel.Focus?) {
-        let panel = panel ?? makePanel()
-        self.panel = panel
-        panel.model.show(only: focus)
-        panel.open(activating: !unseen)
-    }
-
-    private func makePanel() -> MailQueuePanel {
-        let names = currentName
+    /// The list for the window. It reads nothing before the window opens.
+    func makeModel() -> MailQueueModel {
         let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: isTestQueue, remover: remover,
-                                   contacts: contacts, currentName: names)
+                                   contacts: contacts, currentName: currentName)
         let isTestQueue = isTestQueue
         model.write = { [weak self] mail, peer in
             self?.write?(isTestQueue ? nil : peer, MailContact.reference(to: mail))
         }
-        let panel = MailQueuePanel(model: model, autosave: !unseen)
-        if unseen { panel.alphaValue = 0 }
-        panel.onClosed = { [weak self, weak panel] in
-            // AppKit still uses the window in the call that closes it.
-            Task { @MainActor [weak self, weak panel] in
-                guard let self, let panel, self.panel === panel, !panel.isVisible else { return }
-                self.panel = nil
-            }
-        }
-        return panel
-    }
-}
-
-@MainActor
-final class MailQueuePanel: NSPanel {
-    let model: MailQueueModel
-    var onClosed: (@MainActor () -> Void)?
-
-    init(model: MailQueueModel, autosave: Bool = true) {
-        self.model = model
-        super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 540),
-            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        title = model.isTestQueue ? "Mail queue · test queue" : "Mail queue"
-        isReleasedWhenClosed = false
-        hidesOnDeactivate = false
-        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        contentMinSize = NSSize(width: 640, height: 360)
-        center()
-        if autosave { setFrameAutosaveName("MailQueuePanel") }
-        model.isInView = { [weak self] in self?.isInView == true }
-        level = MailQueuePanel.level(for: model.lock)
-        model.lockChanged = { [weak self] lock in self?.level = MailQueuePanel.level(for: lock) }
-    }
-
-    /// Unlocked, the window lies among the other applications' windows, and a click in one of them
-    /// covers it. Locked, it floats above them as the clipboard panel does, until it is closed.
-    static func level(for lock: WindowLock) -> NSWindow.Level {
-        lock.isLocked ? .floating : .normal
-    }
-
-    override var canBecomeKey: Bool { true }
-
-    // MARK: Keyboard
-
-    /// Marks the view that holds the mail's text, so that the window knows it among other texts.
-    static let textIdentifier = NSUserInterfaceItemIdentifier("mailQueue.text")
-
-    /// Where the keyboard is, from what has it in a window that is or is not the key window.
-    static func keyboardPlace(isKey: Bool, responder: NSResponder?) -> MailQueueModel.KeyboardPlace {
-        guard isKey else { return .elsewhere }
-        if responder is NSTableView { return .list }
-        if (responder as? NSView)?.identifier == textIdentifier { return .text }
-        return .elsewhere
-    }
-
-    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        // The keyboard went to a view by a key or a click: nothing is owed to a pressed button any more.
-        if responder is NSView { keyboardWish = nil }
-        let made = super.makeFirstResponder(responder)
-        noteKeyboardPlace()
-        return made
-    }
-
-    /// Where the keyboard goes when a button is pressed while it has the keyboard and then leaves
-    /// the window. macOS leaves the keyboard with no view then: after Space on **Remove** no
-    /// frame was to be seen on the Mac, and Tab began at the list again (2026-12-26).
-    enum KeyboardHeir: Equatable {
-        /// The button with this title, once it is in the window.
-        case button(String)
-        case text
-        case list
-    }
-
-    private var keyboardWish: (heir: KeyboardHeir, since: Date)?
-
-    /// A button was pressed while it had the keyboard.
-    func keyboardFollows(_ heir: KeyboardHeir) {
-        keyboardWish = (heir, Date())
-        grantKeyboardWish()
-    }
-
-    /// Gives the keyboard to the view a pressed button named, if it is in the window by now. A
-    /// button calls this when it arrives. A wish nothing answered within two seconds is dropped,
-    /// so that no later button takes the keyboard for a press long ago.
-    func grantKeyboardWish() {
-        guard keyboardWish != nil else { return }
-        // Buttons come and go inside a SwiftUI update: look once it is over.
-        Task { @MainActor [weak self] in
-            guard let self, let wish = self.keyboardWish else { return }
-            guard Date().timeIntervalSince(wish.since) < 2 else {
-                self.keyboardWish = nil
-                return
-            }
-            guard let view = self.view(for: wish.heir) else { return }
-            self.keyboardWish = nil
-            _ = self.makeFirstResponder(view)
-        }
-    }
-
-    private func view(for heir: KeyboardHeir) -> NSView? {
-        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
-        let all = contentView.map(views(in:)) ?? []
-        switch heir {
-        case .button(let title):
-            return all.first { view in
-                guard let button = view as? MailQueueKeyButton else { return false }
-                return button.title == title && button.canBecomeKeyView
-            }
-        case .text:
-            return all.first { $0.identifier == Self.textIdentifier }
-        case .list:
-            return all.first { $0 is NSTableView }
-        }
-    }
-
-    override func becomeKey() {
-        super.becomeKey()
-        noteKeyboardPlace()
-    }
-
-    override func resignKey() {
-        super.resignKey()
-        noteKeyboardPlace()
-    }
-
-    private func noteKeyboardPlace() {
-        // The keyboard can move inside a SwiftUI update, which must not publish: tell the model after it.
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let place = Self.keyboardPlace(isKey: self.isKeyWindow, responder: self.firstResponder)
-            if self.model.keyboard != place { self.model.keyboard = place }
-        }
-    }
-
-    func attachContentIfNeeded() {
-        if !(contentView is NSHostingView<MailQueueView>) {
-            contentView = NSHostingView(rootView: MailQueueView(model: model))
-        }
-    }
-
-    /// - Parameter activating: False leaves the application in front where it is; the checks use it.
-    func open(activating: Bool = true) {
-        attachContentIfNeeded()
-        model.onOpen()
-        guard activating else {
-            orderFront(nil)
-            return
-        }
-        makeKeyAndOrderFront(nil)
-        // A choice in the status menu can leave the other application active, and an unlocked
-        // panel sits at the normal level. Raise it once above that application's windows.
-        orderFrontRegardless()
-    }
-
-    override func close() {
-        let wasVisible = isVisible
-        model.onClose()
-        super.close()
-        if wasVisible { onClosed?() }
-        // Release the SwiftUI hosting graph after AppKit unwinds the closing event.
-        Task { @MainActor [weak self] in
-            guard let self, !self.isVisible else { return }
-            self.contentView = nil
-        }
-    }
-
-    override func cancelOperation(_ sender: Any?) {
-        close()
-    }
-
-    // An accessory app has no Edit menu to forward these shortcuts to the text.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
-            let key = event.charactersIgnoringModifiers
-            if key == "w" {
-                close()
-                return true
-            }
-            if key == "l" {
-                model.toggleLock()
-                return true
-            }
-            if let text = firstResponder as? NSTextView {
-                switch key {
-                case "a": text.selectAll(nil)
-                case "c": text.copy(nil)
-                default: return super.performKeyEquivalent(with: event)
-                }
-                return true
-            }
-        }
-        return super.performKeyEquivalent(with: event)
+        return model
     }
 }
 
@@ -791,9 +609,9 @@ struct MailQueueView: View {
     @ObservedObject var model: MailQueueModel
 
     var body: some View {
-        let shown = model.shown
+        let shown = model.drawn
         let archive = model.shownArchive
-        let nothing = model.showsArchive ? archive.isEmpty : shown.isEmpty
+        let nothing = model.showsArchive ? archive.isEmpty : shown.isEmpty && model.inbox.isEmpty
         VStack(alignment: .leading, spacing: 0) {
             header(shown, archive)
             Divider()
@@ -822,7 +640,7 @@ struct MailQueueView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
         }
-        .frame(minWidth: 640, minHeight: 360)
+        .frame(minWidth: 640, minHeight: 260)
     }
 
     /// The list's width: about two fifths of the window, between a width where a row still
@@ -848,7 +666,7 @@ struct MailQueueView: View {
                             .font(.headline)
                         Text(model.showsArchive
                             ? "agent-mail moves a chat's unread mail here a day after the chat ended. No chat reads it, and only you remove it."
-                            : "Your own mailbox is in Messages, and held mail is decided under I have time.")
+                            : "Held mail is decided under I have time.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -859,7 +677,6 @@ struct MailQueueView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("In this list: \(counts)")
                 }
-                MailQueueLockButton(lock: model.lock) { model.toggleLock() }
             }
             // The way to the archive and back. It stands in both views at the same place, and is
             // there only where agent-mail keeps an archive.
@@ -932,7 +749,7 @@ struct MailQueueView: View {
 
     @ViewBuilder
     private func list(_ shown: MailQueue, _ archive: MailArchive) -> some View {
-        if model.showsArchive ? archive.isEmpty : shown.isEmpty {
+        if model.showsArchive ? archive.isEmpty : shown.isEmpty && model.inbox.isEmpty {
             VStack(spacing: 6) {
                 if model.loaded, !awaitsArchive(archive) {
                     Image(systemName: model.showsArchive ? "archivebox" : "tray")
@@ -972,6 +789,16 @@ struct MailQueueView: View {
             .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .list && model.selection == nil, inset: 2))
         } else {
             List(selection: $model.selection) {
+                if !model.inbox.isEmpty {
+                    Section {
+                        ForEach(model.inbox.reversed()) { row in
+                            InboxRowView(row: row, sender: model.senderName(row))
+                                .tag(row.selectionID)
+                        }
+                    } header: {
+                        MailQueueHeading("For you · \(model.inbox.count)")
+                    }
+                }
                 ForEach(QueuedMail.Group.allCases, id: \.self) { group in
                     let mails = shown.mails(in: group)
                     if !mails.isEmpty {
@@ -1002,6 +829,9 @@ struct MailQueueView: View {
             }
             .listStyle(.inset)
             .accessibilityLabel("Mail on its way")
+            .onContinuousHover { phase in
+                if case .active = phase { model.holdRows() }
+            }
             // With a row selected, the row's colour says that the keyboard is in the list.
             .modifier(MailQueueKeyboardFrame(shown: model.keyboard == .list && model.selection == nil, inset: 2))
         }
@@ -1019,14 +849,78 @@ struct MailQueueView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let mail = model.opened {
+        if let row = model.inbox.first(where: { $0.selectionID == model.selection }) {
+            InboxDetailView(row: row, sender: model.senderName(row)) { model.reply(row) }
+        } else if let mail = model.opened {
             MailQueueDetailView(model: model, mail: mail, left: model.openedLeft)
         } else {
-            Text((model.showsArchive ? model.shownArchive.isEmpty : model.shown.mails.isEmpty) ? "" : "Select a mail to read it.")
+            Text((model.showsArchive ? model.shownArchive.isEmpty : model.drawn.mails.isEmpty && model.inbox.isEmpty) ? "" : "Select a mail to read it.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+extension AgentMailModel.InboxRow {
+    /// Under this the list selects the row, apart from the IDs of mail between agents.
+    var selectionID: String { "inbox|\(id.uuidString)" }
+}
+
+/// A mail in Alexander's own mailbox, as a row.
+private struct InboxRowView: View {
+    let row: AgentMailModel.InboxRow
+    let sender: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "person.crop.circle")
+                .frame(width: 18)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("@\(sender) → you")
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(row.message.text)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                if row.answered { MailQueueChip("replied") }
+                else if row.message.replyID != nil { MailQueueChip("wants an answer") }
+            }
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A mail in Alexander's own mailbox, opened.
+private struct InboxDetailView: View {
+    let row: AgentMailModel.InboxRow
+    let sender: String
+    let reply: @MainActor () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("@\(sender) → you")
+                .font(.headline)
+                .textSelection(.enabled)
+            Text(row.message.isRecord ? "agent-mail's own record" : "Unverified peer message")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Divider()
+            MailQueueTextView(text: row.message.text)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if row.answered {
+                Text("Replied").foregroundStyle(.secondary)
+            } else if !row.message.isRecord {
+                // agent-mail's own line has nobody behind it to answer.
+                MailQueueButton("Reply", help: "Turns the message above to an answer. Nothing is sent yet.",
+                                action: reply)
+            }
+        }
+        .padding(12)
     }
 }
 
@@ -1531,11 +1425,11 @@ struct MailQueueButton: View {
     /// What VoiceOver says after the title, where the title alone does not say what a press does.
     let help: String?
     /// Where the keyboard goes when a press with a key makes this button leave the window.
-    let heir: MailQueuePanel.KeyboardHeir?
+    let heir: AgentMailPanel.KeyboardHeir?
     let action: @MainActor () -> Void
 
     init(_ title: String, sizedFor titles: [String] = [], destructive: Bool = false, help: String? = nil,
-         keyboardGoesTo heir: MailQueuePanel.KeyboardHeir? = nil, action: @escaping @MainActor () -> Void) {
+         keyboardGoesTo heir: AgentMailPanel.KeyboardHeir? = nil, action: @escaping @MainActor () -> Void) {
         self.title = title
         self.titles = titles
         self.destructive = destructive
@@ -1578,7 +1472,7 @@ struct MailQueueButton: View {
         let title: String
         let destructive: Bool
         let help: String?
-        let heir: MailQueuePanel.KeyboardHeir?
+        let heir: AgentMailPanel.KeyboardHeir?
         let action: @MainActor () -> Void
 
         func makeCoordinator() -> Coordinator { Coordinator(action: action) }
@@ -1618,7 +1512,7 @@ struct MailQueueButton: View {
                 // A press with Space finds the keyboard on the button. Say where it goes before the
                 // action takes the button out of the window.
                 if let button = sender as? MailQueueKeyButton, let heir = button.heir,
-                   let panel = button.window as? MailQueuePanel, panel.firstResponder === button {
+                   let panel = button.window as? AgentMailPanel, panel.firstResponder === button {
                     panel.keyboardFollows(heir)
                 }
                 action()
@@ -1631,14 +1525,14 @@ struct MailQueueButton: View {
 /// draws its frame, and Space presses it.
 final class MailQueueKeyButton: NSButton {
     /// Where the keyboard goes when this button is pressed while it has it and then leaves.
-    var heir: MailQueuePanel.KeyboardHeir?
+    var heir: AgentMailPanel.KeyboardHeir?
 
     override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // The button that was pressed before this one came may have left the keyboard to it.
-        (window as? MailQueuePanel)?.grantKeyboardWish()
+        (window as? AgentMailPanel)?.grantKeyboardWish()
     }
 }
 
@@ -1682,7 +1576,7 @@ private struct MailQueueTextView: NSViewRepresentable {
         view.textContainerInset = NSSize(width: 0, height: 6)
         view.textContainer?.lineFragmentPadding = 0
         view.setAccessibilityLabel("Mail text")
-        view.identifier = MailQueuePanel.textIdentifier
+        view.identifier = AgentMailPanel.textIdentifier
         view.string = text
         return scroll
     }

@@ -43,7 +43,7 @@ enum AgentMailPanelChecks {
         let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory,
                                    database: MailDatabase(url: directory.appendingPathComponent("mail.sqlite")),
                                    sign: signer.sign)
-        let panel = AgentMailPanel(model: model)
+        let panel = AgentMailPanel(model: model, mail: noMail())
         guard panel.canBecomeKey, panel.contentView != nil else { throw CommandError.failure("Mail panel cannot accept input.") }
         model.refreshRoster()
         try wait { !model.listing }
@@ -175,7 +175,7 @@ enum AgentMailPanelChecks {
         model.send()
         try wait { !model.sending }
         model.draft = "Going to sleep. Work on without me and put what needs me on a Human line."
-        let panel = AgentMailPanel(model: model)
+        let panel = AgentMailPanel(model: model, mail: noMail())
         panel.alphaValue = 0
         defer { panel.close() }
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
@@ -203,6 +203,11 @@ enum AgentMailPanelChecks {
             names.append(name)
         }
         return names
+    }
+
+    /// Mail for a window that is checked for its message alone: there is no store, and nothing real is read.
+    static func noMail() -> MailQueueModel {
+        MailQueueModel(store: MailQueueStore(url: URL(fileURLWithPath: "/var/empty/mail.sqlite")))
     }
 
     /// Stands in for the Secure Enclave, whose prompt only Alexander can answer.
@@ -397,7 +402,7 @@ enum AgentMailPanelChecks {
         defer { scratch.remove() }
         func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3)) }
         AccessoryApplication.keyboardTurn()
-        let shown = AgentMailPanel(model: orphan, remembering: scratch.defaults)
+        let shown = AgentMailPanel(model: orphan, mail: noMail(), remembering: scratch.defaults)
         shown.restoreIfLeftOpen()
         guard !shown.isVisible else { throw CommandError.failure("Message agents appeared on start though it was never opened.") }
         shown.open()
@@ -405,7 +410,7 @@ enum AgentMailPanelChecks {
         guard shown.isKeyWindow else { throw CommandError.failure("Message agents did not get the keyboard when it was opened.") }
         // The process ends here in a real restart: no close() runs, and nothing takes the keyboard from the window.
         // It had the keyboard, but no text stood in it.
-        let empty = AgentMailPanel(model: orphan, remembering: scratch.defaults)
+        let empty = AgentMailPanel(model: orphan, mail: noMail(), remembering: scratch.defaults)
         empty.restoreIfLeftOpen()
         settle()
         guard empty.isVisible, !empty.isKeyWindow, shown.isKeyWindow, empty.contentView != nil else {
@@ -415,7 +420,7 @@ enum AgentMailPanelChecks {
         // Text stands in it, and it has the keyboard.
         try store.save(ComposeDraft(text: "Test body"))
         let typing = start()
-        let typed = AgentMailPanel(model: typing, remembering: scratch.defaults)
+        let typed = AgentMailPanel(model: typing, mail: noMail(), remembering: scratch.defaults)
         typed.restoreIfLeftOpen()
         settle()
         guard typed.isKeyWindow, let editor = typed.firstResponder as? NSTextView, editor.string == "Test body",
@@ -447,7 +452,7 @@ enum AgentMailPanelChecks {
         settle()
         guard !typed.isKeyWindow else { throw CommandError.failure("Another window did not take the keyboard in the self-test.") }
         typed.orderOut(nil)
-        let behind = AgentMailPanel(model: typing, remembering: scratch.defaults)
+        let behind = AgentMailPanel(model: typing, mail: noMail(), remembering: scratch.defaults)
         behind.restoreIfLeftOpen()
         settle()
         guard behind.isVisible, !behind.isKeyWindow, other.isKeyWindow else {
@@ -455,7 +460,7 @@ enum AgentMailPanelChecks {
         }
         other.close()
         behind.close()
-        let closed = AgentMailPanel(model: typing, remembering: scratch.defaults)
+        let closed = AgentMailPanel(model: typing, mail: noMail(), remembering: scratch.defaults)
         closed.restoreIfLeftOpen()
         guard !closed.isVisible else { throw CommandError.failure("A Message agents window that was closed returned after a restart.") }
         typing.draft = ""
@@ -479,16 +484,15 @@ enum AgentMailPanelChecks {
     /// conversations, and "Ignore agents on this Mac without a response for 60 min or more" drops agents
     /// quiet for an hour or longer, or with no visible activity unless they are live. Whoever a filter drops, and
     /// whoever can't be reached though it was active within the hour, stands under "Left out" with the reason.
-    /// **Mail queue** opens Compose for one agent. A quiet one is ticked with the filter still on, "All agents"
+    /// A mail's **Message** button turns the message to one agent. A quiet one is ticked with the filter still on, "All agents"
     /// leaves it out again, and a text that is begun stays.
     private static func checkWriteAboutMail(_ model: AgentMailModel) throws {
         guard let idle = model.peers.first(where: { $0.name == "idle" }),
               let first = model.peers.first(where: { $0.name == "first" }) else {
             throw CommandError.failure("The invented roster lost its agents.")
         }
-        model.showingInbox = true
         model.write(to: idle, beginning: "About a mail:\n\n")
-        guard !model.showingInbox, model.selection == ["idle"], model.skipQuiet, model.draft == "About a mail:\n\n",
+        guard model.selection == ["idle"], model.skipQuiet, model.draft == "About a mail:\n\n",
               !model.canSend, model.contact?.name == "idle", model.contact?.state == .wakes else {
             throw CommandError.failure("Compose did not open for the quiet agent of a mail: \(model.selection) \(String(describing: model.contact)).")
         }

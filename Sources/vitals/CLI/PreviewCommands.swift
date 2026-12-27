@@ -110,8 +110,6 @@ enum PreviewCommands {
                       calm ? LauncherStatus(.good, "holding · lid open · AC") : LauncherStatus(.off, "off")),
                 entry("mcp", "MCP servers", "MCP", .symbol("server.rack"), .servers(calm ? 5 : 0, tools: 62, probing: false)),
                 entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
-                      LauncherStatus(.neutral, "your mailbox, @human")),
-                entry("mail-queue", "Mail queue", "Mail queue", .symbol("tray.full.fill"),
                       .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2))),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),

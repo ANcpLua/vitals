@@ -8,6 +8,14 @@ import VitalsKernel
 // Runs inside menu-overflow-selftest, on an invented store; no real mail is read.
 @MainActor
 enum MailQueuePanelChecks {
+    /// The window with this mail. Its other half has an agent-mail that is not there, so nobody real is listed.
+    static func window(_ mail: MailQueueModel, agentMail: URL = URL(fileURLWithPath: "/var/empty/agent-mail")) -> AgentMailPanel {
+        let nowhere = URL(fileURLWithPath: "/var/empty")
+        return AgentMailPanel(model: AgentQuestionChecks.model(client: AgentMailClient(executable: agentMail, state: nowhere),
+                                                               directory: nowhere),
+                              mail: mail)
+    }
+
     /// How far the word of a drawn tag stands out from the tag's ground, as a contrast ratio: 1
     /// when the two cannot be told apart. The caller's word is a row of full blocks, so that its
     /// colour fills whole pixels and the measure does not depend on how thin letters are smoothed.
@@ -156,17 +164,17 @@ enum MailQueuePanelChecks {
     /// back the other way. It walks the window's key views, which is what Tab does in a key
     /// window; it presses no key, because a key reaches only a key window and a check's is none.
     /// With SwiftUI buttons this walk went from the list to the text and back (runner, 2026-12-25).
-    static func checkKeyboard(_ panel: MailQueuePanel, buttons titles: [String], inOrder: Bool) throws {
+    static func checkKeyboard(_ panel: AgentMailPanel, buttons titles: [String], inOrder: Bool) throws {
         func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
         let all = panel.contentView.map(views(in:)) ?? []
-        guard let table = all.first(where: { $0 is NSTableView }),
-              let text = all.first(where: { $0.identifier == MailQueuePanel.textIdentifier }) else {
+        guard let table = panel.mailList,
+              let text = all.first(where: { $0.identifier == AgentMailPanel.textIdentifier }) else {
             throw CommandError.failure("The mail queue window has no list or no mail text for the keyboard.")
         }
         // The way to the archive, or back from it, stands in the window's head like the lock: it is
         // one stop, wherever the walk comes by it.
-        let head = panel.model.showsArchive ? [MailQueueView.showQueueTitle]
-            : panel.model.archiveCount != nil ? [MailQueueView.showArchiveTitle] : []
+        let head = panel.mail.showsArchive ? [MailQueueView.showQueueTitle]
+            : panel.mail.archiveCount != nil ? [MailQueueView.showArchiveTitle] : []
         let buttons = all.compactMap { $0 as? MailQueueKeyButton }
         guard buttons.map(\.title).sorted() == (titles + head).sorted(), buttons.allSatisfy(\.canBecomeKeyView) else {
             throw CommandError.failure("The mail queue window's buttons are not the stops for Tab that it should have: \(buttons.map(\.title)).")
@@ -176,7 +184,7 @@ enum MailQueuePanelChecks {
                 throw CommandError.failure("The mail list does not take the keyboard.")
             }
             var stops: [String] = []
-            for _ in 0..<(titles.count + head.count + 8) {
+            for _ in 0..<(titles.count + head.count + 16) {
                 step()
                 let responder = panel.firstResponder
                 if responder === table { return stops }
@@ -200,10 +208,10 @@ enum MailQueuePanelChecks {
             let setting = NSApp.isFullKeyboardAccessEnabled ? "on" : "off"
             throw CommandError.failure("Tab does not go from the mail list through the mail's text, every button and the lock: forward \(forward), backward \(backward), with the macOS setting Keyboard navigation \(setting).")
         }
-        guard MailQueuePanel.keyboardPlace(isKey: true, responder: table) == .list,
-              MailQueuePanel.keyboardPlace(isKey: true, responder: text) == .text,
-              MailQueuePanel.keyboardPlace(isKey: true, responder: buttons.first) == .elsewhere,
-              MailQueuePanel.keyboardPlace(isKey: false, responder: table) == .elsewhere else {
+        guard AgentMailPanel.keyboardPlace(isKey: true, responder: table, list: table) == .list,
+              AgentMailPanel.keyboardPlace(isKey: true, responder: text, list: table) == .text,
+              AgentMailPanel.keyboardPlace(isKey: true, responder: buttons.first, list: table) == .elsewhere,
+              AgentMailPanel.keyboardPlace(isKey: false, responder: table, list: table) == .elsewhere else {
             throw CommandError.failure("The mail queue window does not know where the keyboard is.")
         }
     }
@@ -223,17 +231,17 @@ enum MailQueuePanelChecks {
         let url = try MailQueueFixture.write(to: root)
         func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
-        func open() -> MailQueuePanel {
+        func open() -> AgentMailPanel {
             let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true,
                                        pause: .milliseconds(40), remembering: scratch.defaults)
-            let panel = MailQueuePanel(model: model, autosave: false)
+            let panel = window(model)
             panel.alphaValue = 0
             model.isInView = { true }
             panel.open(activating: false)
             settle(0.3)
             return panel
         }
-        func lockButton(of panel: MailQueuePanel) throws -> MailQueueLockControl {
+        func lockButton(of panel: AgentMailPanel) throws -> MailQueueLockControl {
             guard let button = (panel.contentView.map(views(in:)) ?? []).compactMap({ $0 as? MailQueueLockControl }).first else {
                 throw CommandError.failure("The mail queue window has no lock button.")
             }
@@ -244,14 +252,14 @@ enum MailQueuePanelChecks {
         let panel = open()
         defer { panel.close() }
         let button = try lockButton(of: panel)
-        guard !panel.model.lock.isLocked, panel.level == .normal, button.state == .off, button.canBecomeKeyView,
+        guard !panel.mail.lock.isLocked, panel.level == .normal, button.state == .off, button.canBecomeKeyView,
               button.accessibilityRole() == .checkBox, button.accessibilityLabel() == WindowLock.label,
               button.accessibilityValueDescription() == unlocked.value, button.toolTip == WindowLock.toolTip else {
             throw CommandError.failure("The mail queue window must start unlocked among the other windows, with a labelled lock button that Tab reaches.")
         }
         button.performClick(nil)
         settle(0.2)
-        guard panel.model.lock.isLocked, panel.level == .floating, panel.isVisible, button.state == .on,
+        guard panel.mail.lock.isLocked, panel.level == .floating, panel.isVisible, button.state == .on,
               scratch.defaults.bool(forKey: MailQueueModel.lockedKey),
               button.accessibilityValueDescription() == locked.value, button.contentTintColor == .white else {
             throw CommandError.failure("The lock button must keep the mail queue window in front, say so and remember it.")
@@ -274,14 +282,14 @@ enum MailQueuePanelChecks {
         let again = open()
         defer { again.close() }
         let second = try lockButton(of: again)
-        guard again.model.lock.isLocked, again.level == .floating, second.state == .on,
+        guard again.mail.lock.isLocked, again.level == .floating, second.state == .on,
               second.accessibilityValueDescription() == locked.value else {
             throw CommandError.failure("A locked mail queue window must open locked again.")
         }
         // What Command-L calls: the window goes back among the others and stays open.
-        again.model.toggleLock()
+        again.mail.toggleLock()
         settle(0.2)
-        guard !again.model.lock.isLocked, again.level == .normal, again.isVisible, second.state == .off,
+        guard !again.mail.lock.isLocked, again.level == .normal, again.isVisible, second.state == .off,
               !scratch.defaults.bool(forKey: MailQueueModel.lockedKey),
               second.accessibilityValueDescription() == unlocked.value else {
             throw CommandError.failure("Unlocking must put the mail queue window back among the other windows and leave it open.")
@@ -340,29 +348,27 @@ enum MailQueuePanelChecks {
         }
         let record = Record()
 
-        // The button says nothing before the menu asks, then counts what no chat has read.
-        let feature = MailQueueFeature(configuration: (url, true), unseen: true)
+        // The Messages button says nothing before the menu asks, then counts what no chat has read.
+        let feature = MailQueueFeature(configuration: (url, true))
         feature.onStatusChange = { record.redraws += 1 }
-        guard let idle = feature.slice.entry(), idle.id == "mail-queue", idle.name == "Mail queue",
-              idle.caption == "Mail queue", idle.face == .symbol("tray.full.fill"),
-              idle.status.badge == nil, idle.status.text == "no mail on its way · test queue" else {
+        guard feature.status.badge == nil, feature.status.text == "no mail on its way · test queue" else {
             throw CommandError.failure("The mail queue button counted before the menu asked, or lost its name or icon.")
         }
         feature.refresh()
         try wait("the button's count") { record.redraws == 1 }
-        guard let counted = feature.slice.entry(), counted.status.tone == .neutral, counted.status.badge == "8",
-              counted.status.text == "8 not read · 1 not answered · 2 held for you · test queue" else {
-            throw CommandError.failure("The mail queue button does not count the invented queue: \(String(describing: feature.slice.entry()?.status)).")
+        guard feature.status.tone == .neutral, feature.status.badge == "8",
+              feature.status.text == "8 not read · 1 not answered · 2 held for you · test queue" else {
+            throw CommandError.failure("The mail queue button does not count the invented queue: \(feature.status).")
         }
         feature.refresh()
         settle(0.4)
         guard record.redraws == 1 else {
             throw CommandError.failure("An unchanged mail count redrew the launcher.")
         }
-        let absent = MailQueueFeature(configuration: (root.appendingPathComponent("absent/mail.sqlite"), false), unseen: true)
+        let absent = MailQueueFeature(configuration: (root.appendingPathComponent("absent/mail.sqlite"), false))
         absent.refresh()
-        try wait("the count of a missing store") { absent.slice.entry()?.status.tone == .off }
-        guard absent.slice.entry()?.status.text == "agent-mail has no mail store yet" else {
+        try wait("the count of a missing store") { absent.status.tone == .off }
+        guard absent.status.text == "agent-mail has no mail store yet" else {
             throw CommandError.failure("A Mac without agent-mail's store does not show the mail queue button as off.")
         }
 
@@ -372,15 +378,15 @@ enum MailQueuePanelChecks {
         let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true,
                                    currentName: { rosterNames[$0] },
                                    pause: .milliseconds(40), writePasteboard: { record.copied.append($0) })
-        let panel = MailQueuePanel(model: model, autosave: false)
+        let panel = window(model)
         panel.alphaValue = 0
         model.isInView = { true }
-        guard panel.title == "Mail queue · test queue", model.queue.isEmpty, !model.loaded else {
+        guard panel.title == "Message agents · test queue", model.queue.isEmpty, !model.loaded else {
             throw CommandError.failure("The mail queue window read its store before it was opened, or does not say that it shows a test queue.")
         }
         panel.open(activating: false)
         try wait("the first read") { model.loaded }
-        guard panel.isVisible, panel.contentView is NSHostingView<MailQueueView>, model.problem == nil,
+        guard panel.isVisible, model.problem == nil,
               model.shown.summary == MailQueueSummary(unread: 8, unanswered: 1, yours: 2),
               model.shown.mails.first?.sender == "@builder", model.opened == nil else {
             throw CommandError.failure("The open mail queue window does not list the invented queue: \(model.shown.summary.text), \(model.problem ?? "no problem").")
@@ -495,27 +501,81 @@ enum MailQueuePanelChecks {
             throw CommandError.failure("The closed mail queue window read its store.")
         }
 
-        // The feature opens the window for one chat, brings the whole queue back on its button,
-        // and lets go of the window once it closed.
-        feature.open(for: webChat)
-        guard feature.isOpen, let opened = feature.openModel, opened.focus == focus, opened.isTestQueue else {
-            throw CommandError.failure("The mail queue did not open for one web chat.")
-        }
-        try wait("the read of the window the feature opened") { opened.loaded }
-        guard opened.shown.mails.allSatisfy({ $0.involves(MailQueueFixture.webChat) }), !opened.shown.mails.isEmpty else {
-            throw CommandError.failure("The window opened for one web chat lists other chats' mail.")
-        }
-        feature.slice.entry()?.open()
-        guard feature.isOpen, feature.openModel === opened, opened.focus == nil else {
-            throw CommandError.failure("The mail queue button did not show all mail in the open window.")
-        }
-        feature.close()
-        try wait("the feature letting go of its closed window") { !feature.holdsWindow }
-        guard !feature.isOpen, opened.queue.isEmpty else {
-            throw CommandError.failure("The mail queue feature kept its closed window's mail.")
-        }
+        try runHeldRows()
+        try runInbox()
         try runRemoval()
         try runContact()
+    }
+
+    /// The rows stay where they are while the pointer is about to press one: mail that arrives or leaves comes into
+    /// the list a moment later. On 2026-12-27 a click met another mail than the one it was meant for.
+    private static func runHeldRows() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitals-mail-held-rows-\(getpid())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try MailQueueFixture.write(to: root)
+        func change(_ sql: String) throws {
+            var writer: OpaquePointer?
+            defer { sqlite3_close_v2(writer) }
+            guard sqlite3_open_v2(url.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+                  sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else {
+                throw CommandError.failure("The invented mail store could not be changed: \(sql)")
+            }
+        }
+        func wait(_ what: String, until done: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(6)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03)) }
+            if !done() { throw CommandError.failure("The check of the held rows timed out: \(what).") }
+        }
+        let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, pause: .milliseconds(40), hold: .seconds(1))
+        let panel = window(model)
+        panel.alphaValue = 0
+        model.isInView = { true }
+        panel.open(activating: false)
+        defer { panel.close() }
+        try wait("the first read") { model.loaded && !model.drawn.isEmpty }
+        guard let read = model.drawn.mails.first(where: { $0.place == .waiting }) else {
+            throw CommandError.failure("The invented queue has no waiting mail.")
+        }
+        let before = model.drawn
+        model.holdRows()
+        try change("UPDATE mail SET seen=1, reply_to=NULL WHERE msg_id='\(read.messageID)'")
+        try wait("the mail that was read") { !model.shown.mails.contains { $0.id == read.id } }
+        guard model.drawn == before else {
+            throw CommandError.failure("A mail that was read moved the rows under the pointer.")
+        }
+        // Its row still opens the mail, which says that it left.
+        model.selection = read.id
+        guard model.opened?.id == read.id, model.openedLeft else {
+            throw CommandError.failure("The held row of a mail that left does not open it.")
+        }
+        try wait("the rows after the pointer rested") { model.drawn == model.shown }
+    }
+
+    /// Alexander's own mail stands above the mail between agents, and **Reply** turns the message to it.
+    private static func runInbox() throws {
+        let model = MailQueueModel(store: MailQueueStore(url: URL(fileURLWithPath: "/var/empty/mail.sqlite")))
+        let panel = window(model)
+        panel.alphaValue = 0
+        panel.open(activating: false)
+        defer { panel.close() }
+        let row = AgentMailModel.InboxRow(message: AgentMailMessage(from: "builder", text: "Which sample shall I take?",
+                                                                    replyID: "sample-request", inReplyTo: nil))
+        @MainActor final class Record { var replied: [UUID] = [] }
+        let record = Record()
+        model.reply = { record.replied.append($0.id) }
+        model.inbox = [row]
+        model.selection = row.selectionID
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+        func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+        let all = panel.contentView.map(views(in:)) ?? []
+        guard let text = all.first(where: { $0.identifier == AgentMailPanel.textIdentifier }) as? NSTextView,
+              text.string == row.message.text,
+              let button = all.compactMap({ $0 as? MailQueueKeyButton }).first(where: { $0.title == "Reply" }) else {
+            throw CommandError.failure("A mail for Alexander does not open below the message, with Reply.")
+        }
+        button.performClick(nil)
+        guard record.replied == [row.id] else { throw CommandError.failure("Reply did not take the opened mail.") }
     }
 
     /// Writing to a mail's recipient. A stand-in gives the list of agents; nobody is written to or woken.
@@ -550,7 +610,7 @@ enum MailQueuePanelChecks {
                                                                home: home, keeps: 0),
                                    pause: .milliseconds(40), writePasteboard: { record.copied.append($0) })
         model.write = { mail, peer in record.written.append((peer.name, MailContact.reference(to: mail))) }
-        let panel = MailQueuePanel(model: model, autosave: false)
+        let panel = window(model)
         panel.alphaValue = 0
         model.isInView = { true }
         panel.open(activating: false)
@@ -695,7 +755,7 @@ enum MailQueuePanelChecks {
         // not ask it: the mail was for the one that is gone.
         let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, remover: remover,
                                    currentName: { $0 == "tester" ? "living-chat" : nil }, pause: .milliseconds(40))
-        let panel = MailQueuePanel(model: model, autosave: false)
+        let panel = window(model)
         panel.alphaValue = 0
         model.isInView = { true }
         panel.open(activating: false)
@@ -1001,8 +1061,12 @@ enum MailQueuePanelChecks {
         guard let scratch = ScratchDefaults() else { throw CocoaError(.fileWriteUnknown) }
         defer { scratch.remove() }
         let model = MailQueueModel(store: MailQueueStore(url: url), isTestQueue: true, remover: remover,
-                                   pause: .milliseconds(200), remembering: scratch.defaults, writePasteboard: { _ in })
-        let panel = MailQueuePanel(model: model, autosave: false)
+                                   pause: .milliseconds(200), hold: .zero, remembering: scratch.defaults, writePasteboard: { _ in })
+        // An agent-mail that lists nobody, so that the page shows no error where the agents stand.
+        let nobody = root.appendingPathComponent("nobody")
+        try Data("#!/bin/sh\necho '[]'\n".utf8).write(to: nobody)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: nobody.path)
+        let panel = window(model, agentMail: nobody)
         panel.alphaValue = 0
         defer { panel.close() }
         func settle(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
@@ -1013,7 +1077,7 @@ enum MailQueuePanelChecks {
         var images: [(name: String, image: NSBitmapImageRep)] = []
         func draw(_ name: String, _ appearance: NSAppearance.Name) throws {
             panel.appearance = NSAppearance(named: appearance)
-            panel.setContentSize(NSSize(width: 860, height: 540))
+            panel.setContentSize(NSSize(width: 860, height: 800))
             settle(0.8)
             guard let content = panel.contentView,
                   let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }
@@ -1034,7 +1098,7 @@ enum MailQueuePanelChecks {
         try draw("mail-queue-light", .aqua)
         // Scrolled so far that the heading cuts a row: the heading is a bar, and the cut is its edge.
         func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
-        if let table = panel.contentView.map(views(in:))?.first(where: { $0 is NSTableView }) {
+        if let table = panel.mailList {
             table.scroll(NSPoint(x: 0, y: 46))
             try draw("mail-queue-scrolled", .darkAqua)
             try draw("mail-queue-scrolled-light", .aqua)

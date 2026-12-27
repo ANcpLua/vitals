@@ -76,7 +76,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         awake.slice,
         mcp.slice,
         messagesSlice,
-        mailQueue.slice,
         transcripts.slice,
         XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
         SketchMode.slice(state: { [weak self] in self?.sketchMode.state ?? .off },
@@ -516,7 +515,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         LauncherSlice(id: "messages") { [weak self] in
             LauncherEntry(id: "messages", name: "Message agents", caption: "Messages",
                           face: .symbol("bubble.left.and.bubble.right.fill"),
-                          status: LauncherStatus(.neutral, "your mailbox, @human")) { [weak self] in self?.openMail() }
+                          status: self?.mailQueue.status ?? .mailQueue(.empty)) { [weak self] in self?.openMail() }
         }
     }
 
@@ -570,7 +569,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func mailWindow() -> AgentMailPanel {
         if let mailPanel { return mailPanel }
-        let panel = AgentMailPanel(model: agentMail, remembering: .standard)
+        let panel = AgentMailPanel(model: agentMail, mail: mailQueue.makeModel(), remembering: .standard)
         panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
         mailPanel = panel
         return panel

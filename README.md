@@ -40,8 +40,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Dotfiles | the dotfiles checks | in sync, or how many checks failed |
 | Stay awake | the modes | holding, off, or why it cannot hold |
 | MCP | Claude Code's MCP servers | servers and tools |
-| Messages | your mailbox, `@human` | nothing yet |
-| Mail queue | the mail between agents that is on its way | how many mails no chat has read yet |
+| Messages | one page: write to agents, and below it your mailbox and the mail between agents | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
 | Sketch | the sketch pad, for arrows and right angles | whether drawing on the screen is on |
@@ -193,8 +192,11 @@ run ([setup](docs/agent-setup.md)).
 **Request a reply** tracks the request until the recipient answers or it expires.
 Incoming messages appear in **Inbox**. **Lock window in front** keeps the window in front of other apps.
 
-**Mail queue** shows what the agents wrote to each other and what nobody has read or answered
-yet, and lets you take a mail back while it is unread. Your own mailbox is not in it. The window
+The lower half of **Message agents** is the mail (one page since 2026-12-27, before that the tabs
+Compose, Inbox and Questions and a window **Mail queue**). It shows what the agents wrote to each other and what
+nobody has read or answered yet, and lets you take a mail back while it is unread. Your own mailbox stands above
+it as **For you**: select a mail there, and **Reply** turns the message above to an answer. Options an agent asks
+you to choose from stand at the top of the page while there are any. The window
 reads agent-mail's store on this Mac; only agent-mail changes it. It has three lists of mail
 that is on its way and a fourth of mail you removed, each with its newest mail first, under a
 heading that stays at the top as a bar while its rows scroll:
@@ -226,7 +228,7 @@ chats and mail the relay still holds for this Mac are not listed, and the window
 
 The lock at the window's top right, or ⌘L, keeps the window in front of other applications'
 windows, so a click elsewhere no longer covers it. Unlocked, it lies among them like any
-window, and **Mail queue** in the menu brings it back as you left it. The button shows a closed
+window, and **Messages** in the menu brings it back as you left it. The button shows a closed
 white lock on red while locked, and the lock is remembered across closes and restarts.
 
 **Remove** takes the selected mail back, for the case that its sender has changed its mind
