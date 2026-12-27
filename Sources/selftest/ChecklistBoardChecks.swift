@@ -123,6 +123,9 @@ func runChecklistBoardChecks() {
         let words = ChecklistWords(text: "Human: Try the new button (commit 1a2b3c4, PR 60). It should be quick: 1. Open the menu. 2. Press Board, and look. Rule: CLAUDE.md:58")
         expect(words.headline == "Try the new button" && words.steps == ["Open the menu.", "Press Board, and look."]
                && words.rest == "It should be quick:" && words.hints.isEmpty, "the words are \(words)")
+        let pages = ChecklistWords(text: "Human: Try the pages. 1. Open it. 2. Go to Page 1. 3. Go to Page 4. 4. Click it. 5. Come on 12. June.")
+        expect(pages.steps == ["Open it.", "Go to Page 1.", "Go to Page 4.", "Click it.", "Come on 12. June."],
+               "a number at the end of a step joined steps: \(pages.steps)")
         let dated = ChecklistWords(text: "Human: come on 12. June or 1. July")
         expect(dated.steps.isEmpty && dated.headline == "Come on 12. June or 1. July" && dated.rest == nil, "a date became a step: \(dated)")
         expect(ChecklistWords(text: "Human: merge PR 60 for @cloud-17 at 1a2b3c4").hints.count == 3, "a headline only agents can read gave no hint")

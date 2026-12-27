@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+- **I have time: a step may end in a number.** After "Go to Page 1." all later steps stood in one, because the number took the space that the next one needs.
 - **The keys can be changed.** Alexander asked how to change them and wants agents to reach them as well.
   - **Hotkeys**, a new button on page 2: click a window's row, press the new keys, done. Keys that another window, drawing on the screen or macOS has are refused with the reason. Escape, Delete, **Undo** and **Reset all hotkeys** lead back.
   - **`vitals hotkeys`** prints them as before, now with the name each window has for `set`, and takes `free`, `set`, `reset` and `undo`. The running app follows at once.
