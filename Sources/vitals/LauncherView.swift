@@ -40,56 +40,109 @@ extension LauncherStatus.Tone {
     }
 }
 
-/// The top of the menu: a grid of buttons, each with a caption and its feature's state.
-/// A click opens the feature's own window and closes the menu.
+/// The top of the menu: a grid of buttons on two pages, each button with a caption and its feature's state.
+/// A click opens the feature's own window and closes the menu. The button to the other page keeps it open.
 @MainActor
 final class LauncherView: NSView {
-    /// Five across, so that thirteen buttons stay in three rows. In rows of four the thirteenth
-    /// began a fourth row and made the menu up to 58 points higher (measured 2026-12-24).
+    /// Five across, so that the longer page with its page button takes two rows.
     static let columns = 5
     static let cellHeight: CGFloat = 58
     private static let inset: CGFloat = 12
     private static let topPadding: CGFloat = 8
     private static let bottomPadding: CGFloat = 4
 
+    /// What the page shows, the button to the other page last.
     private(set) var buttons: [LauncherButton] = []
+    /// The cell of each button, counted along the rows. The page button has the last cell on both pages, so a
+    /// second click on the same spot leads back.
+    private var slots: [Int] = []
+    private var entries: [LauncherEntry]
+    private(set) var page: LauncherPage
+    private let rows: Int
+    private var pageButton: LauncherButton?
     private var focused: Int?
     private let dismiss: @MainActor () -> Void
+    private let onPage: @MainActor (LauncherPage) -> Void
 
-    static func height(for count: Int) -> CGFloat {
-        let rows = (count + columns - 1) / columns
-        return topPadding + CGFloat(rows) * cellHeight + bottomPadding
+    static func height(rows: Int) -> CGFloat { topPadding + CGFloat(rows) * cellHeight + bottomPadding }
+
+    /// The rows of the longer page: a menu item cannot change its height while the menu is open.
+    static func rows(for entries: [LauncherEntry]) -> Int {
+        let counts = LauncherPage.allCases.map { page in entries.filter { LauncherPage(of: $0.id) == page }.count }
+        let needed = (counts.max() ?? 0) + (counts.contains(0) ? 0 : 1)
+        return (needed + columns - 1) / columns
     }
 
-    /// - Parameter dismiss: Closes the menu before a window opens.
-    init(entries: [LauncherEntry], width: CGFloat, dismiss: @escaping @MainActor () -> Void) {
+    /// - Parameters:
+    ///   - page: The page to draw first. With all features on one page there is no page button.
+    ///   - onPage: Told when the page was turned.
+    ///   - dismiss: Closes the menu before a window opens.
+    init(entries: [LauncherEntry], width: CGFloat, page: LauncherPage = .first,
+         onPage: @escaping @MainActor (LauncherPage) -> Void = { _ in }, dismiss: @escaping @MainActor () -> Void) {
+        self.entries = entries
+        self.onPage = onPage
         self.dismiss = dismiss
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.height(for: entries.count)))
+        rows = Self.rows(for: entries)
+        let pages = Set(entries.map { LauncherPage(of: $0.id) })
+        self.page = pages.contains(page) ? page : page.other
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.height(rows: rows)))
+        if pages.count > 1 { pageButton = LauncherButton(entry: pageEntry()) {} }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Vitals")
-        rebuild(entries)
+        rebuild()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private func shown(on page: LauncherPage) -> [LauncherEntry] { entries.filter { LauncherPage(of: $0.id) == page } }
+
+    /// The button to the other page, with what the features there report.
+    private func pageEntry() -> LauncherEntry {
+        let target = page.other
+        return LauncherEntry(id: "page", name: target.name, caption: target.name,
+                             face: .symbol(target == .second ? "arrow.right" : "arrow.left"),
+                             status: .page(shown(on: target).map { ($0.name, $0.status) })) { [weak self] in self?.turnPage() }
+    }
+
+    private func turnPage() {
+        let stays = focused.map { buttons[$0] === pageButton } ?? false
+        setFocus(nil)
+        page = page.other
+        pageButton?.entry = pageEntry()
+        rebuild()
+        if stays { setFocus(buttons.count - 1) }
+        // An open menu tracks the mouse and lays nothing out by itself.
+        layoutSubtreeIfNeeded()
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+        onPage(page)
+    }
 
     /// Updates the buttons in place while the same features are shown. False asks for a new view,
     /// because a menu item cannot change its height while the menu is open.
     @discardableResult
     func update(_ entries: [LauncherEntry]) -> Bool {
-        guard entries.map(\.id) == buttons.map(\.entry.id) else { return false }
-        for (button, entry) in zip(buttons, entries) { button.entry = entry }
+        guard entries.map(\.id) == self.entries.map(\.id) else { return false }
+        self.entries = entries
+        for (button, entry) in zip(buttons, shown(on: page)) { button.entry = entry }
+        pageButton?.entry = pageEntry()
         return true
     }
 
-    private func rebuild(_ entries: [LauncherEntry]) {
-        buttons.forEach { $0.removeFromSuperview() }
-        buttons = entries.map { entry in
+    private func rebuild() {
+        for button in buttons where button !== pageButton { button.removeFromSuperview() }
+        buttons = shown(on: page).map { entry in
             let button = LauncherButton(entry: entry) { [weak self] in
                 self?.dismiss()
             }
             addSubview(button)
             return button
+        }
+        slots = Array(buttons.indices)
+        if let pageButton {
+            if pageButton.superview == nil { addSubview(pageButton) }
+            buttons.append(pageButton)
+            slots.append(rows * Self.columns - 1)
         }
         setAccessibilityChildren(buttons)
         needsLayout = true
@@ -98,8 +151,8 @@ final class LauncherView: NSView {
     override func layout() {
         super.layout()
         let cellWidth = (bounds.width - Self.inset * 2) / CGFloat(Self.columns)
-        for (index, button) in buttons.enumerated() {
-            let row = index / Self.columns, column = index % Self.columns
+        for (button, slot) in zip(buttons, slots) {
+            let row = slot / Self.columns, column = slot % Self.columns
             button.frame = NSRect(x: Self.inset + CGFloat(column) * cellWidth,
                                   y: bounds.height - Self.topPadding - CGFloat(row + 1) * Self.cellHeight,
                                   width: cellWidth, height: Self.cellHeight)
@@ -126,9 +179,11 @@ final class LauncherView: NSView {
         default: nil
         }
         if let step {
-            let target = (focused ?? (step > 0 ? -1 : buttons.count)) + step
-            // Past the last row the menu takes the key again, for the rows below the launcher.
-            guard buttons.indices.contains(target) else {
+            let cell = (focused.map { slots[$0] } ?? (step > 0 ? -1 : (slots.last ?? 0) + 1)) + step
+            // An empty cell is passed over in the direction of the key. Past the last row the menu takes the
+            // key again, for the rows below the launcher.
+            let target = cell < 0 ? nil : step > 0 ? slots.firstIndex { $0 >= cell } : slots.lastIndex { $0 <= cell }
+            guard let target else {
                 setFocus(nil)
                 return super.keyDown(with: event)
             }

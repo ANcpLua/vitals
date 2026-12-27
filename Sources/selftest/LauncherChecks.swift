@@ -88,6 +88,21 @@ func runLauncherChecks() {
            && LauncherStatus.servers(1, tools: 1, probing: true).text == "1 server · 1 tool · checking", "the MCP button counts wrongly")
     expect(LauncherStatus.transcripts(files: 0).tone == .off && LauncherStatus.transcripts(files: 23).text == "23 files",
            "the Transcripts button counts wrongly")
+    expect(["relay", "placement", "keys", "dotfiles", "awake", "mcp"].allSatisfy { LauncherPage(of: $0) == .second }
+               && ["system", "checklists", "board", "clipboard", "messages", "transcripts", "x-clips", "sketch", "adapter.disk"]
+                   .allSatisfy { LauncherPage(of: $0) == .first },
+           "a feature stands on the wrong page")
+    let calm = LauncherStatus(.good, "fine"), off = LauncherStatus(.off, "off")
+    let look = LauncherStatus(.attention, "2 missing", count: 2), broken = LauncherStatus(.bad, "unreadable")
+    expect(LauncherStatus.page([("API keys", calm), ("Stay awake", off)]) == LauncherStatus(.neutral, "nothing there wants a look")
+               && LauncherStatus.page([("API keys", calm)]).badge == nil,
+           "the page button calls for a look at a page where nothing is wrong")
+    expect(LauncherStatus.page([("API keys", look), ("Dotfiles", look)]) == LauncherStatus(.attention, "wants a look: API keys, Dotfiles")
+               && LauncherStatus.page([("API keys", look)]).badge == "!",
+           "the page button hides what wants a look, or shows a number beside the page's")
+    expect(LauncherStatus.page([("API keys", look), ("Dotfiles", broken)])
+               == LauncherStatus(.bad, "broken: Dotfiles · wants a look: API keys"),
+           "the page button does not put what is broken first")
     print("ok    launcher: each button's tone, badge and words for checklists, keys, dotfiles, Stay awake, System, relay, clipboard, MCP and transcripts")
 }
 

@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+- **The menu's buttons stand on two pages.** Alexander wrote "Page 2" over a sketch of the menu and marked six buttons.
+  - **Page 2** has **Hosted**, **Placement**, **API keys**, **Dotfiles**, **Stay awake** and **MCP**. All others stay on the first page, with **Messages** last, where the sketch's arrows point.
+  - **Turning.** **Page 2** at the bottom right turns the page, and **Page 1** in the same place leads back. The menu stays open and as high as it was, and opens on the first page every time. Arrow keys and Return reach the button.
+  - **What page 2 reports is seen on page 1.** The button has a **!** when something there wants a look and a **×** when something is broken, with the names for VoiceOver. Whether the relay is on or Stay awake holds is read on page 2.
+  - **Lower.** The buttons take two rows instead of three, 58 points less.
+  - **Checks.** `selftest` holds which feature stands where and the page button's words. `menu-overflow-selftest` turns the page by press and by keyboard. `vitals launcher-preview DIRECTORY` draws both pages. **Not proven yet:** the clicks on the installed app.
 - **Messages and Mail queue are one page.** Alexander found clicks in **Mail queue** that did nothing and wanted one page without tabs.
   - **The page.** Write on top, the mail below: **For you** with **Reply**, then the mail between agents, with **Remove**, **Undo**, **Message @agent** and the archive as before. What agents ask you to choose stands at the top while there is something. **Compose**, **Inbox** and **Questions** are no tabs any more, and the button **Mail queue** is gone. **Messages** shows its count.
   - **A fault behind such clicks.** New mail came in at the top of the list and read mail left it, and both moved the rows under the pointer. A click then met another mail, or the one that was selected already, and seemed to do nothing. Shown on the CI runner with clicks while mail arrived; without arrivals 192 of 192 clicks were right. The rows now stay for 3 seconds after the pointer moved over them or a mail was selected. The row of a mail that left meanwhile still opens it.

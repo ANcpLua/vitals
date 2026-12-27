@@ -60,26 +60,27 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }()
 
     /// The launcher, left to right and top to bottom. Adding, removing or replacing a feature is
-    /// one line here and the feature's own files.
+    /// one line here and the feature's own files. `LauncherPage` says which of them stand on the second page.
     private lazy var slices: [LauncherSlice] = [
-        hostedAgents.slice,
         system.slice,
-        PlacementPanel.slice(toggle: { [weak self] in self?.placementPanel.toggle() }),
         ChecklistPanel.slice(openLists: { [weak self] in self?.openChecklists ?? 0 },
                              open: { [weak self] in self?.checklistPanel.open() }),
         ChecklistPanel.boardSlice(stuck: { [weak self] in self?.boardIsStuck ?? false },
                                   open: { [weak self] in self?.checklistPanel.openBoard() }),
         clipboard.slice(hotkey: { [weak self] in self?.clipboardHotKey == nil ? nil : "⌃⇧V" },
                         open: { [weak self] in self?.clipboardPanel.toggle() }),
-        credentials.slice,
-        dotfiles.slice,
-        awake.slice,
-        mcp.slice,
-        messagesSlice,
         transcripts.slice,
         XClipsPanel.slice(toggle: { [weak self] in self?.xClipsPanel.toggle() }),
         SketchMode.slice(state: { [weak self] in self?.sketchMode.state ?? .off },
-                         press: { [weak self] in self?.sketchMode.togglePad() })
+                         press: { [weak self] in self?.sketchMode.togglePad() }),
+        messagesSlice,
+        // The second page.
+        hostedAgents.slice,
+        PlacementPanel.slice(toggle: { [weak self] in self?.placementPanel.toggle() }),
+        credentials.slice,
+        dotfiles.slice,
+        awake.slice,
+        mcp.slice
     ]
 
     /// The features above, then a button for each adapter (`adapters/README.md`).
@@ -104,6 +105,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let thresholds = Thresholds(diskFreeBytes: 10_000_000_000, diskRecoverFreeBytes: 12_000_000_000)
 
     private weak var launcherView: LauncherView?
+    /// The page the open menu shows. Every opening begins on the first.
+    private var launcherPage = LauncherPage.first
     private weak var usagePanelView: ClaudeUsagePanelView?
     private weak var claudeView: ClaudeSectionView?
     private var activeAgentViewOptions = AgentViewOptions()
@@ -306,6 +309,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) {
         resetMenuFit()
         menuOpenedAt = nil
+        launcherPage = .first
         activeAgentViewOptions = AgentViewOptions()
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(false)
@@ -425,7 +429,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         clearMenu()
         menu.minimumWidth = targetWidth
         let entries = launcherEntries
-        let launcher = LauncherView(entries: entries, width: Self.launcherWidth) { [weak self] in
+        let launcher = LauncherView(entries: entries, width: Self.launcherWidth, page: launcherPage,
+                                    onPage: { [weak self] in self?.launcherPage = $0 }) { [weak self] in
             self?.menu.cancelTracking()
         }
         launcherView = launcher

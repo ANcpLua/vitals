@@ -100,7 +100,8 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   readings then closed it. With a Finder window in front the menu also stayed open from one batch
   to the next, where a click on its button opened the window (2026-12-26).
 - With the menu open, the buttons' roles, names and states can be read through the accessibility
-  API from a shell (`AXExtrasMenuBar` of the app, identifiers `launcher.<id>`).
+  API from a shell (`AXExtrasMenuBar` of the app, identifiers `launcher.<id>`). Only the buttons of the
+  page that is shown are there: `launcher.page` turns the page and leaves the menu open.
 - The background `app_*` tools need an open window and press through accessibility (`AXPress`):
   that shows a control is reachable, not that a click works.
 - Full-screen screenshots hide every app that is not approved and leave it hidden, so show those

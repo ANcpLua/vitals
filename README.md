@@ -45,6 +45,10 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
 | Sketch | the sketch pad, for arrows and right angles | whether drawing on the screen is on |
 
+The buttons stand on two pages. The menu opens on the first. **Page 2** at the bottom right shows **Hosted**, **Placement**,
+**API keys**, **Dotfiles**, **Stay awake** and **MCP**, and **Page 1** in the same place leads back; the menu stays open.
+**Page 2** has a **!** when something there wants a look and a **×** when something is broken, and VoiceOver reads what it is.
+
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
 between the rows that act, Space or Return presses the one in focus, and the focus stays on it

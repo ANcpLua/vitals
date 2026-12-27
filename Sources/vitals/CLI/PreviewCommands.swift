@@ -109,12 +109,12 @@ enum PreviewCommands {
                 entry("awake", "Stay awake", "Stay awake", .symbol("moon.zzz.fill"),
                       calm ? LauncherStatus(.good, "holding · lid open · AC") : LauncherStatus(.off, "off")),
                 entry("mcp", "MCP servers", "MCP", .symbol("server.rack"), .servers(calm ? 5 : 0, tools: 62, probing: false)),
-                entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
-                      .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2))),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
                       LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips")),
-                entry("sketch", "Sketch", "Sketch", .symbol("pencil"), .sketch(calm ? .off : .on))
+                entry("sketch", "Sketch", "Sketch", .symbol("pencil"), .sketch(calm ? .off : .on)),
+                entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
+                      .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2)))
             ]
         }
         // One adapter beside the built-in features, as adapters/README.md describes it.
@@ -122,11 +122,15 @@ enum PreviewCommands {
         board.take("disk\t{\"text\": \"81 % of the disk is used\", \"state\": \"look\", \"rows\": [{\"text\": \"Projects\", \"detail\": \"212 GB\"}, {\"text\": \"Library\", \"detail\": \"96 GB\"}]}")
         let said = board.entries["disk"]
         let disk = entry("adapter.disk", "Disk", "Disk", .symbol("internaldrive"), .adapter(said))
-        let launchers = [("launcher-calm", entries(calm: true)),
-                         ("launcher-attention", entries(calm: false)),
-                         ("launcher-adapter", entries(calm: true) + [disk])]
-        for (name, buttons) in launchers {
-            let launcher = LauncherView(entries: buttons, width: MenuBarController.launcherWidth) {}
+        let launchers: [(String, [LauncherEntry], LauncherPage)] = [
+            ("launcher-calm", entries(calm: true), .first),
+            ("launcher-calm-page-2", entries(calm: true), .second),
+            ("launcher-attention", entries(calm: false), .first),
+            ("launcher-attention-page-2", entries(calm: false), .second),
+            ("launcher-adapter", entries(calm: true) + [disk], .first)
+        ]
+        for (name, buttons, page) in launchers {
+            let launcher = LauncherView(entries: buttons, width: MenuBarController.launcherWidth, page: page) {}
             let container = NSView(frame: launcher.frame)
             container.appearance = NSAppearance(named: .darkAqua)
             container.wantsLayer = true

@@ -468,26 +468,21 @@ enum MenuInteractionChecks {
             LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: face, status: status) { log.events.append("open \(id)") }
         }
         let entries = [
-            entry("relay", .pill(LauncherStatus.RelayLink.connected.word), .relay(.connected, label: "Connected since 21:52")),
+            entry("link", .pill(LauncherStatus.RelayLink.connected.word), .relay(.connected, label: "Connected since 21:52")),
             entry("system", .pill("YELLOW"), .system(pressure: .yellow, networkPerProcess: false)),
-            entry("placement", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
+            entry("spot", .symbol("antenna.radiowaves.left.and.right"), LauncherStatus(.neutral, "idle")),
             entry("checklists", .symbol("checklist"), .checklists(open: 2)),
-            entry("keys", .symbol("key.fill"), LauncherStatus(.attention, "3 missing · 6 need attention", count: 9)),
+            entry("register", .symbol("key.fill"), LauncherStatus(.attention, "3 missing · 6 need attention", count: 9)),
             entry("transcripts", .symbol("doc.text.fill"), .transcripts(files: 0))
         ]
         let launcher = LauncherView(entries: entries, width: 352) { log.events.append("dismiss") }
         launcher.layoutSubtreeIfNeeded()
-        guard launcher.buttons.count == 6, launcher.frame.height == LauncherView.height(for: 6),
+        guard launcher.buttons.count == 6, launcher.frame.height == LauncherView.height(rows: 2),
               launcher.buttons[0].frame.minY == launcher.buttons[4].frame.minY,
               launcher.buttons[5].frame.maxY <= launcher.buttons[0].frame.minY,
               launcher.buttons[5].frame.minX == launcher.buttons[0].frame.minX,
               launcher.buttons[4].frame.maxX <= launcher.bounds.maxX else {
             throw CommandError.failure("The launcher did not lay six buttons out in rows of five.")
-        }
-        // Thirteen buttons stay in three rows, so the menu is no higher than with twelve.
-        guard LauncherView.height(for: 13) == LauncherView.height(for: 12),
-              LauncherView.height(for: 16) > LauncherView.height(for: 13) else {
-            throw CommandError.failure("Thirteen launcher buttons do not fit the rows that twelve take.")
         }
         for (button, entry) in zip(launcher.buttons, entries) {
             guard button.isAccessibilityElement(), button.accessibilityLabel() == entry.name,
@@ -516,7 +511,7 @@ enum MenuInteractionChecks {
         }
         try key(123)
         try key(36)
-        guard launcher.buttons[4].isFocused, log.events.suffix(2) == ["dismiss", "open keys"] else {
+        guard launcher.buttons[4].isFocused, log.events.suffix(2) == ["dismiss", "open register"] else {
             throw CommandError.failure("Left and Return did not press the fifth launcher button: \(log.events).")
         }
         var changed = entries
@@ -525,6 +520,61 @@ enum MenuInteractionChecks {
               !launcher.update(Array(changed.dropLast())) else {
             throw CommandError.failure("The launcher did not update a button in place, or kept its buttons when a feature left.")
         }
+        try checkLauncherPages()
+    }
+
+    /// The page button turns the page in the open menu, always from the same cell, and says what the other page reports.
+    private static func checkLauncherPages() throws {
+        @MainActor final class Log { var events: [String] = [] }
+        let log = Log()
+        func entry(_ id: String, _ status: LauncherStatus = LauncherStatus(.neutral, "idle")) -> LauncherEntry {
+            LauncherEntry(id: id, name: "Feature \(id)", caption: id, face: .symbol("key.fill"), status: status) { log.events.append("open \(id)") }
+        }
+        func expect(_ condition: Bool, _ message: String) throws {
+            if !condition { throw CommandError.failure("Launcher pages: \(message) \(log.events)") }
+        }
+        let first = ["system", "checklists", "board", "clipboard", "transcripts", "x-clips", "sketch", "messages"].map { entry($0) }
+        func second(_ keys: LauncherStatus) -> [LauncherEntry] {
+            [entry("relay"), entry("placement"), entry("keys", keys), entry("dotfiles"), entry("awake"), entry("mcp")]
+        }
+        let entries = first + second(LauncherStatus(.attention, "3 missing", count: 3))
+        let launcher = LauncherView(entries: entries, width: 352, onPage: { log.events.append($0.name) }) { log.events.append("dismiss") }
+        launcher.layoutSubtreeIfNeeded()
+        func ids() -> [String] { launcher.buttons.map(\.entry.id) }
+        try expect(ids() == first.map(\.id) + ["page"], "the first page shows \(ids()).")
+        try expect(launcher.frame.height == LauncherView.height(rows: 2), "nine buttons and the page button do not take two rows.")
+        let turn = launcher.buttons[8]
+        let place = turn.frame
+        try expect(turn.accessibilityLabel() == "Page 2" && turn.accessibilityValue() as? String == "wants a look: Feature keys"
+                       && turn.accessibilityRole() == .button && turn.entry.status.badge == "!",
+                   "the page button does not say which feature behind it wants a look.")
+        try expect(abs(place.maxX - launcher.buttons[4].frame.maxX) < 0.5 && place.maxY <= launcher.buttons[4].frame.minY,
+                   "the page button is not in the last cell.")
+
+        try expect(turn.accessibilityPerformPress() && log.events == ["Page 2"], "a press on Page 2 closed the menu or turned nothing.")
+        try expect(ids() == ["relay", "placement", "keys", "dotfiles", "awake", "mcp", "page"], "the second page shows \(ids()).")
+        try expect(launcher.buttons[6] === turn && turn.frame == place && turn.accessibilityLabel() == "Page 1",
+                   "the way back is not where the way there was.")
+        try expect(launcher.buttons.allSatisfy { $0.superview === launcher && $0.frame.width > 0 } && launcher.subviews.count == 7,
+                   "buttons of the first page stayed, or new ones have no place.")
+        try expect((launcher.accessibilityChildren() as? [LauncherButton]).map { $0.map(\.entry.id) } == ids(),
+                   "VoiceOver reads another page than the one shown.")
+
+        // Down from the third button passes the empty cells and reaches the page button; Return turns, the focus stays.
+        for code: UInt16 in [124, 124, 124, 125, 36] {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                               context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                                               keyCode: code) else { throw CommandError.failure("Launcher pages: no key event.") }
+            launcher.keyDown(with: event)
+        }
+        try expect(launcher.page == .first && launcher.buttons[8].isFocused && log.events == ["Page 2", "Page 1"],
+                   "the keyboard did not reach the page button or lost its place.")
+        try expect(launcher.update(first + second(LauncherStatus(.bad, "keys.json cannot be read")))
+                       && turn.accessibilityValue() as? String == "broken: Feature keys" && turn.entry.status.badge == "×",
+                   "a change on the hidden page did not reach the page button.")
+        let again = LauncherView(entries: entries, width: 352, page: .second) {}
+        try expect(again.buttons.first?.entry.id == "relay" && again.frame.height == launcher.frame.height,
+                   "a menu that is drawn anew loses its page or its height.")
     }
 
     /// A feature's window draws its menu as rows: text, an action, a checked choice, and under a row

@@ -49,7 +49,32 @@ public struct LauncherStatus: Equatable, Sendable {
     }
 }
 
+/// The two pages of the launcher. The menu opens on the first, and one button leads to the other.
+public enum LauncherPage: Int, Sendable, CaseIterable {
+    case first = 1, second
+
+    /// Alexander marked these in a sketch on 2026-12-27. Every other feature, a new one and an adapter too,
+    /// stands on the first page, where it is seen.
+    static let onSecond: Set<String> = ["relay", "placement", "keys", "dotfiles", "awake", "mcp"]
+
+    public init(of feature: String) { self = Self.onSecond.contains(feature) ? .second : .first }
+
+    public var other: LauncherPage { self == .first ? .second : .first }
+    public var name: String { "Page \(rawValue)" }
+}
+
 extension LauncherStatus {
+    /// What the button to the other page says about the features there, so that none of them is broken unseen.
+    /// It has a mark and no count: a number beside "Page 2" would read as the page's.
+    public static func page(_ features: [(name: String, status: LauncherStatus)]) -> LauncherStatus {
+        let broken = features.filter { $0.status.tone == .bad }.map(\.name)
+        let looks = features.filter { $0.status.tone == .attention }.map(\.name)
+        let parts = (broken.isEmpty ? [] : ["broken: " + broken.joined(separator: ", ")])
+            + (looks.isEmpty ? [] : ["wants a look: " + looks.joined(separator: ", ")])
+        if parts.isEmpty { return LauncherStatus(.neutral, "nothing there wants a look") }
+        return LauncherStatus(broken.isEmpty ? .attention : .bad, parts.joined(separator: " · "))
+    }
+
     public static func checklists(open: Int) -> LauncherStatus {
         LauncherStatus(.neutral, open == 1 ? "1 open list" : "\(open) open lists")
     }
