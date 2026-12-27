@@ -19,6 +19,16 @@ public enum ScanPace {
     /// own time included. That is rare, so it may be asked for sooner than the agents' files.
     public static let names: Duration = .seconds(2)
 
+    /// agent-mail's database changes with every tool call of every agent, so its readings keep this distance. They were
+    /// half of what Vitals used with a window open (ten minutes on 2026-12-27). A name still shows within three seconds.
+    public static let mail: Duration = .seconds(1)
+
+    /// How long after a change the next reading comes: `burst` when the last one is long enough ago, and `apart` after
+    /// the last one at the latest, however often something changes meanwhile.
+    public static func next(burst: Duration, apart: Duration, sinceLast: Duration?) -> Duration {
+        sinceLast.map { max(burst, apart - $0) } ?? burst
+    }
+
     /// The pause while the menu is open for `openFor`, nil when it is closed. After a glance it is a window like the others.
     public static func pause(menuOpenFor openFor: Duration?) -> Duration {
         openFor.map { $0 < glance ? menu : window } ?? window

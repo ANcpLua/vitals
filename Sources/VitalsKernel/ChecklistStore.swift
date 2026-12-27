@@ -249,10 +249,19 @@ public struct ChecklistStore: Sendable {
         let nanoseconds: Int
         let size: Int64
         let list: WorkChecklist
+
+        func isSame(as info: stat) -> Bool {
+            inode == UInt64(info.st_ino) && seconds == info.st_mtimespec.tv_sec
+                && nanoseconds == info.st_mtimespec.tv_nsec && size == Int64(info.st_size)
+        }
+    }
+
+    private static func isPrivate(_ info: stat) -> Bool {
+        info.st_mode & S_IFMT == S_IFREG && info.st_mode & 0o777 == 0o600 && info.st_uid == geteuid()
     }
 
     /// The menu app reads every list on each change in the folder, and so does the hosted-agents
-    /// link, twice. With 116 lists and 2 MB of JSON that decoding was most of what the idle app did
+    /// link. With 116 lists and 2 MB of JSON that decoding was most of what the idle app did
     /// (profiled 2026-12-10). Only a file that changed is decoded again.
     private static let decoded = OSAllocatedUnfairLock(initialState: [String: Decoded]())
 
@@ -264,6 +273,14 @@ public struct ChecklistStore: Sendable {
     private func read(_ id: String, from folder: Int32) throws -> WorkChecklist {
         guard let uuid = UUID(uuidString: id) else { throw ChecklistError.invalidID }
         let canonical = uuid.uuidString.lowercased()
+        let key = cacheKey(canonical)
+        // Every change reads all lists, and opening the files was most of that (2026-12-27). One that stayed the same
+        // is not opened.
+        var seen = stat()
+        if fstatat(folder, canonical + ".json", &seen, AT_SYMLINK_NOFOLLOW) == 0, Self.isPrivate(seen),
+           let hit = Self.decoded.withLock({ $0[key] }), hit.isSame(as: seen) {
+            return hit.list
+        }
         let fd = openat(folder, canonical + ".json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else {
             if errno == ENOENT { throw ChecklistError.missingList }
@@ -272,14 +289,7 @@ public struct ChecklistStore: Sendable {
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw Self.systemError() }
-        guard info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o777 == 0o600,
-              info.st_uid == geteuid() else { throw ChecklistError.invalidFile }
-        let key = cacheKey(canonical)
-        if let hit = Self.decoded.withLock({ $0[key] }), hit.inode == UInt64(info.st_ino),
-           hit.seconds == info.st_mtimespec.tv_sec, hit.nanoseconds == info.st_mtimespec.tv_nsec,
-           hit.size == Int64(info.st_size) {
-            return hit.list
-        }
+        guard Self.isPrivate(info) else { throw ChecklistError.invalidFile }
         Self.decodes.withLock { $0 += 1 }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970

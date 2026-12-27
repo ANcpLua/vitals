@@ -29,7 +29,9 @@ final class AgentMailModel: ObservableObject {
     private var agentsOpen = false
     private var listAgain = false
     private var readAgain = false
-    private lazy var observation = AgentMailObservation(database: database) { [weak self] roster, inbox in
+    private lazy var observation = AgentMailObservation(
+        database: database, apart: min(ScanPace.mail, rosterPause)
+    ) { [weak self] roster, inbox in
         switch roster {
         case .names: self?.namesPace.request()
         case .states: self?.statesPace.request()

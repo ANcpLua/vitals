@@ -144,7 +144,9 @@ func runMailRosterChecks() {
         seen = next
     }
     expect(asked == 1, "working agents ran agent-mail \(asked) times in a minute, not once")
-    // agent-mail itself may take half a second and the reading before it 0.06 s.
-    expect(ScanPace.names + .milliseconds(560) + ScanPace.names / 10 < .seconds(3), "a new name can take three seconds")
+    // agent-mail itself may take half a second and the reading before it 0.06 s. A reading that waits for its distance
+    // comes before the pause of the names is over, or long after it.
+    expect(ScanPace.names + .milliseconds(560) + ScanPace.names / 10 < .seconds(3)
+           && ScanPace.mail * 11 / 10 + ScanPace.burst * 11 / 10 + .milliseconds(560) < .seconds(3), "a new name can take three seconds")
     print("ok    mail roster: who works comes from the database, agent-mail runs for names, roles and sign-outs")
 }
