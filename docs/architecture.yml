@@ -203,7 +203,8 @@ features:
     caption: Canaries
     shows: "! while tests keep the Mac busy"
     window: CanariesPanel, always light. CanaryWarningPanel comes by itself when tests are the reason for a high load
-    files: [CanariesPanel.swift, CanaryArt.swift, CanaryWarningPanel.swift, TestRunsMenu.swift]
+    files: [CanariesPanel.swift, CanaryArt.swift, CanaryWarningPanel.swift, TestRunsMenu.swift, CanaryGallery.swift]
+    pictures: pictures/canaries, made with Gemini for Alexander. Shown whole and unchanged. The list is CanaryPainting in VitalsCore
     cli: [canaries]
   hotkeys:
     name: Hotkeys
@@ -546,6 +547,20 @@ actions:
     does: lets the five birds sing, one after the other. A press on one bird lets that one sing
     uses:
       - {window: Canaries, file: CanariesPanel.swift, code: 'CanaryButton(title: Canaries.singAll'}
+
+  pictures:
+    label: Pictures, Birds
+    does: changes between the drawn birds and the gallery, in the same window
+    uses:
+      - {window: Canaries, file: CanariesPanel.swift, code: 'CanaryButton(title: "Pictures"'}
+      - {window: Canaries, file: CanaryGallery.swift, code: 'CanaryButton(title: "Birds"'}
+
+  previous_next:
+    label: Previous, Next
+    does: shows the picture before or after this one. After the last comes the first
+    uses:
+      - {window: Canaries, file: CanaryGallery.swift, code: 'CanaryButton(title: "Previous"'}
+      - {window: Canaries, file: CanaryGallery.swift, code: 'CanaryButton(title: "Next"'}
 
   test_runs:
     label: Test runs

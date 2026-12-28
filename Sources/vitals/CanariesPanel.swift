@@ -70,13 +70,16 @@ extension CanariesFeature {
 @MainActor
 final class CanariesPanel: NSPanel {
     let scene = CanaryScene()
+    private(set) var gallery: CanaryGallery?
+    private let paintingsFolder: URL
     private let sound: CanarySound?
     private var singing: [Int: Task<Void, Never>] = [:]
     var openTestRuns: @MainActor () -> Void = {}
     fileprivate var onClosed: (@MainActor () -> Void)?
 
-    init(sound: CanarySound?) {
+    init(sound: CanarySound?, paintings: URL = CanaryPaintingFile.folder) {
         self.sound = sound
+        paintingsFolder = paintings
         super.init(contentRect: NSRect(x: 0, y: 0, width: CanaryScene.design.width * 0.8, height: CanaryScene.design.height * 0.8),
                    styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "Canaries"
@@ -95,6 +98,8 @@ final class CanariesPanel: NSPanel {
         scene.singAll.action = #selector(singAllPressed)
         scene.testRuns.target = self
         scene.testRuns.action = #selector(testRunsPressed)
+        scene.paintings.target = self
+        scene.paintings.action = #selector(paintingsPressed)
     }
 
     override var canBecomeKey: Bool { true }
@@ -114,6 +119,27 @@ final class CanariesPanel: NSPanel {
             orderFront(nil)
         }
         makeFirstResponder(nil)
+    }
+
+    /// The gallery takes the place of the birds, which fall silent, and is let go of on the way back.
+    @objc private func paintingsPressed() {
+        quiet()
+        let gallery = CanaryGallery(folder: paintingsFolder)
+        gallery.birds.target = self
+        gallery.birds.action = #selector(birdsPressed)
+        self.gallery = gallery
+        contentView = gallery
+        makeFirstResponder(nil)
+    }
+
+    @objc private func birdsPressed() {
+        gallery = nil
+        contentView = scene
+        makeFirstResponder(nil)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if gallery?.take(event) != true { super.keyDown(with: event) }
     }
 
     @objc private func testRunsPressed() { openTestRuns() }
@@ -138,12 +164,16 @@ final class CanariesPanel: NSPanel {
         }
     }
 
-    override func close() {
-        let wasVisible = isVisible
+    private func quiet() {
         singing.values.forEach { $0.cancel() }
         singing = [:]
         scene.birds.forEach { $0.stop() }
         sound?.stopAll()
+    }
+
+    override func close() {
+        let wasVisible = isVisible
+        quiet()
         super.close()
         if wasVisible {
             // AppKit still uses the window in the call that closes it.
@@ -200,6 +230,7 @@ final class CanaryScene: NSView {
     let pictures = Canaries.pictures.map { CanaryPictureView($0) }
     let singAll = CanaryButton(title: Canaries.singAll, target: nil, action: nil)
     let testRuns = CanaryButton(title: "Test runs", target: nil, action: nil)
+    let paintings = CanaryButton(title: "Pictures", target: nil, action: nil)
     private let headline = CanaryScene.label(Canaries.headline)
     private let hint = CanaryScene.label(Canaries.hint)
     private let dayTitle = CanaryScene.label(Canaries.dayTitle)
@@ -209,16 +240,21 @@ final class CanaryScene: NSView {
         super.init(frame: NSRect(origin: .zero, size: Self.design))
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
-        for view in [headline, hint, singAll, testRuns] + birds + [dayTitle] + pictures + captions { addSubview(view) }
+        for view in [headline, hint, singAll, testRuns, paintings] + birds + [dayTitle] + pictures + captions { addSubview(view) }
         // The picture says its caption itself.
         captions.forEach { $0.alignment = .center; $0.setAccessibilityElement(false) }
-        for button in [singAll, testRuns] {
+        for button in [singAll, testRuns, paintings] {
             button.isBordered = false
             button.focusRingType = .none
         }
     }
 
     required init?(coder: NSCoder) { nil }
+
+    static func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+        let font = NSFont.systemFont(ofSize: size, weight: weight)
+        return font.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? font
+    }
 
     private static func label(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
@@ -238,19 +274,17 @@ final class CanaryScene: NSView {
         func place(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {
             view.frame = NSRect(x: x * scale, y: bounds.height - (y + height) * scale, width: width * scale, height: height * scale)
         }
-        func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
-            let font = NSFont.systemFont(ofSize: size * scale, weight: weight)
-            return font.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size * scale) } ?? font
-        }
+        func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont { Self.font(size * scale, weight) }
         headline.font = font(46, .bold)
         hint.font = font(21, .medium)
         dayTitle.font = font(32, .bold)
-        [singAll, testRuns].forEach { $0.font = font(19, .semibold) }
+        [singAll, testRuns, paintings].forEach { $0.font = font(19, .semibold) }
         captions.forEach { $0.font = font(17, .semibold) }
         place(headline, Self.side - 2, 26, 700, 58)
         place(hint, Self.side, 86, 600, 30)
         place(singAll, Self.side - 6, 126, 226, 60)
         place(testRuns, Self.side + 226, 126, 150, 60)
+        place(paintings, Self.side + 382, 126, 150, 60)
         for (bird, perch) in zip(birds, Self.perches) {
             let size = CanaryArt.birdSize
             place(bird, perch.looksLeft ? perch.x - size.width * perch.scale : perch.x, CanaryArt.branch - 184 * perch.scale,
@@ -269,7 +303,7 @@ final class CanaryScene: NSView {
 
 /// One bird: a button that sings.
 @MainActor
-final class CanaryView: NSView {
+final class CanaryView: CanaryPressView {
     private let bird: Canary
     private let looksLeft: Bool
     private let figure = CALayer()
@@ -277,21 +311,15 @@ final class CanaryView: NSView {
     private var images: [Bool: CGImage] = [:]
     private var drawnScale: CGFloat = 0
     private(set) var isSinging = false
-    var press: @MainActor () -> Void = {}
 
     init(_ bird: Canary, looksLeft: Bool) {
         self.bird = bird
         self.looksLeft = looksLeft
-        super.init(frame: .zero)
-        wantsLayer = true
+        super.init(label: bird.name, help: "Press to hear it sing.")
         // The hop starts at the feet.
         figure.anchorPoint = CGPoint(x: 0.5, y: 0)
         ([figure] + notes).forEach { layer?.addSublayer($0) }
         notes.forEach { $0.opacity = 0 }
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(bird.name)
-        setAccessibilityHelp("Press to hear it sing.")
     }
 
     required init?(coder: NSCoder) { nil }
@@ -344,13 +372,6 @@ final class CanaryView: NSView {
         if changed { NSAccessibility.post(element: self, notification: .valueChanged) }
     }
 
-    private func unanimated(_ change: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        change()
-        CATransaction.commit()
-    }
-
     // MARK: Drawing
 
     override func layout() {
@@ -390,14 +411,39 @@ final class CanaryView: NSView {
         needsLayout = true
     }
 
+    override func accessibilityValue() -> Any? { Canaries.state(singing: isSinging) }
+}
+
+/// Something drawn that is pressed: by a click, by Space or Return, by VoiceOver.
+@MainActor
+class CanaryPressView: NSView {
+    var focusWidth: CGFloat { 4 }
+    var press: @MainActor () -> Void = {}
+
+    init(label: String, help: String) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label)
+        setAccessibilityHelp(help)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func unanimated(_ change: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        change()
+        CATransaction.commit()
+    }
+
     private func showFocus(_ focused: Bool) {
         unanimated {
             layer?.borderColor = CanaryArt.ink.cgColor
-            layer?.borderWidth = focused ? 4 : 0
+            layer?.borderWidth = focused ? focusWidth : 0
         }
     }
-
-    // MARK: Mouse, keyboard and VoiceOver
 
     /// A click needs no ring; the keyboard and VoiceOver do.
     override var acceptsFirstResponder: Bool { NSApp.currentEvent?.type != .leftMouseDown }
@@ -409,7 +455,6 @@ final class CanaryView: NSView {
     override func becomeFirstResponder() -> Bool { showFocus(true); return true }
     override func resignFirstResponder() -> Bool { showFocus(false); return true }
 
-    /// The notes and the bird are one thing to click.
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { press() }
@@ -420,7 +465,6 @@ final class CanaryView: NSView {
         if !event.isARepeat { press() }
     }
 
-    override func accessibilityValue() -> Any? { Canaries.state(singing: isSinging) }
     override func accessibilityPerformPress() -> Bool { press(); return true }
 }
 

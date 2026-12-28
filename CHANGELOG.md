@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- **Canaries: nine pictures.** Alexander chose bird pictures that Gemini had made for them. **Pictures** shows them in the same window, one large and whole, with small ones to choose from, **Previous**, **Next** and the arrow keys; **Birds** leads back. `vitals canaries` names them after what it printed before.
+  - **Checks.** `selftest` compares the list with the folder and `pack.sh check` the app with the folder. `menu-overflow-selftest` goes through the gallery, holds a picture's proportions, finds nothing left of the gallery after the way back, and reads the sentence for a missing picture.
+
 - **Canaries: Test runs.** A list of the whole test suites that agents ran, whether again within the hour and with no file changed, and the sentence they would be told. They are told nothing yet; the list is there to see whether it would help. interoception writes the lines (`suites`, in the dotfiles), and `vitals canaries runs` prints them.
   - **The canary that warns came on the installed `9c0bd7e`:** a `bun test` that kept 8 cores busy for 55 seconds brought it after 36 to 42 seconds, and it left by itself when the run was over.
 

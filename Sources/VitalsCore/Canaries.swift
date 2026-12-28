@@ -43,7 +43,9 @@ public enum Canaries {
         return ([headline + ". " + hint, "", "Birds"]
             + birds.map { row($0.name, String(format: "%d notes in %.1f s", $0.song.count, CanaryNote.seconds($0.song))) }
             + ["", dayTitle]
-            + pictures.map { row($0.caption, $0.text) }).joined(separator: "\n")
+            + pictures.map { row($0.caption, $0.text) }
+            + ["", "Pictures"]
+            + CanaryPainting.all.map { row($0.caption, $0.text) }).joined(separator: "\n")
     }
 }
 
@@ -73,6 +75,36 @@ public struct CanaryPicture: Sendable {
         self.caption = caption
         self.text = text
     }
+}
+
+/// A picture of the gallery. Alexander had them made with Gemini and chose them (2026-12-28). They are shown whole and as they are.
+public struct CanaryPainting: Sendable {
+    /// In `pictures/canaries` of the checkout and `Resources/canaries` of the app.
+    public let file: String
+    public let caption: String
+    public let text: String
+
+    init(_ name: String, _ caption: String, _ text: String) {
+        file = name + ".jpg"
+        self.caption = caption
+        self.text = text
+    }
+
+    public static let all: [CanaryPainting] = [
+        CanaryPainting("three-in-the-garden", "Three in the garden", "Three yellow canaries on a mossy branch with apple blossom, a bird bath below."),
+        CanaryPainting("on-the-apple-branch", "On the apple branch", "A yellow canary sings between apple blossoms, a garden gate behind it."),
+        CanaryPainting("on-the-sunflower", "On the sunflower", "A canary sings on a big sunflower, and a ladybird walks on a petal."),
+        CanaryPainting("morning-song", "Morning song", "A yellow canary sings on a branch in the morning light."),
+        CanaryPainting("singing-together", "Singing together", "Five birds in five colours sing under a big golden sun, and notes fly up."),
+        CanaryPainting("five-friends", "Five friends", "Five birds in five colours sit on a branch above a flowering meadow."),
+        CanaryPainting("spring-hills", "Spring hills", "Five birds on a flowering branch before green hills."),
+        CanaryPainting("sunny-meadow", "Sunny meadow", "Five birds on a flowering branch under a bright sun."),
+        CanaryPainting("old-postcard", "Old postcard", "Five birds on a flowering branch in the brown tones of an old card.")
+    ]
+
+    /// After the last comes the first.
+    public static func step(from index: Int, by step: Int) -> Int { (index + step + all.count) % all.count }
+    public static func place(_ index: Int) -> String { "\(index + 1) of \(all.count)" }
 }
 
 /// One whistle that glides from one pitch to another, swells and fades.

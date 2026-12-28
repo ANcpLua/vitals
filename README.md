@@ -581,6 +581,11 @@ until you press something, and Escape or ⌘W closes the window and ends every s
 letter with Control and Shift is taken. `vitals canaries` prints the same words, and `vitals canaries-preview DIRECTORY`
 draws the window.
 
+**Pictures** shows nine bird pictures in the same window, one large and whole with its caption, and small ones below to choose from;
+a frame marks the chosen one. **Previous**, **Next** and the left and right arrow keys lead through them, and **Birds** leads
+back. Nothing changes by itself. The pictures (`pictures/canaries`) were made with Gemini for Alexander and are shown as they are. Only the
+one on show is read in the size of the window, and leaving the gallery or closing the window lets go of them all.
+
 **A canary warns.** When tests are what keeps the Mac busy, an angry canary comes by itself in a small window below the menu
 bar and asks **All the tests again?!** It says how busy the Mac is and which test commands run, and **Canaries** has a **!**.
 It comes when the whole Mac was more than 50 % busy for 30 seconds, or at once when macOS says that it is hot (level 2, where

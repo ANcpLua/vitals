@@ -7,7 +7,7 @@ source_digest() {
 import hashlib
 from pathlib import Path
 inputs = [Path(name) for name in ('Package.swift', 'Package.resolved', 'Info.plist', 'PrivacyInfo.xcprivacy', 'pack.sh')]
-inputs.extend(path for folder in ('Sources', 'core', 'adapters', 'sketch-mouse') for path in Path(folder).rglob('*')
+inputs.extend(path for folder in ('Sources', 'core', 'adapters', 'sketch-mouse', 'pictures') for path in Path(folder).rglob('*')
               if '__pycache__' not in path.parts and not any(part.startswith('.') for part in path.parts))
 digest = hashlib.sha256()
 for path in sorted(inputs):
@@ -93,6 +93,7 @@ pack() (
     cp "$products/vitals" "$app/Contents/MacOS/vitals"
     cp -R "$products/vitals_VitalsKernel.bundle" "$app/Contents/Resources/"
     cp PrivacyInfo.xcprivacy "$app/Contents/Resources/"
+    cp -R pictures/canaries "$app/Contents/Resources/canaries"
     cp "$stage/core/vitals-host" "$app/Contents/MacOS/vitals-host"
     adapters/build.sh "$app/Contents/Resources/adapters"
     # Carried along under a name that is no app's, so that LaunchServices does not list a second one.
@@ -129,6 +130,8 @@ pack() (
             python3 -I core/test/seal_test.py
             python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25
         fi
+        # The selftest compares the folder with the gallery's list, this the app with the folder.
+        diff -r pictures/canaries "$app/Contents/Resources/canaries"
         python3 -I adapters/check.py --host "$stage/core/vitals-host" "$app/Contents/Resources/adapters"
         # One of the examples is slow on purpose. How soon it gets an answer out depends on what else the Mac does.
         [[ -z ${CI:-} ]] || python3 -I adapters/check.py --host "$stage/core/vitals-host" examples/adapters

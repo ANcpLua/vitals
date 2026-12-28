@@ -29,8 +29,16 @@ func runCanariesChecks() {
     }
     expect(Set(birds.map { $0.song.map(\.from) }).count == birds.count, "two birds sing the same song")
 
+    let paintings = CanaryPainting.all
+    let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../pictures/canaries").standardized
+    let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }
+    expect(Set(files) == Set(paintings.map(\.file)) && files.count == paintings.count, "the gallery and its folder differ: \(files.sorted())")
+    expect(Set(paintings.map(\.caption)).count == paintings.count && paintings.allSatisfy { $0.text.hasSuffix(".") }, "a picture has no words of its own")
+    expect(paintings.first?.file == "three-in-the-garden.jpg" && CanaryPainting.step(from: 0, by: -1) == paintings.count - 1
+               && CanaryPainting.step(from: paintings.count - 1, by: 1) == 0 && CanaryPainting.place(2) == "3 of 9", "the gallery loses its order")
+
     let report = Canaries.report
-    expect((birds.map(\.name) + pictures.flatMap { [$0.caption, $0.text] } + [Canaries.headline, Canaries.hint, Canaries.dayTitle])
+    expect((birds.map(\.name) + pictures.flatMap { [$0.caption, $0.text] } + paintings.flatMap { [$0.caption, $0.text] } + [Canaries.headline, Canaries.hint, Canaries.dayTitle])
         .allSatisfy(report.contains), "the command leaves out words of the window")
-    print("ok    canaries: five birds with a short quiet song each, six pictures, and the same words in the shell")
+    print("ok    canaries: five birds with a short quiet song each, six drawings, nine pictures, and the same words in the shell")
 }

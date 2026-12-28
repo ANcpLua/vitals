@@ -15,6 +15,7 @@ enum CanariesPanelChecks {
 
     static func run() throws {
         try checkWarning()
+        try checkGallery()
         let feature = CanariesFeature()
         try expect(feature.panel == nil, "a closed window holds views.")
         weak var gone: CanariesPanel?
@@ -57,6 +58,54 @@ enum CanariesPanelChecks {
         try expect(feature.panel == nil && gone == nil, "a closed window keeps its views.")
     }
 
+    private static let paintings = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../pictures/canaries")
+
+    private static func checkGallery() throws {
+        func key(_ code: UInt16, _ special: NSEvent.SpecialKey) throws -> NSEvent {
+            let text = String(special.unicodeScalar)
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                               characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)
+            else { throw CommandError.failure("Canaries: no key event.") }
+            return event
+        }
+        let panel = CanariesPanel(sound: nil, paintings: paintings)
+        weak var gone: CanaryGallery?
+        try autoreleasepool {
+            panel.scene.paintings.performClick(nil)
+            guard let gallery = panel.gallery, panel.contentView === gallery else { throw CommandError.failure("Canaries: Pictures opens no gallery.") }
+            gone = gallery
+            gallery.layoutSubtreeIfNeeded()
+            let shown = gallery.shown
+            try expect(!shown.isMissing && shown.accessibilityRole() == .image && shown.accessibilityValue() as? String == "1 of 9"
+                           && shown.accessibilityLabel()?.hasPrefix("Three in the garden.") == true, "the first picture is not the three in the garden.")
+            try expect(gallery.thumbs.map(\.isChosen).filter { $0 }.count == 1 && gallery.thumbs[0].isChosen
+                           && ([gallery.birds, gallery.previous, gallery.next] as [NSView] + gallery.thumbs).allSatisfy(\.canBecomeKeyView),
+                       "Tab passes something in the gallery, or not one picture is marked.")
+            try expect(gallery.subviews.allSatisfy { gallery.bounds.contains($0.frame) }, "something stands outside the gallery.")
+            panel.keyDown(with: try key(123, .leftArrow))
+            try expect(gallery.index == 8, "the left arrow does not lead to the last picture.")
+            panel.keyDown(with: try key(124, .rightArrow))
+            gallery.next.performClick(nil)
+            try expect(gallery.index == 1, "Next and the right arrow do not lead on.")
+            _ = gallery.thumbs[4].accessibilityPerformPress()
+            gallery.layoutSubtreeIfNeeded()
+            // Whole: what is drawn has the proportions of the file.
+            guard let image = shown.layer?.contents else { throw CommandError.failure("Canaries: no picture is drawn.") }
+            let drawn = image as! CGImage
+            try expect(gallery.index == 4 && shown.layer?.contentsGravity == .resizeAspect
+                           && abs(Double(drawn.width) / Double(drawn.height) - 1_400.0 / 1_105) < 0.01, "a picture is cut or stretched.")
+            gallery.birds.performClick(nil)
+            try expect(panel.gallery == nil && panel.contentView === panel.scene, "Birds does not lead back.")
+        }
+        wait(2) { gone == nil }
+        try expect(gone == nil, "the gallery stays in memory after the way back.")
+
+        let empty = CanaryGallery(folder: URL(fileURLWithPath: "/nowhere"))
+        empty.layoutSubtreeIfNeeded()
+        try expect(empty.shown.isMissing && (empty.shown.accessibilityValue() as? String)?.contains(CanaryGallery.missing) == true,
+                   "a missing picture is not said.")
+    }
+
     /// The bird that warns comes by itself, takes no keyboard, and goes with the load or when it is closed.
     private static func checkWarning() throws {
         let feature = CanariesFeature()
@@ -86,10 +135,11 @@ enum CanariesPanelChecks {
 
     static func writePreviews(to directory: URL) throws -> [String] {
         func write(_ name: String, _ change: (CanaryScene) -> Void) throws -> String {
-            let panel = CanariesPanel(sound: nil)
-            let scene = panel.scene
+            let panel = CanariesPanel(sound: nil, paintings: paintings)
+            panel.scene.layoutSubtreeIfNeeded()
+            change(panel.scene)
+            guard let scene = panel.contentView else { throw CocoaError(.fileWriteUnknown) }
             scene.layoutSubtreeIfNeeded()
-            change(scene)
             scene.displayIfNeeded()
             CATransaction.flush()
             // The birds are layers, which a view's own picture leaves out.
@@ -112,6 +162,13 @@ enum CanariesPanelChecks {
         return [
             "canary-warning", "test-runs",
             try write("canaries") { _ in },
+            try write("gallery") { $0.paintings.performClick(nil) },
+            try write("gallery-wide") { scene in
+                scene.paintings.performClick(nil)
+                let gallery = (scene.paintings.target as? CanariesPanel)?.gallery
+                gallery?.show(2)
+                _ = gallery?.window?.makeFirstResponder(gallery?.thumbs[5])
+            },
             try write("canaries-singing") { $0.birds.forEach { $0.sing() } },
             try write("canaries-focus") { scene in _ = scene.window?.makeFirstResponder(scene.birds[2]) }
         ]

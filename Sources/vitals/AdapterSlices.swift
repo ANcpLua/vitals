@@ -13,7 +13,7 @@ final class AdapterSlices {
     private var windows: [String: WindowSlot] = [:]
 
     /// `~/.local/bin/vitals` is a link into the app, and a process started through it has the link's folder as its bundle.
-    private static var contents: URL {
+    static var contents: URL {
         let binary = Bundle.main.executableURL ?? Bundle.main.bundleURL
         return binary.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
     }
