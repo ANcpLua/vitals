@@ -1,5 +1,13 @@
 # Vitals changes
 
+## 2026-12-29
+
+- **The link to the relay asks agent-mail only when something waits.** Web chats and the Mac exchange mail over it, and after each call and each changed inbox Vitals started agent-mail twice, for notices and for outgoing mail. Mostly nothing waited.
+  - **Counted** on the installed app from 2026-12-28 20:13 to 00:21: `_notices-pop` 137 times and `_outbound-list` 135 times, 26 s of CPU, half of all that agent-mail cost Vitals. 21 mails went out in that time.
+  - **The change.** Vitals reads agent-mail's store itself, as it already did at each heartbeat, and starts agent-mail for the part that waits. When it can't read the store, it asks as before.
+  - **Checks.** `hosted-agents-selftest` covers a store with nothing for the relay, one with a notice alone and one with a mail alone. It fails without the change.
+  - **Not measured yet:** the installed app with this change.
+
 ## 2026-12-28
 
 - **Canaries: nine pictures.** Alexander chose bird pictures that Gemini had made for them. **Pictures** shows them in the same window, one large and whole, with small ones to choose from, **Previous**, **Next** and the arrow keys; **Birds** leads back. `vitals canaries` names them after what it printed before.
