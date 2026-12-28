@@ -7,8 +7,8 @@ import VitalsCore
 @MainActor
 final class CanaryGallery: NSView {
     static let missing = "This picture is missing. It comes back when Vitals is installed again."
-    /// White like the paper's edge in the first picture, so that an upright one looks at home too.
-    private static let ground = NSColor.white
+    /// A calm warm wall. The pictures hang on it as prints with a white margin, so an upright one looks at home too.
+    private static let wall = [CanaryArt.color(0xfffaf0).cgColor, CanaryArt.color(0xf3e6cf).cgColor]
 
     let birds = CanaryButton(title: "Birds", target: nil, action: nil)
     let previous = CanaryButton(title: "Previous", target: nil, action: nil)
@@ -16,6 +16,9 @@ final class CanaryGallery: NSView {
     let shown: CanaryPaintingView
     let thumbs: [CanaryThumb]
     private let caption = NSTextField(labelWithString: "")
+    private let text = NSTextField(labelWithString: "")
+    private let credit = NSTextField(labelWithString: CanaryPainting.credit)
+    private let ground = CAGradientLayer()
     private(set) var index = 0
 
     /// - Parameter folder: Where the pictures lie, in the app or, for checks, in the checkout.
@@ -24,19 +27,26 @@ final class CanaryGallery: NSView {
         thumbs = CanaryPainting.all.map { CanaryThumb($0, folder: folder) }
         super.init(frame: NSRect(origin: .zero, size: CanaryScene.design))
         wantsLayer = true
-        layer?.backgroundColor = Self.ground.cgColor
-        for view in [birds, previous, shown, next, caption] + thumbs { addSubview(view) }
+        ground.colors = Self.wall
+        // A view that counts upwards: the light comes from above.
+        ground.startPoint = CGPoint(x: 0.5, y: 1)
+        ground.endPoint = CGPoint(x: 0.5, y: 0)
+        layer?.addSublayer(ground)
+        for view in [birds, previous, shown, next, caption, text] + thumbs + [credit] { addSubview(view) }
         for button in [birds, previous, next] {
+            button.isQuiet = true
             button.isBordered = false
             button.focusRingType = .none
             button.target = self
         }
         previous.action = #selector(previousPressed)
         next.action = #selector(nextPressed)
-        caption.textColor = CanaryArt.ink
-        caption.alignment = .center
-        // The picture says its caption itself.
-        caption.setAccessibilityElement(false)
+        for label in [caption, text, credit] {
+            label.textColor = CanaryArt.ink
+            label.alignment = .center
+        }
+        // The picture says these itself.
+        [caption, text].forEach { $0.setAccessibilityElement(false) }
         for (index, thumb) in thumbs.enumerated() { thumb.press = { [weak self] in self?.show(index) } }
         show(0)
     }
@@ -49,7 +59,8 @@ final class CanaryGallery: NSView {
     func show(_ index: Int) {
         self.index = index
         shown.show(index)
-        caption.stringValue = "\(CanaryPainting.all[index].caption) · \(CanaryPainting.place(index))"
+        caption.stringValue = CanaryPainting.all[index].caption
+        text.stringValue = "\(CanaryPainting.all[index].text) · \(CanaryPainting.place(index))"
         for (other, thumb) in thumbs.enumerated() { thumb.isChosen = other == index }
     }
 
@@ -70,15 +81,23 @@ final class CanaryGallery: NSView {
             view.frame = NSRect(x: x * scale, y: bounds.height - (y + height) * scale, width: width * scale, height: height * scale)
         }
         for button in [birds, previous, next] { button.font = CanaryScene.font(19 * scale, .semibold) }
-        caption.font = CanaryScene.font(22 * scale, .semibold)
+        caption.font = CanaryScene.font(30 * scale, .semibold, .serif)
+        text.font = CanaryScene.font(18 * scale, .regular, .serif)
+        credit.font = CanaryScene.font(15 * scale, .regular)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ground.frame = bounds
+        CATransaction.commit()
         place(birds, 18, 18, 130, 60)
-        place(shown, 158, 24, 884, 616)
+        place(shown, 158, 10, 884, 596)
         place(previous, 18, 302, 130, 60)
         place(next, 1_052, 302, 130, 60)
-        place(caption, 158, 650, 884, 34)
-        let gap: CGFloat = 10, side: CGFloat = 116
+        place(caption, 158, 606, 884, 40)
+        place(text, 58, 647, 1_084, 26)
+        place(credit, 158, 804, 884, 22)
+        let gap: CGFloat = 12, side: CGFloat = 114
         let first = (CanaryScene.design.width - CGFloat(thumbs.count) * side - CGFloat(thumbs.count - 1) * gap) / 2
-        for (index, thumb) in thumbs.enumerated() { place(thumb, first + CGFloat(index) * (side + gap), 700, side, side) }
+        for (index, thumb) in thumbs.enumerated() { place(thumb, first + CGFloat(index) * (side + gap), 684, side, side) }
     }
 }
 
@@ -97,6 +116,46 @@ enum CanaryPaintingFile {
     }
 }
 
+/// A picture as a print: whole and as it is, on white paper that lies a little above the wall.
+@MainActor
+private final class CanaryPrint {
+    private let paper = CALayer()
+    private let picture = CALayer()
+    var image: CGImage? {
+        didSet {
+            picture.contents = image
+            paper.isHidden = image == nil
+        }
+    }
+
+    init(in layer: CALayer?) {
+        paper.backgroundColor = NSColor.white.cgColor
+        paper.shadowColor = CanaryArt.color(0x5a4326).cgColor
+        picture.contentsGravity = .resizeAspect
+        paper.addSublayer(picture)
+        layer?.addSublayer(paper)
+    }
+
+    /// - Returns: Where the paper lies.
+    @discardableResult
+    func place(in room: CGRect, margin: CGFloat, shadow: CGFloat) -> CGRect {
+        guard let image else { return room }
+        let inside = room.insetBy(dx: margin, dy: margin)
+        let scale = min(inside.width / CGFloat(image.width), inside.height / CGFloat(image.height))
+        let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+        paper.frame = CGRect(x: room.midX - size.width / 2 - margin, y: room.midY - size.height / 2 - margin,
+                             width: size.width + 2 * margin, height: size.height + 2 * margin)
+        picture.frame = paper.bounds.insetBy(dx: margin, dy: margin)
+        paper.shadowPath = CGPath(rect: paper.bounds, transform: nil)
+        paper.shadowOpacity = 0.28
+        paper.shadowRadius = shadow
+        paper.shadowOffset = CGSize(width: 0, height: -shadow * 0.45)
+        paper.borderColor = CanaryArt.ink.cgColor
+        paper.borderWidth = Palette.increaseContrast ? 1 : 0
+        return paper.frame
+    }
+}
+
 /// The large picture. VoiceOver reads what it shows and which one it is.
 @MainActor
 final class CanaryPaintingView: NSView {
@@ -104,13 +163,14 @@ final class CanaryPaintingView: NSView {
     private var index = 0
     private var drawn: (index: Int, pixels: CGFloat)?
     private let words = NSTextField(wrappingLabelWithString: "")
+    private lazy var print = CanaryPrint(in: layer)
+    var image: CGImage? { print.image }
     private(set) var isMissing = false
 
     init(folder: URL) {
         self.folder = folder
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.contentsGravity = .resizeAspect
         words.textColor = CanaryArt.ink
         words.alignment = .center
         words.setAccessibilityElement(false)
@@ -131,23 +191,23 @@ final class CanaryPaintingView: NSView {
 
     override func accessibilityValue() -> Any? { CanaryPainting.place(index) + (isMissing ? ". " + CanaryGallery.missing : "") }
 
-    override var wantsUpdateLayer: Bool { true }
-
     override func layout() {
         super.layout()
         // While the window is being resized the picture is stretched as a whole, and read again at the end.
         let pixels = (max(bounds.width, bounds.height) * (window?.backingScaleFactor ?? 2)).rounded()
         words.font = CanaryScene.font(max(13, bounds.height / 28), .medium)
         words.frame = NSRect(x: bounds.width * 0.15, y: bounds.midY - 40, width: bounds.width * 0.7, height: 80)
-        guard pixels > 0, drawn?.index != index || (drawn?.pixels != pixels && !inLiveResize) else { return }
-        drawn = (index, pixels)
-        let image = CanaryPaintingFile.image(CanaryPainting.all[index], in: folder, pixels: pixels)
-        isMissing = image == nil
-        words.stringValue = isMissing ? CanaryGallery.missing : ""
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.contents = image
-        CATransaction.commit()
+        defer { CATransaction.commit() }
+        if pixels > 0, drawn?.index != index || (drawn?.pixels != pixels && !inLiveResize) {
+            drawn = (index, pixels)
+            print.image = CanaryPaintingFile.image(CanaryPainting.all[index], in: folder, pixels: pixels)
+            isMissing = print.image == nil
+            words.stringValue = isMissing ? CanaryGallery.missing : ""
+        }
+        // With room for the shadow.
+        print.place(in: bounds.insetBy(dx: bounds.height * 0.03, dy: bounds.height * 0.03), margin: bounds.height * 0.02, shadow: bounds.height * 0.018)
     }
 
     override func viewDidEndLiveResize() {
@@ -161,7 +221,7 @@ final class CanaryPaintingView: NSView {
 final class CanaryThumb: CanaryPressView {
     private let painting: CanaryPainting
     private let folder: URL
-    private let picture = CALayer()
+    private lazy var print = CanaryPrint(in: layer)
     private let frameLine = CALayer()
     private var drawn: CGFloat = 0
     override var focusWidth: CGFloat { 2 }
@@ -177,11 +237,10 @@ final class CanaryThumb: CanaryPressView {
         self.painting = painting
         self.folder = folder
         super.init(label: painting.caption, help: "Press to see it large.")
-        picture.contentsGravity = .resizeAspect
         frameLine.borderColor = CanaryArt.ink.cgColor
         frameLine.cornerRadius = 6
         frameLine.isHidden = true
-        [picture, frameLine].forEach { layer?.addSublayer($0) }
+        layer?.addSublayer(frameLine)
         layer?.cornerRadius = 10
     }
 
@@ -191,20 +250,14 @@ final class CanaryThumb: CanaryPressView {
         super.layout()
         let pixels = (bounds.width * (window?.backingScaleFactor ?? 2)).rounded()
         unanimated {
-            picture.frame = bounds.insetBy(dx: bounds.width * 0.1, dy: bounds.width * 0.1)
-            if pixels > 0, picture.contents == nil || (drawn != pixels && !inLiveResize) {
+            if pixels > 0, print.image == nil || (drawn != pixels && !inLiveResize) {
                 drawn = pixels
-                picture.contents = CanaryPaintingFile.image(painting, in: folder, pixels: pixels)
+                print.image = CanaryPaintingFile.image(painting, in: folder, pixels: pixels)
             }
-            // Around the picture itself, which is wider or higher than its square.
-            var box = picture.frame
-            if let image = picture.contents, CFGetTypeID(image as CFTypeRef) == CGImage.typeID {
-                let size = CGSize(width: (image as! CGImage).width, height: (image as! CGImage).height)
-                let scale = min(box.width / size.width, box.height / size.height)
-                box = box.insetBy(dx: (box.width - size.width * scale) / 2, dy: (box.height - size.height * scale) / 2)
-            }
+            let paper = print.place(in: bounds.insetBy(dx: bounds.width * 0.09, dy: bounds.width * 0.09), margin: bounds.width * 0.035,
+                                    shadow: bounds.width * 0.03)
             frameLine.borderWidth = 4
-            frameLine.frame = box.insetBy(dx: -6, dy: -6)
+            frameLine.frame = paper.insetBy(dx: -6, dy: -6)
         }
     }
 

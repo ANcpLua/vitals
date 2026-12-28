@@ -204,7 +204,7 @@ features:
     shows: "! while tests keep the Mac busy"
     window: CanariesPanel, always light. CanaryWarningPanel comes by itself when tests are the reason for a high load
     files: [CanariesPanel.swift, CanaryArt.swift, CanaryWarningPanel.swift, TestRunsMenu.swift, CanaryGallery.swift]
-    pictures: pictures/canaries, made with Gemini for Alexander. Shown whole and unchanged. The list is CanaryPainting in VitalsCore
+    pictures: pictures/canaries, generated with Google Gemini from Alexander's own template and prompts. Shown whole and unchanged. The list is CanaryPainting in VitalsCore
     cli: [canaries]
   hotkeys:
     name: Hotkeys

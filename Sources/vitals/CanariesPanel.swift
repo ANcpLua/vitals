@@ -251,9 +251,9 @@ final class CanaryScene: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    static func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+    static func font(_ size: CGFloat, _ weight: NSFont.Weight, _ design: NSFontDescriptor.SystemDesign = .rounded) -> NSFont {
         let font = NSFont.systemFont(ofSize: size, weight: weight)
-        return font.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? font
+        return font.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: size) } ?? font
     }
 
     private static func label(_ text: String) -> NSTextField {
@@ -471,6 +471,9 @@ class CanaryPressView: NSView {
 /// The dark button on the sky.
 @MainActor
 final class CanaryButton: NSButton {
+    /// White with a dark line, where the picture beside it should be what one sees first.
+    var isQuiet = false { didSet { needsDisplay = true } }
+
     override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
@@ -483,15 +486,22 @@ final class CanaryButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         let gap = bounds.height * 0.1
         let shape = bounds.insetBy(dx: gap, dy: gap)
-        (isHighlighted ? NSColor.black : CanaryArt.ink).setFill()
-        NSBezierPath(roundedRect: shape, xRadius: shape.height / 2, yRadius: shape.height / 2).fill()
+        let capsule = NSBezierPath(roundedRect: shape, xRadius: shape.height / 2, yRadius: shape.height / 2)
+        let isLight = isQuiet && !isHighlighted
+        (isLight ? NSColor.white : isHighlighted ? .black : CanaryArt.ink).setFill()
+        capsule.fill()
+        if isQuiet {
+            CanaryArt.ink.setStroke()
+            capsule.lineWidth = Palette.increaseContrast ? 2 : 1
+            capsule.stroke()
+        }
         if window?.firstResponder === self {
             let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: bounds.height / 2, yRadius: bounds.height / 2)
             ring.lineWidth = 3
             CanaryArt.ink.setStroke()
             ring.stroke()
         }
-        let text = NSAttributedString(string: title, attributes: [.font: font ?? .systemFont(ofSize: 15), .foregroundColor: NSColor.white])
+        let text = NSAttributedString(string: title, attributes: [.font: font ?? .systemFont(ofSize: 15), .foregroundColor: isLight ? CanaryArt.ink : .white])
         let size = text.size()
         text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
     }

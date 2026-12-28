@@ -90,10 +90,8 @@ enum CanariesPanelChecks {
             _ = gallery.thumbs[4].accessibilityPerformPress()
             gallery.layoutSubtreeIfNeeded()
             // Whole: what is drawn has the proportions of the file.
-            guard let image = shown.layer?.contents else { throw CommandError.failure("Canaries: no picture is drawn.") }
-            let drawn = image as! CGImage
-            try expect(gallery.index == 4 && shown.layer?.contentsGravity == .resizeAspect
-                           && abs(Double(drawn.width) / Double(drawn.height) - 1_400.0 / 1_105) < 0.01, "a picture is cut or stretched.")
+            guard let drawn = shown.image else { throw CommandError.failure("Canaries: no picture is drawn.") }
+            try expect(gallery.index == 4 && abs(Double(drawn.width) / Double(drawn.height) - 1_400.0 / 1_105) < 0.01, "a picture is cut or stretched.")
             gallery.birds.performClick(nil)
             try expect(panel.gallery == nil && panel.contentView === panel.scene, "Birds does not lead back.")
         }

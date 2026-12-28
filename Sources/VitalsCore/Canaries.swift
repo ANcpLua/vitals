@@ -44,7 +44,7 @@ public enum Canaries {
             + birds.map { row($0.name, String(format: "%d notes in %.1f s", $0.song.count, CanaryNote.seconds($0.song))) }
             + ["", dayTitle]
             + pictures.map { row($0.caption, $0.text) }
-            + ["", "Pictures"]
+            + ["", CanaryPainting.credit]
             + CanaryPainting.all.map { row($0.caption, $0.text) }).joined(separator: "\n")
     }
 }
@@ -89,6 +89,8 @@ public struct CanaryPainting: Sendable {
         self.caption = caption
         self.text = text
     }
+
+    public static let credit = "Pictures made with Google Gemini"
 
     public static let all: [CanaryPainting] = [
         CanaryPainting("three-in-the-garden", "Three in the garden", "Three yellow canaries on a mossy branch with apple blossom, a bird bath below."),
