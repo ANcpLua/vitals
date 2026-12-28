@@ -2,6 +2,10 @@
 
 ## 2026-12-28
 
+- **Sketch: a paste shows every display that was drawn on.** Alexander drew on two displays and only one came with the paste. **Done** put the first display's picture on the clipboard and left the others out; the text named them all.
+  - **One picture.** With marks on several displays the pasted picture shows them below each other at full size, and the text ends with their order. With marks on one display nothing changes. The folder keeps one picture for each display, as before.
+  - **Checks.** `selftest` puts two invented pictures together and finds both, and holds the text. **Not proven yet:** a paste from the installed app with marks on two displays.
+
 - **The relay's list keeps an open session that nothing wakes.** agent-mail takes mail for an idle Claude Code session as long as a process has it open, but Vitals took it off the list for web chats a while after its turn. It stays now until it signs out, as in **Message agents**. An agent that reads mail with its next turn is `parked` there, in agent-mail's words, and no longer `waiting`. **Not proven yet:** a web chat's mail to such a session on the installed app.
 
 ## 2026-12-27

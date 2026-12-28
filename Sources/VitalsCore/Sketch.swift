@@ -435,8 +435,9 @@ public enum SketchText {
     }
 
     /// One block for each display that has marks: a head line, where the numbers are measured from, a line
-    /// for each mark and the path of the picture.
-    public static func text(_ record: SketchRecord, folder: String, timeZone: TimeZone = .current) -> String {
+    /// for each mark and the path of the picture. `together` says that the picture beside the text holds all
+    /// displays, and a last line then names their order.
+    public static func text(_ record: SketchRecord, folder: String, together: Bool = false, timeZone: TimeZone = .current) -> String {
         let when = stamp(record.date, timeZone)
         func whole(_ value: Double) -> Int { Int(value.rounded()) }
 
@@ -464,6 +465,10 @@ public enum SketchText {
                 lines.append("Image: \(folder)/\(image.file)" + remark)
             }
             blocks.append(lines.joined(separator: "\n"))
+        }
+        if together {
+            blocks.append("The pasted picture shows the displays below each other, from the top: "
+                + record.images.map { "Display \($0.screen + 1)" }.joined(separator: ", ") + ".")
         }
         return blocks.joined(separator: "\n\n")
     }

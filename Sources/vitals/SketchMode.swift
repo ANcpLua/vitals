@@ -338,14 +338,29 @@ final class SketchMode: NSObject {
             pictures[file] = png
             images.append(SketchImage(screen: index, file: file, pixelWidth: rep.pixelsWide, pixelHeight: rep.pixelsHigh))
         }
+        // A paste takes one picture: with marks on several displays it shows all of them (Alexander, 2026-12-28).
+        let pngs = images.compactMap { pictures[$0.file] }
+        var pasted = pngs.first
+        var together = false
+        if pngs.count > 1 {
+            let all = await Task.detached(priority: .userInitiated) { SketchPicture.stacked(pngs) }.value
+            guard session == asked else {
+                bar?.orderFrontRegardless()
+                return
+            }
+            if let all {
+                pasted = all
+                together = true
+            }
+        }
         let record = SketchRecord(number: store.nextNumber(), date: Date(), screens: displays, marks: marks,
                                   images: images, hasScreenshot: photographed, photoNote: photographed ? nil : reason)
         finishing = false
         do {
             let folder = try store.save(record, pictures: pictures)
             let item = NSPasteboardItem()
-            if let first = images.first, let png = pictures[first.file] { item.setData(png, forType: .png) }
-            item.setString(SketchText.text(record, folder: folder.path), forType: .string)
+            if let pasted { item.setData(pasted, forType: .png) }
+            item.setString(SketchText.text(record, folder: folder.path, together: together), forType: .string)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects([item])
             board = SketchBoard()
