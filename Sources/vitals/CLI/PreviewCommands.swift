@@ -77,6 +77,13 @@ enum PreviewCommands {
         Printer.out("wrote off, good, fair and poor to \(directory.path)")
     }
 
+    /// The window with every bird quiet, with one singing, and with the keyboard on a bird.
+    static func canaries(_ arguments: [String]) throws {
+        let directory = try directory(for: "canaries-preview", arguments: arguments)
+        let names = try CanariesPanelChecks.writePreviews(to: directory)
+        Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
+    }
+
     /// The clipboard panel in its states, drawn with a synthetic history in a temporary store.
     static func clipboard(_ arguments: [String]) throws {
         let directory = try directory(for: "clipboard-preview", arguments: arguments)
@@ -115,7 +122,8 @@ enum PreviewCommands {
                       LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips")),
                 entry("sketch", "Sketch", "Sketch", .symbol("pencil"), .sketch(calm ? .off : .on)),
                 entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
-                      .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2)))
+                      .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2))),
+                entry("canaries", "Canaries", "Canaries", .symbol("bird.fill"), CanariesFeature.status)
             ]
         }
         // One adapter beside the built-in features, as adapters/README.md describes it.

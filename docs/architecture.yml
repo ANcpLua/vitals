@@ -198,6 +198,12 @@ features:
     window: SketchPadPanel, titled Sketch pad. Control+Option+H draws on the screen without it
     files: [SketchPadPanel.swift, SketchMode.swift, SketchCommand.swift]
     cli: [sketch]
+  canaries:
+    name: Canaries
+    caption: Canaries
+    window: CanariesPanel, always light
+    files: [CanariesPanel.swift, CanaryArt.swift]
+    cli: [canaries]
   hotkeys:
     name: Hotkeys
     caption: Hotkeys
@@ -533,6 +539,12 @@ actions:
     does: starts and stops a measurement
     uses:
       - {window: Hotspot placement, file: PlacementPanel.swift, code: 'uploading ? "Stop" : "Start"'}
+
+  sing_all:
+    label: Let them all sing
+    does: lets the five birds sing, one after the other. A press on one bird lets that one sing
+    uses:
+      - {window: Canaries, file: CanariesPanel.swift, code: 'CanaryButton(title: Canaries.singAll'}
 
   process_signals:
     label: Stop (freeze, keep RAM), Resume, Interrupt (graceful), Kill (force)

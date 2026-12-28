@@ -29,6 +29,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private lazy var placementPanel = PlacementPanel()
     private lazy var xClipsPanel = XClipsPanel()
     private lazy var sketchMode = SketchMode()
+    private let canaries = CanariesFeature()
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
     private let awake = AwakeMenu()
@@ -73,6 +74,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         SketchMode.slice(state: { [weak self] in self?.sketchMode.state ?? .off },
                          press: { [weak self] in self?.sketchMode.togglePad() }),
         messagesSlice,
+        canaries.slice,
         // The second page.
         hostedAgents.slice,
         PlacementPanel.slice(toggle: { [weak self] in self?.placementPanel.toggle() }),

@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+- **Canaries: a page for good vibes.** Alexander asked for a page with pretty canaries after sunset. **Canaries** on the first page of the menu opens it: five birds on a branch in bloom that hop and sing when they are clicked, **Let them all sing**, and six pictures of a canary's day.
+  - **Nothing runs at rest.** Everything is drawn once from paths, without a web view. Movement and song end after about two seconds or with the window, and a closed window is let go of.
+  - **For everybody.** Tab, Space and VoiceOver reach the button and each bird, which says whether it sings. **Reduce motion** leaves out the hop. `vitals canaries` prints the window's words.
+  - **Checks.** `selftest` holds the words, and that each song is short, quiet and ends in silence. `menu-overflow-selftest` lets one bird and then all of them sing without a sound, closes the window meanwhile and finds nothing left of it.
+
 - **The guard lets short use pass.** It is not switched on yet. While it only watched, it would have paused the menu three times during use, on 2026-12-28 at 09:48 with all of Vitals at 2.1 % of a core over ten minutes.
   - **The menu bar has 5.2 s to spend at once**, 4 s before, and takes up to 1.5 s more from what the windows and tools have left over. Those get 0.6 % of a core all the time, 0.8 % before. 5 % over any ten minutes stays the limit.
   - **What it still pauses.** Ten minutes at 4 % come to a pause after about six and a half minutes, about four before.

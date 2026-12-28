@@ -44,6 +44,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
 | Sketch | the sketch pad, for arrows and right angles | whether drawing on the screen is on |
+| Canaries | a sunny page with drawn canaries, for good vibes | nothing |
 | Hotkeys | the keys of the windows, to change them | how many were changed, or which macOS refused |
 
 The buttons stand on two pages. The menu opens on the first. **Page 2** at the bottom right shows **Hosted**, **Placement**,
@@ -569,6 +570,16 @@ adjust the tone volume. Space pauses or resumes the upload. Escape or clicking
 elsewhere closes the panel and stops the measurement. Upload stops automatically
 after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 `vitals placement 10 5`.
+
+## Canaries
+
+Press **Canaries** in the menu for a sunny page: five canaries on a branch in bloom, and six pictures of their day. Click a
+bird and it hops and sings for about two seconds; **Let them all sing** has them join in one after the other. The song is
+quiet and follows the Mac's volume. Tab reaches the button and each bird, Space or Return presses it, and VoiceOver reads a
+bird's name and whether it is singing. With **Reduce motion** on, the bird shows its notes and does not hop. Nothing moves
+until you press something, and Escape or ⌘W closes the window and ends every song. It has no key of its own, because every free
+letter with Control and Shift is taken. `vitals canaries` prints the same words, and `vitals canaries-preview DIRECTORY`
+draws the window.
 
 ## Sketch
 

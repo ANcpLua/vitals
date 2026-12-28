@@ -96,7 +96,7 @@ func runLauncherChecks() {
     expect(LauncherStatus.transcripts(files: 0).tone == .off && LauncherStatus.transcripts(files: 23).text == "23 files",
            "the Transcripts button counts wrongly")
     expect(["relay", "placement", "keys", "dotfiles", "awake", "mcp", "hotkeys"].allSatisfy { LauncherPage(of: $0) == .second }
-               && ["system", "checklists", "board", "clipboard", "messages", "transcripts", "x-clips", "sketch", "adapter.disk"]
+               && ["system", "checklists", "board", "clipboard", "messages", "transcripts", "x-clips", "sketch", "canaries", "adapter.disk"]
                    .allSatisfy { LauncherPage(of: $0) == .first },
            "a feature stands on the wrong page")
     let calm = LauncherStatus(.good, "fine"), off = LauncherStatus(.off, "off")
