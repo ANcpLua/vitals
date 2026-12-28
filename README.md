@@ -571,6 +571,36 @@ elsewhere closes the panel and stops the measurement. Upload stops automatically
 after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 `vitals placement 10 5`.
 
+## The most important sentence
+
+One sentence stands in the menu beside **Agents**, left of **+** and **Copy all**: the one Alexander holds most important
+for everybody. It is plain text in whole, on one or two lines. Nothing opens it and nothing is pressed, and VoiceOver reads
+it as text. Without a sentence the place is empty. The menu reads it each time it opens.
+
+```sh
+vitals sentence                 # the sentence
+vitals sentence history         # every sentence so far, with date, time and the one it replaced
+vitals sentence set "A green check proves no click."
+```
+
+The sentence holds until it is replaced. Each change adds an entry to `~/Downloads/bissentance/sentences.txt`, and nothing
+in that file is rewritten or removed, so the folder holds every sentence there ever was:
+
+```text
+2027-01-15 09:00:00 +0100
+Sentence: A green check proves no click.
+Replaced: Measure it on the Mac before you tell anybody that it works.
+```
+
+The first entry ends with `First sentence.` The same sentence again adds nothing. One of more than 100 characters is
+refused, because the menu shows the sentence in whole and never cuts it; so is an empty one. Line breaks, tabs and
+repeated spaces become one space, and the 100 characters are counted after that. The room is checked with words in wide
+letters; a sentence all in capitals can narrow the line under **Agents**.
+
+Agents read the sentence. An agent replaces it only when Alexander says so, with their words, and never on its own idea.
+`VITALS_SENTENCE_DIRECTORY=/absolute/folder vitals sentence set …` tries the command on another folder and leaves the real
+one alone. The variable holds for that command only, so the running menu goes on reading the real one.
+
 ## Canaries
 
 Press **Canaries** in the menu for a sunny page: five canaries on a branch in bloom, and six pictures of their day. Click a

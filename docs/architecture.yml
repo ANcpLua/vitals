@@ -218,6 +218,14 @@ features:
     window: AgentsPanel
     files: [AgentsPanel.swift, AgentCardFace.swift, AgentSessionRow.swift, ClaudeSectionView.swift, ClaudeSectionModel.swift]
     cli: [claude, gemini, burn, end-session]
+  sentence:
+    name: Most important sentence
+    place: the header of Agents in the menu, between the title and the buttons. Text in whole, on one or two lines
+    button: none, and no window. It is read and not pressed, as Alexander asked on 2026-12-28. Without a sentence the place is empty
+    replaced_by: "`vitals sentence set`, by an agent on Alexander's word and never on its own"
+    limit: ImportantSentence.limit characters. A longer one is refused and never cut
+    files: [SentenceLine.swift, CLI/SentenceCommand.swift, ../VitalsCore/ImportantSentence.swift, ../VitalsKernel/SentenceStore.swift]
+    cli: [sentence]
   adapter:
     name: the adapter's file `title`
     caption: the same
@@ -799,6 +807,7 @@ places:
   adapter_data: {path: ~/Library/Caches, why: a file changed inside the app makes the Mac build Vitals again, rule: adapters/README.md}
   credentials: {path: ~/.config/vitals/}
   removed_checklist_items: {path: ~/Downloads/vitalschecklist/}
+  sentence: {path: ~/Downloads/bissentance/sentences.txt, holds: "the most important sentence and every one before it, each with date, time and the one it replaced", rule: entries are added at the end and nothing is rewritten}
   x_clips: {path: ~/RiderProjects/x-clips/}
   agent_mail: {path: ~/.local/state/agent-mail/, written_by: agent-mail alone. Vitals reads it}
   log: {path: none. The macOS log with subsystem dev.ancplua.vitals, why: there is no log folder}
@@ -825,6 +834,7 @@ words:
   I have time: {means: "every open Human: item, from all checklists, sorted by how much it needs Alexander", before: Waiting for you}
   red, yellow, green: {means: "an open Human: item holds up named work, is ready and waits only for Alexander, or is for when they like"}
   slice: {means: a built-in feature with its button and window}
+  most important sentence: {means: "the one sentence Alexander holds most important for everybody. It stands in the menu and in no rule file", in_code: ImportantSentence}
   adapter: {means: a feature as a small program outside the app's code}
 
 abbreviations:

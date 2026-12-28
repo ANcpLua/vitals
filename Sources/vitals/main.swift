@@ -87,6 +87,7 @@ do {
     case "dotfiles": exit(DotfilesCLI.run(arguments: arguments))
     case "placement": try PlacementCommand.run(arguments)
     case "sessions-preview": try PreviewCommands.sessions(arguments)
+    case "sentence": try SentenceCommand.run(arguments)
     case "canaries": try CanariesCommand.run(arguments)
     case "canaries-preview": try PreviewCommands.canaries(arguments)
     case "placement-preview": try PreviewCommands.placement(arguments)
@@ -140,7 +141,7 @@ do {
         controller.start()
         withExtendedLifetime(controller) { application.run() }
     default:
-        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | mail-queue | sketch [show [N]] | hotkeys [free | set WINDOW KEYS | reset WINDOW|all | undo] | typing-pause | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | adapters [DIRECTORY] | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | canaries [tests | runs | example] | bar]")
+        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | mail-queue | sketch [show [N]] | hotkeys [free | set WINDOW KEYS | reset WINDOW|all | undo] | typing-pause | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | adapters [DIRECTORY] | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | canaries [tests | runs | example] | sentence [history | set SENTENCE] | bar]")
     }
 } catch let CommandError.usage(syntax) {
     Printer.err("usage: vitals \(syntax)")

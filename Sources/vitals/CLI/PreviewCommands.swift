@@ -47,7 +47,7 @@ enum PreviewCommands {
         let samplesAllURL = directory.appendingPathComponent("samples-all.png")
         let sampleModel = SessionsPreview.samples(now: now, telemetry: telemetry)
         try SessionsPreview.write(live, to: liveURL)
-        try SessionsPreview.write(sampleModel, to: samplesURL)
+        try SessionsPreview.write(sampleModel, sentence: SentenceLineChecks.example, to: samplesURL)
         var expandedOptions = AgentViewOptions(scope: .all)
         if let firstID = sampleModel.displayedRows(for: expandedOptions).first?.stableID {
             expandedOptions.expandedIDs.insert(firstID)
@@ -166,7 +166,11 @@ enum PreviewCommands {
         let now = Date()
         let quotas = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "SAMPLE", detail: ""),
                                              usage: .unavailable("invented agents"), capturedAt: now)
-        try SessionsPreview.write(SessionsPreview.samples(now: now, telemetry: quotas), to: directory.appendingPathComponent("agents-menu.png"))
+        try SessionsPreview.write(SessionsPreview.samples(now: now, telemetry: quotas), sentence: SentenceLineChecks.example,
+                                  to: directory.appendingPathComponent("agents-menu.png"))
+        // The longest sentence there may be, in the narrowest menu, which is the one without any agent.
+        try SessionsPreview.write(ClaudeSectionModel(telemetry: quotas, sessions: .empty, now: now), sentence: SentenceLineChecks.widest,
+                                  to: directory.appendingPathComponent("agents-menu-none.png"))
         let messages = try MainActor.assumeIsolated { try AgentMailPanelChecks.writePreviews(to: directory) }
         let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
             + mailQueue.map(\.name)

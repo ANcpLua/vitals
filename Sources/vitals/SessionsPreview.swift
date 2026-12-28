@@ -5,9 +5,10 @@ import VitalsCore
 /// PNG of the quotas and the agents' columns on the menu's dark material, for `vitals sessions-preview`.
 @MainActor
 enum SessionsPreview {
-    static func write(_ model: ClaudeSectionModel, options: AgentViewOptions = AgentViewOptions(), to url: URL) throws {
+    static func write(_ model: ClaudeSectionModel, options: AgentViewOptions = AgentViewOptions(), sentence: String? = nil, to url: URL) throws {
         let width = model.menuWidth(for: options)
         let header = ClaudeSectionView(model: model, width: width, options: options)
+        header.sentence = sentence
         let parts = ([ClaudeUsagePanelView(model: model, width: width), header, header.buildContentView()] as [NSView?]).compactMap { $0 }
         let pad: CGFloat = 10
         let totalHeight = parts.reduce(0) { $0 + $1.frame.height } + pad * 2

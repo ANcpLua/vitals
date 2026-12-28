@@ -94,6 +94,7 @@ enum MenuInteractionChecks {
             throw CommandError.failure("MenuTopRowView did not place 352pt LauncherView cleanly beside ClaudeUsagePanelView.")
         }
 
+        try SentenceLineChecks.run(busy: model, empty: ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now))
         ClaudeSectionView.closedNote = nil
         @MainActor final class Log { var copied: [String] = []; var ended: [[Int32]] = [] }
         let log = Log()
