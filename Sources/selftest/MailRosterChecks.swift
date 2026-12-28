@@ -119,20 +119,28 @@ func runMailRosterChecks() {
     expect(relay.current(reading([claude(active: true)]).states) == nil, "an inbox that agent-mail never named has a name")
     let answer = relay.learn([
         AgentMailReachablePeer(address: "zeta", harness: "claude", state: "working", name: "Claude-A", folder: "work"),
-        AgentMailReachablePeer(address: "neon-b", harness: "agy", state: "waiting"),
+        AgentMailReachablePeer(address: "neon-b", harness: "agy", state: "parked"),
     ])
     let both = [claude(active: true), agy, hosted]
     expect(relay.current(reading(both).states) == answer, "agent-mail's answer and the database's differ without a change")
     expect(relay.current(reading([claude(waiter: 77), agy, hosted]).states)?.map(\.address) == ["neon-b", "zeta"],
            "the relay's list is not in one order")
-    let rested = relay.current(reading([claude(), agy]).states)
-    expect(rested?.map(\.address) == ["neon-b"], "an inbox that reads no mail stays on the relay's list")
+    func rested(_ rows: [MailInboxRow], at time: Double = now) -> [String]? {
+        relay.current(reading(rows, at: time).states)?.map { "\($0.address) \($0.state)" }
+    }
+    expect(rested([claude(), agy]) == ["neon-b parked", "zeta parked"] && rested([claude(), agy], at: now + 600) == ["zeta parked"],
+           "an open session that nothing wakes fell off the relay's list, or an agy chat stays after its registration")
+    expect(rested([claude(waiter: 77)]) == ["zeta waiting"], "a session that mail wakes is said to be parked")
+    var older = claude("old")
+    older.name = "claude-a"
+    expect(rested([older, claude(active: true)]) == ["zeta working"], "an older chat with the same name took a working one's place")
+    expect(rested([claude(active: true), claude("gone")]) == ["zeta working"], "an idle chat that agent-mail did not name is on the relay's list")
     expect(relay.current(reading(both).states)?.first?.folder == "work", "an inbox that came back has to be named again")
     expect(relay.current(reading(both + [claude("new", active: true)]).states) == nil, "a new inbox goes out without a name")
     var apart = claude()
     apart.address = "renamed"
     apart.isUntouched = true
-    expect(relay.current(reading([apart]).states)?.map(\.state) == ["waiting"],
+    expect(relay.current(reading([apart]).states)?.map(\.state) == ["parked"],
            "the chat that no rule touches fell off the relay's list under a new name")
 
     // Seventeen agents that start and end a turn each second, for a minute.

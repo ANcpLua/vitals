@@ -173,7 +173,7 @@ extension HostedAgentsChecks {
                 out.append({
                     "address": r["address"] or r["name"],
                     "harness": r["id"].split(":", 1)[0],
-                    "state": "working" if r["active"] else "waiting",
+                    "state": "working" if r["active"] else "waiting" if r["id"] in waiters else "parked",
                 })
             print(json.dumps(out))
         elif args[0] == "_notices-pop":
@@ -213,8 +213,8 @@ extension HostedAgentsChecks {
             throw CommandError.failure("The link sent no initial snapshot in roster-signout check.")
         }
         let snapshot = relay.received.first { $0.contains("\"type\":\"snapshot\"") } ?? ""
-        guard snapshot.contains("\"neon-nami-dead0001\""), snapshot.contains("\"waiting\"") else {
-            throw CommandError.failure("Initial snapshot missed the idle waiting agy peer: \(snapshot)")
+        guard snapshot.contains("\"neon-nami-dead0001\""), snapshot.contains("\"parked\"") else {
+            throw CommandError.failure("Initial snapshot missed the idle agy peer: \(snapshot)")
         }
         try await Task.sleep(for: .milliseconds(450))
         var baselineFrames = rosterFrames().count
@@ -228,7 +228,7 @@ extension HostedAgentsChecks {
 
         // A turn that starts and ends reaches the relay without a run of agent-mail.
         let askedBefore = timesAsked()
-        for (active, state) in [(1, "working"), (0, "waiting")] {
+        for (active, state) in [(1, "working"), (0, "parked")] {
             let frames = rosterFrames().count
             try execSQL("UPDATE peers SET active = \(active) WHERE id = 'agy:idle-signout'")
             guard await until(30, { rosterFrames().count == frames + 1 }),

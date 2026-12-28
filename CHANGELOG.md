@@ -1,5 +1,9 @@
 # Vitals changes
 
+## 2026-12-28
+
+- **The relay's list keeps an open session that nothing wakes.** agent-mail takes mail for an idle Claude Code session as long as a process has it open, but Vitals took it off the list for web chats a while after its turn. It stays now until it signs out, as in **Message agents**. An agent that reads mail with its next turn is `parked` there, in agent-mail's words, and no longer `waiting`. **Not proven yet:** a web chat's mail to such a session on the installed app.
+
 ## 2026-12-27
 
 - **Messages: open it and type.** Alexander asked whether a text typed right after opening arrives. It did not: on the installed `66428d4` at 21:40 the window had the keyboard after its button and a letter typed then reached Vitals and no text.
@@ -66,7 +70,7 @@
   - **The bell rings for red alone,** with **Hero** where no sound was chosen, also when an older item turns red. Yellow and green come as a silent banner. Every new item rang before.
   - **CLI.** `ask`, `draft`, `ready`, `title` and `board` are new, `add` and `edit` take the same options, and a receipt for an item that waits for Alexander has `words`. Nothing that was printed before is gone or renamed. Web chats set the same with the action `ask` of `checklist_update`.
   - **The launcher** has a button **I have time** without a count. It has a mark only while something is red.
-  - **Not proven yet:** the clicks and the sound on the installed app.
+  - **Proven on the Mac:** the clicks with real ones on `d2e1a88` on 2026-12-27 at 19:48, and the sound on `7716348` on 2026-12-28 at 02:31, which Alexander heard.
 - **A changed line sends one checklist to the relay, not all of them.** Every tick or edit by any agent sent all checklists with their activity: 5.8 MB for one line, measured on 2026-12-26 and again on 2026-12-27 with 327 lists.
   - **At a start it was worse.** The relay hangs up when the snapshot is not there within five seconds. On a slow line 6 MB are still under way by then, and Vitals began again from the front: 20.8 MB in the first minute after a restart on 2026-12-26.
   - **The change.** The snapshot names each list with a tag of its content and holds none. The relay (`658ec7b`, delivered on 2026-12-27 at 15:59) keeps what it has from the link before, also after a break halfway, and asks for the rest. Lists go out in frames of about 256 KB, so answers get through between them. A deleted list is named, and taken off the relay's mirror. Web chats see what they saw before, the activity of finished lists included; while lists are under way the relay says so instead of showing a part.

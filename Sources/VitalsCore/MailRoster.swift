@@ -162,7 +162,8 @@ extension [AgentMailPeer] {
 }
 
 /// The relay's list of the inboxes that read mail now. agent-mail names them, once; who works, who waits and who
-/// is gone from the list comes from the database after that.
+/// is gone from the list comes from the database after that. An idle Claude Code chat that nothing wakes stays as
+/// agent-mail named it, for the reason at `AgentMailPeer.taking`.
 public struct MailReachableRoster: Sendable {
     /// By original address, in lower case.
     private var named: [String: AgentMailReachablePeer] = [:]
@@ -179,14 +180,21 @@ public struct MailReachableRoster: Sendable {
     public func current(_ states: [MailInboxState]) -> [AgentMailReachablePeer]? {
         var seen: Set<String> = []
         var result: [AgentMailReachablePeer] = []
-        for state in states where state.reachable || state.untouched {
+        func add(_ state: MailInboxState) -> Bool {
             let key = state.name.lowercased()
-            guard let peer = named[key], peer.harness == state.harness.rawValue, seen.insert(key).inserted else { return nil }
+            guard let peer = named[key], peer.harness == state.harness.rawValue, seen.insert(key).inserted else { return false }
+            let parked = !state.wakes && (state.harness == .claude || state.harness == .agy)
             result.append(AgentMailReachablePeer(
-                address: peer.address, harness: peer.harness, state: state.active ? "working" : "waiting",
+                address: peer.address, harness: peer.harness, state: state.active ? "working" : parked ? "parked" : "waiting",
                 name: peer.name, aliases: peer.aliases, folder: peer.folder, title: peer.title
             ))
+            return true
         }
+        for state in states where state.reachable || state.untouched {
+            guard add(state) else { return nil }
+        }
+        // After the others, so that an older chat with the same name takes nobody's place.
+        for state in states where !state.reachable && !state.untouched && state.harness == .claude { _ = add(state) }
         return Self.ordered(result)
     }
 
