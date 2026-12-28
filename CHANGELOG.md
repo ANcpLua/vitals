@@ -7,6 +7,11 @@
   - **The change.** Vitals reads agent-mail's store itself, as it already did at each heartbeat, and starts agent-mail for the part that waits. When it can't read the store, it asks as before.
   - **Checks.** `hosted-agents-selftest` covers a store with nothing for the relay, one with a notice alone and one with a mail alone. It fails without the change.
   - **Not measured yet:** the installed app with this change.
+- **The most important sentence stands in the menu.** Alexander asked for one sentence that they hold most important for everybody, kept for good, and to be read without opening anything. It stands beside **Agents**, left of **+** and **Copy all**, as plain text in whole. It is no button and has no window. The menu is as high as before, and without a sentence the place is empty.
+  - **Kept.** Each change adds date, time, the sentence and the one it replaced, or `First sentence.`, to `~/Downloads/bissentance/sentences.txt`. Nothing there is rewritten. The same sentence again adds nothing.
+  - **In the shell.** `vitals sentence` prints it, `vitals sentence history` every one so far, and `vitals sentence set` sets or replaces it. Agents do that on Alexander's word only.
+  - **Always in whole.** A sentence may have 100 characters. A longer one is refused and not cut.
+  - **Checks.** `selftest` sets, repeats and replaces invented sentences in a temporary folder that is missing at first, and compares the file byte for byte. `menu-overflow-selftest` puts 100 characters of words in wide letters (`Mammoth mowers warm woven wool …`) into the narrowest menu, with agents and without, and finds them in whole, on no button and not on the title.
 
 ## 2026-12-28
 

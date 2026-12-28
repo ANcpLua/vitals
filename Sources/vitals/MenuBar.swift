@@ -30,6 +30,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private lazy var xClipsPanel = XClipsPanel()
     private lazy var sketchMode = SketchMode()
     private let canaries = CanariesFeature()
+    /// The most important sentence, read from its file each time the menu opens.
+    private var sentence: String?
     private let credentials = CredentialMenu()
     private let dotfiles = DotfilesMenu()
     private let awake = AwakeMenu()
@@ -308,6 +310,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         resetMenuFit()
+        sentence = SentenceStore().current
+        claudeView?.sentence = sentence
         menuOpenedAt = .now
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(true)
@@ -466,6 +470,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         view.onOptionsChange = { [weak self] updated in self?.activeAgentViewOptions = updated }
         view.onRequestRebuild = { [weak self] in self?.render() }
+        view.sentence = sentence
         view.onOpenWindow = { [weak self] in
             guard let self else { return }
             let carryOptions = self.activeAgentViewOptions

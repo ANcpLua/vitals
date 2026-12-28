@@ -30,7 +30,9 @@ The app target wires these into the AppKit menu, panels and CLI. Start at
 [main.swift](Sources/vitals/main.swift) for command routing.
 
 The menu is a launcher: a grid of buttons, the Claude block and Quit, with no text rows and
-no submenus. A feature is a slice: one launcher entry (`LauncherSlice` with icon, caption,
+no submenus. One sentence stands in the header of **Agents** since 2026-12-29, the one Alexander holds most
+important: plain text that nothing opens ([README](README.md#the-most-important-sentence)). `vitals sentence` reads
+it, and an agent replaces it only on Alexander's word. A feature is a slice: one launcher entry (`LauncherSlice` with icon, caption,
 state and open action), one window, and its own files. `MenuBarController` only composes the
 `slices` list, so adding, removing or replacing a feature is that feature's files and one
 line there. [PlacementPanel.swift](Sources/vitals/PlacementPanel.swift) is the model: a

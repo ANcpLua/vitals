@@ -181,6 +181,14 @@ final class ClaudeSectionView: NSView {
     private let addButton = PillButton(symbol: "plus", title: "", accessibility: "Add web chat from clipboard")
     private let copyAllButton = PillButton(symbol: "doc.on.doc", title: "Copy all", accessibility: "Copy all agents")
     private let popOutButton = PillButton(symbol: "arrow.up.right.square", title: "", accessibility: "Open Agents window")
+    let sentenceLine = SentenceLine()
+    /// The most important sentence, shown in whole between the title and the buttons. Without one the place stays empty.
+    var sentence: String? {
+        didSet {
+            sentenceLine.sentence = sentence
+            needsLayout = true
+        }
+    }
 
     private let scopeTrack = NSView()
     private let cleanScopeButton = PillButton(symbol: nil, title: "Clean", accessibility: "Show clean agent list")
@@ -306,6 +314,7 @@ final class ClaudeSectionView: NSView {
         addSubview(addButton)
         addSubview(copyAllButton)
         addSubview(popOutButton)
+        addSubview(sentenceLine)
         scopeTrack.addSubview(cleanScopeButton)
         scopeTrack.addSubview(allScopeButton)
         addSubview(scopeTrack)
@@ -630,8 +639,14 @@ final class ClaudeSectionView: NSView {
         let addWidth = max(24, addButton.fittingWidth)
         addButton.frame = NSRect(x: rightX - addWidth, y: y + 13, width: addWidth, height: buttonHeight)
 
-        sessionsLabel.frame = NSRect(x: inset, y: y + 14, width: max(60, addButton.frame.minX - inset - 8), height: 18)
-        sessionsDetail.frame = NSRect(x: inset, y: y - 1, width: contentWidth, height: 15)
+        // The sentence stands against the buttons and leaves the line under the title its words where the menu has the room.
+        // Four points more than the words measure, or a label cuts its last one.
+        let beside = ceil(max(sessionsLabel.intrinsicContentSize.width, sessionsDetail.intrinsicContentSize.width)) + 4
+        let sentenceLeft = sentenceLine.place(from: inset + beside + SentenceLine.gap, to: addButton.frame.minX - SentenceLine.gap,
+                                              bottom: y - 1, height: ClaudeSectionModel.sessionsHeaderHeight)
+        let titleRight = sentenceLine.isHidden ? addButton.frame.minX - 8 : sentenceLeft - SentenceLine.gap
+        sessionsLabel.frame = NSRect(x: inset, y: y + 14, width: max(60, titleRight - inset), height: 18)
+        sessionsDetail.frame = NSRect(x: inset, y: y - 1, width: sentenceLine.isHidden ? contentWidth : titleRight - inset, height: 15)
 
         if !scopeTrack.isHidden {
             y -= ClaudeSectionModel.filterBarHeight
