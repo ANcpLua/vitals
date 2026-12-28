@@ -188,7 +188,7 @@ def run_for(scene, duration):
 # What the rule allows windows in t seconds: their purse, their rate and what the adapters leave of
 # theirs. And what a guard overlooks that the Mac lets run late.
 def allowed(t, cores):
-    return 3.0 + (0.008 + 0.008) * t + cores * (0.1 + hiccup()) + 0.3
+    return 3.0 + (0.008 + 0.006) * t + cores * (0.1 + hiccup()) + 0.3
 
 
 def loops(name, threads):
@@ -286,7 +286,7 @@ def wild_menu_bar():
     # The menu bar itself runs wild: it is held as well, never ended, and moves every few seconds.
     with Scene(itself=['burn', '1']) as scene:
         used, t = run_for(scene, seconds)
-        limit = 4.0 + 0.032 * t + 0.1 + hiccup() + 0.3
+        limit = 5.2 + 1.5 + 0.03 * t + 0.1 + hiccup() + 0.3
         check(used <= limit, f'a wild menu bar: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
         check(scene.app.poll() is None, 'a wild menu bar is never ended for CPU time')
 
@@ -298,7 +298,7 @@ def new_helpers():
         time.sleep(seconds)
         t = time.monotonic() - scene.started
         check(scene.app.poll() is None, 'a menu bar with ever new helpers is not ended')
-        used, limit = scene.close(), 4.0 + 3.0 + 0.032 * t + 0.1 + hiccup() + 0.3
+        used, limit = scene.close(), 5.2 + 3.0 + 0.03 * t + 0.1 + hiccup() + 0.3
         check(2.0 <= used <= limit, f'a menu bar that starts ever new helpers: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
 
 
@@ -445,7 +445,7 @@ def two_minutes():
         begin, guests = time.monotonic(), [p for p in descendants(wild.app.pid, table()) if p != wild.app.pid]
         # The two minutes begin when it only spends what it gets. What it used beyond its purse before the guard came
         # by is paid back first, at 8 ms a second.
-        while 'ended guest' not in wild.words() and time.monotonic() - begin < 146 + hiccup() / 0.008:
+        while 'ended guest' not in wild.words() and time.monotonic() - begin < 146 + hiccup() / 0.006:
             time.sleep(0.5)
         took = time.monotonic() - begin
         check(len(guests) == 2 and took > 100 and gone(guests), f'a window that spends all it gets for two minutes is ended with everything it started (after {took:.0f} s)')
@@ -501,7 +501,7 @@ def commands_that_wait():
         for _ in range(40):
             scene.command('hold', '1')
         used, t = run_for(scene, seconds)
-        limit = 4.0 + 0.032 * t + 0.1 + hiccup() + 0.3
+        limit = 5.2 + 1.5 + 0.03 * t + 0.1 + hiccup() + 0.3
         left = sum(c.poll() is None for c in scene.commands)
         check(used <= limit, f'a wild menu bar beside 40 commands that wait: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
         check(left == 24, f'of 40 commands that wait {left} are left')

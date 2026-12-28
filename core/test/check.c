@@ -35,10 +35,16 @@ static int64_t honest_adapters(uint64_t now) { (void)now; return 7500; }
 /* Just within what comes in, and once an hour all cores for a second. */
 static int64_t steady(uint64_t now, int64_t usual) { return now / 1000000 % 3600 == 3000 ? CORES * INT64_C(1000000) : usual; }
 static int64_t steady_menu(uint64_t now) { return steady(now, 15500); }
-static int64_t steady_windows(uint64_t now) { return steady(now, 7500); }
+static int64_t steady_windows(uint64_t now) { return steady(now, 5500); }
 static int64_t one_expensive_second(uint64_t now) { return now / 1000000 == 1000 ? CORES * INT64_C(1000000) : 5000; }
-static int64_t tool_beside_a_window(uint64_t now) { return now / 1000000 == 1000 ? 3500000 : 7000; }
-static int64_t expensive_to_open(uint64_t now) { return now < 5000000 ? 800000 : 7000; }
+static int64_t tool_beside_a_window(uint64_t now) { return now / 1000000 == 1000 ? 3500000 : 5000; }
+static int64_t expensive_to_open(uint64_t now) { return now < 5000000 ? 800000 : 5000; }
+/* Seconds of scrolling and then the menu, with the helpers that it starts, as measured on 2026-12-28. */
+static int64_t scroll_and_menu(uint64_t now) { return now / 1000000 % 300 < 30 ? 160000 : 4000; }
+static int64_t its_helpers(uint64_t now) { return now / 1000000 % 300 < 30 ? 66667 : 2000; }
+/* Four minutes in a panel at 5.5 % with its helpers. */
+static int64_t in_a_panel(uint64_t now) { return now / 1000000 % 900 < 240 ? 35000 : 4000; }
+static int64_t beside_the_panel(uint64_t now) { return now / 1000000 % 900 < 240 ? 20000 : 2000; }
 static int64_t random_load(uint64_t now) { (void)now; return dice(4) ? (int64_t)dice(60000) : (int64_t)dice(10000000); }
 
 typedef struct { double worst_window, paused_s[VC_GROUPS], longest_pause_s, looks_per_s; int ended; } result;
@@ -120,6 +126,16 @@ static void budget_checks(void) {
     }
     CHECK(play(idle, one_core, nothing, 1).ended > 0, "a window that never recovers was not ended");
     CHECK(play(idle, idle, honest_adapters, 6).ended == 0, "a cheap window was ended");
+    CHECK(play(scroll_and_menu, its_helpers, nothing, 4).paused_s[VC_MENU_BAR] == 0, "a menu that opened after some scrolling stood still");
+    CHECK(play(in_a_panel, beside_the_panel, nothing, 4).paused_s[VC_MENU_BAR] == 0, "a panel in use for four minutes stood still");
+    /* An empty menu bar borrows from the windows, never so much that they are slowed, and never from the alarms. */
+    vc_budget empty = vc_budget_full(0);
+    empty.left_us[VC_MENU_BAR] = 0;
+    const vc_verdict lends = vc_judge(empty, (vc_sample){.cpu_us = {[VC_MENU_BAR] = 1000000}});
+    CHECK(lends.action[VC_MENU_BAR] == VC_SLOW && lends.action[VC_WINDOWS] == VC_RUN && lends.budget.left_us[VC_ADAPTERS] == VC_ADAPTERS_PURSE_US
+          && lends.budget.left_us[VC_MENU_BAR] + lends.budget.left_us[VC_WINDOWS] == VC_WINDOWS_PURSE_US - 1000000, "borrowing");
+    const vc_verdict most_lent = vc_judge(empty, (vc_sample){.cpu_us = {[VC_MENU_BAR] = 9000000}});
+    CHECK(most_lent.action[VC_WINDOWS] == VC_RUN && most_lent.budget.left_us[VC_WINDOWS] == VC_WINDOWS_PURSE_US / 2, "it borrowed too much");
     /* Who ends is who goes on spending, not who happens to be open after somebody else's burst. */
     CHECK(play(idle, tool_beside_a_window, honest_adapters, 1).ended == 0, "a window was ended for a tool that was long gone");
     CHECK(play(idle, expensive_to_open, honest_adapters, 1).ended == 0, "a window that was expensive to open was ended");
@@ -173,7 +189,7 @@ static void budget_checks(void) {
 /* Which windows are held while their purse is empty. */
 static void window_checks(void) {
     bool held[4] = {false};
-    vc_hold((const int64_t[]){5000, 900000, 30000}, held, 3);
+    vc_hold((const int64_t[]){5000, 900000, 20000}, held, 3);
     CHECK(!held[0] && held[1] && !held[2], "only the wild window is held");
     bool all[4] = {false};
     vc_hold((const int64_t[]){30000, 30000, 30000, 30000}, all, 4);

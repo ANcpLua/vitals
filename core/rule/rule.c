@@ -87,7 +87,16 @@ vc_verdict vc_judge(vc_budget b, vc_sample s) {
             owed -= b.left_us[g] + group_purse[g];
             b.left_us[g] = -group_purse[g];
         }
+    }
 
+    /* An empty menu bar takes what the windows hold above half their purse. That slows no window, the sum of
+     * all stays the same, and what comes in fills theirs again before anything flows on to the menu bar. */
+    const int64_t lent = least(most(0, VC_SLICE_US - b.left_us[VC_MENU_BAR]), most(0, b.left_us[VC_WINDOWS] - VC_WINDOWS_PURSE_US / 2));
+    b.left_us[VC_WINDOWS] -= lent;
+    b.left_us[VC_MENU_BAR] += lent;
+
+    for (int g = 0; g < VC_GROUPS; g++) {
+        const int64_t cost = most(0, s.cpu_us[g]);
         take_turns(&b, g);
         const int64_t left = b.left_us[g];
         if (left >= group_purse[g] / 2) b.over_since_us[g] = 0;

@@ -30,16 +30,18 @@ enum {
  * groups have one each, so none can use up what another needs: the menu bar process, the adapter
  * host with its adapters (alarms and the agent list come through it), and everything else the menu
  * bar starts, which is windows and tools. What a group leaves unused flows on: adapters, windows,
- * menu bar. Over any time T all of Vitals can use at most all sizes + all rates * T, plus what one
- * look overlooks: 9.4 s + 3.2 % of 600 s = 28.6 s. The rest of the promised 30 s is for that, and the
- * guard looks again before all cores together could use more than what is left of the 30 s. */
+ * menu bar. An empty menu bar also gets what the windows hold above half their purse. Over any time T all
+ * of Vitals can use at most all sizes + all rates * T, plus what one look overlooks: 10.6 s + 3 % of 600 s
+ * = 28.6 s. The rest of the promised 30 s is for that, and the guard looks again before all cores together
+ * could use more than what is left of the 30 s. The sizes are for use, which comes in bursts: seconds of
+ * scrolling and a menu that opens cost 6.9 s within a minute, at 2.1 % over ten minutes (2026-12-28). */
 typedef enum { VC_ADAPTERS = 0, VC_WINDOWS = 1, VC_MENU_BAR = 2, VC_GROUPS = 3 } vc_group;
 #define VC_ADAPTERS_RATE_PPM INT64_C(8000)
 #define VC_ADAPTERS_PURSE_US INT64_C(2400000)
-#define VC_WINDOWS_RATE_PPM INT64_C(8000)
+#define VC_WINDOWS_RATE_PPM INT64_C(6000)
 #define VC_WINDOWS_PURSE_US INT64_C(3000000)
 #define VC_MENU_BAR_RATE_PPM INT64_C(16000)
-#define VC_MENU_BAR_PURSE_US INT64_C(4000000)
+#define VC_MENU_BAR_PURSE_US INT64_C(5200000)
 /* A paused group continues once this much is saved. Small on purpose, so that even a throttled Vitals
  * moves every three seconds. */
 #define VC_RESUME_US INT64_C(36000)

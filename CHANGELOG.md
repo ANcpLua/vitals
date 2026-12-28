@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+- **The guard lets short use pass.** It is not switched on yet. While it only watched, it would have paused the menu three times during use, on 2026-12-28 at 09:48 with all of Vitals at 2.1 % of a core over ten minutes.
+  - **The menu bar has 5.2 s to spend at once**, 4 s before, and takes up to 1.5 s more from what the windows and tools have left over. Those get 0.6 % of a core all the time, 0.8 % before. 5 % over any ten minutes stays the limit.
+  - **What it still pauses.** Ten minutes at 4 % come to a pause after about six and a half minutes, about four before.
+  - **The guard's log** has the date and the time in each line.
+  - **Checks.** `core/test/check.c` plays the use of that minute and four minutes in a panel; both fail with the rule from before. **Not measured yet:** the new rule on the Mac.
 - **The relay's list keeps an open session that nothing wakes.** agent-mail takes mail for an idle Claude Code session as long as a process has it open, but Vitals took it off the list for web chats a while after its turn. It stays now until it signs out, as in **Message agents**. An agent that reads mail with its next turn is `parked` there, in agent-mail's words, and no longer `waiting`. **Not proven yet:** a web chat's mail to such a session on the installed app.
 
 ## 2026-12-27
