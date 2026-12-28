@@ -29,7 +29,7 @@ enum CanariesPanelChecks {
                        "the birds are not five quiet buttons with their names.")
             try expect(scene.pictures.allSatisfy { $0.accessibilityRole() == .image && !($0.accessibilityLabel() ?? "").isEmpty },
                        "a picture has no words for VoiceOver.")
-            try expect(([scene.singAll] + scene.birds).allSatisfy(\.canBecomeKeyView), "Tab passes a bird or the button.")
+            try expect(([scene.singAll, scene.testRuns] + scene.birds).allSatisfy(\.canBecomeKeyView), "Tab passes a bird or the button.")
             try expect(scene.subviews.allSatisfy { scene.bounds.contains($0.frame) }, "something stands outside the window.")
 
             try expect(scene.birds[1].accessibilityPerformPress(), "a bird takes no press.")
@@ -38,6 +38,14 @@ enum CanariesPanelChecks {
                            && scene.birds[1].accessibilityValue() as? String == "singing", "not the pressed bird alone sings.")
             wait(Canaries.singingSeconds + 2) { !scene.birds[1].isSinging }
             try expect(!scene.birds[1].isSinging, "a bird does not stop by itself.")
+
+            var opened = 0
+            panel.openTestRuns = { opened += 1 }
+            scene.testRuns.performClick(nil)
+            try expect(opened == 1, "Test runs opens nothing.")
+            let rows = TestRunsMenu.menu(TestRunLog(TestRunLog.example, now: TestRunLog.exampleDate)).items
+            try expect(rows.contains { $0.title.contains("@localOrchestrator-7 · bun test in shop · 40 s") && $0.toolTip?.hasPrefix("Would be told: ") == true },
+                       "the list of test runs reads \(rows.map(\.title)).")
 
             scene.singAll.performClick(nil)
             wait(4) { scene.birds.allSatisfy(\.isSinging) }
@@ -98,8 +106,11 @@ enum CanariesPanelChecks {
         let warning = CanaryWarningPanel()
         warning.update(.example)
         try warning.png().write(to: directory.appendingPathComponent("canary-warning.png"))
+        let runs = MenuListPanel(title: "Test runs", autosaveName: "VitalsTestRunsPreview", width: 560, height: 260,
+                                 source: { TestRunsMenu.menu(TestRunLog(TestRunLog.example, now: TestRunLog.exampleDate)) })
+        try runs.previewImage()?.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("test-runs.png"))
         return [
-            "canary-warning",
+            "canary-warning", "test-runs",
             try write("canaries") { _ in },
             try write("canaries-singing") { $0.birds.forEach { $0.sing() } },
             try write("canaries-focus") { scene in _ = scene.window?.makeFirstResponder(scene.birds[2]) }

@@ -9,7 +9,11 @@ enum CanariesCommand {
         case nil: Printer.out(Canaries.report)
         case "tests": try tests()
         case "example": example()
-        default: throw CommandError.usage("canaries [tests | example]")
+        case "runs":
+            let log = TestRunsMenu.read()
+            Printer.out(log.summary)
+            for line in log.lines { Printer.out("\(line.at.formatted(.iso8601))  \(line.title)\n  \(line.detail)") }
+        default: throw CommandError.usage("canaries [tests | runs | example]")
         }
     }
 

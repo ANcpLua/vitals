@@ -203,7 +203,7 @@ features:
     caption: Canaries
     shows: "! while tests keep the Mac busy"
     window: CanariesPanel, always light. CanaryWarningPanel comes by itself when tests are the reason for a high load
-    files: [CanariesPanel.swift, CanaryArt.swift, CanaryWarningPanel.swift]
+    files: [CanariesPanel.swift, CanaryArt.swift, CanaryWarningPanel.swift, TestRunsMenu.swift]
     cli: [canaries]
   hotkeys:
     name: Hotkeys
@@ -546,6 +546,12 @@ actions:
     does: lets the five birds sing, one after the other. A press on one bird lets that one sing
     uses:
       - {window: Canaries, file: CanariesPanel.swift, code: 'CanaryButton(title: Canaries.singAll'}
+
+  test_runs:
+    label: Test runs
+    does: opens the list of whole test suites that agents ran, with what they would be told
+    uses:
+      - {window: Canaries, file: CanariesPanel.swift, code: 'CanaryButton(title: "Test runs"'}
 
   close:
     label: Close

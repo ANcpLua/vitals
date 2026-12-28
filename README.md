@@ -590,6 +590,11 @@ the **Canaries** button closes it sooner. It makes no sound, takes no keyboard a
 hides the menu bar it waits. It cannot tell a needed run from one that is not, so it asks. `vitals canaries tests` says what
 it would see now, and `vitals canaries example` shows it with invented numbers.
 
+**Test runs** in the window lists which agent ran a whole test suite in the last seven days, how long it took, whether it was the
+same suite again within the hour, whether a file changed in between, and the sentence the agent would be told. Nobody is told anything yet: the first
+line adds up what a whisper could have saved. interoception's `suites` writes these lines beside the agents' shell calls, and
+Vitals reads them only while the list is open. `vitals canaries runs` prints them.
+
 ## Sketch
 
 Press Control+Option+H anywhere to show an agent what you mean on the screen. While Sketch is on, dragging with the **right mouse button** draws, over every app, over the

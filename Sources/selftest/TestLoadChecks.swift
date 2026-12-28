@@ -65,5 +65,9 @@ func runTestLoadChecks() {
     expect(!slept.wantsLook(at: 4_000, load: 0.9, heat: 0), "sleep counts as load")
     expect(LauncherStatus.canaries(.example).badge == "!" && LauncherStatus.canaries(nil).badge == nil, "the button hides the warning")
     expect(CanaryWarning.example.spoken.contains("dotnet test uses 48 %."), "VoiceOver reads \(CanaryWarning.example.spoken)")
+    let log = TestRunLog(TestRunLog.example, now: TestRunLog.exampleDate)
+    expect(log.lines.map(\.address) == ["localWorker-9", "localOrchestrator-7", "localOrchestrator-7"], "old or broken lines are listed, or not the newest first")
+    expect(log.summary == "7 days: 3 whole runs, 2 again within the hour (5 min), 1 of them with no file changed.", "the log sums up as \(log.summary)")
+    expect(log.lines[0].title == "@localWorker-9 (subagent) · ./pack.sh check in garden · 4 min" && TestRunLog("").lines.isEmpty, "a line reads \(log.lines[0].title)")
     print("ok    test load: test commands and builds apart, the topmost run with all it started, once per run after 30 s or when hot")
 }

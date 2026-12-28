@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- **Canaries: Test runs.** A list of the whole test suites that agents ran, whether again within the hour and with no file changed, and the sentence they would be told. They are told nothing yet; the list is there to see whether it would help. interoception writes the lines (`suites`, in the dotfiles), and `vitals canaries runs` prints them.
+  - **The canary that warns came on the installed `9c0bd7e`:** a `bun test` that kept 8 cores busy for 55 seconds brought it after 36 to 42 seconds, and it left by itself when the run was over.
+
 - **A canary warns when tests keep the Mac busy.** Alexander does not see when all the tests run again, and a canary is there to warn. It comes by itself below the menu bar, says how busy the Mac is and which test commands run, and asks whether all of them are needed now.
   - **When.** More than 50 % of the whole Mac for 30 seconds, or heat 2, and tests use at least half of it. 75 % would have missed many: ordinary tests of nami take 3.4 to 5.6 of the 10 cores. A `swift build` alone took all ten on 2026-12-28 and was no alarm. Once for each run, never over a full-screen app, and it ends nothing.
   - **What it costs.** The readings are the ones the menu bar takes anyway. Only after the load has lasted are command lines read, of the ten costliest processes and their parents: 0.7 ms of CPU, measured with a C program of the same calls.
