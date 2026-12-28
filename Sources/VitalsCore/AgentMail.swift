@@ -6,7 +6,8 @@ import Foundation
 public struct AgentMailReachablePeer: Codable, Equatable, Sendable {
     public let address: String
     public let harness: String
-    /// `working` while the chat is in a turn, `waiting` while it waits and still reads its mail.
+    /// `working` while the chat is in a turn, `waiting` while mail wakes it, `parked` while it reads mail
+    /// with its next turn.
     public let state: String
     public let name: String?
     public let aliases: [String]?
