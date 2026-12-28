@@ -14,6 +14,7 @@ enum CanariesPanelChecks {
     }
 
     static func run() throws {
+        try checkWarning()
         let feature = CanariesFeature()
         try expect(feature.panel == nil, "a closed window holds views.")
         weak var gone: CanariesPanel?
@@ -48,6 +49,33 @@ enum CanariesPanelChecks {
         try expect(feature.panel == nil && gone == nil, "a closed window keeps its views.")
     }
 
+    /// The bird that warns comes by itself, takes no keyboard, and goes with the load or when it is closed.
+    private static func checkWarning() throws {
+        let feature = CanariesFeature()
+        var changes = 0
+        feature.onStatusChange = { changes += 1 }
+        let sample = MenuInteractionChecks.processSnapshot()
+        let busy = Snapshot(cpuPercent: 800, attributedCpuPercent: sample.attributedCpuPercent, cores: 10,
+                            memory: sample.memory, disk: sample.disk, processes: sample.processes)
+        let run = TestRun(pid: 7, command: "dotnet test", cpuPercent: 600, seconds: 60)
+        var looks = 0
+        func read(_ now: Double, _ runs: [TestRun]) { feature.record(busy, now: now, heat: 0, runs: { _ in looks += 1; return runs }, mayShow: { true }) }
+        for now in stride(from: 0.0, to: 30, by: 5) { read(now, [run]) }
+        try expect(looks == 0 && feature.warningPanel == nil && changes == 0, "command lines are read before the load has lasted.")
+        read(30, [run])
+        guard let panel = feature.warningPanel, panel.isVisible else { throw CommandError.failure("Canaries: no bird warns.") }
+        try expect(!panel.isKeyWindow && panel.styleMask.contains(.nonactivatingPanel), "the bird takes the keyboard.")
+        try expect(panel.contentView?.accessibilityLabel() == CanaryWarning(load: 0.8, cores: 10, runs: [run]).spoken,
+                   "VoiceOver does not hear what the bird says.")
+        try expect(feature.slice.entry()?.status.badge == "!" && changes == 1, "the button does not say that a bird warns.")
+        panel.closeButton.performClick(nil)
+        try expect(!panel.isVisible, "Close does not close the bird.")
+        read(35, [run])
+        try expect(feature.warningPanel?.isVisible != true, "a closed bird comes back for the same run.")
+        for now in stride(from: 40.0, to: 60, by: 5) { read(now, []) }
+        try expect(feature.slice.entry()?.status.badge == nil && changes == 2, "the button warns on when the tests are over.")
+    }
+
     static func writePreviews(to directory: URL) throws -> [String] {
         func write(_ name: String, _ change: (CanaryScene) -> Void) throws -> String {
             let panel = CanariesPanel(sound: nil)
@@ -67,7 +95,11 @@ enum CanariesPanelChecks {
             try png.write(to: directory.appendingPathComponent("\(name).png"))
             return name
         }
+        let warning = CanaryWarningPanel()
+        warning.update(.example)
+        try warning.png().write(to: directory.appendingPathComponent("canary-warning.png"))
         return [
+            "canary-warning",
             try write("canaries") { _ in },
             try write("canaries-singing") { $0.birds.forEach { $0.sing() } },
             try write("canaries-focus") { scene in _ = scene.window?.makeFirstResponder(scene.birds[2]) }

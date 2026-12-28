@@ -165,6 +165,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         awake.onStatusChange = launcherChanged
         mcp.onChange = launcherChanged
         hotkeys.onStatusChange = launcherChanged
+        canaries.onStatusChange = launcherChanged
         adapters.start(onChange: launcherChanged)
         mailQueue.onStatusChange = launcherChanged
         sketchMode.onStatusChange = launcherChanged
@@ -366,6 +367,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.previous = sample.frame
                 let display = self.system.record(sample.snapshot)
                 self.claude.processes = display.processes
+                self.canaries.record(sample.snapshot)
                 self.statusItem.button?.updateTitle(display)
                 if self.menuIsOpen { self.updateClaudeView() }
                 let alarms = Derive.evaluateAlarms(snapshot: sample.snapshot, thresholds: self.thresholds, previous: self.alarmState)

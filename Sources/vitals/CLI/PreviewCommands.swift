@@ -123,7 +123,7 @@ enum PreviewCommands {
                 entry("sketch", "Sketch", "Sketch", .symbol("pencil"), .sketch(calm ? .off : .on)),
                 entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
                       .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2))),
-                entry("canaries", "Canaries", "Canaries", .symbol("bird.fill"), CanariesFeature.status)
+                entry("canaries", "Canaries", "Canaries", .symbol("bird.fill"), .canaries(calm ? nil : .example))
             ]
         }
         // One adapter beside the built-in features, as adapters/README.md describes it.

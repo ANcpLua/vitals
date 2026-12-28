@@ -201,8 +201,9 @@ features:
   canaries:
     name: Canaries
     caption: Canaries
-    window: CanariesPanel, always light
-    files: [CanariesPanel.swift, CanaryArt.swift]
+    shows: "! while tests keep the Mac busy"
+    window: CanariesPanel, always light. CanaryWarningPanel comes by itself when tests are the reason for a high load
+    files: [CanariesPanel.swift, CanaryArt.swift, CanaryWarningPanel.swift]
     cli: [canaries]
   hotkeys:
     name: Hotkeys
@@ -545,6 +546,12 @@ actions:
     does: lets the five birds sing, one after the other. A press on one bird lets that one sing
     uses:
       - {window: Canaries, file: CanariesPanel.swift, code: 'CanaryButton(title: Canaries.singAll'}
+
+  close:
+    label: Close
+    does: closes a small window that has no title bar
+    uses:
+      - {window: Canary warning, file: CanaryWarningPanel.swift, code: 'CanaryButton(title: "Close"'}
 
   process_signals:
     label: Stop (freeze, keep RAM), Resume, Interrupt (graceful), Kill (force)

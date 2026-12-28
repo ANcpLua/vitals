@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+- **A canary warns when tests keep the Mac busy.** Alexander does not see when all the tests run again, and a canary is there to warn. It comes by itself below the menu bar, says how busy the Mac is and which test commands run, and asks whether all of them are needed now.
+  - **When.** More than 50 % of the whole Mac for 30 seconds, or heat 2, and tests use at least half of it. 75 % would have missed many: ordinary tests of nami take 3.4 to 5.6 of the 10 cores. A `swift build` alone took all ten on 2026-12-28 and was no alarm. Once for each run, never over a full-screen app, and it ends nothing.
+  - **What it costs.** The readings are the ones the menu bar takes anyway. Only after the load has lasted are command lines read, of the ten costliest processes and their parents: 0.7 ms of CPU, measured with a C program of the same calls.
+  - **What it cannot see.** A build server that outlives its command counts for nobody, and whether a run is needed, only the agent knows. No command line is shown or kept, only fixed words such as `dotnet test`.
+  - **Checks.** `selftest` tells tests from builds and plays the times with invented processes; `menu-overflow-selftest` lets the bird come, closes it and finds that it stays away.
+
 - **Canaries: a page for good vibes.** Alexander asked for a page with pretty canaries after sunset. **Canaries** on the first page of the menu opens it: five birds on a branch in bloom that hop and sing when they are clicked, **Let them all sing**, and six pictures of a canary's day.
   - **Nothing runs at rest.** Everything is drawn once from paths, without a web view. Movement and song end after about two seconds or with the window, and a closed window is let go of.
   - **For everybody.** Tab, Space and VoiceOver reach the button and each bird, which says whether it sings. **Reduce motion** leaves out the hop. `vitals canaries` prints the window's words.

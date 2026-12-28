@@ -44,7 +44,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
 | Sketch | the sketch pad, for arrows and right angles | whether drawing on the screen is on |
-| Canaries | a sunny page with drawn canaries, for good vibes | nothing |
+| Canaries | a sunny page with drawn canaries, for good vibes | that tests keep the Mac busy |
 | Hotkeys | the keys of the windows, to change them | how many were changed, or which macOS refused |
 
 The buttons stand on two pages. The menu opens on the first. **Page 2** at the bottom right shows **Hosted**, **Placement**,
@@ -580,6 +580,15 @@ bird's name and whether it is singing. With **Reduce motion** on, the bird shows
 until you press something, and Escape or ⌘W closes the window and ends every song. It has no key of its own, because every free
 letter with Control and Shift is taken. `vitals canaries` prints the same words, and `vitals canaries-preview DIRECTORY`
 draws the window.
+
+**A canary warns.** When tests are what keeps the Mac busy, an angry canary comes by itself in a small window below the menu
+bar and asks **All the tests again?!** It says how busy the Mac is and which test commands run, and **Canaries** has a **!**.
+It comes when the whole Mac was more than 50 % busy for 30 seconds, or at once when macOS says that it is hot (level 2, where
+interoception's thermostat begins), and only when test runs use at least half of what all processes use and more than one core.
+A build alone is no test. It comes once for each run and goes when the load is over. **Close**, Escape after a click in it or
+the **Canaries** button closes it sooner. It makes no sound, takes no keyboard and ends nothing, and while a full-screen app
+hides the menu bar it waits. It cannot tell a needed run from one that is not, so it asks. `vitals canaries tests` says what
+it would see now, and `vitals canaries example` shows it with invented numbers.
 
 ## Sketch
 

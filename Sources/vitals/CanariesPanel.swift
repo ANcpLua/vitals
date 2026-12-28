@@ -1,25 +1,30 @@
 import AppKit
 import AVFoundation
 import VitalsCore
+import VitalsKernel
 
 /// The launcher button and its window, which exists only while it is open.
 @MainActor
 final class CanariesFeature {
     private(set) var panel: CanariesPanel?
+    var onStatusChange: (@MainActor () -> Void)?
 
-    static let status = LauncherStatus(.neutral, "five birds that sing when you click them")
+    private var watch = TestWatch()
+    private(set) var warningPanel: CanaryWarningPanel?
 
     var slice: LauncherSlice {
         let toggleWindow: @MainActor () -> Void = { [weak self] in self?.toggle() }
-        return LauncherSlice(id: "canaries") {
+        return LauncherSlice(id: "canaries") { [weak self] in
             LauncherEntry(id: "canaries", name: "Canaries", caption: "Canaries", face: .symbol("bird.fill"),
-                          status: Self.status, open: toggleWindow)
+                          status: .canaries(self?.watch.warning), open: toggleWindow)
         }
     }
 
     /// Closes the window that has the keyboard. One that is closed, or lies behind another, comes to the front.
     /// - Parameter activating: False leaves the application in front where it is and makes no sound; the checks use it.
     func toggle(activating: Bool = true) {
+        // Whoever opens the birds has seen the one that warns. This is also the way to close it with the keyboard.
+        warningPanel?.close()
         if let panel, panel.isKeyWindow || !activating {
             panel.close()
             return
@@ -30,6 +35,31 @@ final class CanariesFeature {
             if self?.panel === panel { self?.panel = nil }
         }
         panel.open(activating: activating)
+    }
+}
+
+extension CanariesFeature {
+    /// Every reading of the menu bar passes through here. Command lines are read only once the load has lasted.
+    func record(_ sample: Snapshot, now: Double = ProcessInfo.processInfo.systemUptime, heat: Int = ThermalPressure.level,
+                runs: (Snapshot) -> [TestRun] = TestRunReader.runs, mayShow: () -> Bool = { CanaryWarningPanel.menuBarIsShown }) {
+        guard let used = sample.cpuPercent else { return }
+        let before = watch.warning, load = used / 100 / Double(max(1, sample.cores))
+        let looks = watch.wantsLook(at: now, load: load, heat: heat)
+        let found = looks ? runs(sample) : nil
+        let comes = watch.step(at: now, load: load, cores: Int(sample.cores), runs: found, used: used, mayShow: mayShow())
+        if let warning = watch.warning {
+            if comes {
+                let panel = warningPanel ?? CanaryWarningPanel()
+                panel.onClosed = { [weak self, weak panel] in if self?.warningPanel === panel { self?.warningPanel = nil } }
+                warningPanel = panel
+                panel.show(warning)
+            } else {
+                warningPanel?.update(warning)
+            }
+        } else {
+            warningPanel?.close()
+        }
+        if (before == nil) != (watch.warning == nil) { onStatusChange?() }
     }
 }
 

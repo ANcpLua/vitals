@@ -91,7 +91,7 @@ struct CanaryArt {
         }
     }
 
-    enum Pose { case sitting, singing, flying, bathing, sleeping }
+    enum Pose { case sitting, singing, scolding, flying, bathing, sleeping }
 
     static let birdSize = NSSize(width: 200, height: 205)
     private static let outline = "M154 58C151 34 131 23 111 27C91 31 84 47 77 65C63 84 46 104 41 131C37 151 43 162 56 168C82 179 119 174 139 149C156 126 153 104 153 86C157 77 157 68 154 58Z"
@@ -105,6 +105,9 @@ struct CanaryArt {
         if pose == .flying { fill("M112 92C122 58 146 26 184 12C186 52 166 92 130 118Z", color.shade) }
         fill("M46 134C36 158 22 178 6 196Q18 201 28 194Q36 200 44 188C54 180 66 170 76 160Z", color.tail)
         fill("M50 140C42 160 30 178 18 193Q28 192 34 186C46 176 58 166 68 158Z", color.wing)
+        if pose == .scolding {
+            fill("M116 28C104 20 98 8 100-4C108 0 114 6 117 13C117 2 122-8 131-14C134-4 134 6 131 14C137 8 144 5 152 5C150 16 143 25 134 29Z", color.shade)
+        }
         fill(Self.outline, color.body)
         context.saveGState()
         context.addPath(SVGPath.path(Self.outline))
@@ -122,20 +125,23 @@ struct CanaryArt {
             line("M58 150C78 146 96 138 105 122M62 132C76 130 88 124 95 112", color.tail, 4)
             line("M80 90C96 87 108 94 113 105", color.light, 4)
         }
-        if pose == .singing {
-            fill("M151 50Q168 44 179 49Q168 60 153 63Z", 0xff9d7e)
-            fill("M153 64Q164 68 171 80Q158 81 151 74Z", 0xe4775c)
+        if pose == .singing || pose == .scolding {
+            // The one that scolds stands on a coral ground.
+            let scolds = pose == .scolding
+            fill("M151 50Q168 44 179 49Q168 60 153 63Z", scolds ? 0xffc24a : 0xff9d7e)
+            fill("M153 64Q164 68 171 80Q158 81 151 74Z", scolds ? 0xb8431f : 0xe4775c)
         } else {
             fill("M152 52Q168 54 176 65Q164 72 152 74Z", 0xff9d7e)
             fill("M153 64Q166 66 176 65Q164 72 152 74Z", 0xe4775c)
         }
-        dot(123, 73, 8, 0xff8f6b, 0.55)
+        if pose == .scolding { dot(122, 74, 11, 0xff4b33, 0.8) } else { dot(123, 73, 8, 0xff8f6b, 0.55) }
         if pose == .sleeping {
             line("M125 57q8 7 15 0", 0x2b2320, 4)
         } else {
             dot(134, 54, 7.5, 0x2b2320)
             dot(136.5, 51, 2.7, 0xffffff)
             dot(132, 57, 1.3, 0xffffff)
+            if pose == .scolding { line("M116 38L147 49", 0x2b2320, 7) }
         }
         if plumage == .crested {
             fill("M90 42C84 24 100 8 122 10C146 10 158 28 153 42Q146 34 141 43Q134 33 127 42Q119 33 112 43Q102 35 90 42Z", 0xa5793a)
