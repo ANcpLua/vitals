@@ -30,13 +30,16 @@ none can empty another's:
 | Purse | Rate | Size |
 | --- | --- | --- |
 | adapter host with its adapters | 0.8 % | 2.4 s |
-| windows and tools | 0.8 % | 3.0 s |
-| menu bar process | 1.6 % | 4.0 s |
+| windows and tools | 0.6 % | 3.0 s |
+| menu bar process | 1.6 % | 5.2 s |
 
-Together that is at most 9.4 s + 3.2 % of 600 s = 28.6 s in any ten minutes, of the 30 s that 5 % are. What one
-group does not need flows on to the next, from the adapters to the windows to the menu bar. The rest is for what
-one look overlooks, and the guard looks again before all cores together could use up what is left of the 30 s. In
-`core/test/check.c` the worst ten minutes of ten busy cores come to 4.89 %.
+Together that is at most 10.6 s + 3 % of 600 s = 28.6 s in any ten minutes, of the 30 s that 5 % are. What one
+group does not need flows on to the next, from the adapters to the windows to the menu bar, and an empty menu bar
+also gets what the windows hold above half their purse. The rest is for what one look overlooks, and the guard looks again before all cores together could use up what is left of the 30 s. In
+`core/test/check.c` the worst ten minutes come to 4.89 %, those of helpers that no pause reaches.
+
+The sizes are there for use. On 2026-12-28 some seconds of scrolling and a menu that opened cost 6.9 s within a
+minute, at 2.1 % over ten minutes. With the 4 s that the menu bar had until then, the guard would have paused it.
 
 1. Below half a purse Vitals is told to slow itself down and to show it (`/var/run/vitals-guard.state`).
 2. When a purse is empty the guard pauses the most expensive window first. The menu bar is paused only when it

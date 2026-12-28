@@ -623,7 +623,9 @@ place of Vitals Sketch and put strokes into your picture, so look at a sketch be
 **Done** keeps the sketch in a folder of its own under
 `~/Library/Application Support/Vitals/sketches` (`sketch.json` and a PNG for each display with
 marks) and puts the picture and a text on the clipboard, so that a paste into a chat gives the
-picture and a paste into a terminal the text:
+picture and a paste into a terminal the text. With marks on several displays the pasted picture shows them
+below each other, because a paste takes one picture, and the text says which is where; the folder keeps one
+picture for each display:
 
 ```text
 Sketch 7 · 2026-12-26 06:45 · Display 1 (1470×956 points, image 2940×1912 px) · 2 marks

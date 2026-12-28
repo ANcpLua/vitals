@@ -2,6 +2,15 @@
 
 ## 2026-12-28
 
+- **The guard lets short use pass.** It is not switched on yet. While it only watched, it would have paused the menu three times during use, on 2026-12-28 at 09:48 with all of Vitals at 2.1 % of a core over ten minutes.
+  - **The menu bar has 5.2 s to spend at once**, 4 s before, and takes up to 1.5 s more from what the windows and tools have left over. Those get 0.6 % of a core all the time, 0.8 % before. 5 % over any ten minutes stays the limit.
+  - **What it still pauses.** Ten minutes at 4 % come to a pause after about six and a half minutes, about four before.
+  - **The guard's log** has the date and the time in each line.
+  - **Checks.** `core/test/check.c` plays the use of that minute and four minutes in a panel; both fail with the rule from before. **Not measured yet:** the new rule on the Mac.
+- **Sketch: a paste shows every display that was drawn on.** Alexander drew on two displays and only one came with the paste. **Done** put the first display's picture on the clipboard and left the others out; the text named them all.
+  - **One picture.** With marks on several displays the pasted picture shows them below each other at full size, and the text ends with their order. With marks on one display nothing changes. The folder keeps one picture for each display, as before.
+  - **Checks.** `selftest` puts two invented pictures together and finds both, and holds the text. **Not proven yet:** a paste from the installed app with marks on two displays.
+
 - **The relay's list keeps an open session that nothing wakes.** agent-mail takes mail for an idle Claude Code session as long as a process has it open, but Vitals took it off the list for web chats a while after its turn. It stays now until it signs out, as in **Message agents**. An agent that reads mail with its next turn is `parked` there, in agent-mail's words, and no longer `waiting`. **Not proven yet:** a web chat's mail to such a session on the installed app.
 
 ## 2026-12-27

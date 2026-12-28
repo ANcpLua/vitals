@@ -158,10 +158,19 @@ static bool is_adapter_host(pid_t pid) {
     return runs(pid, path);
 }
 
+/* When a line of the log was written, in the time of this Mac. */
+static const char *at_time(void) {
+    static char text[20];
+    const time_t now = time(NULL);
+    struct tm here;
+    if (localtime_r(&now, &here) == NULL || strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", &here) == 0) return "-";
+    return text;
+}
+
 static void one_too_many(pid_t pid, uint64_t started, int most, uint64_t now_us) {
     static uint64_t said;
     if (said == 0 || now_us - said >= 60000000) {
-        fprintf(stderr, "%s %d: more than %d processes\n", only_watch ? "would end" : "ended", (int)pid, most);
+        fprintf(stderr, "%s  %s %d: more than %d processes\n", at_time(), only_watch ? "would end" : "ended", (int)pid, most);
         said = now_us;
     }
     end_tree(pid, started);
@@ -491,7 +500,7 @@ static void hold(const vc_verdict *v) {
 
 static void end_guest(member *m, const char *why) {
     const int64_t used = m->spent_us > m->episode_us ? m->spent_us : m->episode_us;
-    fprintf(stderr, "%s guest %d%s: %.1f s CPU, %.0f MB\n", only_watch ? "would end" : "ended", (int)m->pid, why,
+    fprintf(stderr, "%s  %s guest %d%s: %.1f s CPU, %.0f MB\n", at_time(), only_watch ? "would end" : "ended", (int)m->pid, why,
             (double)used / 1e6, (double)m->ram / 1e6);
     end_tree(m->pid, m->started);
     m->stopped = false;
@@ -536,7 +545,7 @@ static void end_restless(void) {
 /* Ends the menu bar with everything it started, and launchd starts it again. Vitals keeps the Mac awake with its
  * lid closed, so hold that for the seconds in between. */
 static void restart(const member *menu_bar) {
-    fprintf(stderr, "%s the menu bar %d: %.0f MB, %d ended helpers\n", only_watch ? "would restart" : "restarted",
+    fprintf(stderr, "%s  %s the menu bar %d: %.0f MB, %d ended helpers\n", at_time(), only_watch ? "would restart" : "restarted",
             (int)menu_bar->pid, (double)menu_bar->ram / 1e6, ended_of[VC_WINDOWS]);
     if (only_watch) return;
 #ifdef __APPLE__
@@ -670,8 +679,8 @@ int main(int argc, char **argv) {
         uint64_t *at = &said[v.action[VC_MENU_BAR]][v.action[VC_WINDOWS]][v.action[VC_ADAPTERS]];
         if (changed && (*at == 0 || now - *at >= 60000000)) {
             *at = now;
-            fprintf(stderr, "menu bar %s, windows %s, adapters %s, left %.2f s, %.2f s, %.2f s, %" PRId64 " MB\n",
-                    word(v.action[VC_MENU_BAR]), word(v.action[VC_WINDOWS]), word(v.action[VC_ADAPTERS]),
+            fprintf(stderr, "%s  menu bar %s, windows %s, adapters %s, left %.2f s, %.2f s, %.2f s, %" PRId64 " MB\n",
+                    at_time(), word(v.action[VC_MENU_BAR]), word(v.action[VC_WINDOWS]), word(v.action[VC_ADAPTERS]),
                     (double)budget.left_us[VC_MENU_BAR] / 1e6, (double)budget.left_us[VC_WINDOWS] / 1e6,
                     (double)budget.left_us[VC_ADAPTERS] / 1e6, megabytes(&used));
         }
@@ -690,6 +699,6 @@ int main(int argc, char **argv) {
     unlink(state_file);
     int64_t all = 0;
     for (int i = 0; i < MINUTES; i++) all += minute_us[i];
-    fprintf(stderr, "ends: %.2f s CPU in the last ten minutes\n", (double)all / 1e6);
+    fprintf(stderr, "%s  ends: %.2f s CPU in the last ten minutes\n", at_time(), (double)all / 1e6);
     return 0;
 }

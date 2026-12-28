@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import VitalsCore
 import VitalsKernel
 
@@ -112,6 +114,10 @@ func runSketchChecks() {
         """
     let text = SketchText.text(strokesOnly, folder: "/tmp/sketch", timeZone: utc)
     expect(text == expected, "the text of a sketch on two displays reads\n\(text)")
+    let pasted = SketchText.text(strokesOnly, folder: "/tmp/sketch", together: true, timeZone: utc)
+    expect(pasted == expected + "\n\nThe pasted picture shows the displays below each other, from the top: Display 1, Display 2.",
+           "the text beside one picture of two displays must say which is where:\n\(pasted)")
+    checkStackedPicture()
     expect(SketchText.line(strokesOnly, folder: "/tmp/sketch", timeZone: utc) == "Sketch 7 · 2026-12-26 06:45 · 2 marks · /tmp/sketch",
            "the line of a kept sketch reads \(SketchText.line(strokesOnly, folder: "/tmp/sketch", timeZone: utc))")
     let photographed = SketchRecord(number: 8, date: date, screens: screens, marks: [marks[0]], images: [images[0]], hasScreenshot: true)
@@ -316,4 +322,51 @@ func runSketchChecks() {
     print("ok    sketch: numbers without gaps, one for a word and one for each of six buttons, Undo, a number clear of its stroke, "
         + "keys with one meaning each, text in points with colour and photo reason, one folder each")
     print("ok    sketch colours: " + contrasts.joined(separator: "; ") + "; pink and red \(Int(apart)) steps apart")
+}
+
+/// Two invented pictures of different size and colour, one display each: both must be in the one that is pasted.
+private func checkStackedPicture() {
+    func context(_ width: Int, _ height: Int) -> CGContext {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let made = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { fail("sketch: no bitmap for the check") }
+        return made
+    }
+    func png(_ width: Int, _ height: Int, red: CGFloat, blue: CGFloat) -> Data {
+        let paper = context(width, height)
+        paper.setFillColor(CGColor(srgbRed: red, green: 0, blue: blue, alpha: 1))
+        paper.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let data = NSMutableData()
+        guard let image = paper.makeImage(), let file = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
+            fail("sketch: no picture for the check")
+        }
+        CGImageDestinationAddImage(file, image, nil)
+        guard CGImageDestinationFinalize(file) else { fail("sketch: the check's picture was not written") }
+        return data as Data
+    }
+    let first = png(40, 20, red: 1, blue: 0)
+    let second = png(60, 30, red: 0, blue: 1)
+    guard let stacked = SketchPicture.stacked([first, second]),
+          let source = CGImageSourceCreateWithData(stacked as CFData, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fail("sketch: two displays gave no picture") }
+    let height = 50 + SketchPicture.gap
+    guard image.width == 60, image.height == height else {
+        fail("sketch: two displays below each other must be 60×\(height) px, not \(image.width)×\(image.height)")
+    }
+    let read = context(image.width, image.height)
+    read.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    guard let bytes = read.data?.assumingMemoryBound(to: UInt8.self) else { fail("sketch: the picture has no pixels") }
+    // A bitmap's first row is the top one.
+    func colour(_ x: Int, _ y: Int) -> (red: UInt8, blue: UInt8) {
+        let at = y * read.bytesPerRow + x * 4
+        return (bytes[at], bytes[at + 2])
+    }
+    let top = colour(20, 10), bottom = colour(50, height - 10), between = colour(20, 20 + SketchPicture.gap / 2)
+    guard top.red > 200, top.blue < 50, bottom.blue > 200, bottom.red < 50, between.red < 50, between.blue < 50 else {
+        fail("sketch: the first display must be on top and the second below it, with a dark gap: \(top), \(between), \(bottom)")
+    }
+    guard SketchPicture.stacked([first, Data([1, 2, 3])]) == nil, SketchPicture.stacked([]) == nil else {
+        fail("sketch: a picture that cannot be read must not be left out in silence")
+    }
+    print("ok    sketch: two displays give one picture, the first on top")
 }
