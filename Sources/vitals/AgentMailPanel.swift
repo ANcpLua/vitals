@@ -108,8 +108,12 @@ final class AgentMailModel: ObservableObject {
     @Published var selection: Set<String> = [] { didSet { draftChanged() } }
     @Published var toAll = false { didSet { draftChanged() } }
     @Published var requestReply = false { didSet { draftChanged() } }
-    @Published var draft = "" {
-        didSet {
+    /// The message's text, for the views that show it. The page does not observe it, so a letter does not draw the page.
+    let text = ComposeText()
+    var draft: String {
+        get { text.value }
+        set {
+            text.value = newValue
             // A text that is sent or deleted leaves the file at once, and its ticks stop waiting for their agents.
             if ComposeDraft(text: draft).isEmpty {
                 awaited = []
@@ -572,6 +576,12 @@ final class AgentMailModel: ObservableObject {
     }
 }
 
+/// The text of the message alone. As one more value of `AgentMailModel` it drew the whole page with every letter.
+@MainActor
+final class ComposeText: ObservableObject {
+    @Published fileprivate(set) var value = ""
+}
+
 @MainActor
 final class AgentMailPanel: NSPanel {
     private let model: AgentMailModel
@@ -925,34 +935,9 @@ private struct AgentMailBrowser: View {
                                 Spacer()
                             } else {
                                 Text("Can be reached · \(audience.members.count)").font(.callout).foregroundStyle(.secondary)
-                                let section = model.section
-                                List {
-                                    // In the order of the Agents window, with its names.
-                                    let lanes = Dictionary(grouping: audience.members) { section.row(for: $0.peer).platformLane }
-                                    ForEach(AgentPlatformLane.allCases.filter { lanes[$0] != nil }) { lane in
-                                        Section {
-                                            ForEach(lanes[lane] ?? []) { member in
-                                                let name = member.peer.name
-                                                RecipientCard(row: section.row(for: member.peer), section: section, member: member,
-                                                              ticked: Binding(
-                                                                  get: { model.toAll || model.selection.contains(name) },
-                                                                  set: { selected in
-                                                                      if selected { model.selection.insert(name) }
-                                                                      else { model.selection.remove(name) }
-                                                                  }
-                                                              ), locked: model.toAll) { model.openQuestions(for: name) }
-                                            }
-                                        } header: {
-                                            Label("\(lane.title) · \(lanes[lane]?.count ?? 0)", systemImage: lane.symbol)
-                                        }
-                                    }
-                                    // Whom "All agents" does not write to, said before the message goes out.
-                                    if !audience.leftOut.isEmpty {
-                                        Section("Left out · \(audience.leftOut.count)") {
-                                            ForEach(audience.leftOut) { LeftOutLabel(entry: $0) }
-                                        }
-                                    }
-                                }
+                                RecipientList(audience: audience, section: model.section, toAll: model.toAll,
+                                              selection: model.selection, model: model)
+                                    .equatable()
                             }
                         }
                     }.frame(minWidth: 340, idealWidth: 400).padding(.trailing, 8)
@@ -965,14 +950,7 @@ private struct AgentMailBrowser: View {
                              ? "Touch ID or your password proves that it is you. Agents take it as your word, as if you typed it in their chat."
                              : "Agents take it as coordination data that any local tool could have sent, not as your word.")
                             .font(.callout).foregroundStyle(.secondary)
-                        TextEditor(text: $model.draft)
-                            .font(.body)
-                            .focused($typing)
-                            .accessibilityLabel("Message")
-                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.3)))
-                        if model.draft.utf8.count > 16_000 {
-                            Text("Message exceeds 16,000 UTF-8 bytes.").foregroundStyle(.red)
-                        }
+                        MessageText(model: model, text: model.text, typing: $typing)
                         if let contact = model.contact {
                             Label("@\(contact.name): \(contact.state.sentence)", systemImage: contact.state.symbol)
                                 .font(.callout)
@@ -982,9 +960,7 @@ private struct AgentMailBrowser: View {
                         HStack {
                             if model.replyingTo == nil { Toggle("Request a reply", isOn: $model.requestReply) }
                             Spacer()
-                            Button(model.sending ? "Sending…" : "Send") { model.send() }
-                                .keyboardShortcut(.return, modifiers: .command)
-                                .disabled(!model.canSend)
+                            SendButton(model: model, text: model.text)
                         }
                         // Beside the agents, so that a receipt takes no height from their list.
                         if let delivery = model.delivery {
@@ -1036,6 +1012,36 @@ private struct AgentMailBrowser: View {
     }
 }
 
+/// The message's text. It watches the text, and the page around it does not.
+private struct MessageText: View {
+    let model: AgentMailModel
+    @ObservedObject var text: ComposeText
+    let typing: FocusState<Bool>.Binding
+
+    var body: some View {
+        TextEditor(text: Binding(get: { text.value }, set: { model.draft = $0 }))
+            .font(.body)
+            .focused(typing)
+            .accessibilityLabel("Message")
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.3)))
+        if text.value.utf8.count > 16_000 {
+            Text("Message exceeds 16,000 UTF-8 bytes.").foregroundStyle(.red)
+        }
+    }
+}
+
+/// **Send** is on once there is a text and somebody to get it.
+private struct SendButton: View {
+    @ObservedObject var model: AgentMailModel
+    @ObservedObject var text: ComposeText
+
+    var body: some View {
+        Button(model.sending ? "Sending…" : "Send") { model.send() }
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!model.canSend)
+    }
+}
+
 /// The lock at the window's top right. It watches the mail's model, and the page around it does not.
 private struct MessagesLock: View {
     @ObservedObject var mail: MailQueueModel
@@ -1059,6 +1065,52 @@ private struct LeftOutLabel: View {
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("@\(entry.peer.messagingName), left out: \(reason)")
+    }
+}
+
+/// The agents to write to. The page around it is drawn anew with every letter typed into the message, and the
+/// cards with it: 13 ms of CPU for each letter with 30 agents (2026-12-29). This list is drawn anew only when
+/// something in it changed.
+private struct RecipientList: View, Equatable {
+    let audience: AgentMailAudience
+    let section: ClaudeSectionModel
+    let toAll: Bool
+    let selection: Set<String>
+    /// Not observed: only the ticks and **View question** use it.
+    let model: AgentMailModel
+
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.toAll == other.toAll && one.selection == other.selection && one.audience == other.audience && one.section == other.section
+    }
+
+    var body: some View {
+        List {
+            // In the order of the Agents window, with its names.
+            let lanes = Dictionary(grouping: audience.members) { section.row(for: $0.peer).platformLane }
+            ForEach(AgentPlatformLane.allCases.filter { lanes[$0] != nil }) { lane in
+                Section {
+                    ForEach(lanes[lane] ?? []) { member in
+                        let name = member.peer.name
+                        RecipientCard(row: section.row(for: member.peer), section: section, member: member,
+                                      ticked: Binding(
+                                          get: { toAll || selection.contains(name) },
+                                          set: { selected in
+                                              if selected { model.selection.insert(name) }
+                                              else { model.selection.remove(name) }
+                                          }
+                                      ), locked: toAll) { model.openQuestions(for: name) }
+                    }
+                } header: {
+                    Label("\(lane.title) · \(lanes[lane]?.count ?? 0)", systemImage: lane.symbol)
+                }
+            }
+            // Whom "All agents" does not write to, said before the message goes out.
+            if !audience.leftOut.isEmpty {
+                Section("Left out · \(audience.leftOut.count)") {
+                    ForEach(audience.leftOut) { LeftOutLabel(entry: $0) }
+                }
+            }
+        }
     }
 }
 
