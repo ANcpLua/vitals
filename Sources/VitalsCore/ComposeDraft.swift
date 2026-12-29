@@ -46,16 +46,6 @@ public struct ComposeDraft: Codable, Equatable, Sendable {
     /// Without text there is nothing to keep: ticks and switches alone are set again in a moment.
     public var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
 
-    /// Whether the window takes the keyboard again when it returns after a restart: only where somebody was
-    /// typing in it. Returned behind the app in front and without the keyboard, it let the keys that followed a
-    /// pause go to that app. A window that only stood open stays behind and takes no key meant for another app.
-    /// So does one whose human types somewhere else by now: while Vitals was away the keyboard went to another
-    /// app, and a key there within the last typing pause says that it is in use.
-    /// - Parameter seconds: Since a key last went down anywhere on the Mac.
-    public func takesKeyboardBack(hadKeyboard: Bool, sinceLastKey seconds: TimeInterval) -> Bool {
-        hadKeyboard && !isEmpty && seconds >= TypingPause.quiet
-    }
-
     /// A reply's text is kept for the one who asked and for nobody else. "All agents" and ticks from before the
     /// reply stay out of the file: after a restart the text would otherwise stand in Compose, one key away from
     /// going to all of them.

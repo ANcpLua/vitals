@@ -23,7 +23,7 @@ final class MailQueueFeature {
     }
 
     var status: LauncherStatus {
-        guard hasWindow() else { return LauncherStatus(.bad, "Pigeon, which has the window, is not installed") }
+        guard hasWindow() else { return LauncherStatus(.bad, "install Pigeon, which has the window") }
         return .mailQueue(summary, unavailable: unavailable, broken: broken, testQueue: isTestQueue)
     }
 

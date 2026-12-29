@@ -39,7 +39,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let transcripts = TranscriptsMenu()
     private let hotkeys = HotkeysMenu()
     private let adapters = AdapterSlices()
-    private let mailQueue = MailQueueFeature(hasWindow: { PigeonDoor.isInstalled })
+    private let mailQueue = MailQueueFeature(hasWindow: { PigeonDoor.hasWindow })
     private let contacts = MailContactReader()
     private let clipboard: ClipboardMonitor = {
         let store = ClipboardMonitor.configuredStore()

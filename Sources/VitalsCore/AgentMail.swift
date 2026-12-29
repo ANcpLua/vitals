@@ -272,6 +272,12 @@ public struct AgentMailMessage: Codable, Equatable, Sendable {
         return AgentMailMessage(from: agentMail, text: "Your mail to \(to) reached nobody: \(why).\(start)")
     }
 
+    /// The agent that mail of Alexander's did not reach, where this is agent-mail's word about it.
+    public var unreached: String? {
+        guard isRecord, text.hasPrefix("Your mail to @"), let end = text.range(of: " reached nobody") else { return nil }
+        return String(text[text.index(text.startIndex, offsetBy: 14)..<end.lowerBound])
+    }
+
     enum CodingKeys: String, CodingKey {
         case from, text
         case replyID = "reply_id"

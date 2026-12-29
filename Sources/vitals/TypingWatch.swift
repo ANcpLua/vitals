@@ -24,12 +24,6 @@ final class TypingWatch {
         }
     }
 
-    /// Seconds since a key last went down anywhere on the Mac, in whichever app, and nothing of what was typed.
-    /// A window that returns after a restart asks it before it takes the keyboard.
-    nonisolated static func secondsSinceKeyAnywhere() -> TimeInterval {
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
-    }
-
     func keyWentDown(at now: Date = .now) {
         guard now.timeIntervalSince(written) >= 2 else { return }
         written = now

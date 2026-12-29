@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// What Pigeon's window opens with when a button elsewhere asks for it: a message to begin, or one chat's mail. It
+/// What Pigeon's window opens with when a button elsewhere asks for it: a message to begin. It
 /// only fills the window in. Sending takes a click there, and Alexander's name Touch ID.
 public struct ComposeRequest: Codable, Equatable, Sendable {
     /// The agent to tick, by the address that never changes.
@@ -13,20 +13,15 @@ public struct ComposeRequest: Codable, Equatable, Sendable {
     /// What the window says when no agent is ticked, and when one is.
     public var nobody: String?
     public var note: String?
-    /// Shows this chat's mail alone: the inbox as agent-mail's store names it, and the chat's name.
-    public var inboxID: String?
-    public var inboxName: String?
 
     public init(to: String? = nil, text: String? = nil, isWhole: Bool = false, asksReply: Bool? = nil,
-                nobody: String? = nil, note: String? = nil, inboxID: String? = nil, inboxName: String? = nil) {
+                nobody: String? = nil, note: String? = nil) {
         self.to = to
         self.text = text
         self.isWhole = isWhole
         self.asksReply = asksReply
         self.nobody = nobody
         self.note = note
-        self.inboxID = inboxID
-        self.inboxName = inboxName
     }
 }
 

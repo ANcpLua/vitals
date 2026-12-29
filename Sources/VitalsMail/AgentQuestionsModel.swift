@@ -66,6 +66,8 @@ public final class AgentQuestionsModel: ObservableObject {
     public func setPaused(_ pause: Bool) {
         guard paused != pause else { return }
         paused = pause
+        // Vitals and Pigeon both show questions, and the votes are cast in Pigeon: its file is read again.
+        if !pause, sending == nil, !needsSave { restored = false }
         if pause {
             generation += 1
             awaitingSnapshot = true
