@@ -786,7 +786,7 @@ abbreviations:
   PID: process ID
   TTL: "time to live: how long a prompt cache holds"
   CPU: central processing unit
-  CI: "continuous integration: the checks GitHub runs for each push"
+  CI: "continuous integration: the checks GitHub runs for each push to main"
 
 # ---------------------------------------------------------------- roles
 

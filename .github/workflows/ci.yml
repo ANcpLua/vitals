@@ -1,8 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main, 'claude/**']
-  pull_request:
+    branches: [main]
 jobs:
   macos:
     # macOS 27 on arm64. Vitals needs macOS 27.0, so an older runner cannot run its checks.

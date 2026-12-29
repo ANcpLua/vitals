@@ -106,7 +106,7 @@ throttled.
 
 ## Checks
 
-CI runs all of them for each push to `main` or a `claude/` branch and for each pull request. On the Mac, `./pack.sh check`
+CI runs all of them for each push to `main` and for no branch or pull request (since 2026-12-29). On the Mac, `./pack.sh check`
 and `./install.sh` leave out:
 
 - `enforce.py` and `seal_test.py`, which run real processes for four minutes, when the core is the installed one,
