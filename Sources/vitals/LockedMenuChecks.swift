@@ -114,8 +114,7 @@ enum LockedMenuChecks {
     private static func checkWindow() throws {
         guard let visible = NSScreen.main?.visibleFrame else { return Printer.out("left out  the locked menu's window: there is no screen") }
         var left = 0
-        let above: CGFloat = 270
-        let sample = sample(lock: MenuLock(isLocked: true), board: MenuFit.boardLimit(screenHeight: visible.height, above: above)) { left += 1 }
+        let sample = sample(lock: MenuLock(isLocked: true)) { left += 1 }
         let window = sample.window
         // As far to the right as the readings can stand.
         window.open(at: NSPoint(x: visible.maxX - 40, y: visible.maxY), keyboard: false)
@@ -136,6 +135,15 @@ enum LockedMenuChecks {
             guard ground.bounds.contains(frame), !frames[(index + 1)...].contains(where: { $0.intersects(frame.insetBy(dx: 0, dy: 0.5)) }) else {
                 throw fail("The rows of the locked menu lie over each other or outside of it: \(frames).")
             }
+        }
+
+        // With more agents than there is room for, they scroll, and Quit stands within what `MenuFit` leaves for it.
+        let full = Self.sample(lock: MenuLock(isLocked: true), board: 200)
+        let above = full.menu.items[0].view.map(\.frame.height) ?? 0
+        _ = full.window.previewImage()
+        guard full.menu.items.contains(where: { $0.view is AgentsBoardScrollView }),
+              full.window.frame.height <= above + full.section.frame.height + 200 + MenuFit.chrome else {
+            throw fail("The locked menu is \(full.window.frame.height) points high and pushes Quit off the screen.")
         }
 
         // Without the keyboard the first click has to count, on a card's surface as on a button.
@@ -162,6 +170,9 @@ enum LockedMenuChecks {
         guard ground.subviews.count == shown.count, window.frame.height == height else { throw fail("A row that is gone still stands in the locked menu.") }
 
         // A window that a button opens is not covered. Nothing opened here, so the menu comes forward by itself.
+        guard let launcher = sample.menu.items[0].view.flatMap({ $0 as? MenuTopRowView })?.launcher else { throw fail("The locked menu has no launcher.") }
+        launcher.buttons[0].press()
+        guard left == 1, window.isVisible else { throw fail("A button of the locked menu does not say that it opens something, or closed the menu.") }
         window.makeWay()
         guard window.level == .normal else { throw fail("The locked menu lies in front of the window that its button opens.") }
         pump(1.4)
