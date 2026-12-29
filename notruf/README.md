@@ -11,7 +11,7 @@ Er sichert kurz den Zustand des Mac, beendet ein hängendes Vitals und weckt die
 
 Das fertige Programm liegt danach unter `.build/notruf`.
 
-- **Einbauen:** `./notruf/install.sh` legt `~/Applications/Notruf.app` an und ein Symbol **Notruf** auf den Schreibtisch. Es löst nichts aus und überschreibt dort nichts. Danach braucht der Notruf weder diesen Ordner noch Vitals.
+- **Einbauen:** `./notruf/install.sh` legt `~/Applications/Notruf.app` an und ein Symbol **Notruf** auf den Schreibtisch. Es löst nichts aus und überschreibt dort nichts. Danach braucht der Notruf weder diesen Ordner noch Vitals. Liegt in `~/Library/Application Support/Notruf/symbol.png` ein quadratisches Bild, wird es das Symbol, mit rotem Rand.
 - **Wache starten:** Doppelklick auf **Notruf** auf dem Schreibtisch, oder ⌘Leertaste, `Notruf`, Enter. Ein Terminal-Fenster geht auf und bleibt offen.
 - **Wache ohne Einbau:** `notruf/Notruf.command` doppelt klicken. Es baut nur, wenn `.build/notruf` fehlt oder älter als der Code ist.
 - **Wache im Terminal:** `.build/notruf wache`. Maus 3 Sekunden in eine untere Ecke eines Bildschirms halten, links oder rechts. Zu Beginn ertönt ein kurzer Ton. Wegziehen bricht ab. Ein neues Auslösen ist erst möglich, nachdem die Maus die Ecke verlassen hat. Beenden mit `Ctrl-C`. Es gibt immer nur eine Wache: Eine zweite sagt das und endet.

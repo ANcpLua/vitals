@@ -18,7 +18,9 @@ swiftc -O -swift-version 6 -warnings-as-errors "$here/start.swift" -o "$new/Cont
 cp "$root/.build/notruf" "$new/Contents/Resources/notruf"
 printf '#!/bin/bash\nclear\nexec "$(dirname "$0")/notruf" wache\n' > "$new/Contents/Resources/Notruf.command"
 chmod 0755 "$new/Contents/Resources/Notruf.command"
-swift "$here/icon.swift" "$stage/Notruf.iconset"
+# Ein eigenes Bild bleibt auf dem Mac: Das Repo ist öffentlich.
+own="$HOME/Library/Application Support/Notruf/symbol.png"
+if [ -e "$own" ]; then swift "$here/icon.swift" "$stage/Notruf.iconset" "$own"; else swift "$here/icon.swift" "$stage/Notruf.iconset"; fi
 iconutil -c icns "$stage/Notruf.iconset" -o "$new/Contents/Resources/Notruf.icns"
 cat > "$new/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -45,6 +47,9 @@ codesign --verify --strict "$new"
 mkdir -p "$HOME/Applications"
 if [ -e "$app" ]; then mv "$app" "$stage/alt.app"; fi
 mv "$new" "$app"
+# Finder und Spotlight sollen das neue Bild nehmen und nicht das gemerkte.
+touch "$app"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 echo "Installiert: $app"
 
 if [ "$(readlink "$icon" 2>/dev/null || true)" = "$app" ]; then
