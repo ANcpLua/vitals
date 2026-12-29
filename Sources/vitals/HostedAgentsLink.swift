@@ -720,10 +720,8 @@ private final class HostedAgentsConnection {
     private func checkOutboundOnHeartbeat() {
         guard !readingOutbound, !closed else { return }
         readingOutbound = true
-        Task { [weak self, reader = outboundReader] in
-            let outbound = await Task.detached(priority: .utility) {
-                reader.signature(includeInbox: false, includeBridge: true, allowCachedVersion: true)?.bridge.outbound
-            }.value
+        Task { [weak self] in
+            let outbound = await self?.waitingInStore()?.outbound
             guard let self else { return }
             readingOutbound = false
             guard let outbound, !closed else { return }
@@ -732,6 +730,13 @@ private final class HostedAgentsConnection {
             }
             heartbeatOutbound = outbound
         }
+    }
+
+    /// What agent-mail's store holds for the relay, nil when it can't be read.
+    private func waitingInStore() async -> MailDatabase.BridgeSignature? {
+        await Task.detached(priority: .utility) { [reader = outboundReader] in
+            reader.signature(includeInbox: false, includeBridge: true, allowCachedVersion: true)?.bridge
+        }.value
     }
 
     private func scheduleOutboundRetry(for key: String? = nil) {
@@ -773,14 +778,21 @@ private final class HostedAgentsConnection {
             HostedAgentsLink.log.debug("Pending continue_stopped flush failed")
             scheduleOutboundRetry()
         }
-        do {
-            try await bridge.drainLocalNotices { frame in
-                try self.enqueue(frame)
+        // A drain follows every call and every changed inbox of a web chat, and mostly nothing waits. Each question to
+        // agent-mail starts a program of about 0.1 s of CPU: 272 in four hours for 21 mails (2026-12-28). So the store is
+        // read first.
+        let waiting = await waitingInStore()
+        if waiting.map({ !$0.notices.isEmpty || !$0.cancellations.isEmpty }) ?? true {
+            do {
+                try await bridge.drainLocalNotices { frame in
+                    try self.enqueue(frame)
+                }
+            } catch {
+                HostedAgentsLink.log.debug("Local agent-mail notices drain failed")
+                scheduleOutboundRetry()
             }
-        } catch {
-            HostedAgentsLink.log.debug("Local agent-mail notices drain failed")
-            scheduleOutboundRetry()
         }
+        guard waiting.map({ !$0.outbound.isEmpty }) ?? true else { return }
         do {
             let data = try await HostedAgentsLink.outboundRows(mail)
             guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }

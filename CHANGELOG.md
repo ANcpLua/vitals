@@ -2,6 +2,11 @@
 
 ## 2026-12-29
 
+- **The link to the relay asks agent-mail only when something waits.** Web chats and the Mac exchange mail over it, and after each call and each changed inbox Vitals started agent-mail twice, for notices and for outgoing mail. Mostly nothing waited.
+  - **Counted** on the installed app from 2026-12-28 20:13 to 00:21: `_notices-pop` 137 times and `_outbound-list` 135 times, 26 s of CPU, half of all that agent-mail cost Vitals. 21 mails went out in that time.
+  - **The change.** Vitals reads agent-mail's store itself, as it already did at each heartbeat, and starts agent-mail for the part that waits. When it can't read the store, it asks as before.
+  - **Checks.** `hosted-agents-selftest` covers a store with nothing for the relay, one with a notice alone and one with a mail alone. It fails without the change.
+  - **Not measured yet:** the installed app with this change.
 - **The most important sentence stands in the menu.** Alexander asked for one sentence that they hold most important for everybody, kept for good, and to be read without opening anything. It stands beside **Agents**, left of **+** and **Copy all**, as plain text in whole. It is no button and has no window. The menu is as high as before, and without a sentence the place is empty.
   - **Kept.** Each change adds date, time, the sentence and the one it replaced, or `First sentence.`, to `~/Downloads/bissentance/sentences.txt`. Nothing there is rewritten. The same sentence again adds nothing.
   - **In the shell.** `vitals sentence` prints it, `vitals sentence history` every one so far, and `vitals sentence set` sets or replaces it. Agents do that on Alexander's word only.

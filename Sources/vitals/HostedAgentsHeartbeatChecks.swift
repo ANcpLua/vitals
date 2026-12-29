@@ -7,7 +7,8 @@ import VitalsKernel
 extension HostedAgentsChecks {
     /// A row queued for a hosted chat leaves on the relay's next heartbeat, with no hosted call
     /// and no file event to wake the drain, and a second heartbeat over the same rows starts no
-    /// agent-mail process. The link runs against a relay on 127.0.0.1 and an agent-mail stand-in.
+    /// agent-mail process. Nor does a changed inbox when the store holds nothing for the relay. The link runs
+    /// against a relay on 127.0.0.1 and an agent-mail stand-in.
     static func checkHeartbeatDrain(directory: URL) async throws {
         let root = directory.appendingPathComponent("heartbeat")
         let state = root.appendingPathComponent("mail-state")
@@ -21,6 +22,8 @@ extension HostedAgentsChecks {
         var connection: OpaquePointer?
         guard sqlite3_open(database.path, &connection) == SQLITE_OK, sqlite3_exec(connection, """
             CREATE TABLE peers(id TEXT PRIMARY KEY, name TEXT, label TEXT, cwd TEXT, active INTEGER, until REAL);
+            CREATE TABLE notices(id TEXT PRIMARY KEY, synced INTEGER);
+            CREATE TABLE cancellations(request_id TEXT PRIMARY KEY);
             CREATE TABLE mail(n INTEGER PRIMARY KEY, recipient TEXT, state TEXT, msg_id TEXT, tag TEXT);
             INSERT INTO mail VALUES(1, 'cloud:blobtest', 'outbound_blob', 'heartbeat-key', 'tag-1');
             """, nil, nil, nil) == SQLITE_OK else {
@@ -48,10 +51,10 @@ extension HostedAgentsChecks {
         esac
         """.utf8).write(to: helper)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
-        func listCalls() -> Int {
-            ((try? String(contentsOf: calls, encoding: .utf8)) ?? "")
-                .split(separator: "\n").filter { $0.hasPrefix("_outbound-list") }.count
+        func count(_ command: String) -> Int {
+            ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.hasPrefix(command) }.count
         }
+        func listCalls() -> Int { count("_outbound-list") }
 
         let relay = try LoopbackRelay()
         defer { relay.stop() }
@@ -110,6 +113,42 @@ extension HostedAgentsChecks {
         try await Task.sleep(for: .milliseconds(600))
         guard listCalls() == gated + 1, delivered().count == 1 else {
             throw CommandError.failure("A heartbeat over unchanged outbound rows started agent-mail again.")
+        }
+
+        // The relay took the row. A web chat that reads its mail changes the inboxes, and nothing waits here.
+        func change(_ sql: String) throws {
+            var connection: OpaquePointer?
+            defer { sqlite3_close(connection) }
+            guard sqlite3_open(database.path, &connection) == SQLITE_OK, sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK else {
+                throw CommandError.failure("The heartbeat fixture database could not be changed.")
+            }
+        }
+        func hostedChatReads() async throws {
+            let synced = count("_sync-hosted")
+            relay.send(#"{"type":"hosted_roster","inboxes":[],"blob_max":262144}"#)
+            guard await until(5, { count("_sync-hosted") > synced }) else {
+                throw CommandError.failure("hosted_roster did not reach agent-mail.")
+            }
+            try await Task.sleep(for: .milliseconds(1_500))
+        }
+        try change("DELETE FROM mail")
+        try await Task.sleep(for: .milliseconds(1_500))
+        let (listed, popped) = (listCalls(), count("_notices-pop"))
+        try await hostedChatReads()
+        guard listCalls() == listed, count("_notices-pop") == popped, popped == 0 else {
+            throw CommandError.failure("A drain with nothing in the store started agent-mail.")
+        }
+        // A notice asks for the notices alone, a row for the rows alone.
+        try change("INSERT INTO notices VALUES('notice-1', 0)")
+        guard await until(5, { count("_notices-pop") > 0 }), listCalls() == listed else {
+            throw CommandError.failure("A notice in the store did not start the notices drain alone.")
+        }
+        try change("DELETE FROM notices")
+        try await Task.sleep(for: .milliseconds(1_500))
+        let done = count("_notices-pop")
+        try change("INSERT INTO mail VALUES(2, 'cloud:blobtest', 'outbound', 'second-key', 'tag-2')")
+        guard await until(5, { listCalls() > listed }), count("_notices-pop") == done else {
+            throw CommandError.failure("A row in the store did not start the outbound drain alone.")
         }
     }
 
