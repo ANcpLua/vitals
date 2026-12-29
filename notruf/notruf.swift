@@ -415,7 +415,7 @@ enum NotrufLogic {
             "Schläft weiter, hat nur Post: \(names(chats.mailOnly))",
             "Nicht erreicht: \(names(chats.missed))",
         ] + (chats.problem.map { ["Problem beim Wecken: \($0)"] } ?? []) + [
-            "Cloud-Chats: nicht erreicht. Solange Vitals aus ist, kommt keine Post in die Cloud.",
+            "Cloud-Chats: ihnen schreibt der Notruf nicht. Ihre Verbindung läuft über Pigeon weiter, auch ohne Vitals.",
             "So kommt Vitals zurück:",
             "  launchctl bootstrap gui/\(uid) ~/Library/LaunchAgents/\(vitalsLaunchdLabel).plist",
             file,
@@ -2166,7 +2166,7 @@ enum SelfTest {
             let lines = NotrufLogic.summary(vitals: "beendet", chats: NotrufLogic.withNames(result, chats), file: "Bericht: f", uid: 501)
             return lines.contains("Wach und hat geantwortet: Karte") && lines.contains("Geweckt, Antwort fehlt noch: Entwurf \"neu\"")
                 && lines.contains("Schläft weiter, hat nur Post: a") && lines.contains("Nicht erreicht: x")
-                && lines.contains("Problem beim Wecken: p") && lines.contains { $0.hasPrefix("Cloud-Chats: nicht erreicht") }
+                && lines.contains("Problem beim Wecken: p") && lines.contains { $0.hasPrefix("Cloud-Chats: ") }
         }
 
         check("wache: eine zweite bekommt keinen Platz, nach dem Ende der ersten schon") {
