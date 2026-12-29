@@ -267,7 +267,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard !menuIsOpen else { return }
         hostedAgents.control.refresh()
-        credentials.refresh()
+        credentials.refresh(opened: .menu, slowed: claude.isSlowed)
         mailQueue.refresh()
         mcpDirectories = claude.sessionDirectories
         mcp.reload(sessionDirectories: mcpDirectories)
@@ -319,7 +319,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refresh(refreshPurgeableDisk: true)
         Task { @MainActor [weak self] in
             guard let self, self.menuIsOpen else { return }
-            self.dotfiles.refreshIfNeeded()
+            self.dotfiles.refreshIfNeeded(.menu, slowed: self.claude.isSlowed)
         }
     }
 

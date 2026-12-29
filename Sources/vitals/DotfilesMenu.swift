@@ -7,7 +7,7 @@ final class DotfilesMenu: NSObject, NSMenuDelegate {
     private weak var item: NSMenuItem?
     private var checking = false
     private var results = [DotfilesCheck]()
-    private var checkedAt = Date.distantPast
+    private var checkedAt: Date?
     /// Tells the menu that the launcher button's state changed.
     var onStatusChange: (@MainActor () -> Void)?
     private var windowRoot: NSMenuItem?
@@ -47,9 +47,10 @@ final class DotfilesMenu: NSObject, NSMenuDelegate {
         return item
     }
 
-    func refreshIfNeeded() {
-        // Brew and Git run only when a menu opens. Reuse a recent result across visits.
-        if Date().timeIntervalSince(checkedAt) >= 5 * 60 { check() }
+    /// Brew and Git run when the menu or the window opens, as `ButtonCheckPace` says.
+    func refreshIfNeeded(_ opened: ButtonCheckPace.Opened = .window(reuse: .seconds(5 * 60)), slowed: Bool = false) {
+        let since = checkedAt.map { Duration.seconds(Date().timeIntervalSince($0)) }
+        if ButtonCheckPace.isDue(opened, sinceLast: since, slowed: slowed) { check() }
     }
 
     func menuWillOpen(_ menu: NSMenu) {

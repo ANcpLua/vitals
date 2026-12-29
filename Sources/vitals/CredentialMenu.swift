@@ -56,13 +56,15 @@ final class CredentialMenu: NSObject {
         return KeyStatus(entry: status.entry, presence: status.presence, authentication: [claudeKeyAuthentication] + otherChecks)
     }
 
-    func refresh(force: Bool = false, localAuthentication: Bool = false) {
+    func refresh(force: Bool = false, localAuthentication: Bool = false,
+                 opened: ButtonCheckPace.Opened = .window(reuse: .seconds(10 * 60)), slowed: Bool = false) {
         if let activeCheck {
             if activeCheck == .background && localAuthentication { queuedLocalCheck = true }
             return
         }
         let loaded = KeyRegisterStore.load(from: registryURL)
-        if !force, let keyCheckedAt, Date().timeIntervalSince(keyCheckedAt) < 600 {
+        let since = keyCheckedAt.map { Duration.seconds(Date().timeIntervalSince($0)) }
+        if !force, !ButtonCheckPace.isDue(opened, sinceLast: since, slowed: slowed) {
             // An agent or the CLI may have registered a key since the menu was last opened.
             switch loaded {
             case let .success(current) where current == keyRegister && (current != nil || keyRegisterError == nil): return
@@ -167,6 +169,7 @@ final class CredentialMenu: NSObject {
                           visibilityChanged: { [weak self] visible in
                               guard let self else { return }
                               self.windowRoot = visible ? self.item() : nil
+                              if visible { self.refresh() }
                           })
         }
     }

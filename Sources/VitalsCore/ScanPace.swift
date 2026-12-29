@@ -48,3 +48,28 @@ public enum ScanPace {
         return max(burst, pause * (slowed ? 3 : 1) - sinceLast)
     }
 }
+
+/// When a button's check that starts other programs runs again: brew, git and chezmoi for **Dotfiles** took 1.2 s of
+/// CPU, Python for **API keys** 0.6 s (2026-12-29). Every few openings of the menu brought both, and with the menu's
+/// own drawing the guard held Vitals.
+public enum ButtonCheckPace {
+    public enum Opened: Sendable {
+        /// Only the button shows, with a mark.
+        case menu
+        /// The window lists the results; `reuse` is how long it takes them as they are.
+        case window(reuse: Duration)
+    }
+
+    /// The mark on a button may be this old.
+    public static let menu: Duration = .seconds(60 * 60)
+
+    /// - Parameters:
+    ///   - sinceLast: Nil when nothing was checked yet.
+    ///   - slowed: Vitals has used more than half of what it may. The window that was asked for is filled all the same.
+    public static func isDue(_ opened: Opened, sinceLast: Duration?, slowed: Bool) -> Bool {
+        switch opened {
+        case .menu: !slowed && (sinceLast ?? menu) >= menu
+        case let .window(reuse): (sinceLast ?? reuse) >= reuse
+        }
+    }
+}

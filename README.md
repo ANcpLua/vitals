@@ -736,7 +736,7 @@ remotes surface a non-fatal inline warning without failing the local clip.
 | Stay awake | Hold the Mac awake always, with the lid closed or with an external display attached. Lid and display modes allow closed-lid operation with an external display. Always also allows it without one. On battery the built-in screen may sleep while the Mac stays awake, and at 10% charge or at the macOS low battery warning Vitals holds nothing, so a closed Mac sleeps. `defaults write dev.ancplua.vitals awakeBatteryFloor -int 20` moves the floor and `0` turns it off. |
 | MCP servers | Inspect Claude Code's servers and cached tool names. Click a server to change its state for a project. |
 | API keys | See credential presence and the latest authentication evidence, one key per row with its results under it. See [credential checks](docs/agent-setup.md#verify-results). |
-| Dotfiles | The button shows **In sync** or how many checks failed. The window lists deployed files, Brewfile dependencies and the checkout's upstream status. Results are reused for five minutes. **Check again** refreshes them immediately. |
+| Dotfiles | The button shows **In sync** or how many checks failed. The window lists deployed files, Brewfile dependencies and the checkout's upstream status. Opening the window checks when the results are older than five minutes, opening the menu when they are older than an hour and Vitals is not slowed down. **Check again** refreshes them immediately. |
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
 `vitals adapters`, `vitals checklist list`, `vitals mail-queue` or `vitals dotfiles` for the

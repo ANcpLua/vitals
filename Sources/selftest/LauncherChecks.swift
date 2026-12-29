@@ -164,6 +164,20 @@ func runScanPaceChecks() {
           mail(.milliseconds(990)) == .milliseconds(60) else {
         fail("scan pace: the mail database is read too often, or a change after a quiet second waits")
     }
+    // Dotfiles and API keys: a menu opened every two minutes for an hour starts their programs once, a window has them fresh.
+    var checkedAt: Duration?
+    var checks = 0
+    for opening in 0..<30 {
+        let now = Duration.seconds(120 * opening)
+        if ButtonCheckPace.isDue(.menu, sinceLast: checkedAt.map { now - $0 }, slowed: false) { checks += 1; checkedAt = now }
+    }
+    let reuse = ButtonCheckPace.Opened.window(reuse: .seconds(300))
+    guard checks == 1, ButtonCheckPace.isDue(.menu, sinceLast: .seconds(3_600), slowed: false),
+          !ButtonCheckPace.isDue(.menu, sinceLast: nil, slowed: true), !ButtonCheckPace.isDue(.menu, sinceLast: .seconds(9_000), slowed: true),
+          ButtonCheckPace.isDue(reuse, sinceLast: nil, slowed: true), ButtonCheckPace.isDue(reuse, sinceLast: .seconds(300), slowed: true),
+          !ButtonCheckPace.isDue(reuse, sinceLast: .seconds(299), slowed: false) else {
+        fail("button checks: \(checks) in an hour of openings, or a slowed menu starts them, or a window does not")
+    }
     // A change every 100 ms for a minute.
     var last: Duration?
     var next: Duration?

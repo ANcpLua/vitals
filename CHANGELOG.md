@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+- **Opening the menu starts brew, git and Python once an hour at most.** Alexander's Vitals stood still on 2026-12-29 between 04:41 and 04:46. The guard had held the menu bar six times, because its CPU budget was empty.
+  - **Measured** on the installed app at 04:51: in the ten seconds in which the menu and then **Message agents** opened, Vitals used 1.8 s of its own and 2.3 s in programs it started, of the 5.2 s the menu bar has to spend at once. The programs were mainly the checks behind two buttons of the second page: **Dotfiles** (chezmoi, git, brew: 1.2 s) every five minutes and **API keys** (Python: 0.6 s) every ten. Many subagents were not the reason: the details of a session with 106 of them are put together in 0.1 ms, and reading all sessions again takes 14 ms.
+  - **The change.** The marks on the two buttons may be an hour old, and no such check starts from the menu while Vitals is slowed down. A changed key registry is still read at the next opening. The windows check as before, after five and ten minutes, and **API keys** now also when a key opens it without the menu.
+  - **Checks.** `selftest` opens the menu every two minutes for an hour and counts one check, none while slowed, and a window that checks all the same. **Not solved:** an open window with agents used about 2 % of a core in that minute, more than the 1.6 % the menu bar gets for itself, so long use can still empty the budget.
 - **The link to the relay asks agent-mail only when something waits.** Web chats and the Mac exchange mail over it, and after each call and each changed inbox Vitals started agent-mail twice, for notices and for outgoing mail. Mostly nothing waited.
   - **Counted** on the installed app from 2026-12-28 20:13 to 00:21: `_notices-pop` 137 times and `_outbound-list` 135 times, 26 s of CPU, half of all that agent-mail cost Vitals. 21 mails went out in that time.
   - **The change.** Vitals reads agent-mail's store itself, as it already did at each heartbeat, and starts agent-mail for the part that waits. When it can't read the store, it asks as before.
