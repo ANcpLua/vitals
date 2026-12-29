@@ -162,7 +162,7 @@ public final class LiveXClipTransport: XClipTransport, @unchecked Sendable {
     }
 }
 
-/// Manages the local X clips archive at `~/RiderProjects/x-clips` (by default).
+/// Manages the local X clips archive at `~/Desktop/x-clips` (by default).
 /// Performs zero background polling or watching; every method runs strictly on demand.
 public final class XClipStore: Sendable {
     public let archiveRoot: URL
@@ -171,7 +171,7 @@ public final class XClipStore: Sendable {
 
     public static var defaultArchiveRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("RiderProjects", isDirectory: true)
+            .appendingPathComponent("Desktop", isDirectory: true)
             .appendingPathComponent("x-clips", isDirectory: true)
     }
 

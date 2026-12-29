@@ -261,7 +261,7 @@ final class XClipsModel: ObservableObject {
     }
 }
 
-/// Strictly human-only floating panel for clipping X posts and articles into `~/RiderProjects/x-clips`.
+/// Strictly human-only floating panel for clipping X posts and articles into `~/Desktop/x-clips`.
 /// Zero timers, zero polling, and zero network calls while closed; no CLI or MCP entry point exists.
 @MainActor
 final class XClipsPanel: NSPanel {
@@ -275,7 +275,7 @@ final class XClipsPanel: NSPanel {
                 name: "X Clips",
                 caption: "X Clips",
                 face: .symbol("scissors"),
-                status: LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips"),
+                status: LauncherStatus(.neutral, "clip X posts and articles to ~/Desktop/x-clips"),
                 open: toggle
             )
         }

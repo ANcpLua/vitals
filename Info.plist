@@ -18,6 +18,8 @@
 	<string>8</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.0</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>X Clips keeps the posts you save in the folder x-clips on your Desktop.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

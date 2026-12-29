@@ -809,7 +809,7 @@ places:
   credentials: {path: ~/.config/vitals/}
   removed_checklist_items: {path: ~/Downloads/vitalschecklist/}
   sentence: {path: ~/Downloads/bissentance/sentences.txt, holds: "the most important sentence and every one before it, each with date, time and the one it replaced", rule: entries are added at the end and nothing is rewritten}
-  x_clips: {path: ~/RiderProjects/x-clips/}
+  x_clips: {path: ~/Desktop/x-clips/}
   agent_mail: {path: ~/.local/state/agent-mail/, written_by: agent-mail alone. Vitals reads it}
   log: {path: none. The macOS log with subsystem dev.ancplua.vitals, why: there is no log folder}
 
