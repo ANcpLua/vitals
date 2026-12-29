@@ -331,6 +331,8 @@ actions:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove")'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'NSButton(title: "Remove"'}
       - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Remove"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Remove", accessibility: "Remove"'}
+      - {window: Agents, file: AgentsPanel.swift, code: 'Label("Remove"'}
 
   delete:
     label: Delete + what is lost
@@ -391,14 +393,6 @@ actions:
       - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Close all agy chats"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'accessibilityLabel("Close all agy chats")'}
       - {window: menu, file: ClaudeSectionModel.swift, code: '"Close all \(all.count) agy"'}
-
-  hide_today:
-    label: Hide today
-    does: hides a web chat's row until tomorrow. The chat goes on
-    symbol: eye.slash
-    uses:
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Hide today", accessibility: "Hide today"'}
-      - {window: Agents, file: AgentsPanel.swift, code: '"Hide today"'}
 
   message:
     label: Message

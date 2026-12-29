@@ -1006,7 +1006,7 @@ final class AgentCardView: NSView {
     let messageButton = PillButton(symbol: "bubble.left", title: "Message", accessibility: "Message")
     /// Left of the title, where a web chat had the number of its open mails: Alexander drew it there (2026-12-29).
     let readButton = PillButton(symbol: "envelope.open", title: "Read", accessibility: "Read")
-    let hideButton = PillButton(symbol: "eye.slash", title: "Hide today", accessibility: "Hide today")
+    let hideButton = PillButton(symbol: "minus.circle", title: "Remove", accessibility: "Remove")
     private let dashedEdge = CAShapeLayer()
     private var place: AgentPlace = .unlisted
 
@@ -1582,7 +1582,7 @@ final class AgentCardView: NSView {
             exitButton.isHidden = true
         }
         hideButton.isHidden = !expanded || row.shadowKey == nil
-        hideButton.toolTip = "Hide this chat until tomorrow or until the Mac restarts; + shows an added one again"
+        hideButton.toolTip = "Takes this chat off the list. The chat goes on, and + adds it again"
 
         setAccessibilityLabel(helper ? "Helper \(model.boardName(row))" : model.boardName(row))
         setAccessibilityRole(.button)

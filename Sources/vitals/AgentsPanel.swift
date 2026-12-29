@@ -791,7 +791,7 @@ private struct AgentDrawer: View {
                 Button {
                     store.hideRow(shadowKey)
                 } label: {
-                    Label("Hide today", systemImage: "eye.slash")
+                    Label("Remove", systemImage: "minus.circle")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

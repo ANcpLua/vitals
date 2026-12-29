@@ -1467,15 +1467,15 @@ enum MenuInteractionChecks {
         let hostedView = AgentCardView()
         var hidden: String?
         hostedView.onHide = { hidden = $0 }
-        hostedView.update(claudeHostedRow, model: hostedModel, expanded: true)
+        hostedView.update(addedRow, model: shadowModel, expanded: true)
         guard !hostedView.hideButton.isHidden, hostedView.exitButton.isHidden,
-              hostedView.hideButton.accessibilityLabel() == "Hide today",
+              hostedView.hideButton.accessibilityLabel() == "Remove",
               (hostedView.accessibilityChildren() ?? []).contains(where: { ($0 as AnyObject) === hostedView.hideButton }) else {
-            throw CommandError.failure("An expanded hosted card did not offer Hide today as a reachable button.")
+            throw CommandError.failure("The open card of an added chat did not offer Remove as a reachable button.")
         }
         hostedView.hideButton.press()
-        guard hidden == "cloud:cloud-opus-check-1a2b" else {
-            throw CommandError.failure("Hide today on a hosted card did not name its inbox: \(String(describing: hidden))")
+        guard hidden == "link:\(addedURL)" else {
+            throw CommandError.failure("Remove on the card of an added chat did not name it: \(String(describing: hidden))")
         }
 
         let rowView = AgentCardView()
