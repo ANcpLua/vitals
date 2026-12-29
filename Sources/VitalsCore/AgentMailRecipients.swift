@@ -151,7 +151,7 @@ public struct AgentMailAudience: Equatable, Sendable {
         self.leftOut = leftOut
     }
 
-    static func span(_ seconds: TimeInterval) -> String {
+    public static func span(_ seconds: TimeInterval) -> String {
         let minutes = max(0, Int(seconds / 60))
         if minutes < 120 { return "\(minutes) min" }
         if minutes < 48 * 60 { return "\(minutes / 60) h" }

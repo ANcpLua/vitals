@@ -165,12 +165,12 @@ pack() (
         if [[ -n ${CI:-} || ${VITALS_WINDOW_CHECKS:-} == yes ]]; then
             "$products/vitals" clipboard-panel-selftest
             "$products/vitals" checklist-menu-selftest
-            "$products/vitals" agent-mail-panel-selftest
             "$products/vitals" menu-overflow-selftest
         else
             echo 'left out  the checks that open windows: CI runs them, VITALS_WINDOW_CHECKS=yes runs them here'
         fi
         "$app/Contents/MacOS/vitals" checklist-events-selftest
+        "$app/Contents/MacOS/vitals" agent-roster-selftest
     fi
     if [[ -n $output ]]; then
         publish_bundle "$app" "$output/Vitals.app"

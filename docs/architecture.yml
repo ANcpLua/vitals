@@ -176,8 +176,8 @@ features:
     name: Message agents
     caption: Messages
     key: ⌃⇧M
-    window: AgentMailPanel
-    files: [AgentMailPanel.swift, MailQueuePanel.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift, MailRemover.swift, MailContactReader.swift, MailQueueCommand.swift]
+    window: Pigeon (github.com/ANcpLua/pigeon), an app of its own. The names in it are its own, too
+    files: [PigeonDoor.swift, MailQueueButton.swift, MailQueueCommand.swift]
     cli: [poll-status, human-key, mail-queue]
   transcripts:
     name: Transcripts
@@ -266,8 +266,6 @@ actions:
     does: the same as Copy, in a window that has several things to copy
     symbol: as for copy
     uses:
-      - {window: Message agents, file: MailQueuePanel.swift, code: '"Copy text"'}
-      - {window: Message agents, file: MailQueuePanel.swift, code: '"Copy reopen command"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'accessibility: "Copy the command that resumes this session"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Copied: paste it in a terminal"'}
       - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Copy relay passphrase"'}
@@ -331,7 +329,6 @@ actions:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove (move to Downloads)"'}
       - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Remove (move to Downloads)"'}
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove")'}
-      - {window: Message agents, file: MailQueuePanel.swift, code: 'removeTitle = "Remove"'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'NSButton(title: "Remove"'}
       - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Remove"'}
 
@@ -356,7 +353,6 @@ actions:
     label: Undo
     does: takes the last step back
     uses:
-      - {window: Message agents, file: MailQueuePanel.swift, code: 'undoTitle = "Undo"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Undo"'}
       - {window: Hotkeys, file: HotkeysMenu.swift, code: 'title: "Undo"'}
 
@@ -411,20 +407,6 @@ actions:
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Message", accessibility: "Message"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'Label("Message"'}
-      - {window: Message agents, file: MailQueuePanel.swift, code: '"Message \(mail.recipient)"'}
-
-  send:
-    label: Send
-    does: sends
-    uses:
-      - {window: Message agents, file: AgentMailPanel.swift, code: '"Sending…" : "Send"'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: '"Send to all working agents"'}
-
-  reply:
-    label: Reply
-    does: answers the mail it stands on
-    uses:
-      - {window: Message agents, file: MailQueuePanel.swift, code: 'MailQueueButton("Reply"'}
 
   cancel:
     label: Cancel
@@ -432,8 +414,6 @@ actions:
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Cancel")'}
       - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Cancel")'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("Cancel reply")'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("Cancel")'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'title: "Cancel"'}
 
   retry:
@@ -441,7 +421,6 @@ actions:
     does: tries again what failed
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Retry")'}
-      - {window: Message agents, file: AgentQuestionsView.swift, code: '"Retry remaining agents"'}
 
   refresh:
     label: Refresh
@@ -449,7 +428,6 @@ actions:
     symbol: arrow.clockwise
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'FlashLabel(text: "Refresh")'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: '"Refresh agents and mail"'}
 
   check_again:
     label: Check again
@@ -463,7 +441,7 @@ actions:
     label: Lock window in front
     does: keeps the window in front of other apps
     symbol: lock.open, locked lock.fill
-    key: ⌘L in Message agents
+    key: ⌘L in Pigeon
     type: WindowLock
     not: [Keep on top, Pin]
     uses:
@@ -486,8 +464,6 @@ actions:
     label: Show all, or Show all + what where it is not plain
     does: takes a filter off
     uses:
-      - {window: Message agents, file: MailQueuePanel.swift, code: '"Show all mail"'}
-      - {window: Message agents, file: AgentQuestionsView.swift, code: '"Show all questions"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Show all", accessibility: "Show all agents"'}
       - {window: Agents, file: AgentsPanel.swift, code: '"Show all (\(store.section.rows.count))"'}
 
@@ -697,42 +673,6 @@ actions:
     uses:
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Done"'}
 
-  recipients:
-    label: All agents, Ignore subagents, Ignore agents on this Mac without a response for 60 min or more, Ignore all web agents
-    does: chooses who gets the message
-    uses:
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("All agents"'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore subagents"'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore agents on this Mac without a response for 60 min or more"'}
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore all web agents"'}
-
-  request_reply:
-    label: Request a reply
-    does: follows the message until it is answered
-    uses:
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Request a reply"'}
-
-  questions:
-    label: View question, Poll other agents, Chat about this
-    does: opens a question, asks the others for their vote, writes to all about it
-    uses:
-      - {window: Message agents, file: AgentMailPanel.swift, code: 'Button("View question"'}
-      - {window: Message agents, file: AgentQuestionsView.swift, code: '"Poll other agents"'}
-      - {window: Message agents, file: AgentQuestionsView.swift, code: 'Button("Chat about this")'}
-
-  show_long_message:
-    label: Show the whole long message
-    does: loads the text that is left out
-    uses:
-      - {window: Message agents, file: MailQueuePanel.swift, code: '"Show the whole long message"'}
-
-  archive:
-    label: Show the archive, Show the queue
-    does: turns the window to the archive and back
-    uses:
-      - {window: Message agents, file: MailQueuePanel.swift, code: 'showArchiveTitle = "Show the archive"'}
-      - {window: Message agents, file: MailQueuePanel.swift, code: 'showQueueTitle = "Show the queue"'}
-
   register:
     label: Create example keys.json, Restore saved registry, Test local credentials
     does: writes a first register, brings the last good one back, signs in once with each local key
@@ -779,8 +719,7 @@ look:
     small_button_on_a_card_in_the_menu: {use: PillButton, file: ClaudeSectionView.swift}
     text_that_is_clicked: {use: FlashLabel, file: ClaudeSectionView.swift}
     button_in_a_window:
-      use: MailQueueButton
-      file: MailQueuePanel.swift
+      use: an AppKit view that says canBecomeKeyView. Pigeon's MailQueueKeyButton is one
       why: with Keyboard navigation off, as on Alexander's Mac (2026-12-25), Tab skips a SwiftUI Button
     window_with_a_list_of_rows:
       use: MenuListPanel in a WindowSlot
@@ -797,7 +736,7 @@ places:
       checklists/: progress checklists, one JSON file each
       clipboard.sqlite: clipboard history
       sketches/: finished sketches
-      message-draft.json: the message begun in Message agents
+      message-draft.json: the message begun in Pigeon, which writes it
       agent-transcripts.json: which transcripts belong to which agent
       question-polls.json: polls of other agents
       agent-mail-links.json: which checklist line stands for which held mail

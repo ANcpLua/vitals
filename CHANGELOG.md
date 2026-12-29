@@ -2,6 +2,11 @@
 
 ## 2026-12-29
 
+- **Message agents is an app of its own.** On 2026-12-29 Vitals stood still with the keyboard for minutes, and Alexander could not use the one window that reaches the agents. The window is [Pigeon](https://github.com/ANcpLua/pigeon)'s now, with the mail between agents below it. It opens from Spotlight or the Dock while Vitals is off.
+  - **In Vitals.** **Messages**, its key, **Message** on a card and **Do it with me** open Pigeon, with the agent ticked and the text begun. The button still counts the mail that nobody has read. Without Pigeon it says so. It no longer closes the window: Escape or ⌘W does.
+  - **Kept.** A text that was begun, **Ignore all web agents**, the lock, the window's place, the queue and the archive.
+  - **New there.** Each agent has a word and a shape: works, asleep, cloud or ended. **From you** says who has read what you sent.
+  - **Checks.** `agent-roster-selftest` holds the list of agents for the menu, **Agents** and the checklists. The window's own checks moved to Pigeon. **Not proven yet:** the click on the installed app.
 - **The link to the cloud runs without Vitals.** On 2026-12-29 at 06:43 the emergency trigger ended Vitals, and with it went the mail to and from every cloud chat until Vitals was back three minutes later. The link is a program of its own now, [Pigeon](https://github.com/ANcpLua/pigeon). Launchd starts it and starts it again.
   - **In Vitals.** The **RELAY** pill, the window and its switch are where they were. They read a file that Pigeon writes. When it does not run, the pill says **RELAY DOWN** and the window has **Start the link**.
   - **Taking mail back** from a web chat goes through a file too: the window writes the question, the link the relay's answer.

@@ -40,8 +40,10 @@ button that opens a window, and nothing that runs while the window is closed. Wh
 reports is decided in `VitalsCore` (`LauncherStatus`) and tested with sample data; a feature
 whose content is a list of rows shows it in a `MenuListPanel` behind a `WindowSlot`, which
 holds the window only while it is open. `vitals launcher-preview DIRECTORY` draws the
-launcher and both window kinds, and **I have time** and one checklist,
-whose window is always light, and **Message agents** with its mail in dark and light, from invented states.
+launcher and both window kinds, and **I have time** and one checklist, whose window is always light, from invented
+states. **Message agents** is [Pigeon](https://github.com/ANcpLua/pigeon)'s window; `pigeon preview DIRECTORY` draws it.
+Open it with `PigeonDoor` and never as a child process: the guard pauses what the menu bar starts, and nothing with the
+keyboard may ever be held.
 
 Keep changes to registry fields or provider checks aligned with the
 [schema](schema/keys.schema.json), [example](examples/keys.example.json) and setup guide.
@@ -120,19 +122,7 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   an arrow, so take an item's place from a zoom made just before the click. `app_list_windows` gives a window's title and place without a picture; it holds the
   app's windows until `app_release`, and another session's proof waited for that release.
 - A window that returns after a restart can lie behind the app in front, and so can one that was
-  opened earlier. **Progress checklists** returns behind it. **Message agents** does too, unless
-  text was begun in it, it had the keyboard and no key went down anywhere on the Mac for 30
-  seconds: then it comes to the front with the keyboard in its text. The window says what it did in
-  the log, when it opens and when it returns, and again 2 and 8 seconds later, without any text:
-  `log show --last 5m --predicate 'subsystem == "dev.ancplua.vitals" AND category == "message-window"'`.
-  A window of the selftest writes nothing there (since 2026-12-27); before, the gate that runs ahead
-  of an install left lines of its own, so compare a line's process number with `pgrep -x vitals`.
-  On 2026-12-27 at 19:50 the installed app, by its process number, wrote there after a restart that
-  the window was key and the text had the keyboard; a letter typed then was not tried. At 22:25 another
-  session opened the window by its button and by ⌃⇧M and typed a letter without a click, which stood
-  in the text. The log has the two openings: `first responder SwiftUIOutlineListView` at the opening,
-  which names a list's type and not which list, and `PlatformTextView` with `focus in text true` 2
-  seconds later. On 2026-12-26 at 07:22 a click and seven typed characters meant
+  opened earlier. **Progress checklists** returns behind it. On 2026-12-26 at 07:22 a click and seven typed characters meant
   for **Message agents** went to a Finder window that covered it. The first character was a space,
   which opens Quick Look there, the letters moved Finder's selection, and a private document of
   Alexander's very likely opened as a preview. Before a proof types, it clicks the window's title
@@ -146,7 +136,7 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   2026-12-10 and, minutes after letting it through once, the one that opens **Transcripts**. Where
   it lets a click through, the window's title read through accessibility is the proof, with no
   screenshot while the window is open; a refused click goes to Alexander on the `Human:` line.
-  **Clipboard** is proven on a test history and **Mail queue** on a test queue (both below). A tick
+  **Clipboard** is proven on a test history and the mail in Pigeon on a test queue (both below). A tick
   in the checklist window is recorded as Alexander's. So is a removal with **x** there, which moves the item to
   `~/Downloads/vitalschecklist` and takes its text out of the list's activity (since 2026-12-26), so press it on a
   line of a list made for the proof. Screenshots of the menu show the agents' names and stay out of the repository.
@@ -187,11 +177,11 @@ and a restart point the installed app at a history in that folder, and the menu 
 say **test history** until `defaults delete dev.ancplua.vitals ClipboardStoreDirectory` and
 another restart. `swift run selftest clipboard-fixture /absolute/folder 300` fills such a folder.
 
-For the mail in **Messages**, do the same on a test queue, because the real one is the agents' mail:
+For the mail in **Message agents**, which is Pigeon's window, do the same on a test queue, because the real one is the agents' mail:
 `swift run selftest mail-queue-fixture /absolute/folder` writes an invented store in agent-mail's
 layout, whose two Claude sessions carry numbers (a count after the folder adds so many unread notes,
 for a list longer than its window), and `defaults write dev.ancplua.vitals MailQueueStoreDirectory -string /absolute/folder`
-with a restart points the installed app at it. The **Messages** button's state and the window's title say
+with a restart of Vitals, and Pigeon opened again, points both at it. The **Messages** button's state and the window's title say
 **test queue** until `defaults delete dev.ancplua.vitals MailQueueStoreDirectory` and another restart.
 **For you** shows one invented question meanwhile (since 2026-12-27); the agents to write to stay the real ones.
 `vitals mail-queue --unlimited` prints what the window lists, in its order and without mail text, so a proof can
@@ -204,9 +194,7 @@ The test queue has an archive of five invented mails behind **Show the archive**
 mail that no agent reads (agent-mail lists it only for Vitals and Alexander's own terminal), so a proof
 opens the archive on the test queue alone.
 Each restart closes the Vitals windows Alexander has open, so switch while the screen is yours;
-**Progress checklists** and **Message agents** come back, the latter with the text begun in it,
-and in front with the keyboard if it had it, text stood in it and no key went down anywhere for 30
-seconds. Before
+**Progress checklists** comes back, and **Message agents** stays open, because it is Pigeon's. Before
 it swaps a running app, `./install.sh` waits until no key has gone to a window of Vitals for 30
 seconds, five minutes at most, so an install right after a proof that typed there sits for up to
 30 seconds (since 2026-12-26, `vitals typing-pause`). In

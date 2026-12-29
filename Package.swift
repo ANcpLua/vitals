@@ -8,7 +8,8 @@ let package = Package(
     products: [
         .library(name: "VitalsCore", targets: ["VitalsCore"]),
         .library(name: "VitalsKernel", targets: ["VitalsKernel"]),
-        .library(name: "VitalsClaude", targets: ["VitalsClaude"])
+        .library(name: "VitalsClaude", targets: ["VitalsClaude"]),
+        .library(name: "VitalsMail", targets: ["VitalsMail"])
     ],
     targets: [
         // The sealed core. A changed byte in core/ stops the compiler here (core/rule/seal.cpp).
@@ -21,9 +22,11 @@ let package = Package(
             linkerSettings: [.linkedFramework("Security")]
         ),
         .target(name: "VitalsMCP", dependencies: ["VitalsClaude"]),
+        // What both Vitals and Pigeon know of an agent beyond the list: its open questions, and what a message meets.
+        .target(name: "VitalsMail", dependencies: ["VitalsCore", "VitalsKernel", "VitalsClaude"]),
         .executableTarget(
             name: "vitals",
-            dependencies: ["VitalsCore", "VitalsKernel", "VitalsClaude", "VitalsMCP"],
+            dependencies: ["VitalsCore", "VitalsKernel", "VitalsClaude", "VitalsMail", "VitalsMCP"],
             linkerSettings: [.linkedFramework("Carbon")]
         ),
         .executableTarget(name: "selftest", dependencies: ["VitalsCore", "VitalsKernel", "VitalsRule"]),

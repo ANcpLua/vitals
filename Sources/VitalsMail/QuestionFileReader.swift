@@ -3,16 +3,16 @@ import Foundation
 import os
 import VitalsCore
 
-struct QuestionFileReader {
+public struct QuestionFileReader {
     /// How much of a transcript a first reading takes. An agent that asks waits for the answer, so an
     /// open question stands at the end; transcripts reach more than 100 MB.
-    static let firstReading: UInt64 = 8 << 20
+    public static let firstReading: UInt64 = 8 << 20
 
     /// Bytes read so far, for the checks.
-    static let bytesRead = OSAllocatedUnfairLock(initialState: 0)
+    public static let bytesRead = OSAllocatedUnfairLock(initialState: 0)
 
-    let peer: AgentMailPeer
-    private(set) var transcript: QuestionTranscript
+    public let peer: AgentMailPeer
+    public private(set) var transcript: QuestionTranscript
     private var device: dev_t?
     private var inode: ino_t?
     private var offset: UInt64 = 0
@@ -20,19 +20,19 @@ struct QuestionFileReader {
     private var fragment = Data()
     private var suffix = Data()
 
-    init(peer: AgentMailPeer) {
+    public init(peer: AgentMailPeer) {
         self.peer = peer
         transcript = QuestionTranscript(peer: peer)
     }
 
-    var pending: [AgentQuestion] {
+    public var pending: [AgentQuestion] {
         guard !fragment.isEmpty else { return transcript.pending }
         var atEOF = transcript
         atEOF.consume(fragment)
         return atEOF.pending
     }
 
-    mutating func update(_ url: URL) throws {
+    public mutating func update(_ url: URL) throws {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var info = stat()
