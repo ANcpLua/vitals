@@ -405,7 +405,7 @@ enum NotrufLogic {
     }
 
     /// The last lines in the window. Every group is named, also an empty one, so that nobody has to guess.
-    static func summary(vitals: String, chats: WakeResult, file: String, uid: UInt32) -> [String] {
+    static func summary(vitals: String, chats: WakeResult, file: String, input: TriggerInput) -> [String] {
         func names(_ list: [String]) -> String { list.isEmpty ? "niemand" : list.sorted().joined(separator: ", ") }
         return [
             "",
@@ -416,9 +416,9 @@ enum NotrufLogic {
             "Nicht erreicht: \(names(chats.missed))",
         ] + (chats.problem.map { ["Problem beim Wecken: \($0)"] } ?? []) + [
             "Cloud-Chats: ihnen schreibt der Notruf nicht. Ihre Verbindung läuft über Pigeon weiter, auch ohne Vitals.",
-            "So kommt Vitals zurück:",
-            "  launchctl bootstrap gui/\(uid) ~/Library/LaunchAgents/\(vitalsLaunchdLabel).plist",
             file,
+            "",
+            input == .maus ? "Vitals wieder starten: Enter drücken oder doppelt in dieses Fenster klicken." : "Vitals wieder starten: notruf vitals",
         ]
     }
 
@@ -1532,7 +1532,7 @@ enum TriggerEngine {
             fileLine = "Bericht: \(log.path)"
         }
         let names = NotrufLogic.withNames(wakeBox.withLock { $0 }, chatNames.withLock { $0 })
-        for line in NotrufLogic.summary(vitals: vitalsSummary, chats: names, file: fileLine, uid: uid) { printLine(line) }
+        for line in NotrufLogic.summary(vitals: vitalsSummary, chats: names, file: fileLine, input: input) { printLine(line) }
     }
 
     private static func runSnapshotStep(log: EventLog, homeDirectory: String) {
@@ -1778,6 +1778,105 @@ enum TriggerEngine {
     }
 }
 
+// MARK: - The way back (`notruf vitals`, or Enter and a double click after a trigger)
+
+/// Vitals stays off after a trigger, because one that hangs could hang again. It starts only when somebody asks for it.
+enum VitalsStart {
+    static func run(label: String = NotrufLogic.vitalsLaunchdLabel, plist: String? = nil) -> String {
+        let domain = "gui/\(getuid())", target = domain + "/" + label
+        let file = plist ?? SystemInspector.resolvedHomeDirectory() + "/Library/LaunchAgents/\(label).plist"
+        func launchctl(_ arguments: String...) -> SubprocessResult {
+            SubprocessRunner.run(executable: "/bin/launchctl", arguments: arguments, timeoutSeconds: 10)
+        }
+        func runs() -> Bool { String(decoding: launchctl("print", target).stdout, as: UTF8.self).contains("state = running") }
+        if runs() { return "Vitals läuft schon." }
+        // Known to launchd but not running: it was quit. Unknown: the trigger took it out.
+        var last = launchctl("print", target).exitCode == 0 ? launchctl("kickstart", target) : launchctl("bootstrap", domain, file)
+        if last.exitCode != 0 {
+            // `launchctl disable` stands in the way of a bootstrap.
+            _ = launchctl("enable", target)
+            last = launchctl("bootstrap", domain, file)
+        }
+        for _ in 0..<20 {
+            if runs() { return "Vitals läuft wieder." }
+            usleep(250_000)
+        }
+        let reason = String(decoding: last.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return "Vitals ließ sich nicht starten\(reason.isEmpty ? "" : ": " + reason). Drück ⌘Leertaste, schreib Vitals und drück Enter."
+    }
+}
+
+/// What comes from the window: Enter, or two clicks in it. The keyboard may be the very thing that hangs, so the mouse is enough.
+struct RestartInput {
+    static let pause = 0.6
+    private var word: [UInt8] = []
+    private var pressed: Double?
+
+    mutating func asks(_ bytes: [UInt8], now: Double) -> Bool {
+        var asks = false
+        for byte in bytes {
+            if word.isEmpty {
+                if byte == 0x0A || byte == 0x0D { asks = true }
+                if byte == 0x1B { word = [byte] }
+                continue
+            }
+            word.append(byte)
+            if word.count == 2 {
+                if byte != UInt8(ascii: "[") { word = [] }
+            } else if (0x40...0x7E).contains(byte) {
+                // A left press as the terminal writes it: ESC [ < 0 ; column ; row M. A release ends with m.
+                if String(decoding: word, as: UTF8.self).hasPrefix("\u{1B}[<0;"), byte == UInt8(ascii: "M") {
+                    if let pressed, now - pressed <= Self.pause { asks = true }
+                    pressed = now
+                }
+                word = []
+            }
+        }
+        return asks
+    }
+}
+
+/// Listens in the window until somebody asks for Vitals. The window is as it was afterwards.
+final class RestartOffer {
+    private let fd: Int32
+    private var input = RestartInput()
+    private var before: termios?
+
+    init(fd: Int32 = STDIN_FILENO) { self.fd = fd }
+
+    func open() {
+        guard before == nil else { return }
+        var now = termios()
+        guard tcgetattr(fd, &now) == 0 else { return }
+        before = now
+        now.c_lflag &= ~tcflag_t(ICANON | ECHO)
+        withUnsafeMutableBytes(of: &now.c_cc) { $0[Int(VMIN)] = 0; $0[Int(VTIME)] = 0 }
+        // What was typed before the trigger was not meant for this. TCSAFLUSH would also wait until the terminal has shown
+        // everything, and one that hangs never does.
+        tcsetattr(fd, TCSANOW, &now)
+        tcflush(fd, TCIFLUSH)
+        input = RestartInput()
+        write("\u{1B}[?1000h\u{1B}[?1006h")
+    }
+
+    func asks(now: Double) -> Bool {
+        guard before != nil else { return false }
+        var bytes = [UInt8](repeating: 0, count: 256)
+        let count = read(fd, &bytes, bytes.count)
+        return count > 0 && input.asks(Array(bytes.prefix(count)), now: now)
+    }
+
+    func close() {
+        guard var old = before else { return }
+        write("\u{1B}[?1006l\u{1B}[?1000l")
+        tcsetattr(fd, TCSANOW, &old)
+        tcflush(fd, TCIFLUSH)
+        before = nil
+    }
+
+    private func write(_ text: String) { _ = Array(text.utf8).withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) } }
+}
+
 // MARK: - Mouse Corner Watch Mode (`notruf wache`)
 
 enum WatchLoop {
@@ -1821,6 +1920,8 @@ enum WatchLoop {
 
         let soundPlayer = CornerSoundPlayer()
         var watcher = CornerWatcher()
+        let offer = RestartOffer()
+        defer { offer.close() }
 
         TriggerEngine.printLine("Notruf-Wache aktiv.")
         TriggerEngine.printLine("Zum Auslösen die Maus 3 Sekunden in eine untere Ecke halten, links oder rechts. Wegziehen bricht ab.")
@@ -1844,7 +1945,14 @@ enum WatchLoop {
                 case .trigger:
                     TriggerEngine.printLine("Notruf wird ausgelöst...")
                     TriggerEngine.runTrigger(input: .maus)
+                    offer.open()
                 }
+            }
+            if offer.asks(now: SystemClock.monotonicSeconds()) {
+                offer.close()
+                TriggerEngine.printLine("Vitals wird gestartet...")
+                TriggerEngine.printLine(VitalsStart.run())
+                TriggerEngine.printLine("Die Wache läuft weiter.")
             }
             _ = wakeSemaphore.wait(timeout: .now() + .milliseconds(250))
         }
@@ -2084,6 +2192,56 @@ enum SelfTest {
             return true
         }
 
+        check("rückweg: Enter oder zwei schnelle Klicks starten Vitals, sonst nichts") {
+            func asks(_ words: [(String, Double)]) -> Bool {
+                var input = RestartInput()
+                return words.reduce(false) { found, word in input.asks(Array(word.0.utf8), now: word.1) || found }
+            }
+            let press = "\u{1B}[<0;10;5M", release = "\u{1B}[<0;10;5m"
+            return asks([("\r", 0)]) && asks([("\n", 0)]) && asks([(press + release, 0), (press + release, 0.4)])
+                && asks([(press + release + press, 0)]) && !asks([(press + release, 0)]) && !asks([(press + release, 0), (press, 2)])
+                && !asks([("abc vitals q", 0), ("\u{1B}[A\u{1B}[<64;1;1M\u{1B}[<64;1;1M", 1), ("\u{1B}[<2;1;1M\u{1B}[<2;1;1M", 2)])
+                && asks([("\u{1B}[<0;1", 0), ("0;5M", 0.1), (press, 0.3)])
+        }
+
+        check("rückweg: das Fenster hört erst nach einem Notruf zu und ist danach wie vorher") {
+            var outer: Int32 = -1, inner: Int32 = -1
+            guard openpty(&outer, &inner, nil, nil, nil) == 0 else { return false }
+            defer { Darwin.close(outer); Darwin.close(inner) }
+            var before = termios(), during = termios(), after = termios()
+            tcgetattr(inner, &before)
+            let offer = RestartOffer(fd: inner)
+            _ = Darwin.write(outer, "\r", 1)
+            guard !offer.asks(now: 0) else { return false }
+            offer.open()
+            tcgetattr(inner, &during)
+            // Enter from before the trigger is gone, and one after it counts.
+            guard !offer.asks(now: 1), during.c_lflag & tcflag_t(ICANON) == 0 else { return false }
+            _ = Darwin.write(outer, "\r", 1)
+            usleep(50_000)
+            guard offer.asks(now: 2) else { return false }
+            offer.close()
+            tcgetattr(inner, &after)
+            return after.c_lflag == before.c_lflag && !offer.asks(now: 3)
+        }
+
+        check("rückweg: launchd startet ein Programm, das aus ist, und lässt eines, das läuft") {
+            let label = "dev.ancplua.notruf-probe-\(getpid())"
+            let plist = FileManager.default.temporaryDirectory.appendingPathComponent(label + ".plist")
+            let job: [String: Any] = ["Label": label, "ProgramArguments": ["/bin/sleep", "30"], "RunAtLoad": true]
+            try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0).write(to: plist)
+            defer {
+                _ = SubprocessRunner.run(executable: "/bin/launchctl", arguments: ["bootout", "gui/\(getuid())/\(label)"], timeoutSeconds: 10)
+                try? FileManager.default.removeItem(at: plist)
+            }
+            let first = VitalsStart.run(label: label, plist: plist.path), second = VitalsStart.run(label: label, plist: plist.path)
+            // It ended by itself but launchd still knows it, as after Quit Vitals.
+            _ = SubprocessRunner.run(executable: "/bin/launchctl", arguments: ["kill", "TERM", "gui/\(getuid())/\(label)"], timeoutSeconds: 10)
+            usleep(500_000)
+            let third = VitalsStart.run(label: label, plist: plist.path)
+            return first == "Vitals läuft wieder." && second == "Vitals läuft schon." && third == "Vitals läuft wieder."
+        }
+
         // 8. Concurrent lock race on two threads -> exactly one acquired, one attached.
         check("sperre: gleichzeitiger Zugriff ergibt genau einen Notruf") {
             let tmpDir = FileManager.default.temporaryDirectory
@@ -2163,7 +2321,7 @@ enum SelfTest {
 
         check("fenster: jeder Chat steht genau einmal, mit dem Namen, den Alexander sieht") {
             let result = WakeResult(answered: ["c"], missed: ["Entwurf \"neu\"", "x"]) + WakeResult(woken: ["b"], mailOnly: ["a"], problem: "p")
-            let lines = NotrufLogic.summary(vitals: "beendet", chats: NotrufLogic.withNames(result, chats), file: "Bericht: f", uid: 501)
+            let lines = NotrufLogic.summary(vitals: "beendet", chats: NotrufLogic.withNames(result, chats), file: "Bericht: f", input: .maus)
             return lines.contains("Wach und hat geantwortet: Karte") && lines.contains("Geweckt, Antwort fehlt noch: Entwurf \"neu\"")
                 && lines.contains("Schläft weiter, hat nur Post: a") && lines.contains("Nicht erreicht: x")
                 && lines.contains("Problem beim Wecken: p") && lines.contains { $0.hasPrefix("Cloud-Chats: ") }
@@ -2285,6 +2443,7 @@ enum NotrufCLI {
         Verwendung:
           notruf wache       Beobachtet die Maus (3 s in einer unteren Ecke löst aus).
           notruf auslösen    Löst den Notruf sofort aus (auch: ausloesen).
+          notruf vitals      Startet Vitals wieder, wenn es aus ist.
           notruf selftest    Prüft Auswahlregel, Sperre, Antwort-Leser und Ecke ohne Wirkung.
         """
         TriggerEngine.printLine(text, toStderr: toStderr)
@@ -2309,6 +2468,13 @@ enum NotrufCLI {
                 return 2
             }
             TriggerEngine.runTrigger(input: .terminal)
+            return 0
+        case "vitals":
+            guard args.count == 2 else {
+                printHelp(toStderr: true)
+                return 2
+            }
+            TriggerEngine.printLine(VitalsStart.run())
             return 0
         case "selftest":
             guard args.count == 2 else {
