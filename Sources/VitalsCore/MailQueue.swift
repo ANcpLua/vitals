@@ -322,6 +322,12 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
+    /// A chat's own mail that is on its way or without its answer, and neither removed nor archived.
+    var waitsForItsChat: Bool {
+        guard let group = place.group else { return false }
+        return !automatic && group != .removed
+    }
+
     /// Whether the mail belongs to an inbox: sent to it, or sent by it.
     public func involves(_ inboxID: String) -> Bool {
         recipientID == inboxID || senderID == inboxID
@@ -512,6 +518,17 @@ public struct MailQueue: Equatable, Sendable {
     public let truncated: Bool
 
     public static let empty = MailQueue(mails: [], elsewhere: [])
+
+    /// What chats wrote to an inbox and what waits there: mail that its chat has not read, or has read and not answered.
+    /// agent-mail's own notes are left out.
+    public func waiting(for inbox: String) -> [QueuedMail] {
+        mails.filter { $0.recipientID.lowercased() == inbox.lowercased() && $0.waitsForItsChat }
+    }
+
+    /// How many such mails there are, by inbox in lower case.
+    public var waitingCounts: [String: Int] {
+        Dictionary(mails.filter(\.waitsForItsChat).map { ($0.recipientID.lowercased(), 1) }, uniquingKeysWith: +)
+    }
 
     init(mails: [QueuedMail], elsewhere: [Elsewhere], truncated: Bool = false) {
         self.mails = mails

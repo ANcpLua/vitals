@@ -20,7 +20,9 @@ struct TranscriptTail: Sendable {
 
     /// Takes in further lines of the same file. A question stays open until a later line answers it.
     /// - Parameter offset: Where `lines` starts in the file.
-    mutating func append(_ lines: Data, at offset: Int, includesFacts: Bool) {
+    /// - Returns: The text that the lines end on, for whoever shows it. It is not kept here.
+    @discardableResult
+    mutating func append(_ lines: Data, at offset: Int, includesFacts: Bool) -> String? {
         // Nil while no line said anything, .some(nil) after one that ends the last text.
         var lastText: String??
         for line in lines.split(separator: 10) {
@@ -80,6 +82,7 @@ struct TranscriptTail: Sendable {
             }
         }
         if let lastText { facts.asksUser = lastText.map(TranscriptFacts.endsOnQuestion) ?? false }
+        return lastText ?? nil
     }
 
     private mutating func add(_ event: TranscriptUsageEvent, at offset: Int) {

@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+- **Read on a card.** A web chat's card said "1 open", and Alexander wanted to read that mail there. **Read 1** stands in its place now, on every card for whose agent mail waits, and on a Claude Code session that asks something. A click unfolds the card with the text, a second one closes it.
+  - **What it shows.** The question a session ended on, then the three newest mails with sender, age and state. Vitals only reads agent-mail's store, so the agent still gets its mail.
+  - **Left out.** The question of an agy chat, and mail that never passed through this Mac.
+  - **Not proven yet:** the click on the installed app.
 - **One confirmation can cover several messages.** Alexander wrote to five agents and had to type the password for each message, and wanted a button that ends that. `HumanKey.confirm` asks once, and `sign` takes its answer for the messages after it. [Pigeon](https://github.com/ANcpLua/pigeon) has the button.
   - **What stays.** The key, the signature and agent-mail's check. The answer is held in Pigeon's memory alone, so no file has it. Without it macOS asks for each message as before.
   - **Not proven yet:** that macOS stays quiet for the second message. No check can give Touch ID or the password.

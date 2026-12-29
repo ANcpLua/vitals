@@ -125,6 +125,13 @@ public struct TranscriptFacts: Equatable, Sendable {
         TranscriptTail(text).facts
     }
 
+    /// The text of a turn that ended on a question, or nil for a transcript that asks nothing.
+    public static func question(_ transcript: Data) -> String? {
+        var tail = TranscriptTail()
+        let text = tail.append(transcript, at: 0, includesFacts: true)
+        return tail.facts.asksUser ? text : nil
+    }
+
     /// The last paragraph outside code fences contains a question mark.
     static func endsOnQuestion(_ text: String) -> Bool {
         var inFence = false

@@ -206,6 +206,8 @@ final class ClaudeSectionView: NSView {
     var onMessage: (@MainActor (AgentMailPeer) -> Void)?
     /// The same for the agents of a column, or of all of them.
     var onMessageAll: (@MainActor ([AgentMailPeer]) -> Void)?
+    /// What **Read** on a card shows. Replaced by interaction checks, which must not read real mail.
+    var readTexts: @Sendable (_ inbox: String?, _ questionLog: String?) -> AgentReading = { AgentReading.read(inbox: $0, questionLog: $1) }
     /// Closes the menu and opens the standalone SwiftUI Agents window.
     var onOpenWindow: (@MainActor () -> Void)?
     /// Called whenever the user toggles filter/density/expanded state so the menu controller remembers it while open.
@@ -573,7 +575,7 @@ final class ClaudeSectionView: NSView {
         guard let sectionItem, let menu = sectionItem.menu else { return }
         let scrolling = contentItem?.view as? AgentsBoardScrollView
         if let board = scrolling?.board ?? contentItem?.view as? AgentsBoardView,
-           board.update(lanes: model.displayedLanes(for: viewOptions), model: model, isExpanded: viewOptions.isExpanded) {
+           board.update(lanes: model.displayedLanes(for: viewOptions), model: model, options: viewOptions) {
             return
         }
         let scrolled = boardOffset
@@ -598,6 +600,7 @@ final class ClaudeSectionView: NSView {
         card.copyText = { [weak self] text in self?.copyText(text) }
         card.onHide = { [weak self] key in self?.hideRow(key) }
         card.onMessage = { [weak self] peer in self?.onMessage?(peer) }
+        card.onRead = { [weak self] row in self?.readClicked(row) }
         card.onToggleExpand = { [weak self] id in
             guard let self else { return }
             self.viewOptions.toggleExpanded(id)
@@ -621,8 +624,25 @@ final class ClaudeSectionView: NSView {
             self.copyText(AgySessionExit.resumeCommand(gemini))
             self.endAgySession(gemini, finished)
         }
-        card.update(row, model: model, expanded: expanded, attached: attached)
+        card.update(row, model: model, expanded: expanded, attached: attached, reading: viewOptions.readings[row.stableID])
         return card
+    }
+
+    /// Unfolds the card with the texts, and pressed again closes it.
+    private func readClicked(_ row: AgentSessionRow) {
+        let id = row.stableID
+        if viewOptions.readings.removeValue(forKey: id) != nil {
+            viewOptions.expandedIDs.remove(id)
+            return optionsChanged(mayChangeWidth: false)
+        }
+        let inbox = model.inbox(row), questionLog = model.questionLog(row), readTexts = readTexts
+        Task { [weak self] in
+            let reading = await Task.detached(priority: .userInitiated) { readTexts(inbox, questionLog) }.value
+            guard let self else { return }
+            viewOptions.readings[id] = reading
+            viewOptions.expandedIDs.insert(id)
+            optionsChanged(mayChangeWidth: false)
+        }
     }
 
     private func makeEmptyStateView() -> AgentEmptyStateView {
@@ -790,14 +810,15 @@ final class AgentsBoardView: NSView {
 
     /// Shows new readings in the cards that are there. False when agents came, went or moved, or a
     /// card needs another height: then the board is built anew.
-    func update(lanes: [ClaudeSectionModel.AgentLaneGroup], model: ClaudeSectionModel, isExpanded: (String) -> Bool) -> Bool {
+    func update(lanes: [ClaudeSectionModel.AgentLaneGroup], model: ClaudeSectionModel, options: AgentViewOptions) -> Bool {
         guard columns.map(\.lane) == lanes.map(\.lane),
               zip(columns, lanes).allSatisfy({ $0.cards.map(\.rowID) == $1.rows.map(\.stableID) }) else { return false }
         for (column, group) in zip(columns, lanes) {
             let attached = model.attachedHelpers(in: group.rows)
             for (card, row) in zip(column.cards, group.rows) {
                 let height = card.frame.height
-                card.update(row, model: model, expanded: isExpanded(row.stableID), attached: attached.contains(row.stableID))
+                card.update(row, model: model, expanded: options.isExpanded(row.stableID), attached: attached.contains(row.stableID),
+                            reading: options.readings[row.stableID])
                 guard card.frame.height == height else { return false }
             }
             column.setActivity(Self.accent(group, model: model))
@@ -983,6 +1004,8 @@ final class AgentCardView: NSView {
     let exitButton = PillButton(symbol: "xmark.circle", title: "Exit", accessibility: "Exit session")
     /// Beside the title of a card, and in a row of its own among a helper's details, whose line has no room for it.
     let messageButton = PillButton(symbol: "bubble.left", title: "Message", accessibility: "Message")
+    /// Left of the title, where a web chat had the number of its open mails: Alexander drew it there (2026-12-29).
+    let readButton = PillButton(symbol: "envelope.open", title: "Read", accessibility: "Read")
     let hideButton = PillButton(symbol: "eye.slash", title: "Hide today", accessibility: "Hide today")
     private let dashedEdge = CAShapeLayer()
     private var place: AgentPlace = .unlisted
@@ -1002,7 +1025,7 @@ final class AgentCardView: NSView {
         let context: String, contextTone: AgentTone
         /// The gauge moves in steps of a point, not with every second.
         let chip: CompactCacheChip?, detached: Bool?
-        let alert: AgentCardAlert?, dimmed: Bool, contrast: Bool, message: String?
+        let alert: AgentCardAlert?, dimmed: Bool, contrast: Bool, message: String?, readable: Int
         let width: CGFloat
     }
     private var look: Look?
@@ -1022,6 +1045,7 @@ final class AgentCardView: NSView {
     var onToggleExpand: (@MainActor (String) -> Void)?
     var onHide: (@MainActor (String) -> Void)?
     var onMessage: (@MainActor (AgentMailPeer) -> Void)?
+    var onRead: (@MainActor (AgentSessionRow) -> Void)?
     var copyText: @MainActor (String) -> Void = Clipboard.copy
     var endSession: @MainActor (ClaudeSession, @escaping @MainActor @Sendable (ClaudeSessionExit.Outcome) -> Void) -> Void = { session, finished in
         Clipboard.copy(ClaudeSessionExit.resumeCommand(session))
@@ -1141,6 +1165,12 @@ final class AgentCardView: NSView {
             guard let self, let peer = self.row?.messagePeer else { return }
             self.onMessage?(peer)
         }
+        readButton.accentTone = .blue
+        readButton.toolTip = "Read the question to you and the mail that waits for this agent. The agent still gets its mail"
+        readButton.onClick = { [weak self] in
+            guard let self, let row = self.row else { return }
+            self.onRead?(row)
+        }
         hideButton.onClick = { [weak self] in self?.hideClicked() }
         dashedEdge.fillColor = nil
         dashedEdge.lineWidth = 1
@@ -1167,6 +1197,7 @@ final class AgentCardView: NSView {
         cardSurface.addSubview(exitButton)
         cardSurface.addSubview(hideButton)
         cardSurface.addSubview(messageButton)
+        cardSurface.addSubview(readButton)
 
         let click = NSClickGestureRecognizer(target: self, action: #selector(cardClicked))
         click.delegate = self
@@ -1291,7 +1322,7 @@ final class AgentCardView: NSView {
         needsLayout = true
     }
 
-    private var buttons: [PillButton] { [copyButton, messageButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton] }
+    private var buttons: [PillButton] { [copyButton, readButton, messageButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton] }
 
     override func accessibilityChildren() -> [Any]? { buttons.filter { !$0.isHidden } }
 
@@ -1337,11 +1368,12 @@ final class AgentCardView: NSView {
         if let shown = chip, case .gauge(let share) = shown.kind {
             chip = CompactCacheChip(kind: .gauge((share * 36).rounded() / 36), text: shown.text, tone: shown.tone)
         }
-        return Look(name: model.boardName(row), title: model.chatTitle(row), subtitle: model.cardSubtitle(row), harness: row.harnessBadge,
+        return Look(name: model.boardName(row), title: model.chatTitle(row), subtitle: model.cardSubtitle(row, countsMail: model.readable(row) == 0),
+                    harness: row.harnessBadge,
                     workspace: row.shortWorkspace, place: model.place(row), attached: attached, turn: status.turn, state: status.boardText,
                     context: context.text, contextTone: context.tone, chip: chip, detached: row.isDetachedSurface ? model.isDetachedCold(row) : nil,
                     alert: model.cardAlert(row), dimmed: isDimmed(row, model: model), contrast: Palette.increaseContrast,
-                    message: row.messagePeer?.messagingName, width: frame.width)
+                    message: row.messagePeer?.messagingName, readable: model.readable(row), width: frame.width)
     }
 
     private func isDimmed(_ row: AgentSessionRow, model: ClaudeSectionModel) -> Bool {
@@ -1350,7 +1382,8 @@ final class AgentCardView: NSView {
     }
 
     /// - Parameter attached: A helper that stands below its own main agent.
-    func update(_ row: AgentSessionRow, model: ClaudeSectionModel, expanded: Bool, attached: Bool = false) {
+    /// - Parameter reading: What **Read** shows among the details of an open card.
+    func update(_ row: AgentSessionRow, model: ClaudeSectionModel, expanded: Bool, attached: Bool = false, reading: AgentReading? = nil) {
         self.row = row
         self.rowID = row.stableID
         self.place = model.place(row)
@@ -1408,7 +1441,12 @@ final class AgentCardView: NSView {
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold))
         }
 
-        if !helper, let subtitle = model.cardSubtitle(row) {
+        let readable = helper ? 0 : model.readable(row)
+        readButton.isHidden = helper || readable == 0 && reading == nil
+        readButton.setContent(symbol: "envelope.open", title: readable == 0 ? "Read" : "Read \(readable)")
+        readButton.isActive = reading != nil
+        readButton.setAccessibilityLabel("Read \(readable) of \(model.boardName(row))")
+        if !helper, let subtitle = model.cardSubtitle(row, countsMail: readButton.isHidden) {
             subtitleLabel.stringValue = subtitle
             subtitleLabel.isHidden = false
             hasSubtitle = true
@@ -1501,7 +1539,7 @@ final class AgentCardView: NSView {
                 let textWidth = (lines[index].plain as NSString).size(withAttributes: [.font: ClaudeSectionModel.detailFont]).width
                 lines[index].rows = textWidth > innerWidth - 4 ? 2 : 1
             }
-            detailLines = lines
+            detailLines = (reading.map { Self.lines($0, width: innerWidth) } ?? []) + lines
         } else {
             detailLines = []
         }
@@ -1518,6 +1556,7 @@ final class AgentCardView: NSView {
             detailLabels.removeLast().removeFromSuperview()
         }
         for (label, line) in zip(detailLabels, detailLines) {
+            label.maximumNumberOfLines = max(2, line.rows)
             label.attributedStringValue = line.attributed(ClaudeSectionModel.detailFont)
             label.toolTip = line.plain
             label.setAccessibilityValue(line.plain)
@@ -1555,13 +1594,34 @@ final class AgentCardView: NSView {
         needsLayout = true
     }
 
+    /// A text takes as many rows as it needs, up to this many. The tooltip has the rest.
+    private static let readRows = 14
+
+    private static func lines(_ reading: AgentReading, width: CGFloat) -> [SessionLine] {
+        guard !reading.parts.isEmpty else { return [SessionLine("Nothing waits here any more", Palette.secondary)] }
+        var lines: [SessionLine] = []
+        for part in reading.parts {
+            lines.append(SessionLine(part.head, Palette.secondary))
+            var text = SessionLine(part.text, Palette.primary)
+            // Four points less than the label has, because its cell keeps two on each side.
+            let needed = (part.text as NSString).boundingRect(
+                with: NSSize(width: width - 4, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: ClaudeSectionModel.detailFont]).height
+            let one = ("X" as NSString).size(withAttributes: [.font: ClaudeSectionModel.detailFont]).height
+            text.rows = min(readRows, max(1, Int((needed / one).rounded(.up))))
+            lines.append(text)
+        }
+        if reading.more > 0 { lines.append(SessionLine("\(reading.more) more in Messages", Palette.secondary)) }
+        return lines
+    }
+
     /// The state as it is spoken, without the mark.
     private var statusWord = ""
 
     /// The row under the name, with the title and **Message**. A helper has none.
     private var titleRowHeight: CGFloat {
         if place.isHelper { return 0 }
-        return messageButton.isHidden ? (hasSubtitle ? Self.subtitleHeight + 1 : 0) : Self.subtitleHeight + 4
+        return messageButton.isHidden && readButton.isHidden ? (hasSubtitle ? Self.subtitleHeight + 1 : 0) : Self.subtitleHeight + 4
     }
 
     private func computedHeight() -> CGFloat {
@@ -1627,9 +1687,14 @@ final class AgentCardView: NSView {
             messageButton.frame = NSRect(x: rightEdge - width, y: y, width: width, height: 18)
             titleEnd = messageButton.frame.minX - 6
         }
+        var titleStart = leftX
+        if !readButton.isHidden {
+            readButton.frame = NSRect(x: leftX, y: y, width: readButton.fittingWidth, height: 18)
+            titleStart = readButton.frame.maxX + 6
+        }
         if hasSubtitle {
-            subtitleLabel.frame = NSRect(x: leftX, y: y + (messageButton.isHidden ? 0 : 2), width: max(0, titleEnd - leftX),
-                                         height: Self.subtitleHeight)
+            subtitleLabel.frame = NSRect(x: titleStart, y: y + (messageButton.isHidden && readButton.isHidden ? 0 : 2),
+                                         width: max(0, titleEnd - titleStart), height: Self.subtitleHeight)
         }
 
         if !helper { y -= (4 + Self.telemetryRowHeight) }

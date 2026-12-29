@@ -518,6 +518,10 @@ do {
     let answered = TranscriptFacts.read([say("Push?"), prompt].joined(separator: "\n"))
     let working = TranscriptFacts.read([say("Push?"), tool].joined(separator: "\n"))
     let fenced = TranscriptFacts.read(say("Run this:\n\n```\nls ?\n```\n\nThat lists it."))
+    func question(_ lines: [String]) -> String? { TranscriptFacts.question(Data(lines.joined(separator: "\n").utf8)) }
+    expect(question([title, say("Done.\n\nShould I push to GitHub?"), side]) == "Done.\n\nShould I push to GitHub?"
+           && question([say("Push?"), prompt]) == nil && question([say("Pushed.")]) == nil,
+           "the text of an open question can be read, and only of an open one")
     expect(!answered.asksUser && !working.asksUser && !fenced.asksUser,
            "a user prompt answers, a tool call continues the turn, a code block never asks")
     expect(ClaudeSessionsSnapshot.turn(.idle, asksUser: true) == .asksYou

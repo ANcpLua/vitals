@@ -14,6 +14,8 @@ final class MailQueueFeature {
     private var counting = false
 
     var onStatusChange: (@MainActor () -> Void)?
+    /// How many mails wait for each chat, by inbox, for **Read** on its card.
+    var onWaiting: (@MainActor ([String: Int]) -> Void)?
 
     /// - Parameter hasWindow: Whether Pigeon is there. Checks say so themselves.
     init(configuration: (url: URL, isTest: Bool) = MailQueueStore.configured(), hasWindow: @escaping @MainActor () -> Bool = { true }) {
@@ -42,7 +44,9 @@ final class MailQueueFeature {
             let before = (summary, unavailable, broken)
             switch result {
             case .success(let snapshot)?:
-                summary = MailQueue(rows: snapshot.rows, peers: snapshot.peers, truncated: snapshot.truncated).summary
+                let queue = MailQueue(rows: snapshot.rows, peers: snapshot.peers, truncated: snapshot.truncated)
+                summary = queue.summary
+                onWaiting?(queue.waitingCounts)
                 (unavailable, broken) = (nil, nil)
             case .failure(.missing)?:
                 (summary, unavailable, broken) = (.empty, MailQueueReadError.missing.message, nil)

@@ -170,6 +170,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         canaries.onStatusChange = launcherChanged
         adapters.start(onChange: launcherChanged)
         mailQueue.onStatusChange = launcherChanged
+        mailQueue.onWaiting = { [weak self] in self?.claude.setWaitingMail($0) }
         sketchMode.onStatusChange = launcherChanged
         mcp.sessionDirectories = { [weak self] in self?.claude.sessionDirectories ?? [] }
         transcripts.model = { [weak self] in self?.claude.model() }

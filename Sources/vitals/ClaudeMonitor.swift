@@ -65,6 +65,7 @@ final class ClaudeMonitor {
     /// Signed in, but in no reading yet.
     private var awaited: Set<String> = [] { didSet { recent = nil } }
     private var pendingQuestions: Set<String> = []
+    private var waitingMail: [String: Int] = [:]
     private let observer = SessionRegistryObserver()
     private var registryDirty = true
     private var registryEvent: Task<Void, Never>?
@@ -118,6 +119,13 @@ final class ClaudeMonitor {
     func setPendingQuestions(_ names: Set<String>) {
         guard pendingQuestions != names else { return }
         pendingQuestions = names
+        changed()
+    }
+
+    /// How many mails wait for each chat, by inbox. Counted when the menu opens.
+    func setWaitingMail(_ counts: [String: Int]) {
+        guard waitingMail != counts else { return }
+        waitingMail = counts
         changed()
     }
 
@@ -249,6 +257,7 @@ final class ClaudeMonitor {
                                   shadow: WebChatShadowStore().load(), transcripts: groups,
                                   starters: lastScan?.starters ?? [:], awaited: awaited)
         model.rosterRead = roster != nil
+        model.waitingMail = waitingMail
         return model
     }
 

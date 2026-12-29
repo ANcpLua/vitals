@@ -175,6 +175,10 @@ filter hides.
 Vitals writes what to begin with into a file, and Pigeon shows it: nothing goes out before you press **Send** there.
 [What the window does](https://github.com/ANcpLua/pigeon/blob/main/docs/window.md) stands in Pigeon.
 
+**Read** at the left of a card shows in the card what that session asks you and the mail that waits for the agent, with
+their number (since 2026-12-29). Looking leaves the mail unread for the agent. Mail that never passed through this Mac, such
+as one web chat's to another, is not there.
+
 An agent reads the window's list of mail with `vitals mail-queue` or `pigeon queue`: the lists in the window's order, both
 names of each chat, the words on each row and the sentence that says where the mail is, as
 JSON. It names the 20 mails that have waited longest and counts the rest in `mailsLeftOut`;

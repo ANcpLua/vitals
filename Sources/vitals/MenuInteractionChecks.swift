@@ -134,6 +134,7 @@ enum MenuInteractionChecks {
               ClaudeSectionView(model: ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now)).messageEveryoneButton.isHidden else {
             throw CommandError.failure("Message everyone stands at \(view.messageEveryoneButton.frame), or stands there with nobody to write to.")
         }
+        try checkRead(model, width: boardWidth)
         // A new reading of the same agents changes the cards that are there.
         guard view.update(SessionsPreview.samples(now: now.addingTimeInterval(1), telemetry: telemetry)),
               menu.items[1].view === board, board.allCards.count == cleanRows.count else {
@@ -1053,6 +1054,63 @@ enum MenuInteractionChecks {
               copied.contains("Background skill check"),
               copied.contains("@example-6b") else {
             throw CommandError.failure("AgentsPanel Copy all did not export every agent regardless of search/filter.")
+        }
+    }
+
+    /// **Read** stands left of the title of a card for which mail waits, shows that mail in the card, and leaves it unread.
+    private static func checkRead(_ sample: ClaudeSectionModel, width: CGFloat) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-read-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try MailQueueFixture.write(to: folder)
+        func queue() throws -> MailQueue {
+            guard case .success(let snapshot)? = MailQueueStore(url: store).read() else { throw CommandError.failure("The invented mail was not read.") }
+            return MailQueue(rows: snapshot.rows, peers: snapshot.peers)
+        }
+        let before = try queue()
+        guard before.waitingCounts == [MailQueueFixture.builder: 2, MailQueueFixture.reviewer: 3, MailQueueFixture.docs: 1, MailQueueFixture.webChat: 3] else {
+            throw CommandError.failure("The mail that waits for each chat is counted as \(before.waitingCounts).")
+        }
+        var model = sample
+        guard let row = model.rows.first(where: { $0.peer?.messagingName == "cloud-opus-review-4r8t" }), let inbox = model.inbox(row) else {
+            throw CommandError.failure("The samples have no web chat.")
+        }
+        model.waitingMail = [inbox: 3]
+        let view = ClaudeSectionView(model: model, width: width)
+        view.readTexts = { asked, log in
+            asked == inbox && log == nil ? AgentReading.read(inbox: MailQueueFixture.webChat, questionLog: nil, store: store) : AgentReading(parts: [])
+        }
+        let menu = NSMenu()
+        view.add(to: menu)
+        func card() -> AgentCardView? { (menu.items.last?.view as? AgentsBoardView)?.allCards.first { $0.rowID == row.stableID } }
+        func texts() -> String { card()?.accessibilityValue() as? String ?? "" }
+        guard let closed = card(), !closed.readButton.isHidden, closed.readButton.currentTitle == "Read 3",
+              (menu.items.last?.view as? AgentsBoardView)?.allCards.filter({ !$0.readButton.isHidden }).map(\.rowID)
+                == model.displayedLanes().flatMap(\.rows).filter({ model.readable($0) > 0 && !model.place($0).isHelper }).map(\.stableID) else {
+            throw CommandError.failure("Read does not stand on the card with mail alone, with its number.")
+        }
+        closed.layoutSubtreeIfNeeded()
+        guard closed.readButton.frame.width > 0, closed.readButton.frame.maxX < closed.messageButton.frame.minX,
+              abs(closed.readButton.frame.minY - closed.messageButton.frame.minY) < 1 else {
+            throw CommandError.failure("Read stands at \(closed.readButton.frame), Message at \(closed.messageButton.frame).")
+        }
+        let height = closed.frame.height
+        closed.readButton.press()
+        let deadline = Date().addingTimeInterval(5)
+        while view.viewOptions.readings.isEmpty, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        guard let open = card(), open.frame.height > height + 100, open.readButton.isActive,
+              texts().contains("The build is green on the sample branch."), texts().contains("Step 1: invented line of a long report") else {
+            throw CommandError.failure("Read did not show the mail in its card: \(texts())")
+        }
+        guard try queue() == before else { throw CommandError.failure("Looking at the mail changed it.") }
+        open.readButton.press()
+        guard view.viewOptions.readings.isEmpty, let again = card(), again.frame.height == height else {
+            throw CommandError.failure("Read did not close the card again.")
+        }
+        // The question of a session is the end of its transcript.
+        let log = folder.appendingPathComponent("question.jsonl")
+        try Data(#"{"type":"assistant","message":{"content":[{"type":"text","text":"Built.\n\nShall I push it?"}]}}"#.utf8).write(to: log)
+        guard AgentReading.read(inbox: nil, questionLog: log.path, store: store).parts == [.init(head: "Asks you", text: "Built.\nShall I push it?")] else {
+            throw CommandError.failure("Read does not show the question of a session.")
         }
     }
 

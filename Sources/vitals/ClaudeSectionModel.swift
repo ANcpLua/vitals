@@ -27,6 +27,8 @@ struct AgentViewOptions: Equatable, Sendable {
     var showAllDetails = false
     /// Individually expanded card IDs (`AgentSessionRow.stableID`) when `showAllDetails` is false.
     var expandedIDs: Set<String> = []
+    /// What **Read** shows on a card, by `AgentSessionRow.stableID`, until the card is closed.
+    var readings: [String: AgentReading] = [:]
     /// Optional search query used by the pop-out Agents window.
     var searchQuery = ""
 
@@ -35,6 +37,7 @@ struct AgentViewOptions: Equatable, Sendable {
     }
 
     mutating func toggleExpanded(_ id: String) {
+        readings[id] = nil
         if showAllDetails {
             showAllDetails = false
             expandedIDs.remove(id)
@@ -106,6 +109,8 @@ struct ClaudeSectionModel: Equatable {
     /// False until agent-mail has answered once; until then nobody is known not to be in the mail list.
     var rosterRead = true
     let pendingQuestions: Set<String>
+    /// How many mails wait for each chat, by inbox in lower case (`MailQueue.waitingCounts`).
+    var waitingMail: [String: Int] = [:]
     /// All hosted relay peers from the roster, kept so `mailActivity` feeds `lastCallAt` to Message agents, which
     /// sorts hosted chats by it, even after a hosted chat leaves Active Sessions. No filter goes by it since
     /// 2026-12-26: a hosted chat is never left out as quiet.
@@ -386,20 +391,37 @@ struct ClaudeSectionModel: Equatable {
 
     /// The small second line: what the chat is about, since its address alone does not tell one from another
     /// (Alexander, 2026-12-24). A blocked turn says first what it waits for, and a hosted chat has only its mail.
-    func cardSubtitle(_ row: AgentSessionRow) -> String? {
+    /// - Parameter countsMail: False where **Read** beside it has the number.
+    func cardSubtitle(_ row: AgentSessionRow, countsMail: Bool = true) -> String? {
         var parts: [String] = []
         switch row.subject {
         case .claude(let session, _):
             if session.status == .waiting, let reason = session.waitingFor, !reason.isEmpty { parts.append(reason) }
-        case .hosted(let peer):
+        case .hosted(let peer) where countsMail:
             if peer.openRequests > 0 { parts.append("\(peer.openRequests) open") }
             if peer.unreadCount > 0 { parts.append("\(peer.unreadCount) unread") }
-        case .antigravity, .geminiWeb, .webChat, .peerOnly:
+        case .antigravity, .geminiWeb, .webChat, .hosted, .peerOnly:
             break
         }
         if let title = chatTitle(row) { parts.append(title) }
         if let subagents = subagentLine(row) { parts.append(subagents) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// The inbox of an agent, as agent-mail's store names it.
+    func inbox(_ row: AgentSessionRow) -> String? {
+        row.peer.map { "\($0.harness):\($0.session)".lowercased() }
+    }
+
+    /// The transcript that ends on a question to Alexander, for a Claude Code session that asks one.
+    func questionLog(_ row: AgentSessionRow) -> String? {
+        guard let session = row.session, burns[session.pid]?.asksUser == true, status(row).turn == .asksYou else { return nil }
+        return primaryTranscriptPath(for: row)
+    }
+
+    /// How many texts **Read** has for an agent.
+    func readable(_ row: AgentSessionRow) -> Int {
+        (inbox(row).flatMap { waitingMail[$0] } ?? 0) + (questionLog(row) == nil ? 0 : 1)
     }
 
     /// What the chat is called where it runs: the name it was given, else its automatic title.
@@ -1109,7 +1131,7 @@ struct SessionLine: Equatable {
 
     let segments: [Segment]
     var indent: CGFloat = 0
-    /// 1, or 2 when the text wraps.
+    /// 1, or 2 when the text wraps. What **Read** shows has more.
     var rows = 1
 
     init(segments: [Segment], indent: CGFloat = 0) {
