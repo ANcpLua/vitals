@@ -18,9 +18,20 @@ public enum HumanKeyError: LocalizedError, Equatable {
     }
 }
 
+/// One answer of Alexander's to macOS' prompt that covers the signatures after it too. Only the memory of this program
+/// holds it: it ends with the program, or with `end`. The key itself is not changed and asks again without it.
+public final class HumanConfirmation: @unchecked Sendable {
+    fileprivate let context = LAContext()
+
+    public init() {}
+
+    public func end() { context.invalidate() }
+}
+
 /// The key that proves Alexander sent a message. It is made in the Secure Enclave and never leaves it; the file
 /// holds only a handle this Mac's enclave can open. The enclave signs after Touch ID or the login password and
 /// refuses without, so a process that reads the file, or presses the button, gets no signature by itself.
+/// While a program holds a `HumanConfirmation`, its button is enough.
 public struct HumanKey: Sendable {
     private let url: URL
 
@@ -36,15 +47,29 @@ public struct HumanKey: Sendable {
         return try load(LAContext()).publicKey.pemRepresentation
     }
 
-    /// Shows macOS' own prompt with `reason` and waits for the answer, off the main thread. Without `asking` the
-    /// enclave has to refuse, which the selftest holds it to.
-    public func sign(_ statement: HumanStatement, reason: String, asking: Bool = true) async throws -> String {
+    /// Shows macOS' own prompt with `reason` and waits for the answer, off the main thread. With a `confirmation` that
+    /// `confirm` gave, macOS has its answer already and shows none. Without `asking` the enclave has to refuse, which
+    /// the selftest holds it to.
+    public func sign(_ statement: HumanStatement, reason: String, asking: Bool = true,
+                     with confirmation: HumanConfirmation = HumanConfirmation()) async throws -> String {
+        try await statement.proof(signature: signature(for: statement.bytes, reason: reason, asking: asking, with: confirmation))
+    }
+
+    /// Asks once for all signatures that follow. The context counts as confirmed from its first signature on, so this
+    /// makes one, over bytes that are no `HumanStatement` and prove nothing.
+    public func confirm(reason: String, asking: Bool = true) async throws -> HumanConfirmation {
+        let confirmation = HumanConfirmation()
+        _ = try await signature(for: Data("vitals-human-confirmation".utf8), reason: reason, asking: asking, with: confirmation)
+        return confirmation
+    }
+
+    private func signature(for bytes: Data, reason: String, asking: Bool, with confirmation: HumanConfirmation) async throws -> Data {
         try await Task.detached {
-            let context = LAContext()
+            let context = confirmation.context
             context.interactionNotAllowed = !asking
             context.localizedReason = reason
             do {
-                return try statement.proof(signature: load(context).signature(for: statement.bytes).derRepresentation)
+                return try load(context).signature(for: bytes).derRepresentation
             } catch let error as HumanKeyError {
                 throw error
             } catch {
