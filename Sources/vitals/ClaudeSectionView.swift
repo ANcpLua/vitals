@@ -3,7 +3,7 @@ import VitalsClaude
 import VitalsCore
 import VitalsKernel
 
-/// The Claude and Gemini quotas beside the launcher.
+/// The Claude and Gemini quotas beside the launcher, and at the menu's top right its lock.
 @MainActor
 final class ClaudeUsagePanelView: NSView {
     private static let horizontalInset: CGFloat = 14
@@ -11,13 +11,15 @@ final class ClaudeUsagePanelView: NSView {
     private let statusBadge = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(labelWithString: "")
     private let refreshLabel = FlashLabel(text: "Refresh")
+    let lockButton: LockButton
     private var usageRows: [MetricBarView] = []
     private var model: ClaudeSectionModel
 
     var onRefresh: (@MainActor () -> Void)?
 
-    init(model: ClaudeSectionModel, width: CGFloat) {
+    init(model: ClaudeSectionModel, width: CGFloat, lock: MenuLock = MenuLock(isLocked: false)) {
         self.model = model
+        lockButton = LockButton(lock: lock)
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: model.quotaHeight))
 
         sectionLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
@@ -39,6 +41,7 @@ final class ClaudeUsagePanelView: NSView {
         addSubview(sectionLabel)
         addSubview(statusBadge)
         addSubview(refreshLabel)
+        addSubview(lockButton)
         addSubview(messageLabel)
 
         rebuildUsageRows()
@@ -118,11 +121,13 @@ final class ClaudeUsagePanelView: NSView {
         let contentWidth = width - inset * 2
         var y = bounds.height - ClaudeSectionModel.headerHeight
 
-        sectionLabel.frame = NSRect(x: inset, y: y + 5, width: max(50, contentWidth - 116), height: 20)
+        let title = ceil(sectionLabel.intrinsicContentSize.width)
+        sectionLabel.frame = NSRect(x: inset, y: y + 5, width: title, height: 20)
+        lockButton.frame = NSRect(origin: NSPoint(x: width - 8 - LockButton.size.width, y: y + 3), size: LockButton.size)
         let statusWidth = statusBadge.intrinsicContentSize.width + 14
-        statusBadge.frame = NSRect(x: width - inset - statusWidth, y: y + 6, width: statusWidth, height: 16)
-        let refreshWidth = min(refreshLabel.fittingWidth, max(0, statusBadge.frame.minX - inset - 70))
-        refreshLabel.frame = NSRect(x: statusBadge.frame.minX - 8 - refreshWidth, y: y + 5, width: refreshWidth, height: 18)
+        statusBadge.frame = NSRect(x: lockButton.frame.minX - 4 - statusWidth, y: y + 6, width: statusWidth, height: 16)
+        let refreshWidth = min(refreshLabel.fittingWidth, max(0, statusBadge.frame.minX - 6 - sectionLabel.frame.maxX - 6))
+        refreshLabel.frame = NSRect(x: statusBadge.frame.minX - 6 - refreshWidth, y: y + 5, width: refreshWidth, height: 18)
 
         if !messageLabel.isHidden {
             y -= ClaudeSectionModel.messageHeight

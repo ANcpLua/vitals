@@ -1,0 +1,285 @@
+import AppKit
+import VitalsCore
+
+/// The lock at the menu's top right, as the clipboard panel and **Message agents** have it: an open lock, or a closed
+/// white one on red. Symbol, colour and filled shape change together, and the value says the state.
+@MainActor
+final class LockButton: NSButton {
+    static let size = NSSize(width: 26, height: 22)
+    /// White on the system red is about 2.8 to 1 in the dark appearance with Increase contrast. This is Pigeon's red.
+    static let lockedGround = NSColor(srgbRed: 0.78, green: 0.12, blue: 0.12, alpha: 1)
+
+    var lock: MenuLock { didSet { if lock != oldValue { show() } } }
+    var onPress: (@MainActor () -> Void)?
+
+    init(lock: MenuLock) {
+        self.lock = lock
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
+        setButtonType(.pushOnPushOff)
+        title = ""
+        isBordered = false
+        imagePosition = .imageOnly
+        (cell as? NSButtonCell)?.showsStateBy = []
+        (cell as? NSButtonCell)?.highlightsBy = .contentsCellMask
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        target = self
+        action = #selector(pressed)
+        toolTip = MenuLock.toolTip
+        setAccessibilityRole(.checkBox)
+        setAccessibilitySubrole(.toggle)
+        setAccessibilityLabel(MenuLock.label)
+        setAccessibilityHelp(MenuLock.help)
+        setAccessibilityIdentifier("menu.lock")
+        show()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func pressed() {
+        // The button turns its state by itself. What it shows is the lock's.
+        show()
+        onPress?()
+    }
+
+    private func show() {
+        image = NSImage(systemSymbolName: lock.symbol, accessibilityDescription: nil)
+        state = lock.isLocked ? .on : .off
+        contentTintColor = lock.isLocked ? .white : Palette.detail
+        layer?.backgroundColor = lock.isLocked ? Self.lockedGround.cgColor : nil
+        setAccessibilityValue(NSNumber(value: lock.isLocked))
+        setAccessibilityValueDescription(lock.value)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// Tab reaches it also while macOS leaves buttons out.
+    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill() }
+}
+
+/// The menu while it is locked: the same rows in a window in its place, because macOS ends every open menu at the
+/// next click elsewhere. The controller goes on filling its `NSMenu`, and this window draws the items.
+///
+/// It stays in front of other apps and leaves them the keyboard. It has the keyboard only when it was opened with a
+/// key, or once it is unlocked, so that the next click elsewhere closes it. The readings, **Close menu**, Escape and
+/// ⌘W close it in either state, and the lock is remembered.
+@MainActor
+final class LockedMenu: NSPanel {
+    private static let inset: CGFloat = 5
+    private let rows: NSMenu
+    private let ground = Ground()
+    private var drawn: [(item: NSMenuItem, view: NSView)] = []
+    private var drawsSoon = false
+    /// Where the menu's upper left corner stood.
+    private var place = NSPoint.zero
+    private var returns: Task<Void, Never>?
+    /// Told after the window closed, however that came about.
+    var onClose: (@MainActor () -> Void)?
+
+    var lock: MenuLock {
+        // Locked, a click on a row leaves the keyboard with the app in front.
+        didSet { becomesKeyOnlyIfNeeded = lock.isLocked }
+    }
+
+    init(rows: NSMenu, lock: MenuLock) {
+        self.rows = rows
+        self.lock = lock
+        super.init(contentRect: NSRect(x: 0, y: 0, width: MenuBarController.menuWidth, height: 200),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        title = "Vitals menu"
+        appearance = NSAppearance(named: .darkAqua)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .floating
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        becomesKeyOnlyIfNeeded = lock.isLocked
+        allowsToolTipsWhenApplicationIsInactive = true
+        animationBehavior = .none
+        // The menu bar it hangs from is on every Space too.
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        autorecalculatesKeyViewLoop = true
+        setAccessibilitySubrole(.floatingWindow)
+        contentView = ground
+
+        let center = NotificationCenter.default
+        for name in [NSMenu.didAddItemNotification, NSMenu.didRemoveItemNotification] {
+            center.addObserver(self, selector: #selector(rowsChanged), name: name, object: rows)
+        }
+        center.addObserver(self, selector: #selector(comeForward), name: NSWindow.didResignKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(comeForward),
+                                                          name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    // MARK: Opening and closing
+
+    /// - Parameters:
+    ///   - place: The upper left corner the menu has or would have.
+    ///   - keyboard: False leaves the keyboard with the app in front, so that nobody types into the menu by accident.
+    func open(at place: NSPoint, keyboard: Bool) {
+        self.place = place
+        level = .floating
+        ground.drawEdge()
+        drawRows()
+        if keyboard || !lock.isLocked { makeKeyAndOrderFront(nil) }
+        // Vitals is not the active app.
+        orderFrontRegardless()
+    }
+
+    override func close() {
+        let wasVisible = isVisible
+        returns?.cancel()
+        super.close()
+        guard wasVisible else { return }
+        // A closed window holds no rows.
+        for row in drawn { row.view.removeFromSuperview() }
+        drawn = []
+        onClose?()
+    }
+
+    /// Losing the keyboard is what closes the unlocked menu, so unlocking takes it.
+    func closesAtNextClick() {
+        guard isVisible, !lock.isLocked, !isKeyWindow else { return }
+        makeKey()
+        if !isKeyWindow { close() }
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        if !lock.isLocked, isVisible { close() }
+    }
+
+    override func cancelOperation(_ sender: Any?) { close() }
+
+    /// The keys of the menu's items: ⌘L, ⌘W and ⌘Q.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        super.performKeyEquivalent(with: event) || rows.performKeyEquivalent(with: event)
+    }
+
+    // MARK: The windows that its buttons open
+
+    /// Before a button opens something: that window comes to lie in front of the menu and is not covered by it.
+    func makeWay() {
+        guard isVisible else { return }
+        level = .normal
+        // A second press on a button closes its window, and then nothing gives the keyboard back.
+        returns?.cancel()
+        returns = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            self?.comeForward()
+        }
+    }
+
+    /// In front of the other apps again, unless a window of Vitals or **Message agents** is in use.
+    @objc private func comeForward() {
+        guard isVisible, level != .floating else { return }
+        // The window that gets the keyboard next has it once this is over.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, isVisible, NSApp.keyWindow == nil || NSApp.keyWindow === self,
+                  NSWorkspace.shared.frontmostApplication?.bundleURL?.lastPathComponent != PigeonDoor.app.lastPathComponent else { return }
+            level = .floating
+        }
+    }
+
+    // MARK: Rows
+
+    @objc private func rowsChanged() {
+        guard isVisible, !drawsSoon else { return }
+        drawsSoon = true
+        // The controller takes all rows out and puts new ones in, so look once it is done.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            drawsSoon = false
+            if isVisible { drawRows() }
+        }
+    }
+
+    @objc private func screensChanged() {
+        if isVisible { drawRows() }
+    }
+
+    /// Draws the menu's items from the top down and fits the window to them.
+    func drawRows() {
+        let before = drawn
+        let width = rows.items.compactMap { $0.view?.frame.width }.max() ?? MenuBarController.menuWidth
+        drawn = rows.items.filter { !$0.isHidden }.map { item in
+            before.first { $0.item === item } ?? (item, Self.row(for: item))
+        }
+        for row in before where !drawn.contains(where: { $0.item === row.item }) { row.view.removeFromSuperview() }
+        let heights = drawn.map { row -> CGFloat in
+            row.view.frame.size.width = width
+            return row.view.intrinsicContentSize.height
+        }
+        let height = heights.reduce(Self.inset * 2, +)
+        let screen = NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(place) } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1_280, height: 800)
+        let corner = MenuFit.corner(left: place.x, top: place.y, width: width, height: height,
+                                    screen: (visible.minX, visible.maxX, visible.minY, visible.maxY))
+        setFrame(NSRect(x: corner.x, y: corner.y, width: width, height: height), display: false)
+        var top = height - Self.inset
+        for (row, height) in zip(drawn, heights) {
+            top -= height
+            row.view.frame = NSRect(x: 0, y: top, width: width, height: height)
+            if row.view.superview !== ground { ground.addSubview(row.view) }
+        }
+        invalidateShadow()
+    }
+
+    /// The window's content without showing it, for previews with invented agents.
+    func previewImage() -> NSBitmapImageRep? {
+        ground.drawEdge()
+        drawRows()
+        layoutIfNeeded()
+        ground.layoutSubtreeIfNeeded()
+        guard let rep = ground.bitmapImageRepForCachingDisplay(in: ground.bounds) else { return nil }
+        ground.cacheDisplay(in: ground.bounds, to: rep)
+        // The window's material does not draw off screen; a plain dark ground stands in for it.
+        let image = NSImage(size: ground.bounds.size, flipped: false) { rect in
+            NSColor(srgbRed: 0.13, green: 0.13, blue: 0.14, alpha: 1).setFill()
+            rect.fill()
+            rep.draw(in: rect)
+            return true
+        }
+        return image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
+    }
+
+    private static func row(for item: NSMenuItem) -> NSView {
+        if item.isSeparatorItem { return MenuListSeparator() }
+        if let view = item.view { return MenuListViewRow(hosting: view, submenu: nil, title: item.title) }
+        return MenuListRow(item: item) {}
+    }
+
+    /// The window's ground. A click on a card's surface goes to the card, which takes it without the keyboard.
+    private final class Ground: NSVisualEffectView {
+        init() {
+            super.init(frame: .zero)
+            material = .menu
+            state = .active
+            blendingMode = .behindWindow
+            wantsLayer = true
+            layer?.cornerRadius = 12
+            layer?.masksToBounds = true
+            layer?.borderWidth = 1
+        }
+
+        /// Read at each opening, as the setting can change.
+        func drawEdge() { layer?.borderColor = NSColor.white.withAlphaComponent(Palette.increaseContrast ? 0.45 : 0.14).cgColor }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let hit = super.hitTest(point)
+            var view = hit
+            while let candidate = view, candidate !== self {
+                if candidate.acceptsFirstMouse(for: nil) { return candidate }
+                view = candidate.superview
+            }
+            return hit
+        }
+    }
+}

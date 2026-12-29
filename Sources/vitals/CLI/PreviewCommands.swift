@@ -169,7 +169,10 @@ enum PreviewCommands {
         // The longest sentence there may be, in the narrowest menu, which is the one without any agent.
         try SessionsPreview.write(ClaudeSectionModel(telemetry: quotas, sessions: .empty, now: now), sentence: SentenceLineChecks.widest,
                                   to: directory.appendingPathComponent("agents-menu-none.png"))
-        let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
+        // The menu's top with the open lock, and the locked menu as a whole.
+        try write(LockedMenuChecks.sample(lock: MenuLock(isLocked: false), now: now).window.previewImage(), "menu-unlocked")
+        try write(LockedMenuChecks.sample(lock: MenuLock(isLocked: true), now: now).window.previewImage(), "menu-locked")
+        let names = ["menu-unlocked", "menu-locked"] + launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
             + ["agents-menu"]
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }

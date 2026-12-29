@@ -119,6 +119,10 @@ do {
         AccessoryApplication.sharedForChecks()
         try MenuInteractionChecks.run()
         Printer.out("PASS  menu overflow actions, Placement and X Clips")
+    case "locked-menu-selftest":
+        AccessoryApplication.sharedForChecks()
+        try LockedMenuChecks.run()
+        Printer.out("PASS  locked menu: its button, its rows and place, the first click, the keyboard, and every way to close it")
     case "checklist-events-selftest":
         Task {
             do {

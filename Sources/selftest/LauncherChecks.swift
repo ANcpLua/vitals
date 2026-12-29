@@ -28,6 +28,18 @@ func runLauncherChecks() {
         expect(board + 270 + MenuFit.chrome == screen, "the agents' columns push Quit off a screen of \(screen) points")
     }
     expect(MenuFit.boardLimit(screenHeight: 300, above: 270) == MenuFit.leastBoard, "a low screen leaves no agent to see")
+    // The locked menu stands where the menu stood, and as a whole on its screen.
+    let screen = (left: 0.0, right: 1470.0, bottom: 0.0, top: 923.0)
+    let there = MenuFit.corner(left: 300, top: 923, width: 674, height: 600, screen: screen)
+    expect(there.x == 300 && there.y == 323, "the locked menu moved although it had room")
+    let moved = MenuFit.corner(left: 1100, top: 950, width: 674, height: 600, screen: screen)
+    expect(moved.x + 674 == 1470 - MenuFit.margin && moved.y == 323, "the locked menu ends past the screen's edge or under the menu bar")
+    let wide = MenuFit.corner(left: 20, top: 923, width: 1480, height: 940, screen: screen)
+    expect(wide.x == 0 && wide.y == 0, "a locked menu larger than its screen does not begin on it")
+    let unlocked = MenuLock(isLocked: false), locked = unlocked.toggled
+    expect(locked.isLocked && locked.toggled == unlocked && locked.symbol != unlocked.symbol && locked.value != unlocked.value,
+           "the menu's lock tells its two states by colour alone")
+    expect(MenuLock.toolTip.contains("⌘L") && MenuLock.help.contains("Command-L"), "the menu's lock does not name its key")
     for tone in LauncherStatus.Tone.allCases where tone != .neutral {
         expect(tone.mark != nil, "the tone \(tone.rawValue) has no mark, so its colour would be the only sign")
     }

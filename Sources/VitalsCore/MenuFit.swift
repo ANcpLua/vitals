@@ -28,4 +28,13 @@ public enum MenuFit {
     public static func boardLimit(screenHeight: Double, above: Double) -> Double {
         max(leastBoard, screenHeight - above - chrome)
     }
+
+    /// The lower left corner of the locked menu: where the menu stood, moved so far that all of it is on the screen.
+    /// - Parameters:
+    ///   - left: The left edge the menu had, or the one of the readings.
+    ///   - top: Its upper edge. The menu grows down from there.
+    public static func corner(left: Double, top: Double, width: Double, height: Double,
+                              screen: (left: Double, right: Double, bottom: Double, top: Double)) -> (x: Double, y: Double) {
+        (max(screen.left, min(left, screen.right - margin - width)), max(screen.bottom, min(top, screen.top) - height))
+    }
 }

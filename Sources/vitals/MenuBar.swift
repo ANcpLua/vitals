@@ -6,6 +6,7 @@ import VitalsMail
 /// The menu-bar item and its menu. The menu is a launcher: a grid of buttons, the Claude block and
 /// Quit. Each button belongs to a feature that owns its window and its files; this class composes
 /// the features from the list in `slices` and keeps the readings, the alarms and the timers.
+/// Locked, the menu's rows stand in a window in its place (`LockedMenu`), and a click on the readings opens and closes that.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     static let launcherWidth: CGFloat = 352
@@ -14,6 +15,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
+    private static let lockedKey = "menuLocked", leftOpenKey = "menuLockedOpen"
+    private var lock = MenuLock(isLocked: UserDefaults.standard.bool(forKey: lockedKey))
+    private lazy var lockedMenu: LockedMenu = {
+        let window = LockedMenu(rows: menu, lock: lock)
+        window.onClose = { [weak self] in self?.lockedMenuClosed() }
+        return window
+    }()
+    /// The rows are on their way from the menu into the window, or stand there.
+    private var usesWindow = false
+    private var recounted = ContinuousClock.now
+    /// Nil while the menu is closed, and while nobody can see the locked one, as on a sleeping display.
     private var menuOpenedAt: ContinuousClock.Instant?
     private var menuIsOpen: Bool { menuOpenedAt != nil }
     private var readingPause: Duration { ScanPace.pause(menuOpenFor: menuOpenedAt.map { $0.duration(to: .now) }) }
@@ -98,7 +110,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     /// A window's key does what its button does, on whichever page that stands, also while the menu is open.
     private func windowKeyPressed(_ feature: String) {
-        menu.cancelTracking()
+        leaveMenu()
         slices.first { $0.id == feature }?.entry()?.open()
     }
 
@@ -140,7 +152,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.appearance = NSAppearance(named: .darkAqua)
         menu.minimumWidth = Self.menuWidth
         menu.delegate = self
-        statusItem.menu = menu
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(readingsPressed)
+        chooseMenuOrWindow()
         menu.addItem(quitItem())
 
         awake.apply(PowerSampler.context())
@@ -149,7 +163,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         AppNotifications.shared.onOpen = { [weak self] target in
             switch target {
             case .waiting: self?.checklistPanel.openBoard()
-            case .menu: self?.statusItem.button?.performClick(nil)
+            case .menu: self?.openMenu()
             }
         }
         AppNotifications.shared.start()
@@ -190,9 +204,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         ) { [weak self] notification in
             let window = (notification.object as? NSWindow).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {
-                guard let self, let window,
-                      window == self.agentsPanel.map(ObjectIdentifier.init)
-                else { return }
+                guard let self, let window else { return }
+                if self.usesWindow, window == ObjectIdentifier(self.lockedMenu) { return self.lockedMenuSeen(self.lockedMenu.isInView) }
+                guard window == self.agentsPanel.map(ObjectIdentifier.init) else { return }
                 self.agentMail.setAgentsOpen(self.agentsPanel?.isInView == true)
                 self.claude.visibilityChanged()
             }
@@ -229,6 +243,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.start()
         typing.start()
         refresh()
+        if lock.isLocked, UserDefaults.standard.bool(forKey: Self.leftOpenKey) {
+            Task { [weak self] in
+                // The readings have their place in the menu bar once the first of them are there.
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !usesWindow else { return }
+                showLockedMenu(at: nil, keyboard: false)
+            }
+        }
         Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -251,7 +273,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard !menuIsOpen else { return }
+        guard !menuIsOpen, !usesWindow else { return }
+        fillMenu()
+    }
+
+    private func fillMenu() {
         hostedAgents.refresh()
         credentials.refresh(opened: .menu, slowed: claude.isSlowed)
         mailQueue.refresh()
@@ -294,11 +320,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
+    func menuWillOpen(_ menu: NSMenu) { menuOpened() }
+
+    private func menuOpened() {
         resetMenuFit()
         sentence = SentenceStore().current
         claudeView?.sentence = sentence
         menuOpenedAt = .now
+        recounted = .now
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(true)
         claude.refreshSessions()
@@ -309,19 +338,125 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    func menuDidClose(_ menu: NSMenu) {
+    func menuDidClose(_ menu: NSMenu) { menuClosed() }
+
+    private func menuClosed() {
         resetMenuFit()
         menuOpenedAt = nil
-        launcherPage = .first
-        activeAgentViewOptions = AgentViewOptions()
+        // The window goes on with the page and the filter the menu had.
+        if !usesWindow {
+            launcherPage = .first
+            activeAgentViewOptions = AgentViewOptions()
+        }
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(false)
         claude.scheduleCacheRelease()
         // AppKit is still tracking the selected item until this delegate method returns.
         Task { @MainActor [weak self] in
-            guard let self, !self.menuIsOpen else { return }
+            guard let self, !self.menuIsOpen, !self.usesWindow else { return }
             self.clearMenu()
             self.menu.addItem(self.quitItem())
+        }
+    }
+
+    // MARK: The lock
+
+    /// With a menu, macOS opens it on a click on the readings. Without one, the click comes to `readingsPressed`.
+    private func chooseMenuOrWindow() { statusItem.menu = lock.isLocked || usesWindow ? nil : menu }
+
+    @objc private func readingsPressed() {
+        guard statusItem.menu == nil else { return }
+        if usesWindow { return lockedMenu.close() }
+        guard lock.isLocked else { return }
+        showLockedMenu(at: nil, keyboard: Self.pressedByKeyboard)
+    }
+
+    /// Whoever opens the menu with a key, or VoiceOver, goes on with the keyboard. A click leaves it with the app in front.
+    private static var pressedByKeyboard: Bool {
+        switch NSApp.currentEvent?.type {
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp: false
+        default: true
+        }
+    }
+
+    private func openMenu() {
+        if usesWindow { lockedMenu.orderFrontRegardless() } else { statusItem.button?.performClick(nil) }
+    }
+
+    @objc private func lockPressed() {
+        lock = lock.toggled
+        UserDefaults.standard.set(lock.isLocked, forKey: Self.lockedKey)
+        usagePanelView?.lockButton.lock = lock
+        if usesWindow {
+            lockedMenu.lock = lock
+            return lockedMenu.closesAtNextClick()
+        }
+        guard lock.isLocked else { return chooseMenuOrWindow() }
+        // The corner of the rows, so that they stay where they are.
+        let place = launcherView?.window.flatMap { window in
+            window.isVisible ? NSPoint(x: window.frame.minX, y: window.frame.maxY) : nil
+        }
+        let keyboard = Self.pressedByKeyboard
+        usesWindow = true
+        menu.cancelTrackingWithoutAnimation()
+        // The menu still tracks the mouse until this is over.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.showLockedMenu(at: place, keyboard: keyboard) }
+        }
+    }
+
+    /// Under the readings, on the display whose menu bar was clicked.
+    private var belowReadings: NSPoint {
+        let readings = statusItem.button?.window?.frame ?? .zero, mouse = NSEvent.mouseLocation
+        if !Self.pressedByKeyboard, !readings.insetBy(dx: -4, dy: -4).contains(mouse),
+           let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
+            return NSPoint(x: mouse.x, y: screen.visibleFrame.maxY)
+        }
+        return NSPoint(x: readings.minX, y: readings.minY)
+    }
+
+    /// - Parameter place: The upper left corner of the menu it takes over from. Nil hangs it from the readings.
+    private func showLockedMenu(at place: NSPoint?, keyboard: Bool) {
+        usesWindow = true
+        chooseMenuOrWindow()
+        fillMenu()
+        lockedMenu.lock = lock
+        lockedMenu.open(at: place ?? belowReadings, keyboard: keyboard)
+        UserDefaults.standard.set(true, forKey: Self.leftOpenKey)
+        menuOpened()
+    }
+
+    private func lockedMenuClosed() {
+        usesWindow = false
+        UserDefaults.standard.set(false, forKey: Self.leftOpenKey)
+        chooseMenuOrWindow()
+        menuClosed()
+    }
+
+    /// Its display slept or woke, or the screen was locked. Unseen it costs nothing, like the closed menu.
+    private func lockedMenuSeen(_ seen: Bool) {
+        guard seen != menuIsOpen else { return }
+        guard seen else { return menuClosed() }
+        fillMenu()
+        menuOpened()
+    }
+
+    /// Before a button opens something. The menu closes, and the locked one lets the new window lie in front.
+    private func leaveMenu() {
+        guard usesWindow else { return menu.cancelTracking() }
+        if lock.isLocked { lockedMenu.makeWay() } else { lockedMenu.close() }
+    }
+
+    /// What the menu counts when it opens, for one that stays open.
+    private func recount() {
+        guard usesWindow, menuIsOpen, recounted.duration(to: .now) >= MenuLock.recount else { return }
+        recounted = .now
+        hostedAgents.refresh()
+        mailQueue.refresh()
+        let now = SentenceStore().current
+        if now != sentence {
+            sentence = now
+            claudeView?.sentence = now
         }
     }
 
@@ -360,6 +495,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.canaries.record(sample.snapshot)
                 self.statusItem.button?.updateTitle(display)
                 if self.menuIsOpen { self.updateClaudeView() }
+                self.recount()
                 let alarms = Derive.evaluateAlarms(snapshot: sample.snapshot, thresholds: self.thresholds, previous: self.alarmState)
                 self.alarmState = alarms.state
                 for kind in alarms.triggered { Notifier.deliver(kind, snapshot: sample.snapshot) }
@@ -397,7 +533,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// Looks where macOS put the open menu, a moment after it was drawn anew, and draws it narrower when it
     /// ends past the screen's right edge. Three times per opening at most.
     private func checkMenuFit() {
-        guard menuIsOpen, fitCheck == nil, fitChecks < 3 else { return }
+        guard menuIsOpen, !usesWindow, fitCheck == nil, fitChecks < 3 else { return }
         let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -426,7 +562,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// The menu holds three things: the launcher, the Claude + Agents block and Quit.
     /// The launcher stands beside the Claude and Gemini quotas, and the agents' columns fill the width below.
     private func render() {
-        let options = menuIsOpen ? activeAgentViewOptions : AgentViewOptions()
+        let options = menuIsOpen || usesWindow ? activeAgentViewOptions : AgentViewOptions()
         let model = claude.model()
         let targetWidth = model.menuWidth(for: options, maxWidth: maxMenuWidth)
         let scrolled = claudeView?.boardOffset ?? 0
@@ -436,11 +572,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let entries = launcherEntries
         let launcher = LauncherView(entries: entries, width: Self.launcherWidth, page: launcherPage,
                                     onPage: { [weak self] in self?.launcherPage = $0 }) { [weak self] in
-            self?.menu.cancelTracking()
+            self?.leaveMenu()
         }
         launcherView = launcher
 
-        let usage = ClaudeUsagePanelView(model: model, width: targetWidth - Self.launcherWidth - 8)
+        let usage = ClaudeUsagePanelView(model: model, width: targetWidth - Self.launcherWidth - 8, lock: lock)
+        usage.lockButton.onPress = { [weak self] in self?.lockPressed() }
         usage.onRefresh = { [weak self] in self?.claude.manualRefresh() }
         usage.setRefreshHint(Self.refreshCaption(claude.refreshHint))
         usagePanelView = usage
@@ -451,11 +588,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let view = ClaudeSectionView(model: model, width: targetWidth, options: options)
         view.onShadowChange = { [weak self] in self?.claude.shadowChanged() }
         view.onMessage = { [weak self] peer in
-            self?.menu.cancelTracking()
+            self?.leaveMenu()
             self?.keepWarm(peer)
         }
         view.onMessageAll = { [weak self] peers in
-            self?.menu.cancelTracking()
+            self?.leaveMenu()
             self?.messageAll(peers)
         }
         view.onOptionsChange = { [weak self] updated in self?.activeAgentViewOptions = updated }
@@ -464,7 +601,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         view.onOpenWindow = { [weak self] in
             guard let self else { return }
             let carryOptions = self.activeAgentViewOptions
-            self.menu.cancelTracking()
+            self.leaveMenu()
             self.openAgentsWindow(options: carryOptions)
         }
         claudeView = view
@@ -473,9 +610,29 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                                              above: topRow.frame.height + view.frame.height)
         view.add(to: menu, options: options, scrolled: scrolled)
         menu.addItem(.separator())
+        menu.addItem(lockItem())
+        if usesWindow { menu.addItem(closeItem()) }
         menu.addItem(quitItem())
         checkMenuFit()
     }
+
+    /// The key of the lock. Its button stands at the top right.
+    private func lockItem() -> NSMenuItem {
+        let item = NSMenuItem(title: MenuLock.label, action: #selector(lockPressed), keyEquivalent: "l")
+        item.target = self
+        item.isHidden = true
+        item.allowsKeyEquivalentWhenHidden = true
+        return item
+    }
+
+    /// Only in the locked menu, so that nobody quits Vitals to get rid of it.
+    private func closeItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Close menu", action: #selector(closeLockedMenu), keyEquivalent: "w")
+        item.target = self
+        return item
+    }
+
+    @objc private func closeLockedMenu() { lockedMenu.close() }
 
     static func refreshCaption(_ hint: String) -> String {
         hint.hasPrefix("Updated ") ? String(hint.dropFirst("Updated ".count)) : hint.lowercased()

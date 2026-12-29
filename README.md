@@ -52,6 +52,14 @@ The buttons stand on two pages. The menu opens on the first. **Page 2** at the b
 **API keys**, **Dotfiles**, **Stay awake**, **MCP** and **Hotkeys**, and **Page 1** in the same place leads back; the menu stays open.
 **Page 2** has a **!** when something there wants a look and a **×** when something is broken, and VoiceOver reads what it is.
 
+**The lock** at the top right, or ⌘L, decides when the menu closes. Unlocked, it closes when you click elsewhere, like any menu.
+Locked, it stays open in front of other apps, also when you change the app or the Space, and leaves them the keyboard. The button is red
+with a closed lock then, as in **Clipboard** and **Messages**. macOS closes every open menu at the next click, so the locked one is a
+window with the same rows in the same place. A window that one of its buttons opens comes to lie in front of it. A click on the readings
+or on **Close menu** closes it, and so do Escape and ⌘W once it has the keyboard. The lock is remembered: the next click on the
+readings opens the locked menu again, and one that was open comes back after a restart. Unlock it, and the next click elsewhere closes it.
+On a sleeping display it reads nothing.
+
 **A key for each window.** Control and Shift with one letter opens a window from any app, without the menu. The same
 key closes it when it has the keyboard, and brings it to the front when it lies behind another window. The windows
 that float above others close at once. A button in the menu does the same as its key. The key stands under

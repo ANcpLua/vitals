@@ -351,7 +351,7 @@ private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-private final class MenuListSeparator: NSView {
+final class MenuListSeparator: NSView {
     private let line = NSBox()
 
     init() {
@@ -431,7 +431,13 @@ final class MenuListRow: NSView {
         mark.textColor = Palette.primary
         chevron.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         chevron.textColor = Palette.secondary
-        chevron.isHidden = !item.hasSubmenu
+        if !item.hasSubmenu, !item.keyEquivalent.isEmpty {
+            // As the menu shows it. Such an item stands in the locked menu.
+            chevron.stringValue = "⌘" + item.keyEquivalent.uppercased()
+            chevron.font = NSFont.systemFont(ofSize: 13)
+            chevron.alignment = .right
+        }
+        chevron.isHidden = !item.hasSubmenu && item.keyEquivalent.isEmpty
 
         for view in [mark, titleLabel, detailLabel, chevron] {
             view.setAccessibilityElement(false)
@@ -453,8 +459,10 @@ final class MenuListRow: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    private var sideWidth: CGFloat { item.hasSubmenu ? 12 : 34 }
+
     private func textWidth(_ width: CGFloat) -> CGFloat {
-        max(40, width - Self.inset * 2 - Self.markWidth - (item.hasSubmenu ? 18 : 0))
+        max(40, width - Self.inset * 2 - Self.markWidth - (chevron.isHidden ? 0 : sideWidth + 6))
     }
 
     private func heights(for width: CGFloat) -> (title: CGFloat, detail: CGFloat) {
@@ -479,7 +487,7 @@ final class MenuListRow: NSView {
         titleLabel.frame = NSRect(x: x, y: bounds.height - 4 - title, width: width, height: title)
         detailLabel.frame = NSRect(x: x, y: 4, width: width, height: detail)
         mark.frame = NSRect(x: Self.inset, y: bounds.height - 4 - 17, width: Self.markWidth, height: 17)
-        chevron.frame = NSRect(x: bounds.width - Self.inset - 12, y: bounds.height - 4 - 19, width: 12, height: 19)
+        chevron.frame = NSRect(x: bounds.width - Self.inset - sideWidth, y: bounds.height - 4 - 19, width: sideWidth, height: 19)
         invalidateIntrinsicContentSize()
     }
 
@@ -487,7 +495,7 @@ final class MenuListRow: NSView {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
         guard isActionable else { return }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, window is LockedMenu ? .activeAlways : .activeInKeyWindow, .inVisibleRect],
                                   owner: self)
         addTrackingArea(area)
         tracking = area
@@ -511,6 +519,8 @@ final class MenuListRow: NSView {
     /// The keyboard reaches the row with Tab. A click presses it and leaves the focus where it is.
     override var acceptsFirstResponder: Bool { isActionable && NSApp.currentEvent?.type != .leftMouseDown }
     override var canBecomeKeyView: Bool { isActionable }
+    /// The locked menu leaves the keyboard with the app in front, so its first click has to count.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { isActionable && window is LockedMenu }
     override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 6, dy: 0) }
 
     override func drawFocusRingMask() {

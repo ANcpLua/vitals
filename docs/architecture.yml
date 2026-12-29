@@ -470,6 +470,22 @@ actions:
     uses:
       - {window: Clipboard, file: ClipboardPanel.swift, code: '"Lock panel open"'}
 
+  lock_menu:
+    label: Lock menu open
+    does: keeps the menu open at a click elsewhere, as a window with the same rows in its place. The same meaning as lock_panel
+    symbol: lock.open, locked lock.fill
+    key: ⌘L in the menu
+    type: MenuLock
+    not: [Pin, Keep open]
+    uses:
+      - {window: menu, file: ../VitalsCore/MenuLock.swift, code: '"Lock menu open"'}
+
+  close_menu:
+    label: Close menu
+    does: closes the locked menu, which no click elsewhere closes. Its lock stays closed
+    uses:
+      - {window: locked menu, file: MenuBar.swift, code: '"Close menu"'}
+
   details:
     label: Details
     does: opens or closes the details of a card
@@ -736,6 +752,7 @@ look:
       file: MenuListPanel.swift
       actions: a row is an NSMenuItem, and so is an action in it. Tab reaches the rows
     card_of_an_agent: {use: AgentCardFace, file: AgentCardFace.swift}
+    locked_menu: {use: LockedMenu, file: LockedMenu.swift, rows: "the items of the menu itself, so a new row of the menu stands in both"}
 
 # ---------------------------------------------------------------- where files go
 

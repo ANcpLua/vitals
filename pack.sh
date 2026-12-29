@@ -166,6 +166,7 @@ pack() (
             "$products/vitals" clipboard-panel-selftest
             "$products/vitals" checklist-menu-selftest
             "$products/vitals" menu-overflow-selftest
+            "$products/vitals" locked-menu-selftest
         else
             echo 'left out  the checks that open windows: CI runs them, VITALS_WINDOW_CHECKS=yes runs them here'
         fi
