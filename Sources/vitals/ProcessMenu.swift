@@ -292,7 +292,6 @@ final class ProcessMenu: NSObject, NSMenuDelegate {
     }
 
     private func addActions(to submenu: NSMenu, for pid: Int32) {
-        submenu.addItem(action("Stop (freeze, keep RAM)", #selector(stop(_:)), pid, color: Palette.amber))
         submenu.addItem(action("Resume", #selector(resume(_:)), pid, color: Palette.mint))
         submenu.addItem(.separator())
         submenu.addItem(action("Interrupt (graceful)", #selector(interrupt(_:)), pid, color: Palette.blue))
@@ -311,7 +310,6 @@ final class ProcessMenu: NSObject, NSMenuDelegate {
         text.count >= width ? text : String(repeating: " ", count: width - text.count) + text
     }
 
-    @objc private func stop(_ sender: NSMenuItem) { fire(Signals.stop, sender) }
     @objc private func resume(_ sender: NSMenuItem) { fire(Signals.resume, sender) }
     @objc private func interrupt(_ sender: NSMenuItem) { fire(Signals.interrupt, sender) }
     @objc private func force(_ sender: NSMenuItem) { fire(Signals.force, sender) }

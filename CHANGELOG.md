@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+- **Vitals holds no program any more, not even on a click.** **System** had **Stop (freeze, keep RAM)** for each process. On an app with the keyboard that click would have done what the guard did to Vitals that night: nobody could have typed anywhere. Alexander wants nothing held again while it has the keyboard, so the button is gone. **Resume**, **Interrupt** and **Kill** stay.
+  - **What is still held.** The guard pauses helpers that have no window, and the adapters stand still between two questions. Both are in the sealed core.
+  - **Checks.** `scripts/test_nothing_is_held.py` stops the build when the app's code can send that signal. `core/test/enforce.py` sees the menu bar never held.
 - **An update opens no test windows on the Mac any more.** The updater ran the local checks for each published commit, although CI runs them too, and those with windows were among them. On 2026-12-29 one held the keyboard for 4.1 seconds, on the morning on which Alexander could not type. Now an update waits until CI has passed the commit, then builds and installs it. While CI runs, has failed or cannot be asked, the installed Vitals stays, and the updater asks again 15 minutes later.
   - **By hand.** `./install.sh` and `./pack.sh check` leave out the checks that open windows; `VITALS_WINDOW_CHECKS=yes` runs them.
 - **Message on a card ticks its agent, also when a text is begun.** Alexander pressed it on a card of the menu, and Message agents opened with nobody ticked, because an older text still stood there. The text stays now and that agent alone is ticked; the line under the message says so. An answer to a mail keeps its request.
