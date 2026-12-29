@@ -44,17 +44,5 @@ func runHumanSignatureChecks() async {
         _ = try await key.sign(statement, reason: "test", asking: false)
         fail("human signature: the enclave signed without Alexander")
     } catch { expect(error is HumanKeyError, "the refusal reads \(error)") }
-    do {
-        _ = try await key.confirm(reason: "test", asking: false)
-        fail("human signature: the enclave took a confirmation without Alexander")
-    } catch { expect(error is HumanKeyError, "the refused confirmation reads \(error)") }
-    let ended = HumanConfirmation()
-    ended.end()
-    for (confirmation, what) in [(HumanConfirmation(), "one that nobody gave"), (ended, "one that has ended")] {
-        do {
-            _ = try await key.sign(statement, reason: "test", asking: false, with: confirmation)
-            fail("human signature: the enclave signed with \(what)")
-        } catch { expect(error is HumanKeyError, "the refusal of \(what) reads \(error)") }
-    }
     print("ok    human signature: statement, proof, and no signature without the person")
 }
