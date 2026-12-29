@@ -6,7 +6,7 @@ import VitalsCore
 
 /// FSEvents covers descendants, including date directories and transcripts
 /// created after registration. Install the stream before taking the snapshot.
-final class QuestionObservation: @unchecked Sendable {
+public final class QuestionObservation: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Vitals.questions.transcripts", qos: .utility)
     private let projects: URL
     private let publish: @Sendable (Int, [AgentQuestion]) -> Void
@@ -224,7 +224,7 @@ final class QuestionObservation: @unchecked Sendable {
         return found
     }
 
-    static func transcriptURL(for source: AgentMailPeer, projects: URL) -> URL? {
+    public static func transcriptURL(for source: AgentMailPeer, projects: URL) -> URL? {
         guard let file = discoverFiles(for: valid([source]), projects: projects)[source.name],
               FileManager.default.fileExists(atPath: file.path) else { return nil }
         return file

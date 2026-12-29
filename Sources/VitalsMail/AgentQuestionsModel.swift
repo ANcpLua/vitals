@@ -5,19 +5,28 @@ import VitalsCore
 import VitalsKernel
 
 @MainActor
-final class AgentQuestionsModel: ObservableObject {
-    struct Ballot: Codable {
-        var poll: QuestionPoll
+public final class AgentQuestionsModel: ObservableObject {
+    public struct Ballot: Codable {
+        public var poll: QuestionPoll
         // Capture the roster once. A retry can only reach original, still-live
         // sessions whose local inbox did not previously accept the request.
-        let targets: [AgentMailPeer]
-        var failures: [String: String] = [:]
+        public let targets: [AgentMailPeer]
+        public var failures: [String: String] = [:]
         // Absent in older ballots. Allocate missing keys before the next send.
-        var deliveryKeys: [String: UUID]?
+        public var deliveryKeys: [String: UUID]?
         // Older polls may need their asker's exact session transcript rediscovered.
-        var askerCwd: String?
+        public var askerCwd: String?
 
-        mutating func prepareDeliveries() -> [String: UUID] {
+        public init(poll: QuestionPoll, targets: [AgentMailPeer], failures: [String: String] = [:],
+                    deliveryKeys: [String: UUID]? = nil, askerCwd: String? = nil) {
+            self.poll = poll
+            self.targets = targets
+            self.failures = failures
+            self.deliveryKeys = deliveryKeys
+            self.askerCwd = askerCwd
+        }
+
+        public mutating func prepareDeliveries() -> [String: UUID] {
             var keys = deliveryKeys ?? [:]
             for peer in targets where keys[peer.name] == nil { keys[peer.name] = UUID() }
             deliveryKeys = keys
@@ -25,18 +34,18 @@ final class AgentQuestionsModel: ObservableObject {
         }
     }
 
-    @Published private(set) var pending: [AgentQuestion] = []
-    @Published private(set) var ballots: [AgentQuestion.ID: Ballot] = [:]
-    @Published private(set) var sending: AgentQuestion.ID?
-    @Published private(set) var storageError: String?
-    var onPendingChange: (() -> Void)?
-    var pendingAddresses: Set<String> { Set(pending.map { $0.id.address }) }
+    @Published public private(set) var pending: [AgentQuestion] = []
+    @Published public private(set) var ballots: [AgentQuestion.ID: Ballot] = [:]
+    @Published public private(set) var sending: AgentQuestion.ID?
+    @Published public private(set) var storageError: String?
+    public var onPendingChange: (() -> Void)?
+    public var pendingAddresses: Set<String> { Set(pending.map { $0.id.address }) }
 
     private let client: AgentMailClient
     @Published private var roster: [AgentMailPeer]?
     private var watched: [AgentMailPeer]?
     private let storage: URL
-    static var defaultStorage: URL {
+    public static var defaultStorage: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Vitals/question-polls.json")
     }
     private var restored = false
@@ -48,13 +57,13 @@ final class AgentQuestionsModel: ObservableObject {
     private var observation: QuestionObservation?
     private let projects: URL?
 
-    init(client: AgentMailClient, storage: URL? = nil, projects: URL? = nil) {
+    public init(client: AgentMailClient, storage: URL? = nil, projects: URL? = nil) {
         self.client = client
         self.storage = storage ?? Self.defaultStorage
         self.projects = projects
     }
 
-    func setPaused(_ pause: Bool) {
+    public func setPaused(_ pause: Bool) {
         guard paused != pause else { return }
         paused = pause
         if pause {
@@ -66,7 +75,7 @@ final class AgentQuestionsModel: ObservableObject {
         }
     }
 
-    func update(peers: [AgentMailPeer]) {
+    public func update(peers: [AgentMailPeer]) {
         guard !paused else { return }
         let known = peers.filter { $0.name != "human" }.sorted { $0.name < $1.name }
         if !restored { load() }
@@ -104,12 +113,12 @@ final class AgentQuestionsModel: ObservableObject {
         observation?.update(peers: monitored, known: known, generation: generation)
     }
 
-    func availability(of question: AgentQuestion) -> AgentAvailability {
+    public func availability(of question: AgentQuestion) -> AgentAvailability {
         AgentAvailability(address: question.id.address, harness: question.id.harness,
                           session: question.id.session, roster: roster ?? [])
     }
 
-    func availability(of target: AgentMailPeer) -> AgentAvailability {
+    public func availability(of target: AgentMailPeer) -> AgentAvailability {
         AgentAvailability(address: target.name, harness: target.harness, session: target.session, roster: roster ?? [])
     }
 
@@ -136,7 +145,7 @@ final class AgentQuestionsModel: ObservableObject {
         onPendingChange?()
     }
 
-    func remaining(for question: AgentQuestion) -> [AgentMailPeer] {
+    public func remaining(for question: AgentQuestion) -> [AgentMailPeer] {
         guard !awaitingSnapshot, pending.contains(question),
               availability(of: question) == .working || ballots[question.id]?.poll.question == question else { return [] }
         let targets = ballots[question.id]?.targets ?? roster ?? []
@@ -147,7 +156,7 @@ final class AgentQuestionsModel: ObservableObject {
         }
     }
 
-    func poll(_ question: AgentQuestion) {
+    public func poll(_ question: AgentQuestion) {
         guard sending == nil, pending.contains(question), restored else { return }
         let targets = remaining(for: question)
         guard !targets.isEmpty else { return }
@@ -181,7 +190,7 @@ final class AgentQuestionsModel: ObservableObject {
 
     /// Called only by the existing human inbox reader. A read can complete
     /// during startup replay or before the corresponding send receipt arrives.
-    func onReply(_ message: AgentMailMessage) {
+    public func onReply(_ message: AgentMailMessage) {
         guard message.inReplyTo?.isEmpty == false else { return }
         if needsSave { _ = save() }
         if awaitingSnapshot || sending != nil || !restored {
@@ -224,7 +233,7 @@ final class AgentQuestionsModel: ObservableObject {
 
     /// Recover accepted votes across restarts, even before a menu opens. Only
     /// correlated replies are inspected; ordinary human inbox mail stays in place.
-    func recoverSavedVotes() async {
+    public func recoverSavedVotes() async {
         if !restored { load() }
         if needsSave { _ = save() }
         guard restored, ballots.values.contains(where: {

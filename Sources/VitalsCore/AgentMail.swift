@@ -295,13 +295,53 @@ public struct AgentMailReceipt: Codable, Equatable, Sendable {
     public let state: String?
     /// For mail to a hosted chat: the cloud session agent-mail wakes once the relay has the mail, or `none: …`.
     public let nudge: String?
+    /// The mail's message ID, by which agent-mail's store has it until it is read.
+    public let id: String?
 
     public init(acceptedByLocalInbox: [String], inReplyTo: String? = nil, requestID: String? = nil,
-                state: String? = nil, nudge: String? = nil) {
+                state: String? = nil, nudge: String? = nil, id: String? = nil) {
         self.acceptedByLocalInbox = acceptedByLocalInbox
         self.inReplyTo = inReplyTo
         self.requestID = requestID
         self.state = state
         self.nudge = nudge
+        self.id = id
+    }
+}
+
+/// An inbox with what agent-mail's list says about its chat beside the address: enough to show an agent without
+/// reading its transcript.
+public struct AgentMailListing: Decodable, Equatable, Sendable {
+    public struct Cache: Decodable, Equatable, Sendable {
+        public let warm: Bool
+        /// Prompt size of the last request: what a wake reads again once the cache is cold.
+        public let recacheTokens: Int
+        public let remainingSeconds: Double?
+    }
+
+    public let peer: AgentMailPeer
+    public let title: String?
+    public let model: String?
+    /// Seconds since the chat's last turn, or nil while it works and where agent-mail does not know.
+    public let idleSeconds: Double?
+    public let cache: Cache?
+
+    public init(peer: AgentMailPeer, title: String? = nil, model: String? = nil, idleSeconds: Double? = nil, cache: Cache? = nil) {
+        self.peer = peer
+        self.title = title
+        self.model = model
+        self.idleSeconds = idleSeconds
+        self.cache = cache
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, model, idleSeconds, cache }
+
+    public init(from decoder: Decoder) throws {
+        peer = try AgentMailPeer(from: decoder)
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        title = try values.decodeIfPresent(String.self, forKey: .title)
+        model = try values.decodeIfPresent(String.self, forKey: .model)
+        idleSeconds = try values.decodeIfPresent(Double.self, forKey: .idleSeconds)
+        cache = try? values.decodeIfPresent(Cache.self, forKey: .cache)
     }
 }

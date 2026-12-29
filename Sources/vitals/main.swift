@@ -112,11 +112,9 @@ do {
         AccessoryApplication.sharedForChecks()
         try ChecklistPanel.selectionSelftest()
         Printer.out("PASS  checklist selection follows new lists, preserves drafts, collects the person's items and returns after a restart")
-    case "agent-mail-panel-selftest":
-        AccessoryApplication.sharedForChecks(takesKeyboard: true)
-        try AgentMailPanelChecks.run()
-        Printer.out("ok    \(AccessoryApplication.keyboardReport)")
-        Printer.out("PASS  agent messages: selected recipients, broadcast, inbox and tracked replies")
+    case "agent-roster-selftest":
+        try AgentRosterChecks.run()
+        Printer.out("PASS  agent roster: names, turns, sign-outs, questions, and nothing while no window shows it")
     case "menu-overflow-selftest":
         AccessoryApplication.sharedForChecks()
         try MenuInteractionChecks.run()

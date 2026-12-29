@@ -161,8 +161,6 @@ enum PreviewCommands {
                                 source: { AdapterSlices.menu(said) }).previewImage(), "adapter-window")
         let checklists = try ChecklistPanel.previewImages()
         for (name, image) in checklists { try write(image, name) }
-        let mailQueue = try MailQueuePanelChecks.previewImages()
-        for (name, image) in mailQueue { try write(image, name) }
         let now = Date()
         let quotas = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "SAMPLE", detail: ""),
                                              usage: .unavailable("invented agents"), capturedAt: now)
@@ -171,10 +169,8 @@ enum PreviewCommands {
         // The longest sentence there may be, in the narrowest menu, which is the one without any agent.
         try SessionsPreview.write(ClaudeSectionModel(telemetry: quotas, sessions: .empty, now: now), sentence: SentenceLineChecks.widest,
                                   to: directory.appendingPathComponent("agents-menu-none.png"))
-        let messages = try MainActor.assumeIsolated { try AgentMailPanelChecks.writePreviews(to: directory) }
         let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
-            + mailQueue.map(\.name)
-            + ["agents-menu"] + messages
+            + ["agents-menu"]
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }
 

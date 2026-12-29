@@ -1,6 +1,7 @@
 import AppKit
 import VitalsCore
 import VitalsKernel
+import VitalsMail
 
 /// The menu-bar item and its menu. The menu is a launcher: a grid of buttons, the Claude block and
 /// Quit. Each button belongs to a feature that owns its window and its files; this class composes
@@ -17,9 +18,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var menuIsOpen: Bool { menuOpenedAt != nil }
     private var readingPause: Duration { ScanPace.pause(menuOpenFor: menuOpenedAt.map { $0.duration(to: .now) }) }
     private let claude = ClaudeMonitor()
-    private let agentMail = AgentMailModel(drafts: ComposeDraftStore())
+    private let agentMail = AgentRoster()
     private let typing = TypingWatch()
-    private var mailPanel: AgentMailPanel?
     private var agentsPanel: AgentsPanel?
     private var mcpDirectories: [String] = []
 
@@ -39,7 +39,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let transcripts = TranscriptsMenu()
     private let hotkeys = HotkeysMenu()
     private let adapters = AdapterSlices()
-    private let mailQueue = MailQueueFeature()
+    private let mailQueue = MailQueueFeature(hasWindow: { PigeonDoor.isInstalled })
     private let contacts = MailContactReader()
     private let clipboard: ClipboardMonitor = {
         let store = ClipboardMonitor.configuredStore()
@@ -171,12 +171,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         adapters.start(onChange: launcherChanged)
         mailQueue.onStatusChange = launcherChanged
         sketchMode.onStatusChange = launcherChanged
-        mailQueue.currentName = { [weak self] name in self?.agentMail.shownName(name) }
-        mailQueue.write = { [weak self] peer, reference in
-            guard let self else { return }
-            mailWindow().open()
-            agentMail.write(to: peer, beginning: reference)
-        }
         mcp.sessionDirectories = { [weak self] in self?.claude.sessionDirectories ?? [] }
         transcripts.model = { [weak self] in self?.claude.model() }
         system.onVisibilityChange = { [weak self] visible in
@@ -187,7 +181,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
 
         claude.isVisible = { [weak self] in
-            self?.menuIsOpen == true || self?.mailPanel?.isInView == true || self?.agentsPanel?.isInView == true
+            self?.menuIsOpen == true || self?.agentsPanel?.isInView == true
         }
         claude.readingPause = { [weak self] in self?.readingPause ?? ScanPace.window }
         NotificationCenter.default.addObserver(
@@ -196,10 +190,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let window = (notification.object as? NSWindow).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {
                 guard let self, let window,
-                      window == self.agentsPanel.map(ObjectIdentifier.init) || window == self.mailPanel.map(ObjectIdentifier.init)
+                      window == self.agentsPanel.map(ObjectIdentifier.init)
                 else { return }
                 self.agentMail.setAgentsOpen(self.agentsPanel?.isInView == true)
-                self.agentMail.setPanelOpen(self.mailPanel?.isInView == true)
                 self.claude.visibilityChanged()
             }
         }
@@ -207,7 +200,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         claude.onChange = { [weak self] in
             guard let self else { return }
             let current = claude.model()
-            agentMail.setSection(current)
             transcripts.refreshWindow()
             if checklistPanelLoaded, checklistPanel.isVisible { checklistPanel.updateTitles(current.titlesByPeerName) }
             if self.agentsPanel?.isInView == true {
@@ -222,8 +214,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             updateLauncher()
             updateClaudeView(model: current)
         }
-        agentMail.onRosterStale = { [weak self] in self?.claude.rosterIsStale() }
-        agentMail.onRoster = { [weak self] peers in
+        agentMail.onStale = { [weak self] in self?.claude.rosterIsStale() }
+        agentMail.onChange = { [weak self] peers in
             self?.claude.setRoster(peers)
             if self?.checklistPanelLoaded == true {
                 self?.checklistPanel.updatePeers(peers)
@@ -233,14 +225,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             guard let self else { return }
             claude.setPendingQuestions(agentMail.questions.pendingAddresses)
         }
-        Task { await agentMail.questions.recoverSavedVotes() }
         claude.start()
         typing.start()
-        // An update restarts Vitals, which closes every window. Message agents comes back where it was, with
-        // what was begun in it.
-        if AgentMailPanel.wasLeftOpen(in: .standard) {
-            mailWindow().restoreIfLeftOpen(sinceLastKey: TypingWatch.secondsSinceKeyAnywhere())
-        }
         refresh()
         Task { [weak self] in
             while !Task.isCancelled {
@@ -538,47 +524,26 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// The window behind Messages is `AgentMailPanel`, which is built when it is first opened.
     private var messagesSlice: LauncherSlice {
         LauncherSlice(id: "messages") { [weak self] in
             LauncherEntry(id: "messages", name: "Message agents", caption: "Messages",
                           face: .symbol("bubble.left.and.bubble.right.fill"),
-                          status: self?.mailQueue.status ?? .mailQueue(.empty)) { [weak self] in self?.openMail() }
+                          status: self?.mailQueue.status ?? .mailQueue(.empty)) { PigeonDoor.open() }
         }
     }
 
-    private func openMail() {
-        RunLoop.main.perform(inModes: [.default]) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let window = self.mailWindow()
-                if window.isKeyWindow { return window.close() }
-                window.open()
-                self.claude.refreshSessions()
-            }
-        }
-    }
-
-    /// Message agents for one agent, with the text that keeps its cache warm. Only **Send** sends it.
+    /// Message agents for one agent, with the text that keeps its cache warm. Only **Send** there sends it.
     private func keepWarm(_ peer: AgentMailPeer) {
-        RunLoop.main.perform(inModes: [.default]) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.mailWindow().open()
-                self.agentMail.write(to: peer, beginning: AgentMailModel.keepWarm, whole: true, asksReply: false)
-                self.claude.refreshSessions()
-            }
-        }
+        PigeonDoor.open(ComposeRequest(to: peer.name, text: PigeonDoor.keepWarm, isWhole: true, asksReply: false))
     }
 
     /// The open lists of one project, for a warm agent that knows them. No cold one is suggested.
     private func handOver(_ handover: ChecklistHandover) {
         Task { [weak self] in
             let found = try? await self?.contacts.all(where: handover.knows)
-            guard let self else { return }
-            mailWindow().open()
-            agentMail.write(to: handover.agent(among: found ?? []), beginning: handover.message, whole: true,
-                            nobody: "No warm agent knows these lists, so nobody is ticked. Tick one, or paste the text into a new session.")
+            PigeonDoor.open(ComposeRequest(
+                to: handover.agent(among: found ?? [])?.name, text: handover.message, isWhole: true,
+                nobody: "No warm agent knows these lists, so nobody is ticked. Tick one, or paste the text into a new session."))
         }
     }
 
@@ -589,24 +554,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             guard let self else { return }
             let helper = help.agent(among: found ?? [])
             let title = helper.flatMap { self.claude.model().titlesByPeerName[$0.name] }.map { " (\($0))" } ?? ""
-            mailWindow().open()
-            agentMail.write(to: helper, beginning: help.message, whole: true, asksReply: false,
-                            nobody: "Whoever wrote this item is gone or cold, and no warm agent works in its folder. "
-                                + "Tick any agent, or paste the text into a new session.",
-                            note: helper.map { "After Send, go on in the chat of @\($0.messagingName)\(title)." })
+            PigeonDoor.open(ComposeRequest(
+                to: helper?.name, text: help.message, isWhole: true, asksReply: false,
+                nobody: "Whoever wrote this item is gone or cold, and no warm agent works in its folder. "
+                    + "Tick any agent, or paste the text into a new session.",
+                note: helper.map { "After Send, go on in the chat of @\($0.messagingName)\(title)." }))
         }
     }
 
-    private func mailWindow() -> AgentMailPanel {
-        if let mailPanel { return mailPanel }
-        let panel = AgentMailPanel(model: agentMail, mail: mailQueue.makeModel(), remembering: .standard)
-        panel.onClose = { [weak self] in self?.claude.scheduleCacheRelease() }
-        mailPanel = panel
-        return panel
-    }
-
     @objc private func quit() {
-        agentMail.keepDraft()
         clipboard.stop()
         clipboard.poll()
         Task {

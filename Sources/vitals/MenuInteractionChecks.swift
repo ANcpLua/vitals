@@ -24,7 +24,7 @@ enum MenuInteractionChecks {
         try checkFirstRunBurn()
         try checkServersAndTools()
         try XClipsPanelChecks.run()
-        try MailQueuePanelChecks.run()
+        try MailQueueButtonChecks.run()
         try CanariesPanelChecks.run()
     }
 

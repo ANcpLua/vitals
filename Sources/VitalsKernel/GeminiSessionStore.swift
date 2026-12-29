@@ -932,6 +932,22 @@ public enum GeminiSessionStore {
         return grouped
     }
 
+    /// The conversations that work for another one, in lower case. One read of agy's list, without any transcript.
+    public static func subagentIDs(home: GeminiHome = GeminiHome()) -> Set<String> {
+        guard FileManager.default.fileExists(atPath: home.summariesDatabaseURL.path) else { return [] }
+        return openSummariesDB(databaseURL: home.summariesDatabaseURL) { db -> Set<String>? in
+            var stmt: OpaquePointer?
+            let sql = "SELECT conversation_id FROM conversation_summaries WHERE nesting_depth > 0 OR parent_conversation_id <> ''"
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+            defer { sqlite3_finalize(stmt) }
+            var found: Set<String> = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let id = sqlite3_column_text(stmt, 0) { found.insert(String(cString: id).lowercased()) }
+            }
+            return found
+        } ?? []
+    }
+
     private static func openSummariesDB<T>(databaseURL: URL, _ body: (OpaquePointer) -> T?) -> T? {
         func run(path: String, flags: Int32, queryOnly: Bool) -> T? {
             var db: OpaquePointer?
