@@ -327,12 +327,12 @@ enum NotrufLogic {
     /// A sleeping Claude Code chat starts a turn when another Claude session writes to it, and only then
     /// (seen on 2026-12-29 with a chat of Claude.app, one second after the message). So one is started for that. It has
     /// no other tool, and the names it gets are cut to one line.
-    static func wakeArguments(_ sleeping: [MailChat], id: String) -> [String] {
+    static func wakeArguments(_ sleeping: [MailChat], id: String, call: String = "Alexander hat den Notruf ausgelöst.") -> [String] {
         let names = sleeping.map { chat in
             let name = sanitizeTSVField(chat.shown).replacingOccurrences(of: "\"", with: "'")
             return "\"" + name + (chat.ref.map { " [\($0)]" } ?? "") + "\""
         }
-        let text = "Notruf \(id): Alexander hat den Notruf ausgelöst. Deine Post von agent-mail sagt, was zu tun ist. "
+        let text = "Weckruf \(id): \(call) Deine Post von agent-mail sagt, was zu tun ist. "
             + "Antworte dort mit \\\"da\\\", nicht hier."
         return [
             "-p", "--model", "haiku", "--tools", "SendMessage,ListAgents", "--allowedTools", "SendMessage,ListAgents",
@@ -368,7 +368,7 @@ enum NotrufLogic {
             "Cloud-Chats: ihnen schreibt der Notruf nicht. Ihre Verbindung läuft über Pigeon weiter, auch ohne Vitals.",
             file,
             "",
-            input == .maus ? "Vitals wieder starten: Enter drücken oder doppelt in dieses Fenster klicken." : "Vitals wieder starten: notruf vitals",
+            input == .maus ? "Vitals wieder starten: Enter drücken oder doppelt in dieses Fenster klicken." : "Vitals wieder starten: sing vitals",
         ]
     }
 
@@ -1607,14 +1607,16 @@ enum TriggerEngine {
     ///
     /// Not with `agent-mail all --wake`: mail to everybody leaves out the one chat that no rule touches, without a word. On
     /// 2026-12-29 that was the chat Alexander sat before, and all others were awake within seven seconds.
-    /// - Parameter only: For a rehearsal, the addresses of the chats that take part.
-    static func wake(log: EventLog, agentMailPath: String, homeDirectory: String, message: String, only: Set<String>? = nil,
+    /// - Parameter among: Who is meant, for `sing`.
+    static func wake(log: EventLog, agentMailPath: String, homeDirectory: String, message: String,
+                     call: String = "Alexander hat den Notruf ausgelöst.", among: (MailChat) -> Bool = { _ in true },
                      seconds: Double = 60) -> WakeResult {
         let began = SystemClock.monotonicSeconds()
         var result = WakeResult()
         let list = SubprocessRunner.run(executable: agentMailPath, arguments: ["list", "--json"], timeoutSeconds: 10.0)
-        let chats = NotrufLogic.chats(list.stdout).filter { only?.contains($0.address) ?? true }
+        let chats = NotrufLogic.chats(list.stdout).filter(among)
         guard !chats.isEmpty else {
+            if !NotrufLogic.chats(list.stdout).isEmpty { return result }
             let words = String(decoding: list.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             result.problem = "agent-mail nennt keinen Chat" + (list.launchError ?? words.nilIfEmpty).map { ": \($0)" }.orEmpty
             log.append(step: "wecken", participant: "-", result: "fehler: \(result.problem.orEmpty)")
@@ -1644,7 +1646,7 @@ enum TriggerEngine {
         if !asleep.isEmpty {
             DispatchQueue.global(qos: .userInitiated).async {
                 let run = SubprocessRunner.run(executable: homeDirectory + "/.local/bin/claude",
-                                               arguments: NotrufLogic.wakeArguments(asleep, id: log.id), timeoutSeconds: 40.0)
+                                               arguments: NotrufLogic.wakeArguments(asleep, id: log.id, call: call), timeoutSeconds: 40.0)
                 let failure = run.launchError ?? (run.timedOut ? "zeitgrenze" : run.exitCode == 0 ? nil : "exit \(run.exitCode ?? -1)")
                 log.append(step: "wecken", participant: "-", result: failure.map { "Anstupsen misslang: \($0)" } ?? "\(asleep.count) schlafende angestupst")
                 nudged.withLock { $0 = failure }
@@ -1676,18 +1678,58 @@ enum TriggerEngine {
         return result
     }
 
-    /// The way of waking alone, for the chats named: nothing is ended, and nobody else hears of it.
-    static func rehearse(_ names: [String]) -> Int32 {
+    /// `sing`: the way of waking alone, for all that sleep, or for the chats named. Nothing is ended.
+    static func sing(_ names: [String], homeDirectory: String = SystemInspector.resolvedHomeDirectory(), seconds: Double = 60) -> Int32 {
         signal(SIGHUP, SIG_IGN)
-        let home = SystemInspector.resolvedHomeDirectory(), id = UUID().uuidString.lowercased()
-        let log = EventLog(id: id, path: "-", input: .terminal, startMonotonicNanos: SystemClock.monotonicNanos(), fd: -1, initialFailure: "Probe")
-        let message = "Notruf-Probe \(id)\nDas ist nur eine Probe. Bitte sofort mit \"da\" antworten und sonst nichts tun."
-        let result = wake(log: log, agentMailPath: home + "/.local/bin/agent-mail", homeDirectory: home, message: message,
-                          only: Set(names.map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 }))
-        printLine("Wach: \(result.awake.count). Rührt sich nicht: \((result.silent + result.working).joined(separator: ", ").nilIfEmpty ?? "niemand"). "
-            + "Nicht erreicht: \(result.missed.joined(separator: ", ").nilIfEmpty ?? "niemand").")
+        let id = UUID().uuidString.lowercased(), wanted = Set(names.map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 })
+        let log = EventLog(id: id, path: "-", input: .terminal, startMonotonicNanos: SystemClock.monotonicNanos(), fd: -1, initialFailure: "ohne Bericht")
+        let message = "Weckruf \(id)\nAlexander singt, damit alle aufwachen. Bitte sofort mit \"da\" antworten. Sonst ist nichts zu tun."
+        let result = wake(log: log, agentMailPath: homeDirectory + "/.local/bin/agent-mail", homeDirectory: homeDirectory, message: message,
+                          call: "Alexander singt, damit alle aufwachen.",
+                          among: { wanted.isEmpty ? $0.live != true : wanted.contains($0.address) || wanted.contains($0.shown) }, seconds: seconds)
+        if result == WakeResult() {
+            printLine(wanted.isEmpty ? "Es schläft keiner." : "Diesen Chat gibt es gerade nicht: \(names.joined(separator: ", "))")
+            return wanted.isEmpty ? 0 : 1
+        }
+        func line(_ word: String, _ list: [String]) { if !list.isEmpty { printLine("\(word): \(list.sorted().joined(separator: ", "))") } }
+        line("Wach", result.awake)
+        line("Arbeitet schon", result.working)
+        line("Rührt sich nicht", result.silent)
+        line("Nicht erreicht", result.missed)
         if let problem = result.problem { printLine("Problem: \(problem)") }
-        return result.silent.isEmpty && result.working.isEmpty && result.missed.isEmpty && !result.awake.isEmpty ? 0 : 1
+        return result.silent.isEmpty && result.missed.isEmpty ? 0 : 1
+    }
+}
+
+/// `sing` is the gentle name for the same program. It costs every chat a turn, so an agent does not start it by itself.
+enum Sing {
+    static let refusal = "Das singt nur, wenn Alexander es selbst tippt: /sing in Claude Code, oder sing im eigenen Terminal."
+
+    static func isAllowed(_ arguments: [String], environment: [String: String]) -> Bool {
+        let chats = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"]
+        return arguments.contains("--typed") || !chats.contains { environment[$0]?.isEmpty == false }
+    }
+
+    static func run(_ arguments: [String]) -> Int32 {
+        guard isAllowed(arguments, environment: ProcessInfo.processInfo.environment) else {
+            TriggerEngine.printLine(refusal, toStderr: true)
+            return 2
+        }
+        let words = arguments.filter { $0 != "--typed" }
+        switch words {
+        case ["loud"]:
+            signal(SIGHUP, SIG_IGN)
+            TriggerEngine.runTrigger(input: .terminal)
+            return 0
+        case ["vitals"]:
+            TriggerEngine.printLine(VitalsStart.run())
+            return 0
+        case let names where names.contains { $0.hasPrefix("-") }:
+            NotrufCLI.printHelp(toStderr: names != ["--help"] && names != ["-h"])
+            return names == ["--help"] || names == ["-h"] ? 0 : 2
+        default:
+            return TriggerEngine.sing(words)
+        }
     }
 }
 
@@ -2234,7 +2276,7 @@ enum SelfTest {
             let arguments = NotrufLogic.wakeArguments(sleeping, id: "nummer-1")
             guard let tools = arguments.firstIndex(of: "--tools"), arguments[tools + 1] == "SendMessage,ListAgents",
                   let text = arguments.last else { return false }
-            return text.contains("\"Entwurf 'neu' [b00001]\"") && text.contains("\"a [a00001]\"") && text.contains("Notruf nummer-1")
+            return text.contains("\"Entwurf 'neu' [b00001]\"") && text.contains("\"a [a00001]\"") && text.contains("Weckruf nummer-1: Alexander hat den Notruf ausgelöst.")
                 && !arguments.contains { $0.contains("bypass") || $0.contains("dangerously") }
         }
 
@@ -2262,9 +2304,25 @@ enum SelfTest {
             try program("claude", "#!/bin/sh\ncase \"$*\" in *'ruht [r1]'*) touch \"$(dirname \"$0\")/gestupst\" ;; esac\n")
             let log = EventLog(id: "n", path: "-", input: .terminal, startMonotonicNanos: 0, fd: -1, initialFailure: "Test")
             let result = TriggerEngine.wake(log: log, agentMailPath: folder.path + "/.local/bin/agent-mail", homeDirectory: folder.path, message: "x", seconds: 4)
-            let mailed = try String(contentsOf: folder.appendingPathComponent(".local/bin/post"), encoding: .utf8).split(separator: "\n").sorted()
+            // Whom agent-mail wrote to since the last look.
+            var seen = 0
+            func post() -> [String] {
+                let all = ((try? String(contentsOf: folder.appendingPathComponent(".local/bin/post"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+                defer { seen = all.count }
+                return Array(all.dropFirst(seen))
+            }
+            let mailed = post().sorted()
             return Set(result.awake) == ["Wach", "ruht", "leise"] && result.silent == ["stumm"] && result.working == ["eifrig"]
                 && result.missed == ["weg"] && mailed == ["eifrig", "leise", "ruht", "stumm", "wach"] && result.problem == nil
+                // `sing` writes to those that sleep, or to the one named. By now "leise" is awake.
+                && TriggerEngine.sing([], homeDirectory: folder.path, seconds: 1) == 1 && post().sorted() == ["ruht", "stumm", "wach"]
+                && TriggerEngine.sing(["@Wach"], homeDirectory: folder.path, seconds: 2) == 0 && post() == ["wach"]
+                && TriggerEngine.sing(["niemand"], homeDirectory: folder.path, seconds: 1) == 1 && post().isEmpty
+        }
+
+        check("sing: kein Agent fängt von selbst an") {
+            Sing.isAllowed([], environment: [:]) && Sing.isAllowed(["--typed", "loud"], environment: ["CLAUDECODE": "1"])
+                && !Sing.isAllowed(["loud"], environment: ["CLAUDECODE": "1"]) && !Sing.isAllowed([], environment: ["ANTIGRAVITY_CONVERSATION_ID": "x"])
         }
 
         check("agent-mail: Antworten gehören zu ihrer Frage") {
@@ -2382,7 +2440,10 @@ enum NotrufCLI {
           notruf wache       Beobachtet die Maus (3 s in einer unteren Ecke löst aus).
           notruf auslösen    Löst den Notruf sofort aus (auch: ausloesen).
           notruf vitals      Startet Vitals wieder, wenn es aus ist.
-          notruf probe NAME  Weckt zur Probe nur die genannten Chats. Beendet nichts.
+          sing               Weckt alle schlafenden Chats und zeigt, wer wach ist. Beendet nichts.
+          sing NAME ...      Weckt nur die genannten Chats.
+          sing loud          Der ganze Notruf, wie die Maus in der Ecke.
+          sing vitals        Startet Vitals wieder.
           notruf selftest    Prüft Auswahlregel, Sperre, Antwort-Leser und Ecke ohne Wirkung.
         """
         TriggerEngine.printLine(text, toStderr: toStderr)
@@ -2409,12 +2470,8 @@ enum NotrufCLI {
             signal(SIGHUP, SIG_IGN)
             TriggerEngine.runTrigger(input: .terminal)
             return 0
-        case "probe":
-            guard args.count > 2 else {
-                printHelp(toStderr: true)
-                return 2
-            }
-            return TriggerEngine.rehearse(Array(args.dropFirst(2)))
+        case "sing":
+            return Sing.run(Array(args.dropFirst(2)))
         case "vitals":
             guard args.count == 2 else {
                 printHelp(toStderr: true)

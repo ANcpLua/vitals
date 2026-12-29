@@ -39,6 +39,9 @@ cat > "$new/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 plutil -lint -s "$new/Contents/Info.plist"
+cp -R "$here/skill" "$new/Contents/Resources/skill"
+printf '#!/bin/bash\nexec "%s/Contents/Resources/notruf" sing "$@"\n' "$app" > "$new/Contents/Resources/sing"
+chmod 0755 "$new/Contents/Resources/sing"
 codesign --force --sign - "$new/Contents/Resources/notruf"
 codesign --force --sign - "$new"
 codesign --verify --strict "$new"
@@ -52,11 +55,16 @@ touch "$app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 echo "Installiert: $app"
 
-if [ "$(readlink "$icon" 2>/dev/null || true)" = "$app" ]; then
-    echo "Das Symbol liegt schon auf dem Schreibtisch."
-elif [ -e "$icon" ] || [ -L "$icon" ]; then
-    echo "Auf dem Schreibtisch liegt schon etwas mit dem Namen Notruf. Es bleibt, wie es ist."
-else
-    ln -s "$app" "$icon"
-    echo "Symbol auf dem Schreibtisch: $icon"
-fi
+lege() {  # ZIEL ORT NAME
+    if [ "$(readlink "$2" 2>/dev/null || true)" = "$1" ]; then
+        echo "$3 liegt schon da."
+    elif [ -e "$2" ] || [ -L "$2" ]; then
+        echo "Unter $2 liegt schon etwas anderes. Es bleibt, wie es ist."
+    else
+        ln -s "$1" "$2"
+        echo "$3: $2"
+    fi
+}
+lege "$app" "$icon" "Symbol auf dem Schreibtisch"
+lege "$app/Contents/Resources/sing" "$HOME/.local/bin/sing" "Befehl sing"
+lege "$app/Contents/Resources/skill" "$HOME/.claude/skills/sing" "/sing in Claude Code"

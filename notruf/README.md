@@ -53,6 +53,15 @@ Vitals bleibt aus, denn eines, das hängt, hängt vielleicht gleich wieder. Im F
 mit einem **Doppelklick** irgendwo im Fenster, für den Fall, dass die Tastatur nichts mehr annimmt. Von selbst startet es erst bei der
 nächsten Anmeldung. War das Fenster schon zu, bietet eine neue Wache dasselbe an, und im Terminal tut es `notruf vitals`.
 
-## Zur Probe
+## sing
 
-`notruf probe NAME ...` weckt nur die genannten Chats und beendet nichts.
+Derselbe Weg mit sanfterem Namen, für den Alltag (Alexander, 29.12.2026). `install.sh` legt den Befehl nach `~/.local/bin/sing` und `/sing` nach `~/.claude/skills/sing`.
+
+| Befehl | Was er tut |
+| --- | --- |
+| `sing` | weckt alle schlafenden Chats und zeigt, wer wach ist. Vitals bleibt an |
+| `sing NAME ...` | weckt nur die genannten |
+| `sing loud` | der ganze Notruf, wie die Maus in der Ecke |
+| `sing vitals` | startet Vitals wieder |
+
+Jeder Weckruf kostet jeden Chat einen Zug. Darum lädt Claude Code den Skill nur, wenn Alexander `/sing` tippt (`disable-model-invocation`), und in der Shell eines Chats verweigert `sing` ohne `--typed`. Das hält ein Versehen auf, keine Absicht. Der Skill liegt hier und nicht in `ANcpLua/claude-skills`: Er braucht diesen Mac, und claude.ai nimmt keinen Skill mit diesem Schlüssel an.
