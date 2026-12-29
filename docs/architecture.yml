@@ -196,7 +196,7 @@ features:
     name: Sketch
     caption: Sketch
     key: ⌃⇧S
-    window: SketchPadPanel, titled Sketch pad. Control+Option+H draws on the screen without it
+    window: SketchPadPanel, titled Sketch pad. Opening it switches drawing on the screen on. Control+Option+H does that without it
     files: [SketchPadPanel.swift, SketchMode.swift, SketchCommand.swift]
     cli: [sketch]
   canaries:

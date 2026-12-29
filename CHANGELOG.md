@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+- **Sketch draws at once again.** Since the sketch pad came on 2026-12-27, a press on **Sketch** only opened the pad, and the right mouse button drew on the screen after a second press on **Draw on screen**. Alexander could not draw because it had to be switched on first. Opening the pad, by the button or ⌃⇧S, now switches drawing on as well.
+  - **What stays.** Control+Option+H still draws without the pad. Closing the pad leaves drawing on with its strokes, and **Turn off** on the bar or Control+Option+H ends it. Vitals Sketch is unchanged, so its right from macOS stays.
+  - **Not proven yet:** the press on the installed app.
 - **Message agents is an app of its own.** On 2026-12-29 Vitals stood still with the keyboard for minutes, and Alexander could not use the one window that reaches the agents. The window is [Pigeon](https://github.com/ANcpLua/pigeon)'s now, with the mail between agents below it. It opens from Spotlight or the Dock while Vitals is off.
   - **In Vitals.** **Messages**, its key, **Message** on a card and **Do it with me** open Pigeon, with the agent ticked and the text begun. The button still counts the mail that nobody has read. Without Pigeon it says so. It no longer closes the window: Escape or ⌘W does.
   - **Kept.** A text that was begun, **Ignore all web agents**, the lock, the window's place, the queue and the archive.

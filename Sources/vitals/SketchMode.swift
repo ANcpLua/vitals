@@ -109,7 +109,7 @@ final class SketchMode: NSObject {
         super.init()
     }
 
-    /// The launcher button opens the pad, and says whether drawing on the screen is on.
+    /// The launcher button opens the pad and switches drawing on, and says whether drawing on the screen is on.
     static func slice(state: @escaping @MainActor () -> SketchState, press: @escaping @MainActor () -> Void) -> LauncherSlice {
         LauncherSlice(id: "sketch") {
             LauncherEntry(id: "sketch", name: "Sketch", caption: "Sketch", face: .symbol("pencil"),
@@ -117,12 +117,15 @@ final class SketchMode: NSObject {
         }
     }
 
-    /// The Sketch button in the Vitals menu.
+    /// The Sketch button in the Vitals menu. Opening the pad also switches drawing on the screen on, since pressing
+    /// Draw on screen first stood in Alexander's way (2026-12-29). Closing the pad leaves drawing as it is, with
+    /// the strokes that stand.
     func togglePad() {
         let pad = pad ?? SketchPadPanel(toggleDrawing: { [weak self] in self?.toggle() })
         self.pad = pad
-        pad.show(state)
         pad.toggle()
+        if pad.isVisible, state != .on { toggle() }
+        pad.show(state)
     }
 
     /// Control+Option+H, and Draw on screen on the pad.
