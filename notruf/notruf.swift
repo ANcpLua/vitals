@@ -101,6 +101,8 @@ struct MailChat: Decodable, Equatable, Sendable {
     var live: Bool?
     /// Since when its last turn is over, where agent-mail knows it.
     var idleSeconds: Double?
+    /// The session it runs in, the same as in the environment of its shell.
+    var session: String?
     /// The name Alexander sees, and the sign that tells two chats of the same name apart.
     let label: String?
     let ref: String?
@@ -312,7 +314,7 @@ enum NotrufLogic {
 
     static func chats(_ data: Data) -> [MailChat] {
         ((try? JSONDecoder().decode([MailChat].self, from: data)) ?? [])
-            .filter { $0.reachable == true && $0.harness != "human" && !$0.address.isEmpty }
+            .filter { $0.reachable == true && $0.harness != "human" && !$0.address.isEmpty && !($0.harness == "app" && $0.label == "notruf") }
             .sorted { $0.address < $1.address }
     }
 
@@ -1608,9 +1610,11 @@ enum TriggerEngine {
     /// Not with `agent-mail all --wake`: mail to everybody leaves out the one chat that no rule touches, without a word. On
     /// 2026-12-29 that was the chat Alexander sat before, and all others were awake within seven seconds.
     /// - Parameter among: Who is meant, for `sing`.
+    /// - Parameter patience: How long to wait for those that are in a turn. The call reaches them after their next step, and one
+    ///   that sings itself takes none before it is done: five chats that sing at once would wait for each other.
     static func wake(log: EventLog, agentMailPath: String, homeDirectory: String, message: String,
                      call: String = "Alexander hat den Notruf ausgelöst.", among: (MailChat) -> Bool = { _ in true },
-                     seconds: Double = 60) -> WakeResult {
+                     seconds: Double = 60, patience: Double = .infinity) -> WakeResult {
         let began = SystemClock.monotonicSeconds()
         var result = WakeResult()
         let list = SubprocessRunner.run(executable: agentMailPath, arguments: ["list", "--json"], timeoutSeconds: 10.0)
@@ -1656,7 +1660,7 @@ enum TriggerEngine {
         // Awake is who begins a turn or writes back. What the nudging Claude says about it counts for nothing: on 2026-12-29
         // it was misread. And an answer alone is too little: that evening a chat woke, read the call and chose not to answer.
         var open = asked
-        while !open.isEmpty, SystemClock.monotonicSeconds() - began < seconds {
+        while !open.isEmpty, SystemClock.monotonicSeconds() - began < (open.values.allSatisfy { $0.live == true } ? min(patience, seconds) : seconds) {
             let mail = SubprocessRunner.run(executable: agentMailPath, arguments: ["--app", "notruf", "read"], timeoutSeconds: 10.0)
             let now = SubprocessRunner.run(executable: agentMailPath, arguments: ["list", "--json"], timeoutSeconds: 10.0)
             let since = SystemClock.monotonicSeconds() - began
@@ -1678,22 +1682,28 @@ enum TriggerEngine {
         return result
     }
 
-    /// `sing`: the way of waking alone, for all that sleep, or for the chats named. Nothing is ended.
-    static func sing(_ names: [String], homeDirectory: String = SystemInspector.resolvedHomeDirectory(), seconds: Double = 60) -> Int32 {
+    /// `sing`: the way of waking alone, for all chats, or for those named. Nothing is ended.
+    ///
+    /// It calls those that work too: "ein notruf UNTERBRICHT ALLES" (Alexander, 2026-12-29, after five at once had left out whoever
+    /// was in a turn, without a word). Only the chat that sings is left out of a call to all.
+    static func sing(_ names: [String], homeDirectory: String = SystemInspector.resolvedHomeDirectory(), seconds: Double = 60,
+                     patience: Double = 10, own: Set<String> = Sing.ownSessions(ProcessInfo.processInfo.environment)) -> Int32 {
         signal(SIGHUP, SIG_IGN)
         let id = UUID().uuidString.lowercased(), wanted = Set(names.map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 })
         let log = EventLog(id: id, path: "-", input: .terminal, startMonotonicNanos: SystemClock.monotonicNanos(), fd: -1, initialFailure: "ohne Bericht")
-        let message = "Weckruf \(id)\nAlexander singt, damit alle aufwachen. Bitte sofort mit \"da\" antworten. Sonst ist nichts zu tun."
+        let message = "Weckruf \(id)\nAlexander singt, damit alle aufwachen. Bitte sofort mit \"da\" antworten, auch mitten in einer Arbeit, und dann damit weitermachen. Sonst ist nichts zu tun."
         let result = wake(log: log, agentMailPath: homeDirectory + "/.local/bin/agent-mail", homeDirectory: homeDirectory, message: message,
                           call: "Alexander singt, damit alle aufwachen.",
-                          among: { wanted.isEmpty ? $0.live != true : wanted.contains($0.address) || wanted.contains($0.shown) }, seconds: seconds)
+                          among: { chat in
+                              wanted.isEmpty ? chat.session.map { !own.contains($0) } ?? true : wanted.contains(chat.address) || wanted.contains(chat.shown)
+                          }, seconds: seconds, patience: patience)
         if result == WakeResult() {
-            printLine(wanted.isEmpty ? "Es schläft keiner." : "Diesen Chat gibt es gerade nicht: \(names.joined(separator: ", "))")
+            printLine(wanted.isEmpty ? "Außer diesem Chat ist keiner da." : "Diesen Chat gibt es gerade nicht: \(names.joined(separator: ", "))")
             return wanted.isEmpty ? 0 : 1
         }
         func line(_ word: String, _ list: [String]) { if !list.isEmpty { printLine("\(word): \(list.sorted().joined(separator: ", "))") } }
         line("Wach", result.awake)
-        line("Arbeitet schon", result.working)
+        line("Gerufen, arbeitet noch und liest es beim nächsten Schritt", result.working)
         line("Rührt sich nicht", result.silent)
         line("Nicht erreicht", result.missed)
         if let problem = result.problem { printLine("Problem: \(problem)") }
@@ -1704,6 +1714,11 @@ enum TriggerEngine {
 /// `sing` is the gentle name for the same program. It costs every chat a turn, so an agent does not start it by itself.
 enum Sing {
     static let refusal = "Das singt nur, wenn Alexander es selbst tippt: /sing in Claude Code, oder sing im eigenen Terminal."
+
+    /// The chat whose shell this is.
+    static func ownSessions(_ environment: [String: String]) -> Set<String> {
+        Set(["CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"].compactMap { environment[$0] }.filter { !$0.isEmpty })
+    }
 
     static func isAllowed(_ arguments: [String], environment: [String: String]) -> Bool {
         let chats = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"]
@@ -2290,12 +2305,12 @@ enum SelfTest {
                 try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
             }
             // "ruht" answers only after the nudge, "leise" wakes and does not answer, "stumm" sleeps on, "eifrig" works all the time,
-            // "weg" takes no mail.
+            // "weg" takes no mail, "selbst" is the chat that sings, and "notruf" is this program's own mailbox.
             try program("agent-mail", """
             #!/bin/sh
             d=$(dirname "$0")
             case "$*" in
-            "list --json") echo '[{"address":"wach","harness":"claude","reachable":true,"label":"Wach"},{"address":"ruht","harness":"claude","reachable":true,"parked":true,"ref":"r1"},{"address":"stumm","harness":"agy","reachable":true,"parked":true},{"address":"weg","harness":"claude","reachable":true},{"address":"fort","harness":"claude","reachable":false},{"address":"eifrig","harness":"claude","reachable":true,"live":true},{"address":"leise","harness":"claude","reachable":true,"live":'"$([ -s "$d/post" ] && echo true || echo false)"'}]' ;;
+            "list --json") echo '[{"address":"wach","harness":"claude","reachable":true,"label":"Wach"},{"address":"ruht","harness":"claude","reachable":true,"parked":true,"ref":"r1"},{"address":"stumm","harness":"agy","reachable":true,"parked":true},{"address":"weg","harness":"claude","reachable":true},{"address":"fort","harness":"claude","reachable":false},{"address":"eifrig","harness":"claude","reachable":true,"live":true},{"address":"selbst","harness":"claude","reachable":true,"live":true,"session":"s1"},{"address":"notruf-1","harness":"app","reachable":true,"live":true,"label":"notruf"},{"address":"leise","harness":"claude","reachable":true,"live":'"$([ -s "$d/post" ] && echo true || echo false)"'}]' ;;
             *"@weg "*) exit 1 ;;
             *" send "*) for w in "$@"; do case $w in @*) n=${w#@} ;; esac; done; echo "$n" >> "$d/post"; echo "{\\"requestID\\":\\"q-$n\\"}" ;;
             *" read") [ -e "$d/gestupst" ] && r=',{"in_reply_to":"q-ruht"}'; echo "[{\\"in_reply_to\\":\\"q-wach\\"}$r]" ;;
@@ -2312,12 +2327,23 @@ enum SelfTest {
                 return Array(all.dropFirst(seen))
             }
             let mailed = post().sorted()
-            return Set(result.awake) == ["Wach", "ruht", "leise"] && result.silent == ["stumm"] && result.working == ["eifrig"]
-                && result.missed == ["weg"] && mailed == ["eifrig", "leise", "ruht", "stumm", "wach"] && result.problem == nil
-                // `sing` writes to those that sleep, or to the one named. By now "leise" is awake.
-                && TriggerEngine.sing([], homeDirectory: folder.path, seconds: 1) == 1 && post().sorted() == ["ruht", "stumm", "wach"]
+            func busy() -> Bool {
+                let began = SystemClock.monotonicSeconds()
+                return TriggerEngine.sing(["eifrig"], homeDirectory: folder.path, seconds: 30, patience: 1) == 0 && SystemClock.monotonicSeconds() - began < 10
+            }
+            return Set(result.awake) == ["Wach", "ruht", "leise"] && result.silent == ["stumm"] && result.working.sorted() == ["eifrig", "selbst"]
+                && result.missed == ["weg"] && mailed == ["eifrig", "leise", "ruht", "selbst", "stumm", "wach"] && result.problem == nil
+                // `sing` writes to all but the chat that sings, also to those in a turn, or to the one named.
+                && TriggerEngine.sing([], homeDirectory: folder.path, seconds: 1, own: ["s1"]) == 1
+                && post().sorted() == ["eifrig", "leise", "ruht", "stumm", "wach"]
+                // It does not wait a minute for one that works.
+                && busy() && post() == ["eifrig"]
                 && TriggerEngine.sing(["@Wach"], homeDirectory: folder.path, seconds: 2) == 0 && post() == ["wach"]
                 && TriggerEngine.sing(["niemand"], homeDirectory: folder.path, seconds: 1) == 1 && post().isEmpty
+        }
+
+        check("sing: der Chat, in dem es läuft, ist bekannt") {
+            Sing.ownSessions(["CLAUDE_CODE_SESSION_ID": "x", "ANTIGRAVITY_CONVERSATION_ID": ""]) == ["x"] && Sing.ownSessions([:]).isEmpty
         }
 
         check("sing: kein Agent fängt von selbst an") {
@@ -2440,7 +2466,7 @@ enum NotrufCLI {
           notruf wache       Beobachtet die Maus (3 s in einer unteren Ecke löst aus).
           notruf auslösen    Löst den Notruf sofort aus (auch: ausloesen).
           notruf vitals      Startet Vitals wieder, wenn es aus ist.
-          sing               Weckt alle schlafenden Chats und zeigt, wer wach ist. Beendet nichts.
+          sing               Ruft alle Chats, auch die in einer Arbeit, und zeigt, wer wach ist. Beendet nichts.
           sing NAME ...      Weckt nur die genannten Chats.
           sing loud          Der ganze Notruf, wie die Maus in der Ecke.
           sing vitals        Startet Vitals wieder.

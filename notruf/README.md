@@ -23,7 +23,7 @@ Das fertige Programm liegt danach unter `.build/notruf`.
 1. Vergibt eine UUID und legt `~/Library/Application Support/Notruf/<zeit>-<nummer>.txt` an (Ordner `0700`, Datei `0600`). Läuft bereits ein Notruf (jünger als 60 s), hängt er nur eine Zeile `gehört dazu` an und tut nichts doppelt.
 2. Startet gleichzeitig mit dem Zustandsschnappschuss das Wecken:
    - Jeder erreichbare Chat auf dem Mac bekommt denselben festen Text einzeln, mit seinem Namen. Nicht über `agent-mail all --wake`: Post an alle lässt den einen Chat aus, den keine Regel anfasst, und sagt es nicht. Am 29.12.2026 war das der, vor dem Alexander saß.
-   - Chats, die keine Mail weckt, etwa die der Claude-App, stupst ein kurz gestartetes eigenes Claude an (`claude -p`, kleinstes Modell), das nur `SendMessage` benutzen darf. Das beginnt dort einen Zug, und der Chat findet die Post, am 29.12.2026 nach sechs bis sieben Sekunden. Ohne Internet, ohne Anmeldung oder bei erschöpftem Kontingent bleibt es bei der Post. Schlafende agy-Chats bekommen nur Post.
+   - Chats, die keine Mail weckt, etwa die der Claude-App, stupst ein kurz gestartetes eigenes Claude an (`claude -p`, kleinstes Modell), das nur `SendMessage` und `ListAgents` benutzen darf. Das beginnt dort einen Zug, und der Chat findet die Post, am 29.12.2026 nach sechs bis sieben Sekunden. Ohne Internet, ohne Anmeldung oder bei erschöpftem Kontingent bleibt es bei der Post. Schlafende agy-Chats bekommen nur Post.
    - Als wach gilt nur, wer danach einen Zug beginnt oder antwortet. Das Fenster nennt jeden in diesem Moment, eine Minute lang.
    - Cloud-Chats schreibt der Notruf nicht an. Ihre Verbindung zum Mac hält Pigeon, und sie läuft weiter, wenn Vitals beendet wird.
 3. Sichert höchstens 1 Sekunde lang Prozesse (über `libproc`), die vordere App (über `NSWorkspace`) und freien Plattenplatz. Programmargumente und Fenstertitel werden nicht gespeichert. Ein Schreibfehler hält weder das Wecken noch das Beenden auf.
@@ -51,7 +51,7 @@ Tabs und Zeilenumbrüche in Werten werden durch Leerzeichen ersetzt, damit jedes
 
 Vitals bleibt aus, denn eines, das hängt, hängt vielleicht gleich wieder. Im Fenster der Wache startet es wieder mit **Enter** oder
 mit einem **Doppelklick** irgendwo im Fenster, für den Fall, dass die Tastatur nichts mehr annimmt. Von selbst startet es erst bei der
-nächsten Anmeldung. War das Fenster schon zu, bietet eine neue Wache dasselbe an, und im Terminal tut es `notruf vitals`.
+nächsten Anmeldung. War das Fenster schon zu, bietet eine neue Wache dasselbe an, und im Terminal tut es `sing vitals`.
 
 ## sing
 
@@ -59,9 +59,11 @@ Derselbe Weg mit sanfterem Namen, für den Alltag (Alexander, 29.12.2026). `inst
 
 | Befehl | Was er tut |
 | --- | --- |
-| `sing` | weckt alle schlafenden Chats und zeigt, wer wach ist. Vitals bleibt an |
-| `sing NAME ...` | weckt nur die genannten |
+| `sing` | ruft alle Chats auf dem Mac, auch die mitten in einer Arbeit, und zeigt, wer wach ist. Vitals bleibt an |
+| `sing NAME ...` | ruft nur die genannten |
 | `sing loud` | der ganze Notruf, wie die Maus in der Ecke |
 | `sing vitals` | startet Vitals wieder |
+
+Seit dem 29.12.2026 überspringt `sing` arbeitende Chats nicht mehr („ein notruf UNTERBRICHT ALLES“, Alexander). Ohne Namen lässt es nur den Chat aus, in dem es läuft, erkannt an seiner Sitzung; `sing NAME` und `sing loud` lassen auch den nicht aus. Ein Claude-Code-Chat, der arbeitet, liest den Ruf nach seinem nächsten Tool-Schritt und macht danach weiter. Ein laufender Befehl wird nicht abgebrochen. `sing` wartet bis zu 60 Sekunden, solange ein Chat fehlt, der beim Ruf nicht gearbeitet hat. Fehlen nur noch arbeitende, hört es auf, sobald seit dem Start zehn Sekunden um sind, und nennt sie als gerufen: Wer selbst gerade singt, kann so lange nicht antworten.
 
 Jeder Weckruf kostet jeden Chat einen Zug. Darum lädt Claude Code den Skill nur, wenn Alexander `/sing` tippt (`disable-model-invocation`), und in der Shell eines Chats verweigert `sing` ohne `--typed`. Das hält ein Versehen auf, keine Absicht. Der Skill liegt hier und nicht in `ANcpLua/claude-skills`: Er braucht diesen Mac, und claude.ai nimmt keinen Skill mit diesem Schlüssel an.
