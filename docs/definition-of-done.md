@@ -20,7 +20,7 @@ Set by Alexander on 2026-12-24. It holds for every change to Vitals, whoever mak
 | Part | What it does |
 | --- | --- |
 | [core/rule](../core/rule/include/vitals_core.h) | decides, in pure functions: no clock, no file, no process |
-| [core/guard](../core/guard/main.c) | a process that belongs to root adds up what Vitals costs and pauses what exceeds it |
+| [core/guard](../core/guard/main.c) | a process that belongs to root adds up what Vitals costs, pauses helpers that exceed it, tells the menu bar to slow down and ends it in an emergency |
 | [core/host](../core/host/main.c) | asks the adapters, one at a time, and stops them in between |
 | [core/rule/seal.cpp](../core/rule/seal.cpp) | makes the compiler refuse a changed core |
 
@@ -36,15 +36,19 @@ none can empty another's:
 Together that is at most 10.6 s + 3 % of 600 s = 28.6 s in any ten minutes, of the 30 s that 5 % are. What one
 group does not need flows on to the next, from the adapters to the windows to the menu bar, and an empty menu bar
 also gets what the windows hold above half their purse. The rest is for what one look overlooks, and the guard looks again before all cores together could use up what is left of the 30 s. In
-`core/test/check.c` the worst ten minutes come to 4.89 %, those of helpers that no pause reaches.
+`core/test/check.c` the worst ten minutes come to 4.88 % as long as the menu bar keeps to its purse.
 
 The sizes are there for use. On 2026-12-28 some seconds of scrolling and a menu that opened cost 6.9 s within a
 minute, at 2.1 % over ten minutes. With the 4 s that the menu bar had until then, the guard would have paused it.
 
 1. Below half a purse Vitals is told to slow itself down and to show it (`/var/run/vitals-guard.state`).
-2. When a purse is empty the guard pauses the most expensive window first. The menu bar is paused only when it
-   is the menu bar itself that costs too much, or the helpers it starts one after the other. It then goes on in
-   short steps while it pays, so it still answers.
+2. **The menu bar is never paused (since 2026-12-29).** It has the menu and every window. That night the guard held it
+   while it had the keyboard, and Alexander could not type in any app. When its purse is empty it is told to slow
+   down, and it goes on. What the guard pauses are the helpers without a window that it starts, the most expensive first.
+   In an emergency, when all of Vitals has used 60 s in ten minutes (10 %), the menu bar is ended with everything it
+   started. launchd starts it again, and it is ended again until the ten minutes hold less, so Vitals can be away for up
+   to ten minutes. A program that has ended gives the keyboard back. So 5 % stays the limit that Vitals has to
+   keep, busy use can pass it for some minutes, and a program that runs wild comes to 13 % at most.
 3. A window that spends all it gets for two minutes is ended with everything it started. So is one that works on
    although it is held, because somebody lets it go on. What a menu bar leaves behind when it ends is measured and
    held as before, until it ends too. No window is ended for what helpers of the menu bar have used.

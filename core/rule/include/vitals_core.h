@@ -34,7 +34,11 @@ enum {
  * of Vitals can use at most all sizes + all rates * T, plus what one look overlooks: 10.6 s + 3 % of 600 s
  * = 28.6 s. The rest of the promised 30 s is for that, and the guard looks again before all cores together
  * could use more than what is left of the 30 s. The sizes are for use, which comes in bursts: seconds of
- * scrolling and a menu that opens cost 6.9 s within a minute, at 2.1 % over ten minutes (2026-12-28). */
+ * scrolling and a menu that opens cost 6.9 s within a minute, at 2.1 % over ten minutes (2026-12-28).
+ *
+ * The menu bar is never held. It has the menu and every window, and one that stands still keeps the keyboard of the
+ * whole Mac: on 2026-12-29 Alexander could not type in any app for that. An empty purse only makes it slow, so its
+ * use can go beyond the promise for a while. What bounds it is the emergency below. */
 typedef enum { VC_ADAPTERS = 0, VC_WINDOWS = 1, VC_MENU_BAR = 2, VC_GROUPS = 3 } vc_group;
 #define VC_ADAPTERS_RATE_PPM INT64_C(8000)
 #define VC_ADAPTERS_PURSE_US INT64_C(2400000)
@@ -45,12 +49,14 @@ typedef enum { VC_ADAPTERS = 0, VC_WINDOWS = 1, VC_MENU_BAR = 2, VC_GROUPS = 3 }
 /* A paused group continues once this much is saved. Small on purpose, so that even a throttled Vitals
  * moves every three seconds. */
 #define VC_RESUME_US INT64_C(36000)
-/* A menu bar in debt, as after one expensive second, does not stand still until all of it is paid. It
- * runs for this long each time it has saved half as much again, so it answers and the debt shrinks. */
+/* What an empty menu bar borrows from the windows, and the shortest wait between two looks at a guest. */
 #define VC_SLICE_US INT64_C(24000)
 #define VC_NAP_US INT64_C(20000)            /* the guard never looks more often than this */
-/* A window that goes on spending all it gets is ended after this time. One that only pays for what is
- * over is not, and the menu bar is never ended for CPU. */
+/* All of Vitals used this much in ten minutes, twice the promise: that is no use any more but a program that runs
+ * wild. The menu bar is ended with everything it started, and again each time launchd starts it, until the ten
+ * minutes hold less. With those starts it comes to 13 % at most. One that has ended gives the keyboard back. */
+#define VC_EMERGENCY_US INT64_C(60000000)
+/* A window that goes on spending all it gets is ended after this time. One that only pays for what is over is not. */
 #define VC_END_AFTER_US INT64_C(120000000)
 
 #define VC_RAM_SOFT_BYTES INT64_C(400000000)
@@ -78,7 +84,7 @@ typedef struct {
 typedef enum {
     VC_RUN = 0,               /* within budget */
     VC_SLOW = 1,              /* less than half is left: the app refreshes less and says so */
-    VC_PAUSE = 2,             /* empty: do not run until the purse has filled again */
+    VC_PAUSE = 2,             /* empty: do not run until the purse has filled again; never the menu bar */
     VC_END = 3,               /* end the most expensive one; for the menu bar: restart it */
 } vc_action;
 
