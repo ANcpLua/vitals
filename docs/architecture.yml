@@ -103,9 +103,10 @@ features:
     caption: Hosted
     key: ⌃⇧H
     shows: a pill with a word in place of the caption
-    pill: [RELAY OFF, RELAY …, RELAY ON, RELAY SETUP]
+    pill: [RELAY OFF, RELAY …, RELAY ON, RELAY SETUP, RELAY DOWN]
     window: MenuListPanel
-    files: [HostedAgentsMenu.swift, HostedAgentsControl.swift, HostedAgentsLink.swift, HostedAgentsProtocol.swift, HostedRules.swift]
+    files: [HostedAgentsMenu.swift]
+    program: Pigeon (github.com/ANcpLua/pigeon), which holds the link and runs without Vitals
   system:
     name: System
     caption: System
@@ -176,7 +177,7 @@ features:
     caption: Messages
     key: ⌃⇧M
     window: AgentMailPanel
-    files: [AgentMailPanel.swift, MailQueuePanel.swift, AgentMailBridge.swift, AgentMailObservation.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift, MailRetractCenter.swift, MailContactReader.swift, MailQueueCommand.swift]
+    files: [AgentMailPanel.swift, MailQueuePanel.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift, MailRemover.swift, MailContactReader.swift, MailQueueCommand.swift]
     cli: [poll-status, human-key, mail-queue]
   transcripts:
     name: Transcripts
@@ -542,6 +543,7 @@ actions:
     not: ["Off"]
     uses:
       - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Turn off" : "Turn on"'}
+      - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Start the link"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Turn off"'}
 
   start_stop:
@@ -804,6 +806,7 @@ places:
       human-key: the handle of the key that signs Alexander's messages
       last-key: when a key last went to a Vitals window
       sketch.sock: the connection to the Sketch program
+  link_data: {path: ~/Library/Application Support/Pigeon/, holds: "the switch (`on`), the state and the lock of the one link to the relay", written_by: Pigeon. Vitals reads it and turns the switch}
   adapter_data: {path: ~/Library/Caches, why: a file changed inside the app makes the Mac build Vitals again, rule: adapters/README.md}
   credentials: {path: ~/.config/vitals/}
   removed_checklist_items: {path: ~/Downloads/vitalschecklist/}

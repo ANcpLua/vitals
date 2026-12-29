@@ -31,7 +31,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 
 | Button | Opens | Shows while closed |
 | --- | --- | --- |
-| **RELAY ON** pill | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up |
+| **RELAY ON** pill | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up, not running |
 | Pressure pill (**GREEN**, **YELLOW**, **RED**) | System: CPU, memory and disk, the top processes with 60 s of history, the network switch | memory pressure |
 | Placement | the hotspot placement window | nothing; it measures only while open |
 | Checklists | Progress checklists | how many lists are open |
@@ -413,7 +413,10 @@ In the terminal, `vitals gemini [--usage]` lists detected `agy` and `gemini.app`
 
 ## Hosted agents
 
-Vitals can open an outbound WebSocket to a hosted agents relay you run. The
+[Pigeon](https://github.com/ANcpLua/pigeon) holds an outbound WebSocket to a hosted agents relay you run. It is a program of its own since
+2026-12-29, started by launchd, so mail and checklists reach the cloud also while Vitals is off. That morning
+Vitals was ended and took every cloud chat's mail with it. Vitals shows the link and turns its switch. Where this
+section says Vitals sends, takes or refuses something over the link, Pigeon does it. The
 relay mirrors checklist contents and the agent-mail roster. Only what changed goes out: Vitals names every list with a short tag, the relay asks
 for those it lacks, and after that a changed list travels alone. Vitals commits
 checklist edits locally and runs mail through the installed `agent-mail` with
@@ -470,8 +473,9 @@ Add a file entry named **Agents Relay Link Token** in the [local key registry](d
 and point it at an owner-only token file. **Hosted agents** is off by default.
 Press the **RELAY** pill, the first button of the menu, and choose **Turn on** or
 **Turn off** in the window to change the link immediately. The pill is grey while off, amber
-while connecting, green when connected and red when the link token is missing. The window shows **Not set up**, **Off**,
-**Connecting**, or the time the relay connected. Turning the link off hides the
+while connecting, green when connected and red when the link token is missing or Pigeon does not run. The window shows **Not set up**, **Off**,
+**Connecting**, **Not running** with **Start the link**, or the time the relay connected. `pigeon state` prints the same,
+and `pigeon on` and `pigeon off` turn the switch. Turning the link off hides the
 relay's checklist mirror at once, which the relay clears ten minutes later, and cancels pending mail waits; the relay keeps the last roster
 and the two instruction files in its database and marks them with their time.
 After a network change Vitals pings the relay and reconnects only when no pong
@@ -484,11 +488,10 @@ still holds it. The button is a convenience, not a lock: processes running as yo
 macOS user can read that file as well. **Turn off** is what keeps the relay away from this
 Mac. A new passphrase only affects new logins.
 
-The default URL is `wss://agents.otel.cc/link`. For local testing, set
-`HostedAgentsURL` to a loopback WebSocket URL and reopen the menu to load it.
+The default URL is `wss://agents.otel.cc/link`. For local testing, run Pigeon's link with another one:
 
 ```sh
-defaults write dev.ancplua.vitals HostedAgentsURL -string 'ws://127.0.0.1:8080/link'
+PIGEON_URL='ws://127.0.0.1:8080/link' pigeon link
 ```
 
 A hosted chat can call `mail_wait` to wait for inbox records for up to 25 seconds

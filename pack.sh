@@ -170,7 +170,7 @@ pack() (
         else
             echo 'left out  the checks that open windows: CI runs them, VITALS_WINDOW_CHECKS=yes runs them here'
         fi
-        "$app/Contents/MacOS/vitals" hosted-agents-selftest
+        "$app/Contents/MacOS/vitals" checklist-events-selftest
     fi
     if [[ -n $output ]]; then
         publish_bundle "$app" "$output/Vitals.app"

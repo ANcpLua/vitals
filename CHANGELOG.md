@@ -2,6 +2,12 @@
 
 ## 2026-12-29
 
+- **The link to the cloud runs without Vitals.** On 2026-12-29 at 06:43 the emergency trigger ended Vitals, and with it went the mail to and from every cloud chat until Vitals was back three minutes later. The link is a program of its own now, [Pigeon](https://github.com/ANcpLua/pigeon). Launchd starts it and starts it again.
+  - **In Vitals.** The **RELAY** pill, the window and its switch are where they were. They read a file that Pigeon writes. When it does not run, the pill says **RELAY DOWN** and the window has **Start the link**.
+  - **Taking mail back** from a web chat goes through a file too: the window writes the question, the link the relay's answer.
+  - **Never two.** A second Pigeon finds the place taken and ends.
+  - **Vitals sees its end.** A Pigeon that crashes says nothing any more, so Vitals follows the process. The pill changes at once, and **Remove** for mail to a web chat is refused until a link is back.
+  - **Checks.** `pigeon selftest` holds what `hosted-agents-selftest` held, the switch and that a second link gets no place. The run against the real relay (`relay.yml`) moved there too. `selftest` follows the state of a program that ends, and has two sides change the file of retracted mail 40 times at once.
 - **X Clips saves on the Desktop**, in `~/Desktop/x-clips`, in place of `~/RiderProjects/x-clips`. Alexander asked for it and had already moved the folder there, with its Git repository and the videos that Git leaves out. Vitals moves nothing itself.
   - **What that costs.** macOS asks whether Vitals may use the Desktop when the window first opens after an install or update, as it does for Downloads, because Vitals is signed ad hoc. The question says what the folder is for.
   - **Checks.** `selftest` holds the folder.

@@ -701,6 +701,7 @@ do {
     await runAdapterChecks()
     try await runAgentMailChecks()
     await runMailRemovalChecks()
+    await runMailLinkChecks()
     await runHumanSignatureChecks()
     try await runXClipChecks()
 }

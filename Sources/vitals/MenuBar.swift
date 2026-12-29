@@ -229,7 +229,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self?.checklistPanel.updatePeers(peers)
             }
         }
-        hostedAgents.control.refresh()
         agentMail.questions.onPendingChange = { [weak self] in
             guard let self else { return }
             claude.setPendingQuestions(agentMail.questions.pendingAddresses)
@@ -266,7 +265,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard !menuIsOpen else { return }
-        hostedAgents.control.refresh()
+        hostedAgents.refresh()
         credentials.refresh(opened: .menu, slowed: claude.isSlowed)
         mailQueue.refresh()
         mcpDirectories = claude.sessionDirectories
@@ -608,7 +607,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func quit() {
         agentMail.keepDraft()
-        hostedAgents.control.stop()
         clipboard.stop()
         clipboard.poll()
         Task {

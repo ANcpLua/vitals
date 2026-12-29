@@ -742,14 +742,18 @@ enum MailQueuePanelChecks {
         }
 
         @MainActor final class Record {
-            var woke = 0
             var failed: MailRemoval.Outcome?
             var told: [String] = []
         }
         let record = Record()
         let waiting = MailRetractionStore(url: root.appendingPathComponent("mail-retractions.json"))
-        let center = MailRetractCenter(store: waiting)
-        center.wakeLink = { record.woke += 1 }
+        // Stands for the program that holds the link to the relay.
+        let folder = MailLinkFolder(url: root.appendingPathComponent("link"))
+        guard let held = try folder.hold() else { throw CommandError.failure("The invented link found its place taken.") }
+        defer { try? held.close() }
+        func linkSays(retract: Bool) throws { try folder.save(MailLinkState(phase: .connected, takesRetract: retract)) }
+        try linkSays(retract: false)
+        let center = MailRetractCenter(store: waiting, link: folder)
         let remover = MailRemover(mail: AgentMailClient(executable: helper, state: root), center: center)
         // The roster knows a living chat under the name the chat that ended had. The archive must
         // not ask it: the mail was for the one that is gone.
@@ -894,14 +898,15 @@ enum MailQueuePanelChecks {
         }
 
         // Mail to a web chat needs a relay that takes it back. Then agent-mail holds it, the
-        // question is kept in a file and the link is woken; the relay's answer ends it.
+        // question is kept in a file, where the link finds it; the relay's answer ends it.
         let hosted = try mail(.atRelay, hosted: true)
         model.selection = hosted.id
         model.remove(hosted)
         guard case .refused = model.removalOffer(for: hosted), model.removalBusy == nil else {
             throw CommandError.failure("Mail to a web chat offers Remove without a relay that takes it back.")
         }
-        center.linkSaid(retract: true)
+        try linkSays(retract: true)
+        try wait("the link's word that its relay takes mail back") { center.relayTakesRetract }
         guard model.removalOffer(for: hosted) == .offered else {
             throw CommandError.failure("Mail to a web chat does not offer Remove while the relay takes it back.")
         }
@@ -909,11 +914,12 @@ enum MailQueuePanelChecks {
         try wait("agent-mail's answer for mail to a web chat") { model.removalOutcome(for: hosted) == .underway && model.removalBusy == nil }
         try wait("the mail showing as being removed") { model.queue.mails.first(where: { $0.id == hosted.id })?.place == .removing }
         let chat = String(hosted.recipientID.dropFirst("cloud:".count))
-        guard center.underway.map(\.key) == [hosted.messageID], center.underway.first?.chat == chat, record.woke == 1,
+        guard center.underway.map(\.key) == [hosted.messageID], center.underway.first?.chat == chat, waiting.load() == center.underway,
               model.removalOffer(for: hosted) == .underway, MailRetractCenter(store: waiting).underwayKeys == [hosted.messageID] else {
             throw CommandError.failure("A mail to a web chat that was taken back is not kept for the relay: \(center.underway).")
         }
-        center.linkSaid(retract: false)
+        try linkSays(retract: false)
+        try wait("the link's word that its relay is gone") { !center.relayTakesRetract }
         guard model.removalOffer(for: hosted) == .underway else {
             throw CommandError.failure("A lost link forgot that a mail is being removed.")
         }
@@ -926,7 +932,8 @@ enum MailQueuePanelChecks {
         guard model.queue.mails.first(where: { $0.id == hosted.id })?.place == .removing else {
             throw CommandError.failure("The mail to a web chat stopped being shown as being removed before the relay answered.")
         }
-        center.answered(key: hosted.messageID, status: .read)
+        try waiting.update { $0[0].answer = .init(status: .read, at: Date()) }
+        try wait("the relay's answer in the file") { center.underway.isEmpty }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         guard model.queue.mails.first(where: { $0.id == hosted.id })?.place == .removing else {
             throw CommandError.failure("A covered mail queue window read its store on the relay's answer.")
@@ -1053,8 +1060,11 @@ enum MailQueuePanelChecks {
         // Numbered chats, as a store of today has them, so the pictures show both names.
         let url = try MailQueueFixture.write(to: root, numbered: true)
         // A remover of its own: nothing runs agent-mail here, and no relay link knows this center.
-        let center = MailRetractCenter(store: MailRetractionStore(url: root.appendingPathComponent("mail-retractions.json")))
-        center.linkSaid(retract: true)
+        let folder = MailLinkFolder(url: root.appendingPathComponent("link"))
+        let held = try folder.hold()
+        defer { try? held?.close() }
+        try folder.save(MailLinkState(phase: .connected, takesRetract: true))
+        let center = MailRetractCenter(store: MailRetractionStore(url: root.appendingPathComponent("mail-retractions.json")), link: folder)
         let remover = MailRemover(mail: AgentMailClient(executable: root.appendingPathComponent("absent"), state: root),
                                   center: center)
         // Preferences of its own: the picture of a locked window must not lock Alexander's.
