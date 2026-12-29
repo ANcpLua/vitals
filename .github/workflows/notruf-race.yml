@@ -8,12 +8,16 @@ permissions:
   contents: read
 jobs:
   race:
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [rest, load]
     runs-on: xcode-27
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: clang -std=c11 -O2 -Wall -Wextra -Werror notruf-race/race.c -lsqlite3 -o race
-      - run: |
+      - shell: bash
+        run: |
           { sw_vers; sysctl -n machdep.cpu.brand_string; } | tee -a "$GITHUB_STEP_SUMMARY"
-          ./race rest | tee -a "$GITHUB_STEP_SUMMARY"
-          ./race load | tee -a "$GITHUB_STEP_SUMMARY"
+          ./race ${{ matrix.state }} | tee -a "$GITHUB_STEP_SUMMARY"

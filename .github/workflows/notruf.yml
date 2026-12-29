@@ -1,0 +1,16 @@
+name: notruf
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['notruf/**', '.github/workflows/notruf.yml']
+permissions:
+  contents: read
+jobs:
+  notruf:
+    runs-on: xcode-27
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: ./notruf/build.sh
+      - run: .build/notruf selftest
+      - run: ./notruf/probe.sh

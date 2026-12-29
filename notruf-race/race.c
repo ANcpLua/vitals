@@ -34,7 +34,7 @@ typedef struct { uint32_t round; uint8_t body[252]; } message;
 typedef struct {
     _Alignas(128) _Atomic uint64_t futex;
     _Alignas(128) _Atomic uint64_t signalled;
-    _Atomic uint32_t ready, wrong;
+    _Atomic uint32_t ready, started[WAYS], wrong;
     message by_futex[ROUNDS], by_signal[ROUNDS];
     uint64_t sent[WAYS][ROUNDS];
     _Atomic uint64_t got[WAYS][ROUNDS][RECEIVERS];
@@ -67,6 +67,8 @@ static void got(int way, int me, const message *m) {
     atomic_compare_exchange_strong(&b->got[way][m->round][me], &none, now);
 }
 
+static void here(int way) { atomic_fetch_add(&b->started[way], 1); atomic_fetch_add(&b->ready, 1); }
+
 static void drain(int way, int me, int file, off_t *at) {
     message m;
     while (pread(file, &m, sizeof m, *at) == sizeof m) { got(way, me, &m); *at += sizeof m; }
@@ -86,7 +88,7 @@ static void receive(int way, int me) {
     uint64_t seen = 0;
     const int file = way == KQUEUE || way == NOTIFY ? open(files[way], O_RDONLY) : -1;
     if (way == FUTEX) {
-        atomic_fetch_add(&b->ready, 1);
+        here(way);
         for (;;) {
             const uint64_t there = atomic_load_explicit(&b->futex, memory_order_acquire);
             while (seen < there) got(way, me, &b->by_futex[seen++]);
@@ -97,23 +99,23 @@ static void receive(int way, int me) {
         struct kevent change, event;
         EV_SET(&change, file, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE | NOTE_EXTEND, 0, 0);
         if (kevent(queue, &change, 1, 0, 0, 0) < 0) _exit(1);
-        atomic_fetch_add(&b->ready, 1);
+        here(way);
         for (;;) { drain(way, me, file, &at); kevent(queue, 0, 0, &event, 1, 0); }
     } else if (way == SOCKET) {
         message m;
-        atomic_fetch_add(&b->ready, 1);
+        here(way);
         for (;;) if (recv(sockets[me][1], &m, sizeof m, 0) == sizeof m) got(way, me, &m);
     } else if (way == NOTIFY) {
         int pipe_end, token, which;
         if (notify_register_file_descriptor(topic, &pipe_end, 0, &token) != NOTIFY_STATUS_OK) _exit(1);
-        atomic_fetch_add(&b->ready, 1);
+        here(way);
         for (;;) { drain(way, me, file, &at); (void)!read(pipe_end, &which, sizeof which); }
     } else if (way == SIGNAL) {
         sigset_t set;
         int which;
         sigemptyset(&set);
         sigaddset(&set, SIGUSR2);
-        atomic_fetch_add(&b->ready, 1);
+        here(way);
         for (;;) {
             const uint64_t there = atomic_load_explicit(&b->signalled, memory_order_acquire);
             while (seen < there) got(way, me, &b->by_signal[seen++]);
@@ -124,7 +126,7 @@ static void receive(int way, int me) {
         sqlite3_stmt *ask;
         if (sqlite3_prepare_v2(db, "SELECT n, body FROM mail WHERE n > ? ORDER BY n", -1, &ask, 0) != SQLITE_OK) _exit(1);
         usleep((useconds_t)(2000000 / RECEIVERS * me));
-        atomic_fetch_add(&b->ready, 1);
+        here(way);
         for (;;) {
             sqlite3_bind_int64(ask, 1, (sqlite3_int64)seen);
             while (sqlite3_step(ask) == SQLITE_ROW) {
@@ -203,15 +205,38 @@ static void burn(bool disk) {
     }
 }
 
+/* By name, because a receiver of notify needs a program of its own: libnotify does not work after a bare fork. */
+static void share(bool create) {
+    char name[32];
+    snprintf(name, sizeof name, "/race.%s", strrchr(folder, '.') + 1);
+    const int file = shm_open(name, create ? O_RDWR | O_CREAT | O_EXCL : O_RDWR, 0600);
+    if (file < 0 || (create && ftruncate(file, sizeof *b))) die("shm_open");
+    b = mmap(0, sizeof *b, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+    if (b == MAP_FAILED) die("mmap");
+    close(file);
+}
+
+static void unshare(void) {
+    char name[32];
+    snprintf(name, sizeof name, "/race.%s", strrchr(folder, '.') + 1);
+    shm_unlink(name);
+}
+
 int main(int count, char **arguments) {
+    if (count == 5 && !strcmp(arguments[1], "notified")) {
+        strlcpy(folder, arguments[2], sizeof folder);
+        strlcpy(topic, arguments[3], sizeof topic);
+        snprintf(files[NOTIFY], sizeof files[NOTIFY], "%s/%d", folder, NOTIFY);
+        share(false);
+        receive(NOTIFY, atoi(arguments[4]));
+    }
     const char *ci = getenv("CI");
     if (!ci || strcmp(ci, "true")) { fprintf(stderr, "race: only in CI, it loads the machine\n"); return 2; }
     const bool loaded = count > 1 && !strcmp(arguments[1], "load");
     if (!mkdtemp(folder)) die("mkdtemp");
     snprintf(topic, sizeof topic, "dev.ancplua.notruf-race.%d", getpid());
     for (int way = 0; way < WAYS; way++) snprintf(files[way], sizeof files[way], "%s/%d", folder, way);
-    b = mmap(0, sizeof *b, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
-    if (b == MAP_FAILED) die("mmap");
+    share(true);
     out[KQUEUE] = open(files[KQUEUE], O_WRONLY | O_CREAT | O_APPEND, 0600);
     out[NOTIFY] = open(files[NOTIFY], O_WRONLY | O_CREAT | O_APPEND, 0600);
     for (int i = 0; i < RECEIVERS; i++) if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets[i])) die("socketpair");
@@ -226,13 +251,29 @@ int main(int count, char **arguments) {
         for (int i = 0; i < RECEIVERS; i++) {
             const pid_t child = fork();
             if (child < 0) die("fork");
+            if (!child && way == NOTIFY) {
+                char me[8];
+                snprintf(me, sizeof me, "%d", i);
+                execl(arguments[0], arguments[0], "notified", folder, topic, me, (char *)0);
+                _exit(1);
+            }
             if (!child) { receive(way, i); _exit(0); }
             children[child_count++] = child;
         }
     }
     for (int waited = 0; atomic_load(&b->ready) < WAYS * RECEIVERS; waited++) {
-        if (waited > 3000) die("receivers did not start");
+        if (waited > 1500) {
+            for (int way = 0; way < WAYS; way++) fprintf(stderr, "%s: %u started\n", names[way], atomic_load(&b->started[way]));
+            unshare();
+            die("receivers did not start");
+        }
         usleep(10000);
+    }
+    unshare();
+    if (count > 1 && !strcmp(arguments[1], "start")) {
+        for (int i = 0; i < child_count; i++) kill(children[i], SIGKILL);
+        puts("all started");
+        return 0;
     }
     int cores = 0;
     size_t size = sizeof cores;

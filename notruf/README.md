@@ -1,0 +1,52 @@
+# Notruf
+
+Der Notruf läuft außerhalb von Vitals und braucht keine Tastatur.
+Er sichert kurz den Zustand des Mac, beendet ein hängendes Vitals und weckt die lokalen Agenten über `agent-mail`.
+
+## Bauen und starten
+
+```sh
+./notruf/build.sh
+```
+
+Das fertige Programm liegt danach unter `.build/notruf`.
+
+- **Wache im Finder starten:** `notruf/Notruf.command` doppelt klicken. Es baut nur, wenn `.build/notruf` fehlt oder älter als der Code ist, und startet dann `notruf wache`.
+- **Wache im Terminal:** `.build/notruf wache`. Maus 3 Sekunden in die linke untere Ecke eines Bildschirms halten. Zu Beginn ertönt ein kurzer Ton. Wegziehen bricht ab. Ein neues Auslösen ist erst möglich, nachdem die Maus die Ecke verlassen hat. Beenden mit `Ctrl-C`.
+- **Sofort auslösen:** `.build/notruf auslösen` (oder `ausloesen`). Ohne Argument zeigt das Programm nur die Hilfe.
+- **Selbsttest (ohne Wirkung):** `.build/notruf selftest`. Beendet keinen Prozess und verschickt keine Mail.
+
+## Ablauf beim Auslösen
+
+1. Vergibt eine UUID und legt `~/Library/Application Support/Notruf/<zeit>-<nummer>.txt` an (Ordner `0700`, Datei `0600`). Läuft bereits ein Notruf (jünger als 60 s), hängt er nur eine Zeile `gehört dazu` an und tut nichts doppelt.
+2. Startet das Wecken über `$HOME/.local/bin/agent-mail --app notruf all --wake --minutes 1 "<fester Text>"` gleichzeitig mit dem Zustandsschnappschuss. Das erreicht arbeitende und weckbare Agenten, die einzeln quittieren. Ruhende Agenten, die nichts weckt, bekommen denselben Text ins Postfach und lesen ihn in ihrem nächsten Zug. Cloud-Chats erreicht diese Version nicht.
+3. Sichert höchstens 1 Sekunde lang Prozesse (über `libproc`), die vordere App (über `NSWorkspace`) und freien Plattenplatz. Programmargumente und Fenstertitel werden nicht gespeichert. Ein Schreibfehler hält weder das Wecken noch das Beenden auf.
+4. Beendet nur eigene Vitals-Prozesse aus `$HOME/Applications/Vitals.app/Contents/MacOS/vitals` mit Elternprozess 1 und ohne erstes Argument oder mit `bar`, dazu deren Kinder innerhalb von `Vitals.app`. Vor jedem `SIGKILL` prüft das Programm PID und Startzeit erneut. Danach ruft es `/bin/launchctl bootout gui/<uid>/dev.ancplua.vitals` mit Zeitgrenze auf.
+5. Schreibt am Ende drei kurze Zeilen im Fenster: ob Vitals beendet wurde oder nicht lief, wer geantwortet hat und wo die Datei liegt.
+
+## Textformat
+
+Die Protokolldatei ist UTF-8. Jede Zeile ist ein Ereignis mit acht Feldern, getrennt durch Tab (`\t`):
+
+| Spalte | Bedeutung | Beispiel |
+| --- | --- | --- |
+| 1 | Version | `1` |
+| 2 | Nummer (UUID) | `00000000-0000-4000-8000-000000000001` |
+| 3 | Zeit (ISO 8601 UTC mit Millisekunden) | `2026-12-29T04:31:05.123Z` |
+| 4 | Millisekunden seit dem Auslösen | `18` |
+| 5 | Eingang | `maus` oder `terminal` |
+| 6 | Schritt | `start`, `sperre`, `zustand`, `vitals`, `wecken`, `ende` |
+| 7 | Teilnehmer | `-`, `platte`, `vorn`, `pid:200`, `dev.ancplua.vitals`, `agent-alpha` |
+| 8 | Ergebnis | `SIGKILL gesendet`, `quittiert`, `still`, `nicht erreicht`, `liegt im Postfach`, `gehört dazu` |
+
+Tabs und Zeilenumbrüche in Werten werden durch Leerzeichen ersetzt, damit jedes Ereignis genau eine Zeile bleibt.
+
+## Nach dem Notruf
+
+Vitals bleibt aus bis zur nächsten Anmeldung oder bis zu diesem Befehl:
+
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.ancplua.vitals.plist
+```
+
+Ist es vorher mit `launchctl disable` abgeschaltet worden, braucht es davor `launchctl enable gui/$(id -u)/dev.ancplua.vitals`.
