@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- **Progress checklists is dark.** Alexander found the light window of 2026-12-27 blinding. The dark picture of the lilies that stood beside the light one that day is built now: a dark ground, cards a little lighter, and a warm glow behind the white lilies. The blocks and the lists are as dark, on a light Mac too. Nothing moved, and there is no switch.
+  - **Checks.** `checklist-menu-selftest` measures the line under an item on both dark grounds, also with Increase Contrast.
 - **An update takes the newest commit that CI has passed.** Since this morning it waited for the newest commit alone. CI takes 13 minutes, and with a push every few minutes nothing reached the Mac between 15:15 and 16:15, while Alexander waited for finished buttons.
 - **Sketch: Control+Option+Return ends it, and the pad closes with it.** Alexander wanted one key that also turns Sketch off, and the pad always gone with it. **Done**, by the key or the button, puts the picture on the clipboard as before and switches Sketch off. With nothing drawn the key just switches it off.
   - **The pad** closes whichever way Sketch goes off: **Done**, **Turn off** or Control+Option+H. What is on its paper stays for the next time, until **Clear** or until Vitals ends.

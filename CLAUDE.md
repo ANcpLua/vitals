@@ -40,7 +40,7 @@ button that opens a window, and nothing that runs while the window is closed. Wh
 reports is decided in `VitalsCore` (`LauncherStatus`) and tested with sample data; a feature
 whose content is a list of rows shows it in a `MenuListPanel` behind a `WindowSlot`, which
 holds the window only while it is open. `vitals launcher-preview DIRECTORY` draws the
-launcher and both window kinds, and **I have time** and one checklist, whose window is always light, from invented
+launcher and both window kinds, and **I have time** and one checklist, whose window is always dark, from invented
 states. **Message agents** is [Pigeon](https://github.com/ANcpLua/pigeon)'s window; `pigeon preview DIRECTORY` draws it.
 Open it with `PigeonDoor` and never as a child process: the guard pauses what the menu bar starts, and nothing with the
 keyboard may ever be held.

@@ -61,6 +61,7 @@ struct ChecklistBrowser: View {
                         section("Finished", lists: model.lists.filter { $0.finishedAt != nil }, areBlocks: false)
                     }
                     .listStyle(.sidebar)
+                    .scrollContentBackground(.hidden)
                     .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                         guard press.modifiers.contains(.option), case .list(let id) = model.selection else { return .ignored }
                         step(.list(id), up: press.key == .upArrow)
@@ -127,7 +128,6 @@ struct ChecklistBrowser: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(model.selection == .board ? ChecklistBoardPane.paper : Color.clear)
               }
               .coordinateSpace(.named(ChecklistSidebarEdge.space))
             }
@@ -170,6 +170,7 @@ struct ChecklistBrowser: View {
                 .padding(10)
             }
         }
+        .background(ChecklistBoardPane.paper)
         .alert("Checklist change failed", isPresented: Binding(
             get: { model.editError != nil },
             set: { if !$0 { model.editError = nil } }
@@ -400,9 +401,7 @@ private struct ChecklistBlock: ViewModifier {
             .background(shape.fill(isPlain ? Color.clear : Color(shade.ground)))
             .overlay {
                 if selected {
-                    // The dark line keeps the white edge apart from a light sidebar.
-                    shape.inset(by: 1).strokeBorder(Color.white, lineWidth: 2.5)
-                    shape.strokeBorder(Color.black.opacity(0.8), lineWidth: 1)
+                    shape.strokeBorder(Color.white, lineWidth: 3)
                 } else if !isPlain {
                     shape.strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
                 }

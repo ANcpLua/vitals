@@ -53,7 +53,7 @@ extension ChecklistPanel {
         try restartSelftest(store: store, selecting: second)
     }
 
-    /// The small line under an item stays readable on the list's light ground, and looks like
+    /// The small line under an item stays readable on a list's dark ground and on a card, and looks like
     /// neither the text nor a link. 4.5:1 is what WCAG 2 asks of small text.
     private static func historyColorSelftest() throws {
         func channels(_ color: NSColor) -> [Double] {
@@ -65,12 +65,14 @@ extension ChecklistPanel {
                 sum + part.1 * (part.0 <= 0.04045 ? part.0 / 12.92 : pow((part.0 + 0.055) / 1.055, 2.4))
             }
         }
-        let color = Palette.history
-        for name in [NSAppearance.Name.aqua, .accessibilityHighContrastAqua] {
+        let color = Palette.history, grounds = [NSColor.controlBackgroundColor, NSColor(ChecklistBoardPane.card)]
+        for name in [NSAppearance.Name.darkAqua, .accessibilityHighContrastDarkAqua] {
             var ratio = 0.0, apart = 0.0
             NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
-                let pair = [luminance(color), luminance(.controlBackgroundColor)].sorted()
-                ratio = (pair[1] + 0.05) / (pair[0] + 0.05)
+                ratio = grounds.map { ground in
+                    let pair = [luminance(color), luminance(ground)].sorted()
+                    return (pair[1] + 0.05) / (pair[0] + 0.05)
+                }.min() ?? 0
                 apart = zip(channels(color), channels(.linkColor)).map { abs($0 - $1) }.max() ?? 0
             }
             guard ratio >= 4.5, apart >= 0.2 else {
@@ -399,10 +401,9 @@ extension ChecklistPanel {
         guard !closed.isVisible else { throw CommandError.failure("A panel the human closed returned after a restart.") }
     }
 
-    /// "I have time" and one list from invented lists, each dark and light, drawn without showing
-    /// the window: at rest, and with the reason field of an item open. The light window is wider, so that
-    /// the line under an item shows in both its forms. For previews, since the real window holds
-    /// Alexander's own lists.
+    /// "I have time" and one list from invented lists, drawn without showing the window: at rest, and with
+    /// the reason field of an item open. Each in two widths, so that the line under an item shows in both its
+    /// forms. For previews, since the real window holds Alexander's own lists.
     static func previewImages() throws -> [(name: String, image: NSBitmapImageRep)] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -7,7 +7,9 @@ private typealias ViewState<Value> = SwiftUI.State<Value>
 /// "I have time": what Alexander can do, from every list, in three areas below each other. A tick is saved in the
 /// item's own list. An item has the whole width, because its text is what one reads here.
 struct ChecklistBoardPane: View {
-    static let paper = Color(.sRGB, red: 0.957, green: 0.949, blue: 0.937, opacity: 1)
+    /// The whole window's ground, and the cards a little lighter on it.
+    static let paper = Color(.sRGB, white: 0x1E / 255, opacity: 1)
+    static let card = Color(.sRGB, white: 0x26 / 255, opacity: 1)
     @ObservedObject var model: ChecklistPanelModel
 
     var body: some View {
@@ -128,7 +130,7 @@ private struct ChecklistBoardCard: View {
         }
         .padding(12)
         .padding(.leading, 6)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(ChecklistBoardPane.card)
         .overlay(alignment: .leading) {
             Rectangle().fill(entry.draft == nil ? entry.colour.ground : Color.gray).frame(width: 6)
         }
