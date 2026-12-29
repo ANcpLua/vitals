@@ -43,7 +43,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Messages | one page: write to agents, and below it your mailbox and the mail between agents | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/Desktop/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
-| Sketch | the sketch pad, for arrows and right angles | whether drawing on the screen is on |
+| Sketch | the sketch pad, and switches drawing on the screen on | whether drawing on the screen is on |
 | Canaries | a sunny page with drawn canaries, for good vibes | that tests keep the Mac busy |
 | Hotkeys | the keys of the windows, to change them | how many were changed, or which macOS refused |
 
@@ -466,8 +466,8 @@ it open, so a picture of a menu is finished with Control+Option+Return. The pen 
 reads best on the dark ground of a picture without a photo, and a stroke keeps the colour it began with.
 A colour has no meaning of its own: the text names it as a word.
 
-**The sketch pad.** The **Sketch** button in the menu opens a window of paper that stays open until it is
-closed. **Arrow** (A) and **Right angle** (R) put a glowing orange shape on it; what you draw is pink. The right mouse button moves a shape by its
+**The sketch pad.** The **Sketch** button in the menu, or ⌃⇧S, switches drawing on the screen on and opens a window of
+paper that stays open until it is closed. Closing it leaves drawing on; **Turn off** on the bar ends that. **Arrow** (A) and **Right angle** (R) put a glowing orange shape on it; what you draw is pink. The right mouse button moves a shape by its
 lines and draws on empty paper; the left one also moves a shape, and moves the window by empty paper. The
 white dot at the end of the selected shape turns it and changes its length. Scrolling or pinching over a
 shape, **Bigger** (+) and **Smaller** (−) change its size without a largest one, the arrow keys move it and

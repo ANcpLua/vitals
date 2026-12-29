@@ -161,7 +161,7 @@ When a hosted chat calls `checklist_update` with `assign_human` and then `assign
 item's `forHuman` follows, and the activity records `assigned to human`.
 
 **Proof:** `pigeon selftest` (`Sources/pigeon/HostedAgentsChecks.swift` in Pigeon). Not run
-for this spec; `./pack.sh check` runs it on CI for every pushed revision.
+for this spec; `./pack.sh check` runs it on CI for every push to `main`.
 
 ### A6
 
