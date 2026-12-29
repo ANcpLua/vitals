@@ -10,7 +10,7 @@ git clone https://github.com/ANcpLua/vitals.git ~/RiderProjects/vitals
 cd ~/RiderProjects/vitals
 ```
 
-On a Mac managed by the dotfiles, `chezmoi apply` sets up automatic updates from published main and links the skills for agents. The update schedule and status command are in `~/.local/share/chezmoi/README.md`. An update installs a commit once CI has passed it, and runs no tests on the Mac, only the build's checks of the seal and the signature (since 2026-12-29).
+On a Mac managed by the dotfiles, `chezmoi apply` sets up automatic updates from published main and links the skills for agents. The update schedule and status command are in `~/.local/share/chezmoi/README.md`. An update installs the newest commit on main that CI has passed, and runs no tests on the Mac, only the build's checks of the seal and the signature (since 2026-12-29).
 
 For a direct install or reinstall, run `./install.sh` from the checkout. It builds `~/Applications/Vitals.app`, runs the local checks, links the CLI at `~/.local/bin/vitals` and restarts the LaunchAgent. The checks it leaves to CI are in the [Definition of Done](definition-of-done.md#checks). Use the installer to restart with the lid closed and Stay awake active, since quitting clears the sleep override.
 

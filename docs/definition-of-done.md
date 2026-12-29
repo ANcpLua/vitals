@@ -113,7 +113,7 @@ and `./install.sh` leave out:
 - the four checks that open windows, two of which take the keyboard for seconds; `VITALS_WINDOW_CHECKS=yes` runs them,
 - the example adapters, one of which is slow on purpose.
 
-The automatic update runs no tests itself and waits until CI has passed the commit: the updater is a throttled job on a
+The automatic update runs no tests itself and installs the newest commit on `main` that CI has passed: the updater is a throttled job on a
 Mac without a fan, and somebody may be typing.
 `core/build.sh DIRECTORY` builds the core alone, on macOS and Linux. A scene of `enforce.py` that fails beside the
 others gets a second try by itself.

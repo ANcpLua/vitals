@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+- **An update takes the newest commit that CI has passed.** Since this morning it waited for the newest commit alone. CI takes 13 minutes, and with a push every few minutes nothing reached the Mac between 15:15 and 16:15, while Alexander waited for finished buttons.
 - **Sketch: Control+Option+Return ends it, and the pad closes with it.** Alexander wanted one key that also turns Sketch off, and the pad always gone with it. **Done**, by the key or the button, puts the picture on the clipboard as before and switches Sketch off. With nothing drawn the key just switches it off.
   - **The pad** closes whichever way Sketch goes off: **Done**, **Turn off** or Control+Option+H. What is on its paper stays for the next time, until **Clear** or until Vitals ends.
   - **Gone.** **Draw on screen** on the pad, since the pad now opens with drawing on and closes with it. The line in the bar after **Done** too: without a photo the text on the clipboard says why. A sketch that cannot be saved keeps Sketch on with its strokes.

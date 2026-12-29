@@ -292,16 +292,15 @@ defer_publication() {
 }
 
 check_published_main() {
-    local head changes advertised current_bundle
+    local head changes current_bundle
     head=$(/usr/bin/git rev-parse --verify HEAD) && [[ $head == "$published_commit" ]] ||
         defer_publication 'The snapshot no longer matches the requested commit.'
     changes=$(GIT_OPTIONAL_LOCKS=0 /usr/bin/git status --porcelain --untracked-files=normal) && [[ -z $changes ]] ||
         defer_publication 'The snapshot changed during installation.'
-    advertised=$(GIT_TERMINAL_PROMPT=0 /usr/bin/git -c credential.helper= -c credential.interactive=false \
-        -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 ls-remote --exit-code --refs -- \
-        "$published_remote" refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }') ||
-        defer_publication 'Published main is unavailable.'
-    [[ $advertised == "$published_commit" ]] || defer_publication 'Published main changed during installation.'
+    # Not the newest commit: CI takes 13 minutes for each, and with a push every few minutes the newest had never
+    # passed, so on 2026-12-29 nothing was installed for an hour. The updater fetched main just before this.
+    /usr/bin/git merge-base --is-ancestor "$published_commit" refs/remotes/origin/main 2>/dev/null ||
+        defer_publication 'The commit is not on published main.'
     current_bundle=$(installed_bundle_id) && [[ $current_bundle == "$initial_bundle" ]] ||
         defer_publication 'The installed bundle changed during installation.'
 }
@@ -412,7 +411,8 @@ if [[ $mode == install ]] || ! bundle_current; then
     # Before the build and its checks, which take minutes, and again for what was built.
     check_core "$(sealed_core)"
     if [[ -n $published_commit ]]; then
-        passed_in_ci || defer_publication 'CI has not passed this commit yet.'
+        # 76 tells the updater to try the commit before this one.
+        passed_in_ci || { echo "CI has not passed ${published_commit:0:7}." >&2; exit 76; }
         pack "$stage"
     else
         pack check "$stage"

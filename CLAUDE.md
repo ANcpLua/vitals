@@ -56,7 +56,7 @@ Vitals needs macOS 27.0 (since 2026-12-09), so the code uses its API without ava
 checks. The [public CI workflow](.github/workflows/ci.yml) runs `./pack.sh check` on
 GitHub's `xcode-27` runner (macOS 27 on arm64) once for each push to `main`, and for no branch or pull request (Alexander,
 2026-12-29). Push to `main` without a pull request. A red `main` stays off the Mac until a new commit fixes it. The automatic update on the
-Mac waits until CI has passed the published commit and repeats none of its tests; the seal and the signature are still checked. For a runtime or installer
+Mac installs the newest commit on `main` that CI has passed and repeats none of its tests; the seal and the signature are still checked. For a runtime or installer
 change that is not pushed yet, `./pack.sh check` and `./install.sh` run the checks on the Mac, except those that
 the [Definition of Done](docs/definition-of-done.md#checks) leaves to CI. The checks that open windows are among them,
 because two of them take the keyboard, one for 4.1 seconds on 2026-12-29. When a change to a window cannot wait
