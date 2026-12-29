@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+- **Sketch: Control+Option+Return ends it, and the pad closes with it.** Alexander wanted one key that also turns Sketch off, and the pad always gone with it. **Done**, by the key or the button, puts the picture on the clipboard as before and switches Sketch off. With nothing drawn the key just switches it off.
+  - **The pad** closes whichever way Sketch goes off: **Done**, **Turn off** or Control+Option+H. What is on its paper stays for the next time, until **Clear** or until Vitals ends.
+  - **Gone.** **Draw on screen** on the pad, since the pad now opens with drawing on and closes with it. The line in the bar after **Done** too: without a photo the text on the clipboard says why. A sketch that cannot be saved keeps Sketch on with its strokes.
+  - **Not proven yet:** the keys and the button on the installed app.
 - **Read on a card.** A web chat's card said "1 open", and Alexander wanted to read that mail there. **Read 1** stands in its place now, on every card for whose agent mail waits, and on a Claude Code session that asks something. A click unfolds the card with the text, a second one closes it.
   - **What it shows.** The question a session ended on, then the three newest mails with sender, age and state. Vitals only reads agent-mail's store, so the agent still gets its mail.
   - **Left out.** The question of an agy chat, and mail that never passed through this Mac.

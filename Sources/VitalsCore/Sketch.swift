@@ -388,7 +388,7 @@ public enum SketchPhotoAnswer: Equatable, Sendable {
     /// It ended with 0 and left no picture that could be read.
     case noPicture
 
-    /// A photo that did not come, in a few words for the line that confirms Done.
+    /// A photo that did not come, in a few words for the last line of the text.
     public var failure: String {
         switch self {
         case .exit(3): "lootpov is off"
@@ -414,11 +414,6 @@ public enum SketchText {
         case 1: "1 mark"
         default: "\(marks) marks"
         }
-    }
-
-    /// What the mode says once Done has put a sketch on the clipboard. Without a photo it says why.
-    public static func confirmation(hasScreenshot: Bool, reason: String) -> String {
-        hasScreenshot ? "Sketch and screen photo are on the clipboard." : "Sketch is on the clipboard (strokes only: \(reason))."
     }
 
     /// One line for a list of the kept sketches.
@@ -487,7 +482,7 @@ public enum SketchState: String, Equatable, Sendable, CaseIterable {
 
 extension SketchText {
     public static let hint = "Drag with the right mouse button to draw, everywhere. With Control+Option: "
-        + "Return is Done, Z is Undo, R and B pick the colour, H is off."
+        + "Return copies the picture and ends, Z is Undo, R and B pick the colour, H ends without a copy."
 
     public static let needsRight = "One right is missing. In System & App Protection Override press +, pick "
         + "Vitals Sketch in the Applications folder of your home, and choose Override System Protections."

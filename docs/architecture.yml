@@ -196,7 +196,7 @@ features:
     name: Sketch
     caption: Sketch
     key: ⌃⇧S
-    window: SketchPadPanel, titled Sketch pad. Opening it switches drawing on the screen on. Control+Option+H does that without it
+    window: SketchPadPanel, titled Sketch pad. Opening it switches drawing on the screen on, and it closes when that goes off. Control+Option+H draws without it
     files: [SketchPadPanel.swift, SketchMode.swift, SketchCommand.swift]
     cli: [sketch]
   canaries:
@@ -683,15 +683,9 @@ actions:
       - {window: Sketch pad, file: SketchPadPanel.swift, code: 'NSButton(title: "Lock position"'}
       - {window: Sketch pad, file: SketchPadPanel.swift, code: ': "Position locked"'}
 
-  draw_on_screen:
-    label: Draw on screen
-    does: switches drawing with the right mouse button on and off, as Control+Option+H does
-    uses:
-      - {window: Sketch pad, file: SketchPadPanel.swift, code: 'NSButton(title: "Draw on screen"'}
-
   done:
     label: Done
-    does: ends the drawing and keeps it
+    does: keeps the drawing, puts it on the clipboard and switches Sketch off
     uses:
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Done"'}
 

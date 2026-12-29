@@ -188,15 +188,6 @@ func runSketchChecks() {
     expect(apart >= 80, "pink and red differ by \(apart) of 765 steps only, they must be easy to tell apart")
     expect(SketchColor.pink.word == "Pink" && SketchColor.red.word == "Red" && SketchColor.blue.word == "Blue", "the button's words changed")
 
-
-    expect(SketchText.confirmation(hasScreenshot: true, reason: "") == "Sketch and screen photo are on the clipboard."
-        && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAnswer.timedOut.failure)
-            == "Sketch is on the clipboard (strokes only: lootpov took too long)."
-        && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAnswer.exit(7).failure)
-            == "Sketch is on the clipboard (strokes only: lootpov did not accept Vitals as the caller)."
-        && SketchText.confirmation(hasScreenshot: false, reason: SketchPhotoAnswer.missingProgram.failure)
-            == "Sketch is on the clipboard (strokes only: no screen photo yet).",
-           "the line after Done must say whether a screen photo is there, and why not")
     expect(LauncherStatus.sketch(.off).tone == .off && LauncherStatus.sketch(.off).text.hasPrefix("off")
         && LauncherStatus.sketch(.blocked).tone == .off && LauncherStatus.sketch(.on).tone == .good && LauncherStatus.sketch(.on).text.hasPrefix("on")
         && LauncherStatus.sketch(.on).badge != nil && LauncherStatus.sketch(.off).badge != nil,

@@ -70,7 +70,7 @@ enum SketchPhotoProcess {
 
 /// Sketch: draw over every display with the right mouse button. Each stroke gets a number near its start, and
 /// Done puts a picture and the same marks in words on the clipboard, so that a paste into a chat gives the
-/// picture and a paste into a terminal the text.
+/// picture and a paste into a terminal the text. Then Sketch is off (Alexander, 2026-12-29).
 ///
 /// The panels with the strokes let every event through. Only the right mouse button is taken, by a program of
 /// its own (`SketchMouse`). So every app, and the open Vitals menu, can be used and drawn on. Nothing runs while
@@ -83,7 +83,6 @@ final class SketchMode: NSObject {
         didSet {
             guard state != oldValue else { return }
             onStatusChange?()
-            pad?.show(state)
         }
     }
     var onStatusChange: (@MainActor () -> Void)?
@@ -117,18 +116,17 @@ final class SketchMode: NSObject {
         }
     }
 
-    /// The Sketch button in the Vitals menu. Opening the pad also switches drawing on the screen on, since pressing
-    /// Draw on screen first stood in Alexander's way (2026-12-29). Closing the pad leaves drawing as it is, with
-    /// the strokes that stand.
+    /// The Sketch button in the Vitals menu. It switches drawing on and opens the pad, since a second button for
+    /// drawing stood in Alexander's way (2026-12-29). While drawing is on, it opens and closes the pad alone, and
+    /// the strokes stay.
     func togglePad() {
-        let pad = pad ?? SketchPadPanel(toggleDrawing: { [weak self] in self?.toggle() })
+        if state != .on { toggle() }
+        let pad = pad ?? SketchPadPanel()
         self.pad = pad
         pad.toggle()
-        if pad.isVisible, state != .on { toggle() }
-        pad.show(state)
     }
 
-    /// Control+Option+H, and Draw on screen on the pad.
+    /// Control+Option+H.
     func toggle() {
         guard state != .on else {
             offPressed(nil)
@@ -152,10 +150,12 @@ final class SketchMode: NSObject {
         mouse = SketchMouse { [weak self] event in self?.take(event) }
     }
 
+    /// Every way off ends here, and the pad closes with it. What is on its paper stays.
     @objc func offPressed(_ sender: Any?) {
         leave(to: .off)
         bar?.close()
         bar = nil
+        pad?.close()
     }
 
     private func leave(to next: SketchState) {
@@ -287,7 +287,7 @@ final class SketchMode: NSObject {
     private func finish() {
         guard state == .on, !finishing else { return }
         guard !board.isEmpty else {
-            bar?.say("Nothing is drawn yet. " + SketchText.hint)
+            offPressed(nil)
             return
         }
         finishing = true
@@ -302,7 +302,7 @@ final class SketchMode: NSObject {
         }
     }
 
-    /// Takes the pictures while the strokes still stand, hands the sketch over, and begins the next picture.
+    /// Takes the pictures while the strokes still stand, hands the sketch over, and switches Sketch off.
     private func complete(_ asked: Int) async {
         // Off or a changed display may end the picture at any time.
         guard session == asked else { return }
@@ -366,14 +366,13 @@ final class SketchMode: NSObject {
             item.setString(SketchText.text(record, folder: folder.path, together: together), forType: .string)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects([item])
-            board = SketchBoard()
-            bar?.say(SketchText.confirmation(hasScreenshot: photographed, reason: reason))
+            offPressed(nil)
         } catch {
-            // The strokes stay, so that Done can be pressed again.
+            // Sketch and the strokes stay, so that Done can be pressed again.
             bar?.say("Sketch was not saved: \(error.localizedDescription)")
+            refresh()
+            bar?.orderFrontRegardless()
         }
-        refresh()
-        bar?.orderFrontRegardless()
     }
 }
 

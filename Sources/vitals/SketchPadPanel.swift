@@ -3,19 +3,16 @@ import VitalsCore
 
 /// The window behind the launcher's Sketch button (Alexander, 2026-12-26: "quasi wie ein scratchpad für
 /// zeichner"). A button puts an arrow or a right angle on the paper, and the right mouse button moves it or
-/// draws beside it. It stays open until it is closed and does nothing by itself. Nothing is saved: what is on
+/// draws beside it. It stays open until it is closed or Sketch goes off, and does nothing by itself. Nothing is saved: what is on
 /// the paper lasts until Clear or until Vitals ends.
 @MainActor
 final class SketchPadPanel: NSPanel {
     private let paper = SketchPadView()
     private let lock = NSButton(title: "Lock position", target: nil, action: nil)
-    private let draw = NSButton(title: "Draw on screen", target: nil, action: nil)
-    private let toggleDrawing: @MainActor () -> Void
     private var itemButtons: [NSButton] = []
     private var shapeButtons: [NSButton] = []
 
-    init(toggleDrawing: @escaping @MainActor () -> Void) {
-        self.toggleDrawing = toggleDrawing
+    init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 620, height: 460),
                    styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "Sketch pad"
@@ -39,11 +36,6 @@ final class SketchPadPanel: NSPanel {
             makeKeyAndOrderFront(nil)
             makeFirstResponder(paper)
         }
-    }
-
-    /// Whether drawing on the screen is on, for the button that switches it.
-    func show(_ state: SketchState) {
-        draw.state = state == .on ? .on : .off
     }
 
     /// While Sketch is on, its program takes the right mouse button from every window, so a drag that begins on
@@ -83,15 +75,12 @@ final class SketchPadPanel: NSPanel {
         let copy = button("Copy", "", "Puts the paper on the clipboard, as a picture and in words.", #selector(copyPressed(_:)))
         shapeButtons = [smaller, bigger]
         itemButtons = [remove, clear, copy]
-        for (toggle, help, action) in [(lock, "Keeps the window in its place. Its size can still be changed.", #selector(lockPressed(_:))),
-                                       (draw, "The right mouse button draws everywhere (⌃⌥H).", #selector(drawPressed(_:)))] {
-            toggle.setButtonType(.pushOnPushOff)
-            toggle.bezelStyle = .rounded
-            toggle.target = self
-            toggle.action = action
-            toggle.toolTip = help
-            toggle.setAccessibilityHelp(help)
-        }
+        lock.setButtonType(.pushOnPushOff)
+        lock.bezelStyle = .rounded
+        lock.target = self
+        lock.action = #selector(lockPressed(_:))
+        lock.toolTip = "Keeps the window in its place. Its size can still be changed."
+        lock.setAccessibilityHelp(lock.toolTip)
 
         func row(_ leading: [NSButton], _ trailing: [NSButton]) -> NSStackView {
             let row = NSStackView()
@@ -103,7 +92,7 @@ final class SketchPadPanel: NSPanel {
             row([button("Arrow", "a", "Puts an arrow on the paper (A).", #selector(arrowPressed(_:))),
                  button("Right angle", "r", "Puts a right angle on the paper (R).", #selector(anglePressed(_:)))],
                 [smaller, bigger, remove]),
-            row([draw, lock], [clear, copy])
+            row([lock], [clear, copy])
         ])
         rows.orientation = .vertical
         rows.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
@@ -145,7 +134,6 @@ final class SketchPadPanel: NSPanel {
     @objc private func biggerPressed(_ sender: Any?) { paper.pad.scale(by: 1.15) }
     @objc private func removePressed(_ sender: Any?) { paper.pad.remove() }
     @objc private func clearPressed(_ sender: Any?) { paper.pad.clear() }
-    @objc private func drawPressed(_ sender: Any?) { toggleDrawing() }
 
     @objc private func lockPressed(_ sender: Any?) {
         isMovable = lock.state == .off

@@ -459,8 +459,8 @@ You type in other apps meanwhile, so every key of Sketch is held with Control an
 
 | Key | What it does |
 | --- | --- |
-| Control+Option+H | Sketch on and off |
-| Control+Option+Return | **Done** |
+| Control+Option+H | Sketch on, and off without a copy |
+| Control+Option+Return | **Done**: the picture is on the clipboard and Sketch is off. With nothing drawn it is just off |
 | Control+Option+Z | **Undo** |
 | Control+Option+R | pink, and twice in a row red |
 | Control+Option+B | blue |
@@ -471,13 +471,12 @@ reads best on the dark ground of a picture without a photo, and a stroke keeps t
 A colour has no meaning of its own: the text names it as a word.
 
 **The sketch pad.** The **Sketch** button in the menu, or ⌃⇧S, switches drawing on the screen on and opens a window of
-paper that stays open until it is closed. Closing it leaves drawing on; **Turn off** on the bar ends that. **Arrow** (A) and **Right angle** (R) put a glowing orange shape on it; what you draw is pink. The right mouse button moves a shape by its
+paper. It closes when Sketch goes off, whichever way. Closing it by itself leaves drawing on. **Arrow** (A) and **Right angle** (R) put a glowing orange shape on it; what you draw is pink. The right mouse button moves a shape by its
 lines and draws on empty paper; the left one also moves a shape, and moves the window by empty paper. The
 white dot at the end of the selected shape turns it and changes its length. Scrolling or pinching over a
 shape, **Bigger** (+) and **Smaller** (−) change its size without a largest one, the arrow keys move it and
 **Remove** (⌫) takes it away. **Lock position** keeps the window in its place; its size can still be changed. **Copy**
-puts the paper on the clipboard, as a picture and in words. **Draw on screen** is the same switch as
-Control+Option+H. Nothing on the paper is saved: it lasts until **Clear** or until Vitals ends.
+puts the paper on the clipboard, as a picture and in words. Nothing on the paper is saved: it lasts until **Clear** or until Vitals ends.
 
 The mouse button is taken by a small app of its own, `~/Applications/Vitals Sketch.app`
 ([sketch-mouse](sketch-mouse/main.c)). It runs only while Sketch is on. Since macOS 27.3 an app that takes a
@@ -517,7 +516,7 @@ so an old text in a chat cannot point at a newer picture.
 The photo of the screen under the strokes comes from `lootpov still`, because lootpov has the
 right to record the screen and Vitals has not. Where none comes (lootpov is off, macOS does not let it
 record, or it does not answer in two seconds), the picture shows the strokes and their numbers on a
-dark ground, and the text and the bar say so. Nothing of Sketch runs while it is off, apart from the
+dark ground, and the text says so. Nothing of Sketch runs while it is off, apart from the
 one hot key.
 
 ## X Clips
