@@ -45,16 +45,22 @@ static int64_t its_helpers(uint64_t now) { return now / 1000000 % 300 < 30 ? 666
 /* Four minutes in a panel at 5.5 % with its helpers. */
 static int64_t in_a_panel(uint64_t now) { return now / 1000000 % 900 < 240 ? 35000 : 4000; }
 static int64_t beside_the_panel(uint64_t now) { return now / 1000000 % 900 < 240 ? 20000 : 2000; }
+/* Typing in Message agents for five minutes of each half hour, at the 15 % that it cost on 2026-12-29. */
+static int64_t typing(uint64_t now) { return now / 1000000 % 1800 < 300 ? 150000 : 9400; }
 static int64_t random_load(uint64_t now) { (void)now; return dice(4) ? (int64_t)dice(60000) : (int64_t)dice(10000000); }
 
-typedef struct { double worst_window, paused_s[VC_GROUPS], longest_pause_s, looks_per_s; int ended; } result;
+/* The most in ten minutes while something runs wild: the emergency at 10 %, and what launchd's new starts cost after it. */
+#define WILD 13.5
+typedef struct { double worst_window, paused_s[VC_GROUPS], looks_per_s; int ended, emergencies; } result;
 static bool gets_away;     /* the windows are helpers that a hold never catches; only the menu bar starts new ones */
 
-/* A paused group uses nothing; a running one uses what it tries to. */
+/* A paused group uses nothing; a running one uses what it tries to. After an emergency launchd starts the menu bar again
+ * every ten seconds and the guard ends it at the next look: 0.3 s of CPU each time, and nothing beside it. */
 static result play(load menu_bar, load windows, load adapters, uint64_t hours) {
     const load tries[VC_GROUPS] = {adapters, windows, menu_bar};
     vc_budget budget = vc_budget_full(0);
-    uint64_t now = 0, nap = VC_NAP_US, paused_since = 0;
+    uint64_t now = 0, nap = VC_NAP_US;
+    bool emergency = false;
     result r = {0};
     int n = 0, tail = 0;
     times[0] = 0; used[0] = 0;
@@ -65,7 +71,8 @@ static result play(load menu_bar, load windows, load adapters, uint64_t hours) {
         for (int g = 0; g < VC_GROUPS; g++) {
             const bool runs = !budget.paused[g] || (g == VC_WINDOWS && gets_away && !budget.paused[VC_MENU_BAR]);
             if (budget.paused[g]) r.paused_s[g] += (double)nap / 1e6;
-            if (runs) s.cpu_us[g] = tries[g](now) * (int64_t)nap / 1000000;
+            if (emergency) s.cpu_us[g] = g == VC_MENU_BAR ? (int64_t)nap * 3 / 100 : 0;
+            else if (runs) s.cpu_us[g] = tries[g](now) * (int64_t)nap / 1000000;
             sum += s.cpu_us[g];
         }
         /* No more than the Mac has. */
@@ -76,14 +83,11 @@ static result play(load menu_bar, load windows, load adapters, uint64_t hours) {
             for (int g = 0; g < VC_GROUPS; g++) sum += s.cpu_us[g] = s.cpu_us[g] * most / tried;
         }
         const vc_verdict v = vc_judge(budget, s);
-        if (v.budget.paused[VC_MENU_BAR] && !budget.paused[VC_MENU_BAR]) paused_since = now;
-        if (budget.paused[VC_MENU_BAR]) {       /* also one that never ends */
-            const double pause = (double)(now - paused_since) / 1e6;
-            if (pause > r.longest_pause_s) r.longest_pause_s = pause;
-        }
+        CHECK(!v.budget.paused[VC_MENU_BAR] && v.action[VC_MENU_BAR] != VC_PAUSE, "the menu bar was held");
         budget = v.budget;
         for (int g = 0; g < VC_MENU_BAR; g++) r.ended += v.action[g] == VC_END;
-        CHECK(v.action[VC_MENU_BAR] != VC_END, "the menu bar was ended for CPU time");
+        r.emergencies += v.action[VC_MENU_BAR] == VC_END && !emergency;
+        emergency = v.action[VC_MENU_BAR] == VC_END;
         nap = v.check_in_us;
         CHECK(nap >= VC_NAP_US && nap <= 1000000, "check interval %" PRIu64, nap);
         n++;
@@ -102,25 +106,27 @@ static result play(load menu_bar, load windows, load adapters, uint64_t hours) {
 static void budget_checks(void) {
     const struct { const char *name; load menu_bar, windows, adapters; double limit; } plays[] = {
         {"idle", idle, nothing, nothing, 5}, {"menu open", menu, nothing, nothing, 5},
-        {"a window that never stops", idle, one_core, nothing, 5}, {"the menu bar itself runs wild", one_core, nothing, nothing, 5},
-        {"everything runs wild", one_core, one_core, one_core, 5}, {"10 % as on 2026-12-23", todays_bug, nothing, nothing, 5},
-        {"the same in a window", idle, todays_bug, nothing, 5}, {"bursts", bursts, bursts, bursts, 5},
-        {"ten cores at once", idle, ten_cores, nothing, 5}, {"random", random_load, random_load, random_load, 5},
+        {"a window that never stops", idle, one_core, nothing, 5}, {"the menu bar itself runs wild", one_core, nothing, nothing, WILD},
+        {"everything runs wild", one_core, one_core, one_core, WILD}, {"10 % as on 2026-12-23", todays_bug, nothing, nothing, WILD},
+        {"the same in a window", idle, todays_bug, nothing, 5}, {"bursts", bursts, bursts, bursts, WILD},
+        {"ten cores at once", idle, ten_cores, nothing, 5}, {"random", random_load, random_load, random_load, WILD},
         {"steady, then one second of all", steady_menu, steady_windows, honest_adapters, 5},
-        {"the same in the menu bar", steady_menu, nothing, nothing, 5}, {"all wild on ten cores", ten_cores, ten_cores, ten_cores, 5},
+        {"the same in the menu bar", steady_menu, nothing, nothing, 5}, {"all wild on ten cores", ten_cores, ten_cores, ten_cores, WILD},
         {"one expensive second", one_expensive_second, idle, honest_adapters, 5},
     };
     for (size_t i = 0; i < sizeof plays / sizeof plays[0]; i++) {
         seed = UINT64_C(88172645463325252);
         const result r = play(plays[i].menu_bar, plays[i].windows, plays[i].adapters, 4);
-        printf("      %-30s worst ten minutes %5.2f %%, paused: menu bar %5.0f s (%.1f s at a time), windows %5.0f s, ended %d, %.1f looks a second\n",
-               plays[i].name, r.worst_window, r.paused_s[VC_MENU_BAR], r.longest_pause_s, r.paused_s[VC_WINDOWS], r.ended, r.looks_per_s);
+        printf("      %-30s worst ten minutes %5.2f %%, emergencies %d, paused: windows %5.0f s, ended %d, %.1f looks a second\n",
+               plays[i].name, r.worst_window, r.emergencies, r.paused_s[VC_WINDOWS], r.ended, r.looks_per_s);
+        CHECK(r.emergencies == 0 || plays[i].limit > 5, "%s: an emergency within the promise", plays[i].name);
         CHECK(r.worst_window <= plays[i].limit, "%s: %.2f %% over ten minutes", plays[i].name, r.worst_window);
     }
     /* The point of three purses: whatever one group does, the others go on. */
     const load any[] = {nothing, one_core, ten_cores};
     for (int w = 0; w < 3; w++) for (int a = 0; a < 3; a++) {
         const result r = play(menu, any[w], any[a], 2);
+        CHECK(r.emergencies == 0, "wild guests (%d, %d) ended the menu bar", w, a);
         CHECK(r.paused_s[VC_MENU_BAR] == 0, "wild guests (%d, %d) paused an open menu", w, a);
         CHECK(play(any[w], any[a], honest_adapters, 2).paused_s[VC_ADAPTERS] == 0, "wild windows or menu bar (%d, %d) paused the alarms", w, a);
     }
@@ -139,18 +145,16 @@ static void budget_checks(void) {
     /* Who ends is who goes on spending, not who happens to be open after somebody else's burst. */
     CHECK(play(idle, tool_beside_a_window, honest_adapters, 1).ended == 0, "a window was ended for a tool that was long gone");
     CHECK(play(idle, expensive_to_open, honest_adapters, 1).ended == 0, "a window that was expensive to open was ended");
-    /* The menu bar answers every few seconds, whatever it did before. */
-    const load busy[] = {todays_bug, one_core, bursts, one_expensive_second};
-    for (int i = 0; i < 4; i++) for (int g = 0; g < 3; g++) {
-        const double pause = play(busy[i], any[g], honest_adapters, 2).longest_pause_s;
-        CHECK(pause > 0 && pause <= 5.0, "a throttled menu bar stands still for %.1f s (%d, %d)", pause, i, g);
-    }
+    /* The menu bar is never held (each step of a play checks it). Use in bursts is no emergency, a program that runs wild is. */
+    CHECK(play(typing, idle, honest_adapters, 2).emergencies == 0, "five minutes of typing as on 2026-12-29 were an emergency");
+    CHECK(play(one_expensive_second, idle, honest_adapters, 2).emergencies == 0, "one expensive second was an emergency");
+    CHECK(play(one_core, nothing, nothing, 1).emergencies > 0, "a menu bar that runs wild goes on");
     CHECK(play(idle, idle, nothing, 1).looks_per_s <= 2.5, "the guard looks too often at a quiet Vitals");
     gets_away = true;
     for (int w = 1; w < 3; w++) {
         const result r = play(idle, any[w], honest_adapters, 4);
         printf("      helpers that no hold catches, %d: worst ten minutes %.2f %%, menu bar paused %.0f s\n", w, r.worst_window, r.paused_s[VC_MENU_BAR]);
-        CHECK(r.worst_window <= 5, "helpers that get away cost %.2f %%", r.worst_window);
+        CHECK(r.worst_window <= WILD && r.emergencies > 0, "helpers that get away cost %.2f %%", r.worst_window);
         CHECK(r.paused_s[VC_ADAPTERS] == 0, "helpers that get away paused the alarms");
     }
     gets_away = false;
@@ -169,9 +173,9 @@ static void budget_checks(void) {
             int64_t debt = 0;
             for (int g = 0; g < VC_GROUPS; g++) {
                 if (b.left_us[g] < 0) debt -= b.left_us[g];
-                CHECK(b.left_us[g] > 0 || b.paused[g] || (g == VC_MENU_BAR && b.left_us[g] > b.turn_us[g]),
-                      "an empty purse did not pause group %d", g);
+                CHECK(b.left_us[g] > 0 || b.paused[g] == (g != VC_MENU_BAR), "an empty purse did not pause group %d, or it did pause the menu bar", g);
             }
+            if (b.left_us[VC_MENU_BAR] <= -VC_MENU_BAR_PURSE_US) break;     /* more than that it does not owe */
             CHECK(sum <= PURSES + (int64_t)(now * (uint64_t)RATES / 1000000u) + debt, "the bound broke");
         }
     }
