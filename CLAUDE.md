@@ -55,11 +55,11 @@ history so those checkouts keep working.
 Vitals needs macOS 27.0 (since 2026-12-09), so the code uses its API without availability
 checks. The [public CI workflow](.github/workflows/ci.yml) runs `./pack.sh check` on
 GitHub's `xcode-27` runner (macOS 27 on arm64) once for each push to `main`, and for no branch or pull request (Alexander,
-2026-12-29). Push to `main` without a pull request. A red `main` stays off the Mac until a new commit fixes it. The automatic update on the
+2026-12-29). Push to `main` without a pull request. A red commit stays off the Mac, which then takes the one before it. The automatic update on the
 Mac installs the newest commit on `main` that CI has passed and repeats none of its tests; the seal and the signature are still checked. For a runtime or installer
 change that is not pushed yet, `./pack.sh check` and `./install.sh` run the checks on the Mac, except those that
 the [Definition of Done](docs/definition-of-done.md#checks) leaves to CI. The checks that open windows are among them,
-because two of them take the keyboard, one for 4.1 seconds on 2026-12-29. When a change to a window cannot wait
+because one of them takes the keyboard. When a change to a window cannot wait
 for CI, tell Alexander first and set `VITALS_WINDOW_CHECKS=yes`. Exercise the changed surface through the
 installed app. For docs-only changes, verify the paths, commands and examples against source.
 
@@ -148,7 +148,7 @@ takes the accessory policy (`AccessoryApplication`; `pack.sh check` refuses the 
   and with **Increase contrast** and **Reduce transparency** on (read 2026-12-25). With Keyboard
   navigation off, Tab skips every SwiftUI `Button`: in **Mail queue** it went from the list to
   the mail's text and back. A control that Tab must reach is an AppKit view that says
-  `canBecomeKeyView` (`MailQueueKeyButton`, the rows of `MenuListPanel`), and its check walks the
+  `canBecomeKeyView` (Pigeon's `MailQueueKeyButton`, the rows of `MenuListPanel`), and its check walks the
   window's key views. With Increase contrast on, `.quaternary` on a selected row was opaque white
   on the Mac and 20 % white on the runner, so a ground under white text is a colour of its own.
   A look that the runner's pictures show is not yet the look on the Mac.

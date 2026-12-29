@@ -110,7 +110,7 @@ CI runs all of them for each push to `main` and for no branch or pull request (s
 and `./install.sh` leave out:
 
 - `enforce.py` and `seal_test.py`, which run real processes for four minutes, when the core is the installed one,
-- the four checks that open windows, two of which take the keyboard for seconds; `VITALS_WINDOW_CHECKS=yes` runs them,
+- the three checks that open windows, one of which takes the keyboard for seconds; `VITALS_WINDOW_CHECKS=yes` runs them,
 - the example adapters, one of which is slow on purpose.
 
 The automatic update runs no tests itself and installs the newest commit on `main` that CI has passed: the updater is a throttled job on a
