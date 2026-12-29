@@ -187,6 +187,11 @@ func runMailQueueChecks() {
     expect(MailQueue(rows: [], peers: [MailQueuePeer(id: "cloud:web", name: "cloud-07", unreadAtRelay: 1)])
             .elsewhere.first?.sentence.hasPrefix("1 more mail waits at the relay") == true,
            "one mail elsewhere is not counted in the singular")
+    // **Clear all**: what was there is hidden, a later mail and more mail at the relay are listed.
+    let cleared = MailCleared(at: .distantFuture, of: more), early = MailCleared(at: .distantPast, of: MailQueue.empty)
+    expect(more.since(nil) == more && more.since(early) == more && more.since(cleared).isEmpty,
+           "Clear all hides \(more.since(early).summary.text) and leaves \(more.since(cleared).summary.text)")
+    expect(forwarded(6).since(cleared).elsewhere.map(\.count) == [3], "more mail at the relay stays hidden after Clear all")
 
     // 4. One inbox's mail, the counts and the button.
     let both = MailQueue(rows: [

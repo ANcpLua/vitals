@@ -8,6 +8,7 @@ final class MailQueueFeature {
     private let url: URL
     private let isTestQueue: Bool
     private let hasWindow: @MainActor () -> Bool
+    private let cleared: @MainActor () -> MailCleared?
     private var summary = MailQueueSummary.empty
     private var unavailable: String?
     private var broken: String?
@@ -18,8 +19,11 @@ final class MailQueueFeature {
     var onWaiting: (@MainActor ([String: Int]) -> Void)?
 
     /// - Parameter hasWindow: Whether Pigeon is there. Checks say so themselves.
-    init(configuration: (url: URL, isTest: Bool) = MailQueueStore.configured(), hasWindow: @escaping @MainActor () -> Bool = { true }) {
+    /// - Parameter cleared: When the window was cleared last. A test queue has a window of its own, which keeps that to itself.
+    init(configuration: (url: URL, isTest: Bool) = MailQueueStore.configured(), hasWindow: @escaping @MainActor () -> Bool = { true },
+         cleared: @escaping @MainActor () -> MailCleared? = { MailCleared.load() }) {
         self.hasWindow = hasWindow
+        self.cleared = cleared
         url = configuration.url
         isTestQueue = configuration.isTest
     }
@@ -45,7 +49,7 @@ final class MailQueueFeature {
             switch result {
             case .success(let snapshot)?:
                 let queue = MailQueue(rows: snapshot.rows, peers: snapshot.peers, truncated: snapshot.truncated)
-                summary = queue.summary
+                summary = queue.since(isTestQueue ? nil : cleared()).summary
                 onWaiting?(queue.waitingCounts)
                 (unavailable, broken) = (nil, nil)
             case .failure(.missing)?:

@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+- **The number on Messages goes with Clear all.** Pigeon's window has a button that empties it, and the button in the menu still said 41 beside an empty window. It counts what the window lists now: the mail since it was cleared. **Show them** in the window brings the whole number back.
+  - **Not hidden.** `vitals mail-queue` and **Read** on a card have all of the mail, as before.
+  - **Checks.** `menu-overflow-selftest` clears an invented queue and shows it again.
 - **Progress checklists is dark.** Alexander found the light window of 2026-12-27 blinding. The dark picture of the lilies that stood beside the light one that day is built now: a dark ground, cards a little lighter, and a warm glow behind the white lilies. The blocks and the lists are as dark, on a light Mac too. Nothing moved, and there is no switch.
   - **Checks.** `checklist-menu-selftest` measures the line under an item on both dark grounds, also with Increase Contrast.
 - **An update takes the newest commit that CI has passed.** Since this morning it waited for the newest commit alone. CI takes 13 minutes, and with a push every few minutes nothing reached the Mac between 15:15 and 16:15, while Alexander waited for finished buttons.

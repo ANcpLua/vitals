@@ -614,6 +614,28 @@ public struct MailQueue: Equatable, Sendable {
     }
 }
 
+/// When Alexander pressed **Clear all** in Pigeon's window. What is older is hidden there and not counted on the **Messages**
+/// button, and still reaches its agent. One rule for both, because on 2026-12-29 the window was empty beside a 41.
+public struct MailCleared: Codable, Equatable, Sendable {
+    public let at: Date
+    /// Mail that only the relay counts has no time. It is listed again once there is more of it.
+    public let elsewhere: [String: Int]
+
+    public init(at: Date = Date(), of queue: MailQueue) {
+        self.at = at
+        elsewhere = Dictionary(queue.elsewhere.map { ($0.recipientID, $0.count) }, uniquingKeysWith: max)
+    }
+}
+
+extension MailQueue {
+    /// The queue without what was there when it was cleared, or all of it.
+    public func since(_ cleared: MailCleared?) -> MailQueue {
+        guard let cleared else { return self }
+        return MailQueue(mails: mails.filter { $0.sentAt > cleared.at },
+                         elsewhere: elsewhere.filter { $0.count > cleared.elsewhere[$0.recipientID] ?? 0 }, truncated: truncated)
+    }
+}
+
 /// The counts behind the launcher button, kept while the window is closed instead of the mail itself.
 public struct MailQueueSummary: Equatable, Sendable {
     public let unread: Int

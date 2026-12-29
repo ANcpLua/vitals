@@ -34,6 +34,21 @@ enum MailQueueButtonChecks {
         guard record.redraws == 1 else {
             throw CommandError.failure("An unchanged mail count redrew the launcher.")
         }
+        // **Clear all** in Pigeon's window takes its number with it, and **Show them** brings it back.
+        guard case .success(let read)? = MailQueueStore(url: url).read(includeText: false) else {
+            throw CommandError.failure("The invented mail store cannot be read.")
+        }
+        var cleared: MailCleared? = MailCleared(of: MailQueue(rows: read.rows, peers: read.peers))
+        let beside = MailQueueFeature(configuration: (url, false), cleared: { cleared })
+        beside.onStatusChange = { record.redraws += 1 }
+        beside.refresh()
+        settle(0.4)
+        guard beside.status.badge == nil, beside.status.text == "no mail on its way" else {
+            throw CommandError.failure("After Clear all the button still counts: \(beside.status).")
+        }
+        cleared = nil
+        beside.refresh()
+        try wait("the count of the mail that is shown again") { beside.status.badge == "8" }
         let absent = MailQueueFeature(configuration: (root.appendingPathComponent("absent/mail.sqlite"), false))
         absent.refresh()
         try wait("the count of a missing store") { absent.status.tone == .off }

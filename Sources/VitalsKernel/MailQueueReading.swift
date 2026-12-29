@@ -1,6 +1,21 @@
 import Foundation
 import VitalsCore
 
+extension MailCleared {
+    /// Pigeon's settings, which keep the moment. Inside Pigeon they are its own.
+    public static var settings: UserDefaults { UserDefaults(suiteName: "dev.ancplua.pigeon") ?? .standard }
+    public static let key = "MailCleared"
+
+    public static func load(from defaults: UserDefaults = settings) -> MailCleared? {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(MailCleared.self, from: $0) }
+    }
+
+    public static func save(_ cleared: MailCleared?, to defaults: UserDefaults = settings) {
+        guard let cleared, let data = try? JSONEncoder().encode(cleared) else { return defaults.removeObject(forKey: key) }
+        defaults.set(data, forKey: key)
+    }
+}
+
 /// What the **Mail queue** window lists, for the command and for the relay.
 public enum MailQueueReading {
     /// Why the queue could not be listed.
