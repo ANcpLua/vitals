@@ -9,7 +9,8 @@ import VitalsMail
 final class AgentRoster {
     private let client: AgentMailClient
     private let database: MailDatabase
-    private var menuOpen = false
+    private var menuOpenedAt: ContinuousClock.Instant?
+    private var menuOpen: Bool { menuOpenedAt != nil }
     private var checklistOpen = false
     private var agentsOpen = false
     private var observing = false
@@ -31,7 +32,8 @@ final class AgentRoster {
     /// Working agents change who works with every turn. That comes from the reading that noticed it.
     private lazy var statesPace = Paced { [weak self] in
         guard let self else { return ScanPace.window }
-        return menuOpen ? min(ScanPace.menu, pause) : pause
+        // The locked menu can stay open for days.
+        return min(ScanPace.pause(menuOpenFor: menuOpenedAt.map { $0.duration(to: .now) }), pause)
     } action: { [weak self] in
         self?.readStates()
     }
@@ -52,7 +54,7 @@ final class AgentRoster {
 
     func setMenuOpen(_ open: Bool) {
         guard open != menuOpen else { return }
-        menuOpen = open
+        menuOpenedAt = open ? .now : nil
         update(opening: open)
     }
 

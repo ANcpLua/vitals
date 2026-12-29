@@ -119,7 +119,7 @@ enum LockedMenuChecks {
         // As far to the right as the readings can stand.
         window.open(at: NSPoint(x: visible.maxX - 40, y: visible.maxY), keyboard: false)
         defer { window.close() }
-        guard window.isVisible, !window.isKeyWindow, window.level == .floating, window.becomesKeyOnlyIfNeeded, !window.hidesOnDeactivate else {
+        guard window.isVisible, !window.isKeyWindow, window.level == .floating, !window.canBecomeKey, !window.hidesOnDeactivate else {
             throw fail("The locked menu is not in front, or took the keyboard.")
         }
         guard visible.contains(window.frame), window.frame.width == 674 else {
@@ -198,13 +198,20 @@ enum LockedMenuChecks {
         window.resignKey()
         guard window.isVisible, closed == 0 else { throw fail("The locked menu closed when another app got the keyboard.") }
         window.lock = MenuLock(isLocked: false)
-        guard !window.becomesKeyOnlyIfNeeded else { throw fail("The unlocked menu does not take the keyboard with a click.") }
+        guard window.canBecomeKey, !window.becomesKeyOnlyIfNeeded else { throw fail("The unlocked menu does not take the keyboard with a click.") }
+        window.lock = MenuLock(isLocked: true)
+        guard !window.canBecomeKey, window.isVisible, closed == 0 else { throw fail("Locked again, the menu can keep the keyboard from other apps.") }
+        window.lock = MenuLock(isLocked: false)
         window.resignKey()
         guard !window.isVisible, closed == 1, window.contentView?.subviews.isEmpty == true else {
             throw fail("The unlocked menu stays open at a click elsewhere, or keeps its rows.")
         }
         window.lock = MenuLock(isLocked: true)
-        window.open(at: place, keyboard: false)
+        // Opened with a key it has the keyboard, until something else gets it.
+        window.open(at: place, keyboard: true)
+        guard window.canBecomeKey else { throw fail("The locked menu, opened with a key, cannot be used with keys.") }
+        window.resignKey()
+        guard window.isVisible, !window.canBecomeKey else { throw fail("The locked menu can take the keyboard back by itself.") }
         window.cancelOperation(nil)
         guard !window.isVisible, closed == 2, window.lock.isLocked else { throw fail("Escape does not close the locked menu, or opens its lock.") }
         window.close()

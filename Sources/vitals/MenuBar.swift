@@ -343,17 +343,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func menuClosed() {
         resetMenuFit()
         menuOpenedAt = nil
-        // The window goes on with the page and the filter the menu had.
-        if !usesWindow {
-            launcherPage = .first
-            activeAgentViewOptions = AgentViewOptions()
-        }
         refreshSleepTask?.cancel()
         agentMail.setMenuOpen(false)
         claude.scheduleCacheRelease()
         // AppKit is still tracking the selected item until this delegate method returns.
         Task { @MainActor [weak self] in
+            // The locked menu goes on with the page and the filter.
             guard let self, !self.menuIsOpen, !self.usesWindow else { return }
+            self.launcherPage = .first
+            self.activeAgentViewOptions = AgentViewOptions()
             self.clearMenu()
             self.menu.addItem(self.quitItem())
         }
@@ -368,19 +366,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard statusItem.menu == nil else { return }
         if usesWindow { return lockedMenu.close() }
         guard lock.isLocked else { return }
-        showLockedMenu(at: nil, keyboard: Self.pressedByKeyboard)
+        // Whoever opens the menu with a key, or VoiceOver, goes on with the keyboard. A click leaves it with the app in front.
+        showLockedMenu(at: nil, keyboard: !Self.clicked)
     }
 
-    /// Whoever opens the menu with a key, or VoiceOver, goes on with the keyboard. A click leaves it with the app in front.
-    private static var pressedByKeyboard: Bool {
-        switch NSApp.currentEvent?.type {
-        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp: false
-        default: true
-        }
+    /// The event at hand is a click. After a press by VoiceOver it is still the last one that Vitals got.
+    private static var clicked: Bool {
+        guard let event = NSApp.currentEvent, ProcessInfo.processInfo.systemUptime - event.timestamp < 1 else { return false }
+        return [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp].contains(event.type)
     }
 
     private func openMenu() {
-        if usesWindow { lockedMenu.orderFrontRegardless() } else { statusItem.button?.performClick(nil) }
+        if usesWindow { return lockedMenu.orderFrontRegardless() }
+        if lock.isLocked { showLockedMenu(at: nil, keyboard: false) } else { statusItem.button?.performClick(nil) }
     }
 
     @objc private func lockPressed() {
@@ -393,22 +391,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         guard lock.isLocked else { return chooseMenuOrWindow() }
         // The corner of the rows, so that they stay where they are.
-        let place = launcherView?.window.flatMap { window in
-            window.isVisible ? NSPoint(x: window.frame.minX, y: window.frame.maxY) : nil
-        }
-        let keyboard = Self.pressedByKeyboard
+        let place = launcherView?.window.map { NSPoint(x: $0.frame.minX, y: $0.frame.maxY) }
         usesWindow = true
         menu.cancelTrackingWithoutAnimation()
         // The menu still tracks the mouse until this is over.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
-            MainActor.assumeIsolated { self?.showLockedMenu(at: place, keyboard: keyboard) }
+            MainActor.assumeIsolated { self?.showLockedMenu(at: place, keyboard: false) }
         }
     }
 
     /// Under the readings, on the display whose menu bar was clicked.
     private var belowReadings: NSPoint {
         let readings = statusItem.button?.window?.frame ?? .zero, mouse = NSEvent.mouseLocation
-        if !Self.pressedByKeyboard, !readings.insetBy(dx: -4, dy: -4).contains(mouse),
+        if Self.clicked, !readings.insetBy(dx: -4, dy: -4).contains(mouse),
            let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
             return NSPoint(x: mouse.x, y: screen.visibleFrame.maxY)
         }
@@ -424,6 +419,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         lockedMenu.open(at: place ?? belowReadings, keyboard: keyboard)
         UserDefaults.standard.set(true, forKey: Self.leftOpenKey)
         menuOpened()
+        Task { [weak self] in
+            // One that opens on a sleeping display, after an update at night, never changes from seen to unseen.
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, usesWindow else { return }
+            lockedMenuSeen(lockedMenu.isInView)
+        }
     }
 
     private func lockedMenuClosed() {

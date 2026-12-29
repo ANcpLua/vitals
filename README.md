@@ -56,7 +56,7 @@ The buttons stand on two pages. The menu opens on the first. **Page 2** at the b
 Locked, it stays open in front of other apps, also when you change the app or the Space, and leaves them the keyboard. The button is red
 with a closed lock then, as in **Clipboard** and **Messages**. macOS closes every open menu at the next click, so the locked one is a
 window with the same rows in the same place. A window that one of its buttons opens comes to lie in front of it. A click on the readings
-or on **Close menu** closes it, and so do Escape and ⌘W once it has the keyboard. The lock is remembered: the next click on the
+or on **Close menu** closes it, and so do Escape and ⌘W when it was opened with a key. The lock is remembered: the next click on the
 readings opens the locked menu again, and one that was open comes back after a restart. Unlock it, and the next click elsewhere closes it.
 On a sleeping display it reads nothing.
 

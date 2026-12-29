@@ -61,9 +61,9 @@ final class LockButton: NSButton {
 /// The menu while it is locked: the same rows in a window in its place, because macOS ends every open menu at the
 /// next click elsewhere. The controller goes on filling its `NSMenu`, and this window draws the items.
 ///
-/// It stays in front of other apps and leaves them the keyboard. It has the keyboard only when it was opened with a
-/// key, or once it is unlocked, so that the next click elsewhere closes it. The readings, **Close menu**, Escape and
-/// ⌘W close it in either state, and the lock is remembered.
+/// It stays in front of other apps and leaves them the keyboard: locked, it cannot get it, except when it was opened
+/// with a key, and then until something else has it. Unlocked it takes the keyboard, so that the next click elsewhere
+/// closes it. The readings, **Close menu**, Escape and ⌘W close it in either state, and the lock is remembered.
 @MainActor
 final class LockedMenu: NSPanel {
     private static let inset: CGFloat = 5
@@ -74,12 +74,20 @@ final class LockedMenu: NSPanel {
     /// Where the menu's upper left corner stood.
     private var place = NSPoint.zero
     private var returns: Task<Void, Never>?
+    private var openedWithKey = false
     /// Told after the window closed, however that came about.
     var onClose: (@MainActor () -> Void)?
 
     var lock: MenuLock {
-        // Locked, a click on a row leaves the keyboard with the app in front.
-        didSet { becomesKeyOnlyIfNeeded = lock.isLocked }
+        didSet {
+            becomesKeyOnlyIfNeeded = lock.isLocked
+            guard lock.isLocked, !oldValue.isLocked else { return }
+            openedWithKey = false
+            // Leaving the screen is the supported way for such a panel to give the keyboard back.
+            guard isKeyWindow else { return }
+            orderOut(nil)
+            orderFrontRegardless()
+        }
     }
 
     init(rows: NSMenu, lock: MenuLock) {
@@ -108,13 +116,16 @@ final class LockedMenu: NSPanel {
         for name in [NSMenu.didAddItemNotification, NSMenu.didRemoveItemNotification] {
             center.addObserver(self, selector: #selector(rowsChanged), name: name, object: rows)
         }
-        center.addObserver(self, selector: #selector(comeForward), name: NSWindow.didResignKeyNotification, object: nil)
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            center.addObserver(self, selector: #selector(settleLevel), name: name, object: nil)
+        }
         center.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(comeForward),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(settleLevel),
                                                           name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
 
-    override var canBecomeKey: Bool { true }
+    /// A window of Vitals that has the keyboard by accident leaves nobody able to type anywhere (2026-12-29).
+    override var canBecomeKey: Bool { !lock.isLocked || openedWithKey }
 
     // MARK: Opening and closing
 
@@ -123,6 +134,7 @@ final class LockedMenu: NSPanel {
     ///   - keyboard: False leaves the keyboard with the app in front, so that nobody types into the menu by accident.
     func open(at place: NSPoint, keyboard: Bool) {
         self.place = place
+        openedWithKey = keyboard
         level = .floating
         ground.drawEdge()
         drawRows()
@@ -151,6 +163,7 @@ final class LockedMenu: NSPanel {
 
     override func resignKey() {
         super.resignKey()
+        openedWithKey = false
         if !lock.isLocked, isVisible { close() }
     }
 
@@ -167,23 +180,38 @@ final class LockedMenu: NSPanel {
     func makeWay() {
         guard isVisible else { return }
         level = .normal
-        // A second press on a button closes its window, and then nothing gives the keyboard back.
+        // A second press on a button closes its window, and then nothing changes who has the keyboard.
         returns?.cancel()
         returns = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            self?.comeForward()
+            self?.settleLevel()
         }
     }
 
-    /// In front of the other apps again, unless a window of Vitals or **Message agents** is in use.
-    @objc private func comeForward() {
-        guard isVisible, level != .floating else { return }
+    /// In front of the other apps, and behind a window of Vitals or **Message agents** while that is in use.
+    @objc private func settleLevel() {
+        guard isVisible else { return }
         // The window that gets the keyboard next has it once this is over.
         DispatchQueue.main.async { [weak self] in
-            guard let self, isVisible, NSApp.keyWindow == nil || NSApp.keyWindow === self,
-                  NSWorkspace.shared.frontmostApplication?.bundleURL?.lastPathComponent != PigeonDoor.app.lastPathComponent else { return }
-            level = .floating
+            guard let self, isVisible else { return }
+            let own = NSApp.keyWindow.flatMap { $0 === self ? nil : $0 }
+            let front = NSWorkspace.shared.frontmostApplication
+            let pigeon = front?.bundleURL?.lastPathComponent == PigeonDoor.app.lastPathComponent ? front?.processIdentifier : nil
+            guard own != nil || pigeon != nil else {
+                if level != .floating { level = .floating }
+                return
+            }
+            guard level != .normal else { return }
+            level = .normal
+            if let own { own.orderFrontRegardless() }
+            else if let window = pigeon.flatMap(Self.frontWindow) { order(.below, relativeTo: window) }
         }
+    }
+
+    /// The number of a program's front window. macOS gives it without the right to record the screen.
+    private static func frontWindow(of pid: pid_t) -> Int? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.first { $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowNumber as String] as? Int
     }
 
     // MARK: Rows
