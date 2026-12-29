@@ -290,12 +290,12 @@ agent-mail's own records such as a dead letter; the window says why in each case
 
 **Message** on an agent's card, in the menu and in the **Agents** window, opens **Message agents** with that agent
 ticked and a text that asks for a single dot, which keeps its cache warm. Nothing goes out before **Send**, and a
-text you had begun there stays. For a helper the button is among its details.
+text you had begun there stays and goes to that agent. For a helper the button is among its details.
 
 **Message @agent** writes to the recipient about the selected mail (since 2026-12-26). It opens
 **Message agents** with that agent ticked and a line that names the mail by sender, time and ID.
 The line quotes nothing, because under your signature another agent's words would read as yours.
-Nothing goes out before you press **Send**, and a message you had begun there stays. Beside the
+Nothing goes out before you press **Send**, and a message you had begun there stays and goes to that agent. Beside the
 button stands what a message meets, and **Message agents** says it again above **Send**:
 
 - **Working** or **Idle**: it reads the message at its next step, or the message wakes it.

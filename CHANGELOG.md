@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- **Message on a card ticks its agent, also when a text is begun.** Alexander pressed it on a card of the menu, and Message agents opened with nobody ticked, because an older text still stood there. The text stays now and that agent alone is ticked; the line under the message says so. An answer to a mail keeps its request.
+  - **Checks.** `agent-mail-panel-selftest` presses it with a text of one's own.
 - **Message agents: Ignore all web agents.** Alexander saw 24 chats under **claude.ai** and asked for this tick. It is on at first, takes every web and cloud chat off the list, and **All agents** does not write to them. The choice stays across restarts, and nothing is deleted. A chat that a mail's **Message** button chose stays in the list.
   - **Checks.** `selftest` holds the filter and the chosen chat. Installed on 2026-12-29 at 06:19 before any test ran, on Alexander's word.
 - **The guard never holds the menu bar again.** On 2026-12-29 between 04:41 and 05:10 it held Vitals most of the time, because the CPU budget was empty. The menu and the windows stood still with the keyboard, and Alexander could not type in any app for minutes. Alexander decided that this must not be possible again, whatever is built, and that the guard goes on protecting from real emergencies.

@@ -305,7 +305,7 @@ final class AgentMailModel: ObservableObject {
     }
 
     /// Turns the window to Compose for one agent, with a line about the mail it is about. Nothing is sent. A text
-    /// that is begun already stays as it is, with whom it goes to.
+    /// that is begun already stays, and goes to that agent alone.
     /// - Parameters:
     ///   - peer: The agent, or nil for one of the invented queue, whom no real mail may reach.
     ///   - whole: The text is a message that can go out as it is.
@@ -316,17 +316,27 @@ final class AgentMailModel: ObservableObject {
                nobody: String = "This mail is from the test queue, so nobody is ticked.", note: String? = nil) {
         resumesTyping = true
         guard !sending, ComposeDraft(text: draft).isEmpty || draft == prefilled else {
-            delivery = "The message you had begun is still here. Send it or delete its text, then press the button again."
+            // A text that is begun stays and goes to the agent whose button was pressed. An answer keeps its request.
+            guard !sending, replyingTo == nil, let peer else {
+                delivery = "The message you had begun is still here. Send it or delete its text, then press the button again."
+                return
+            }
+            tickOnly(peer)
+            delivery = "The text you had begun is still here and goes to @\(peer.messagingName) now."
             return
         }
         cancelReply()
         delivery = peer == nil ? nobody : note
-        toAll = false
         draft = reference
         prefilled = reference
         prefilledNote = delivery
         prefilledIsWhole = whole
         if let asksReply { requestReply = asksReply }
+        tickOnly(peer)
+    }
+
+    private func tickOnly(_ peer: AgentMailPeer?) {
+        toAll = false
         chosen = peer?.name
         selection = []
         // The list may not offer the agent yet: its tick comes with the roster.
