@@ -122,10 +122,10 @@ pack() (
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
         "$stage/core/check"
         # These two run real processes for four minutes, on a Mac without a fan. A core that is installed has passed
-        # them, and install.sh names one that CI has passed. CI itself always runs them.
+        # them. CI itself always runs them.
         installed=$(plutil -extract VitalsCoreSeal raw -o - "$HOME/Applications/Vitals.app/Contents/Info.plist" 2>/dev/null || true)
-        if [[ -z ${CI:-} && ( $seal == "$installed" || $seal == "${VITALS_CORE_CHECKED:-}" ) ]]; then
-            echo "ok    the core $seal has passed the seal and enforcement checks before: it is installed, or CI ran them"
+        if [[ -z ${CI:-} && $seal == "$installed" ]]; then
+            echo "ok    the core $seal is installed, so it has passed the seal and enforcement checks before"
         else
             python3 -I core/test/seal_test.py
             python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25
@@ -155,14 +155,19 @@ pack() (
         "$stage/vitals" adapters
         codesign --verify --deep --strict "$app"    # still, after its adapters have run
         [[ -z ${CI:-} ]] || "$app/Contents/MacOS/vitals" adapters examples/adapters
-        # The AppKit checks run from the build products: outside a bundle a process stays out of
-        # the Dock, while the packed app shows there for half a second each time it starts.
-        "$products/vitals" activation-selftest
-        "$products/vitals" keys-menu-selftest
-        "$products/vitals" clipboard-panel-selftest
-        "$products/vitals" checklist-menu-selftest
-        "$products/vitals" agent-mail-panel-selftest
-        "$products/vitals" menu-overflow-selftest
+        # The AppKit checks open windows and take the keyboard for seconds, 4.1 at a time on 2026-12-29. So they
+        # run in CI, and on a Mac that somebody types on only when asked for. They run from the build products:
+        # outside a bundle a process stays out of the Dock, while the packed app shows there for half a second.
+        if [[ -n ${CI:-}${VITALS_WINDOW_CHECKS:-} ]]; then
+            "$products/vitals" activation-selftest
+            "$products/vitals" keys-menu-selftest
+            "$products/vitals" clipboard-panel-selftest
+            "$products/vitals" checklist-menu-selftest
+            "$products/vitals" agent-mail-panel-selftest
+            "$products/vitals" menu-overflow-selftest
+        else
+            echo 'left out  the checks that open windows: CI runs them, VITALS_WINDOW_CHECKS=yes runs them here'
+        fi
         "$app/Contents/MacOS/vitals" hosted-agents-selftest
     fi
     if [[ -n $output ]]; then
