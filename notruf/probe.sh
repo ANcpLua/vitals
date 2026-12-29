@@ -11,17 +11,17 @@ mkdir -p "$app" "$home/.local/bin" "$home/Library"
 printf '#include <unistd.h>\nint main(void) { for (;;) pause(); }\n' | clang -x c - -o "$app/vitals"
 cat > "$home/.local/bin/agent-mail" <<'MAIL'
 #!/bin/sh
+d=$(dirname "$0")
 case "$*" in
-*"list --json"*) echo '[{"address":"ruht-1","harness":"claude","reachable":true,"parked":true,"label":"Ruht","ref":"000001"},{"address":"ruht-2","harness":"agy","reachable":true,"parked":true,"label":"Schläft"},{"address":"wach-1","harness":"claude","reachable":true,"label":"Wach"}]' ;;
-*"all --wake"*) sleep 1; echo '{"requestID":"x","answered":["wach-1"],"silent":["wach-2"],"openButNotReached":["Ruht"]}' ;;
-*"@ruht-1"*) echo '{"state":"parked","requestID":"frage-1"}' ;;
-*" read") if [ -e "$0.geweckt" ]; then echo '[{"from":"ruht-1","text":"da","in_reply_to":"frage-1"}]'; else echo '[]'; fi ;;
-*) echo '{"state":"parked","requestID":"frage-2"}' ;;
+"list --json") echo '[{"address":"ruht-1","harness":"claude","reachable":true,"parked":true,"label":"Ruht","ref":"000001"},{"address":"ruht-2","harness":"agy","reachable":true,"parked":true,"label":"Schläft"},{"address":"wach-1","harness":"claude","reachable":true,"label":"Wach"},{"address":"wach-2","harness":"claude","reachable":true,"live":true},{"address":"weg-1","harness":"claude","reachable":true}]' ;;
+*"@weg-1 "*) exit 1 ;;
+*" send "*) for w in "$@"; do case $w in @*) n=${w#@} ;; esac; done; echo "{\"state\":\"parked\",\"requestID\":\"frage-$n\"}" ;;
+*" read") [ -e "$d/geweckt" ] && r=',{"from":"ruht-1","text":"da","in_reply_to":"frage-ruht-1"}'; echo "[{\"from\":\"wach-1\",\"text\":\"da\",\"in_reply_to\":\"frage-wach-1\"}$r]" ;;
 esac
 MAIL
 cat > "$home/.local/bin/claude" <<'CLAUDE'
 #!/bin/sh
-case "$*" in *'"Ruht [000001]"'*) touch "${0%claude}agent-mail.geweckt"; printf 'Ruht [000001]\tok\n' ;; esac
+case "$*" in *'"Ruht [000001]"'*) touch "${0%claude}geweckt"; echo fertig ;; esac
 CLAUDE
 chmod +x "$home/.local/bin/agent-mail" "$home/.local/bin/claude"
 
@@ -37,11 +37,10 @@ kill "$tool"
 
 bericht=("$home/Library/Application Support/Notruf/"*.txt)
 grep -v 'ppid=' "${bericht[0]}" | cut -f4-
-for wort in "SIGKILL gesendet" "wach-1.quittiert" "wach-2.still" "ruht-1.liegt im Postfach" "ruht-1.geweckt" "ruht-1.quittiert" "zustand=angehalten"; do
+for wort in "SIGKILL gesendet" "wach-1.quittiert" "wach-2.arbeitet noch" "ruht-1.liegt im Postfach" "ruht-1.quittiert" "ruht-2.still" "weg-1.Postfach nicht erreicht" "zustand=angehalten"; do
     grep -q "$wort" "${bericht[0]}" || { echo "FEHLER: im Bericht fehlt $wort"; exit 1; }
 done
-for zeile in "Wach und hat geantwortet: Ruht, Wach" "Geweckt, Antwort fehlt noch: wach-2" "Schläft weiter, hat nur Post: Schläft" \
-    "Nicht erreicht: niemand"; do
+for zeile in "Arbeitet schon, liest es beim nächsten Schritt: wach-2" "Angeschrieben, rührt sich nicht: Schläft" "Nicht erreicht: weg-1"; do
     grep -qxF "$zeile" "$home/fenster.txt" || { echo "FEHLER: im Fenster fehlt: $zeile"; exit 1; }
 done
 echo "Durchlauf bestanden"
