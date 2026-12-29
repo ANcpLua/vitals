@@ -119,7 +119,7 @@ enum PreviewCommands {
                 entry("hotkeys", "Hotkeys", "Hotkeys", .symbol("command"), .hotkeys(WindowKeys(), refused: [])),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
-                      LauncherStatus(.neutral, "clip X posts and articles to ~/RiderProjects/x-clips")),
+                      LauncherStatus(.neutral, "clip X posts and articles to ~/Desktop/x-clips")),
                 entry("sketch", "Sketch", "Sketch", .symbol("pencil"), .sketch(calm ? .off : .on)),
                 entry("messages", "Message agents", "Messages", .symbol("bubble.left.and.bubble.right.fill"),
                       .mailQueue(calm ? .empty : MailQueueSummary(unread: 8, unanswered: 1, yours: 2))),
