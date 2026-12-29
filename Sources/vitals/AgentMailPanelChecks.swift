@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import SQLite3
 import VitalsClaude
@@ -43,6 +44,15 @@ enum AgentMailPanelChecks {
         let model = AgentQuestionChecks.model(client: AgentMailClient(executable: executable), directory: directory,
                                    database: MailDatabase(url: directory.appendingPathComponent("mail.sqlite")),
                                    sign: signer.sign)
+        // A letter reaches the text and draws neither the page nor the agents' cards.
+        var pageDraws = 0, textDraws = 0
+        let watches = [model.objectWillChange.sink { pageDraws += 1 }, model.text.objectWillChange.sink { textDraws += 1 }]
+        for letter in ["a", "ab", "abc"] { model.draft = letter }
+        watches.forEach { $0.cancel() }
+        guard pageDraws == 0, textDraws == 3, model.draft == "abc" else {
+            throw CommandError.failure("Three letters drew the page \(pageDraws) times and the text \(textDraws) times.")
+        }
+        model.draft = ""
         let panel = AgentMailPanel(model: model, mail: noMail())
         guard panel.canBecomeKey, panel.contentView != nil else { throw CommandError.failure("Mail panel cannot accept input.") }
         model.refreshRoster()
