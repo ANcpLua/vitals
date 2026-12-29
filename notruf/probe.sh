@@ -12,26 +12,36 @@ printf '#include <unistd.h>\nint main(void) { for (;;) pause(); }\n' | clang -x 
 cat > "$home/.local/bin/agent-mail" <<'MAIL'
 #!/bin/sh
 case "$*" in
-*"list --json"*) echo '[{"address":"ruht-1","harness":"claude","reachable":true,"parked":true}]' ;;
-*"all --wake"*) sleep 1; echo '{"requestID":"x","answered":["wach-1"],"silent":["wach-2"],"openButNotReached":["ruht-1"]}' ;;
-*) echo '{"state":"parked"}' ;;
+*"list --json"*) echo '[{"address":"ruht-1","harness":"claude","reachable":true,"parked":true,"label":"Ruht","ref":"000001"},{"address":"ruht-2","harness":"agy","reachable":true,"parked":true,"label":"Schläft"},{"address":"wach-1","harness":"claude","reachable":true,"label":"Wach"}]' ;;
+*"all --wake"*) sleep 1; echo '{"requestID":"x","answered":["wach-1"],"silent":["wach-2"],"openButNotReached":["Ruht"]}' ;;
+*"@ruht-1"*) echo '{"state":"parked","requestID":"frage-1"}' ;;
+*" read") if [ -e "$0.geweckt" ]; then echo '[{"from":"ruht-1","text":"da","in_reply_to":"frage-1"}]'; else echo '[]'; fi ;;
+*) echo '{"state":"parked","requestID":"frage-2"}' ;;
 esac
 MAIL
-chmod +x "$home/.local/bin/agent-mail"
+cat > "$home/.local/bin/claude" <<'CLAUDE'
+#!/bin/sh
+case "$*" in *'"Ruht [000001]"'*) touch "${0%claude}agent-mail.geweckt"; printf 'Ruht [000001]\tok\n' ;; esac
+CLAUDE
+chmod +x "$home/.local/bin/agent-mail" "$home/.local/bin/claude"
 
 menu=$( ("$app/vitals" bar >/dev/null 2>&1 & echo $!) )
 tool=$( ("$app/vitals" checklist >/dev/null 2>&1 & echo $!) )
 sleep 0.5
 kill -STOP "$menu"     # der Fall vom 29.12.2026: Vitals ist angehalten
 
-CFFIXED_USER_HOME="$home" "$here/../.build/notruf" auslösen
+CFFIXED_USER_HOME="$home" "$here/../.build/notruf" auslösen | tee "$home/fenster.txt"
 if kill -0 "$menu" 2>/dev/null; then echo "FEHLER: das angehaltene Vitals lebt noch"; exit 1; fi
 kill -0 "$tool" || { echo "FEHLER: ein anderer Vitals-Befehl wurde beendet"; exit 1; }
 kill "$tool"
 
 bericht=("$home/Library/Application Support/Notruf/"*.txt)
 grep -v 'ppid=' "${bericht[0]}" | cut -f4-
-for wort in "SIGKILL gesendet" "wach-1.quittiert" "wach-2.still" "ruht-1.liegt im Postfach" "zustand=angehalten"; do
+for wort in "SIGKILL gesendet" "wach-1.quittiert" "wach-2.still" "ruht-1.liegt im Postfach" "ruht-1.geweckt" "ruht-1.quittiert" "zustand=angehalten"; do
     grep -q "$wort" "${bericht[0]}" || { echo "FEHLER: im Bericht fehlt $wort"; exit 1; }
+done
+for zeile in "Wach und hat geantwortet: Ruht, Wach" "Geweckt, Antwort fehlt noch: wach-2" "Schläft weiter, hat nur Post: Schläft" \
+    "Nicht erreicht: niemand"; do
+    grep -qxF "$zeile" "$home/fenster.txt" || { echo "FEHLER: im Fenster fehlt: $zeile"; exit 1; }
 done
 echo "Durchlauf bestanden"
