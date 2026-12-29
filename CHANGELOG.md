@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+- **Notruf and sing: a way to the agents that needs no Vitals.** On 2026-12-29 Vitals stood still with the keyboard, and nothing on the Mac could tell an agent. [Notruf](notruf/README.md) is a program of its own with a symbol on the desktop. Its watch ends Vitals and wakes every chat on the Mac when the mouse is held in a lower corner for three seconds. `sing`, or `/sing` in Claude Code, wakes them and leaves Vitals alone, and `sing loud` is the whole of it.
+  - **Who gets the call.** Each chat by its name. Mail to everybody leaves out the one chat that no rule touches, and in the first real trial that was the one Alexander sat before.
+  - **Afterwards.** Vitals stays off until somebody asks: Enter or a double click in the window, or `sing vitals`.
+  - **Checks.** `notruf selftest`, and on GitHub a whole run with an invented Vitals. Alexander set off the first version with the mouse and woke everybody with `sing`. **Not proven yet:** `sing loud`, and a whole Notruf with this version on the Mac.
 - **A lock keeps the menu open.** Alexander wanted a button for it. It stands at the menu's top right, also on ⌘L, and means what it means in **Clipboard**: locked, a click elsewhere or another app no longer closes the menu.
   - **How.** macOS ends every open menu at the next click, and the header of `NSMenu` in the 27 SDK names no way around it. So the locked menu is a window with the same rows in the same place. The unlocked menu is the one it was, with the quotas' header a little narrower for the lock.
   - **Closing it.** A click on the readings or **Close menu**, and Escape or ⌘W while it has the keyboard. The lock stays closed then, and the next click on the readings opens the locked menu again. Unlocked, it closes at the next click elsewhere.

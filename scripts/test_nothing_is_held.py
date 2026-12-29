@@ -11,8 +11,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HOLDS = re.compile(r'\bSIGSTOP\b|-(?:s\s+)?(?:SIG)?STOP\b')
 TEXT = {'.swift', '.c', '.h', '.cpp', '.py', '.sh', '.ts', '.rs', ''}
-# The selftest holds a child of its own, a `sleep`, to see that Resume lets it go on.
-MAY = {'Sources/selftest/main.swift', 'scripts/test_nothing_is_held.py'}
+# The selftest holds a child of its own, a `sleep`, to see that Resume lets it go on, and the probe an invented Vitals
+# in CI, to see that the Notruf ends it.
+MAY = {'Sources/selftest/main.swift', 'notruf/probe.sh', 'scripts/test_nothing_is_held.py'}
 
 
 def code():
