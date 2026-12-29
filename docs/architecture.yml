@@ -583,10 +583,9 @@ actions:
       - {window: Canary warning, file: CanaryWarningPanel.swift, code: 'CanaryButton(title: "Close"'}
 
   process_signals:
-    label: Stop (freeze, keep RAM), Resume, Interrupt (graceful), Kill (force)
+    label: Resume, Interrupt (graceful), Kill (force)
     does: sends a signal to a process. The bracket says what happens to it
     uses:
-      - {window: System, file: ProcessMenu.swift, code: '"Stop (freeze, keep RAM)"'}
       - {window: System, file: ProcessMenu.swift, code: '"Resume"'}
       - {window: System, file: ProcessMenu.swift, code: '"Interrupt (graceful)"'}
       - {window: System, file: ProcessMenu.swift, code: '"Kill (force)"'}
