@@ -8,7 +8,7 @@ public enum Signals {
             : .failure(.syscall(name: "kill(\(pid), \(signal))", code: errno))
     }
 
-    public static let stop = SIGSTOP
+    /// There is no `stop`: a held program with the keyboard keeps it, and then nobody can type in any app (2026-12-29).
     public static let resume = SIGCONT
     public static let interrupt = SIGINT
     public static let terminate = SIGTERM

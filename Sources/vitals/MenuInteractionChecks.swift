@@ -963,7 +963,7 @@ enum MenuInteractionChecks {
         for (index, row) in hidden.items.enumerated() {
             let expectedPID = 1120 + index
             let actions = row.submenu?.items.filter { !$0.isSeparatorItem } ?? []
-            guard actions.count == 4, row.submenu?.appearance?.name == .darkAqua, actions.allSatisfy({
+            guard actions.map(\.title) == ["Resume", "Interrupt (graceful)", "Kill (force)"], row.submenu?.appearance?.name == .darkAqua, actions.allSatisfy({
                 $0.target === processes && $0.action != nil && ($0.representedObject as? NSNumber)?.intValue == expectedPID
             }) else {
                 throw CommandError.failure("The hidden process \(expectedPID) lost its process actions.")

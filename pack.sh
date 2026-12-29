@@ -84,6 +84,7 @@ pack() (
     python3 -I core/seal.py
     # As early: a button whose name docs/architecture.yml does not list, or the other way round.
     [[ $checks != yes ]] || python3 -I scripts/test_catalog.py
+    [[ $checks != yes ]] || python3 -I scripts/test_nothing_is_held.py
     digest=$(source_digest)
     core/build.sh "$stage/core"
     # Keep release compilation within the shared Mac's memory budget.
