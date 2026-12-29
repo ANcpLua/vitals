@@ -20,8 +20,12 @@ public struct MenuLock: Equatable, Sendable {
     }
 
     public static let label = "Lock menu open"
-    public static let help = "Locked, the menu stays open when you click elsewhere or change the app. Command-L."
-    public static let toolTip = "Lock the menu open: it stays when you click elsewhere. A click on the readings closes it (⌘L)"
+    public static let help = "Locked, the menu stays open when you click elsewhere or change the app. Command-L while the menu has the keyboard."
+    /// Locked, the app in front has the keyboard, so no key is named.
+    public var toolTip: String {
+        isLocked ? "Unlock the menu: the next click elsewhere closes it. A click on the readings closes it at once"
+                 : "Lock the menu open: it stays when you click elsewhere (⌘L)"
+    }
 
     /// What the menu bar shows is counted anew this often while the locked menu stays open. The menu itself counts
     /// when it opens.

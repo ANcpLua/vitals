@@ -482,7 +482,8 @@ actions:
 
   close_menu:
     label: Close menu
-    does: closes the locked menu, which no click elsewhere closes. Its lock stays closed
+    does: closes the window that the locked menu is, and leaves the lock as it is
+    key: ⌘W while that window has the keyboard. The row does not name it, because otherwise ⌘W goes to the app in front
     uses:
       - {window: locked menu, file: MenuBar.swift, code: '"Close menu"'}
 

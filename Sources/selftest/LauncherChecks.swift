@@ -39,7 +39,8 @@ func runLauncherChecks() {
     let unlocked = MenuLock(isLocked: false), locked = unlocked.toggled
     expect(locked.isLocked && locked.toggled == unlocked && locked.symbol != unlocked.symbol && locked.value != unlocked.value,
            "the menu's lock tells its two states by colour alone")
-    expect(MenuLock.toolTip.contains("⌘L") && MenuLock.help.contains("Command-L"), "the menu's lock does not name its key")
+    expect(unlocked.toolTip.contains("⌘L") && !locked.toolTip.contains("⌘"),
+           "the menu's lock does not name its key, or names it while the app in front has the keyboard")
     for tone in LauncherStatus.Tone.allCases where tone != .neutral {
         expect(tone.mark != nil, "the tone \(tone.rawValue) has no mark, so its colour would be the only sign")
     }

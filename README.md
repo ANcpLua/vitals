@@ -56,9 +56,10 @@ The buttons stand on two pages. The menu opens on the first. **Page 2** at the b
 Locked, it stays open in front of other apps, also when you change the app or the Space, and leaves them the keyboard. The button is red
 with a closed lock then, as in **Clipboard** and **Messages**. macOS closes every open menu at the next click, so the locked one is a
 window with the same rows in the same place. A window that one of its buttons opens comes to lie in front of it. A click on the readings
-or on **Close menu** closes it, and so do Escape and ⌘W when it was opened with a key. The lock is remembered: the next click on the
-readings opens the locked menu again, and one that was open comes back after a restart. Unlock it, and the next click elsewhere closes it.
-On a sleeping display it reads nothing.
+or on **Close menu** closes it. The lock is remembered: the next click on the readings opens the locked menu again, and one that was open
+comes back after a restart. Unlock it, and the next click elsewhere closes it. The locked menu has the keyboard only when a key or
+VoiceOver opened it, and until something else has it. Then, and after unlocking, Escape and ⌘W close it and ⌘L turns the lock.
+While it stays open it counts **Messages** and reads the sentence again every 30 seconds, and nothing while nobody can see it.
 
 **A key for each window.** Control and Shift with one letter opens a window from any app, without the menu. The same
 key closes it when it has the keyboard, and brings it to the front when it lies behind another window. The windows
@@ -202,8 +203,8 @@ each call and answers with the same groups, names, times, tags and sentences. It
 mails, the longest waiting of all groups first, and each group's count says how many it holds. A mail's note, an
 inbox's ID, the store's path and every mail text stay on the Mac; the relay would drop them too.
 
-The button's badge counts the mail no chat has read. Vitals counts when the menu opens and
-keeps nothing between two menus.
+The button's badge counts the mail no chat has read. Vitals counts when the menu opens, every
+30 seconds while the locked menu stays open, and keeps nothing between two menus.
 
 For coordination from a chat, run `vitals poll-status REQUEST_ID` with one of the poll's
 delivery request IDs. The JSON contains the saved tally, each original recipient's vote and
@@ -395,7 +396,7 @@ after five minutes. For a ten-second sample capped at 5 Mbit/s, run
 
 One sentence stands in the menu beside **Agents**, left of **+** and **Copy all**: the one Alexander holds most important
 for everybody. It is plain text in whole, on one or two lines. Nothing opens it and nothing is pressed, and VoiceOver reads
-it as text. Without a sentence the place is empty. The menu reads it each time it opens.
+it as text. Without a sentence the place is empty. The menu reads it each time it opens, and the locked menu every 30 seconds.
 
 ```sh
 vitals sentence                 # the sentence

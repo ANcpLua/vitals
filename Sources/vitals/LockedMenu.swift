@@ -25,7 +25,6 @@ final class LockButton: NSButton {
         layer?.cornerRadius = 7
         target = self
         action = #selector(pressed)
-        toolTip = MenuLock.toolTip
         setAccessibilityRole(.checkBox)
         setAccessibilitySubrole(.toggle)
         setAccessibilityLabel(MenuLock.label)
@@ -45,6 +44,7 @@ final class LockButton: NSButton {
     private func show() {
         image = NSImage(systemSymbolName: lock.symbol, accessibilityDescription: nil)
         state = lock.isLocked ? .on : .off
+        toolTip = lock.toolTip
         contentTintColor = lock.isLocked ? .white : Palette.detail
         layer?.backgroundColor = lock.isLocked ? Self.lockedGround.cgColor : nil
         setAccessibilityValue(NSNumber(value: lock.isLocked))
@@ -279,6 +279,7 @@ final class LockedMenu: NSPanel {
     private static func row(for item: NSMenuItem) -> NSView {
         if item.isSeparatorItem { return MenuListSeparator() }
         if let view = item.view { return MenuListViewRow(hosting: view, submenu: nil, title: item.title) }
+        // Without its key: ⌘W and ⌘Q would close and quit the app in front, which has the keyboard.
         return MenuListRow(item: item) {}
     }
 
