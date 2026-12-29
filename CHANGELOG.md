@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+- **Web chats are gone from Agents.** Alexander saw five chats under **claude.ai**, knew none of them and had no browser open. They were cloud sessions and web chats that work for them. The menu and the **Agents** window have none of them now, from claude.ai or Gemini Web: no column, card or number, and **Message everyone** and **Copy all** leave them out.
+  - **What goes on.** No chat is ended or signed out, and mail to and from them arrives as before. A chat that Alexander adds with **+** still has its card, and a checklist still names the web chat that wrote it. No command prints anything else.
+  - **No switch.** Whoever wants them back takes this commit back.
+  - **Checks.** `menu-overflow-selftest` has two invented web chats that must not show, and two added with **+** that must. **Not proven yet:** the look of the menu on the installed app.
 - **The number on Messages goes with Clear all.** Pigeon's window has a button that empties it, and the button in the menu still said 41 beside an empty window. It counts what the window lists now: the mail since it was cleared. **Show them** in the window brings the whole number back.
   - **Not hidden.** `vitals mail-queue` and **Read** on a card have all of the mail, as before.
   - **Checks.** `menu-overflow-selftest` clears an invented queue and shows it again.

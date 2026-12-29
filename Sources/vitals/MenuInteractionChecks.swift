@@ -54,9 +54,9 @@ enum MenuInteractionChecks {
         let clean = cleanRows.map(model.boardName)
         guard model.coldRows.map({ $0.session?.name }) == ["Review notes"],
               clean == ["@localOrchestrator-01", "@nightly-analyzer", "@localWorker-02", "@RefTrace-21", "@example-build", "@neon-review",
-                        "@cloud-neon-web-7k2p", "@cloud-opus-review-4r8t", "@neon-skill-check", "@helium-refactor", nobody],
+                        "@neon-skill-check", "@helium-refactor", nobody],
               allRows.map(model.boardName).filter({ !clean.contains($0) }) == ["@example-6b"],
-              model.isDetachedCold(cleanRows[9]), !model.isDetachedCold(cleanRows[8]) else {
+              model.isDetachedCold(cleanRows[7]), !model.isDetachedCold(cleanRows[6]) else {
             throw CommandError.failure("The board does not list main agents with their helpers below and the nameless last: \(clean).")
         }
         try checkBoardLooks(model, rows: allRows)
@@ -66,6 +66,7 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The detached agy chats look like helpers of the agy chat above them.")
         }
         try checkBoardOrder(now: now, telemetry: telemetry)
+        try checkWebChats(model)
         try checkTitles(now: now, telemetry: telemetry)
         try checkNarrowButton()
         try checkInvisibleWindows()
@@ -78,12 +79,12 @@ enum MenuInteractionChecks {
         }
 
         let cleanLanes = model.displayedLanes(for: AgentViewOptions())
-        guard cleanLanes.map(\.lane) == [.claudeCode, .antigravity, .claudeWeb, .geminiWeb],
-              model.menuWidth(for: AgentViewOptions()) == 1_144,
-              model.menuWidth(for: AgentViewOptions(), maxWidth: 900) == 900,
+        guard cleanLanes.map(\.lane) == [.claudeCode, .antigravity],
+              model.menuWidth(for: AgentViewOptions()) == 674,
+              model.menuWidth(for: AgentViewOptions(), maxWidth: 600) == 600,
               // Nobody there: the launcher and the quotas still stand side by side.
               ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now).menuWidth(for: AgentViewOptions()) == 674 else {
-            throw CommandError.failure("Multi-lane grouping or adaptive width clamping failed for 4 lanes.")
+            throw CommandError.failure("Multi-lane grouping or adaptive width clamping failed for 2 lanes.")
         }
         // Verify MenuTopRowView pairs the 352pt LauncherView beside ClaudeUsagePanelView without overlap.
         let topLauncher = LauncherView(entries: [], width: 352) {}
@@ -109,16 +110,16 @@ enum MenuInteractionChecks {
         view.add(to: menu)
         guard menu.items.count == 2,
               let board = menu.items[1].view as? AgentsBoardView,
-              board.columns.map(\.lane) == [.claudeCode, .antigravity, .claudeWeb, .geminiWeb],
+              board.columns.map(\.lane) == [.claudeCode, .antigravity],
               board.allCards.count == cleanRows.count else {
-            throw CommandError.failure("The menu did not render 4 platform lane columns with \(cleanRows.count) cards.")
+            throw CommandError.failure("The menu did not render 2 platform lane columns with \(cleanRows.count) cards.")
         }
         // Message all writes to the main agents of its column, Message everyone to those of all columns. No helper gets it.
         var written: [[String]] = []
         view.onMessageAll = { written.append($0.map(\.messagingName)) }
         board.columns.forEach { $0.messageAllButton.press() }
         view.messageEveryoneButton.press()
-        let columns = [["localOrchestrator-01", "RefTrace-21", "example-build"], ["neon-review"], ["cloud-opus-review-4r8t"], ["cloud-neon-web-7k2p"]]
+        let columns = [["localOrchestrator-01", "RefTrace-21", "example-build"], ["neon-review"]]
         guard Array(written.dropLast()) == columns, written.last.map(Set.init) == Set(columns.joined()),
               Set(model.messagePeers(in: allRows).map(\.messagingName)) == Set(columns.joined()).union(["example-6b"]) else {
             throw CommandError.failure("Message all and Message everyone write to \(written).")
@@ -359,7 +360,7 @@ enum MenuInteractionChecks {
         func row(_ pid: Int32) -> AgentSessionRow { model.rows.first { $0.session?.pid == pid }! }
         let titles = [1, 2, 3].map { model.chatTitle(row($0)) }
         guard titles == ["after the clear", "Automatic title", "renamed here"],
-              model.rows.first(where: { $0.peer != nil }).flatMap(model.chatTitle) == "opus-plan-1a2b" else {
+              model.titlesByPeerName["cloud-opus-plan-1a2b"] == "opus-plan-1a2b" else {
             throw CommandError.failure("The titles read \(titles).")
         }
         guard model.displayedRows(for: AgentViewOptions(scope: .all, searchQuery: "automatic title")).map({ $0.session?.pid }) == [2] else {
@@ -1071,8 +1072,8 @@ enum MenuInteractionChecks {
             throw CommandError.failure("The mail that waits for each chat is counted as \(before.waitingCounts).")
         }
         var model = sample
-        guard let row = model.rows.first(where: { $0.peer?.messagingName == "cloud-opus-review-4r8t" }), let inbox = model.inbox(row) else {
-            throw CommandError.failure("The samples have no web chat.")
+        guard let row = model.rows.first(where: { $0.peer?.messagingName == "example-build" }), let inbox = model.inbox(row) else {
+            throw CommandError.failure("The samples have no agent for whom mail can wait.")
         }
         model.waitingMail = [inbox: 3]
         let view = ClaudeSectionView(model: model, width: width)
@@ -1114,6 +1115,36 @@ enum MenuInteractionChecks {
         }
     }
 
+    /// The chats on claude.ai and in Gemini Web are nowhere on the board: no column, card, number or recipient, and not
+    /// in **Copy all**. One that Alexander added by its address is, and a checklist still names a web chat that wrote it.
+    private static func checkWebChats(_ model: ClaudeSectionModel) throws {
+        let everything = AgentViewOptions(scope: .all)
+        guard model.rows.allSatisfy({ $0.peer?.harnessKind != .cloud }),
+              !model.copyAllText().contains("cloud-"), model.messagePeers(in: model.displayedRows(for: everything)).allSatisfy({ $0.harnessKind != .cloud }) else {
+            throw CommandError.failure("The board knows a web chat that Alexander did not add: \(model.rows.map(model.boardName)).")
+        }
+        let web = [AgentMailPeer(name: "cloud-07", label: "opus-example-4r8t", harness: "cloud", session: "opus-example-4r8t", live: true, cwd: "",
+                                 via: "claude.ai", lastCallAt: model.now, unreadCount: 2, openRequests: 1)]
+        var shadow = WebChatShadow(day: WebChatShadow.day(of: model.now))
+        let alone = ClaudeSectionModel(telemetry: model.telemetry, sessions: .empty, now: model.now, peers: web, shadow: shadow)
+        let quiet = ClaudeSectionView(model: alone, width: 674)
+        guard alone.rows.isEmpty, alone.titlesByPeerName == ["cloud-07": "opus-example-4r8t"], quiet.buildContentView() == nil,
+              quiet.messageEveryoneButton.isHidden, quiet.subviews.contains(where: { ($0 as? NSTextField)?.stringValue == "none running" }) else {
+            throw CommandError.failure("With nobody but web chats the menu does not say that nothing runs: \(alone.rows.map(alone.boardName)).")
+        }
+        shadow.add("https://claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb", now: model.now)
+        shadow.add("https://gemini.google.com/app/0123456789abcdef", now: model.now)
+        let local = model.rows.compactMap(\.session)
+        let agy = model.rows.compactMap(\.gemini)
+        let added = ClaudeSectionModel(telemetry: model.telemetry, sessions: ClaudeSessionsSnapshot(sessions: local, capturedAt: model.now), now: model.now,
+                                       gemini: agy, peers: web, shadow: shadow)
+        guard added.displayedLanes(for: everything).map(\.lane) == [.claudeCode, .antigravity, .claudeWeb, .geminiWeb],
+              added.rows.count == local.count + agy.count + 2, added.menuWidth(for: everything) == 1_144,
+              added.menuWidth(for: everything, maxWidth: 900) == 900 else {
+            throw CommandError.failure("The chats added with + have no columns of their own: \(added.rows.map(added.boardName)).")
+        }
+    }
+
     private static func checkAgentRows() throws {
         let now = Date(timeIntervalSince1970: 100_000)
         let telemetry = ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .operational, label: "TEST", detail: ""),
@@ -1136,8 +1167,8 @@ enum MenuInteractionChecks {
             burns: sample.burns, caches: sample.caches, peers: peers, pendingQuestions: ["other-fixture"],
             hiddenSessions: ["hidden"])
         let status = model.statusByPeerName
-        guard model.rows.count == sessions.count + 4,
-              Set(status.keys) == ["reviewer", "other-fixture", "app", "remote", "cloud-review"],
+        guard model.rows.count == sessions.count + 3,
+              Set(status.keys) == ["reviewer", "other-fixture", "app", "remote"],
               let first = model.rows.first, first.primary(title: model.title(first)) == "@reviewer",
               let cache = status["reviewer"], cache.turn == .working,
               cache.cacheText(at: now).contains("left"),
@@ -1147,7 +1178,7 @@ enum MenuInteractionChecks {
               other.cacheText(at: now) == "Cache expiry not reported",
               let app = model.rows.first(where: { $0.peer?.name == "app" }),
               app.context.isEmpty, app.record(title: model.title(app)) == "@app",
-              let cloud = model.rows.first(where: { if case .hosted = $0.subject { return true }; return false }),
+              case let cloud = model.row(for: peers[8]),
               cloud.primary(title: nil) == "@cloud-review", cloud.context == "cloud",
               model.detailLines(app, width: 320).map(\.plain) == ["Cache expiry not reported"],
               model.rows[1].primary(title: nil) == sessions[1].name,
@@ -1311,7 +1342,7 @@ enum MenuInteractionChecks {
             transcripts: ["agy:\(agySession.sessionId)": agyTranscript]
         )
         // A tab without a mail address is no agent of the board; `vitals gemini` still lists it.
-        guard model.rows.count == 3, !model.rows.contains(where: { $0.gemini?.environment == .geminiApp }),
+        guard model.rows.count == 1, !model.rows.contains(where: { $0.gemini?.environment == .geminiApp }),
               !model.rows.contains(where: { $0.peer?.name == "neon-stale-deadbeef00" }),
               let agyRow = model.rows.first(where: { $0.gemini?.environment == .antigravity }),
               agyRow.primary(title: model.title(agyRow)) == "@neon-example-0123456789",
@@ -1335,8 +1366,7 @@ enum MenuInteractionChecks {
                   "active tab · gemini.google.com/app/deadbeef12345678"
               ],
               webRow.record(title: nil).contains("https://gemini.google.com/app/deadbeef12345678"),
-              model.rows.first(where: { $0.peer?.name == "cloud-neon-web-1a2b" })?.context == "gemini.app · cloud",
-              model.rows.first(where: { $0.peer?.name == "cloud-fable-web-3c4d" })?.context == "cloud" else {
+              model.row(for: neonCloud).context == "gemini.app · cloud", model.row(for: claudeCloud).context == "cloud" else {
             throw CommandError.failure("Gemini Neon rows (agy, gemini.app or relay peer) did not merge or render as expected.")
         }
 
@@ -1348,8 +1378,7 @@ enum MenuInteractionChecks {
               let allText = copiedAll,
               allText.contains("Address & harness: @neon-example-0123456789 · agy\nModel & effort: neon xhigh\nState & PID: working · pid 55001\n"),
               allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (35%) ctx\nCache stats: cache ◐ 22m idle (no TTL) · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
-              !allText.contains("Fixture Web Chat"),
-              allText.contains("Address & harness: @cloud-neon-web-1a2b · gemini.app · cloud\nState: hosted · hosted relay inbox") else {
+              !allText.contains("Fixture Web Chat"), !allText.contains("@cloud-") else {
             throw CommandError.failure("Copy all did not emit labeled multi-block headers: \(copiedAll ?? "nil")")
         }
 
@@ -1396,13 +1425,15 @@ enum MenuInteractionChecks {
             filter: AgentMailRecipientFilter(),
             now: now
         ).members.map(\.peer.name)
-        // Idle hosted ghosts (>2h, 0 open, 0 unread) and every hosted chat silent for over a day
-        // (unread mail or not) auto-hide; recent (<2h) and pending hosted rows stay visible.
-        guard hostedModel.rows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x",
+        // The terminal still lists hosted chats. Idle ghosts (>2h, 0 open, 0 unread) and every one silent for over a day
+        // (unread mail or not) are left out; recent (<2h) and pending ones stay.
+        let hostedPeers = [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud]
+        let hostedRows = AgentSessionRow.merge([], peers: hostedPeers, hiddenSessions: [], now: now)
+        guard hostedModel.rows.isEmpty, hostedRows.map({ $0.peer?.name }) == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x",
                                                          "cloud-opus-rollout-v2k7", "cloud-opus-pending-7p7p"],
-              let claudeHostedRow = hostedModel.rows.first,
-              let geminiHostedRow = hostedModel.rows.first(where: { $0.peer?.name == "cloud-gemini-skillcheck-4m9x" }),
-              let pendingHostedRow = hostedModel.rows.first(where: { $0.peer?.name == "cloud-opus-pending-7p7p" }),
+              let claudeHostedRow = hostedRows.first,
+              let geminiHostedRow = hostedRows.first(where: { $0.peer?.name == "cloud-gemini-skillcheck-4m9x" }),
+              let pendingHostedRow = hostedRows.first(where: { $0.peer?.name == "cloud-opus-pending-7p7p" }),
               claudeHostedRow.context == "claude.ai · cloud",
               geminiHostedRow.context == "gemini.app · cloud",
               hostedModel.status(claudeHostedRow).turnText == "hosted",
@@ -1412,7 +1443,7 @@ enum MenuInteractionChecks {
               // A hosted chat is never left out as quiet: its mail waits at the relay (2026-12-26).
               hostedRecipients == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x", "cloud-opus-rollout-v2k7",
                                    "cloud-opus-pending-7p7p", "cloud-opus-notes-3q3q", "cloud-opus-old-9z9z"] else {
-            throw CommandError.failure("Hosted relay freshness, via platform or composer quiet filter did not match: rows=\(hostedModel.rows.map { $0.peer?.name ?? "" }), recipients=\(hostedRecipients)")
+            throw CommandError.failure("Hosted relay freshness, via platform or composer quiet filter did not match: rows=\(hostedRows.map { $0.peer?.name ?? "" }), recipients=\(hostedRecipients)")
         }
 
         // × hides a row for the day; + lists a chat by its address and shows it again.
@@ -1424,9 +1455,9 @@ enum MenuInteractionChecks {
             telemetry: telemetry, sessions: .empty, now: now,
             peers: [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud], shadow: shadow
         )
-        guard shadowModel.rows.map({ $0.shadowKey ?? "" }) == ["cloud:cloud-opus-check-1a2b", "cloud:cloud-gemini-skillcheck-4m9x",
-                                                               "cloud:cloud-opus-pending-7p7p", "link:\(addedURL)"],
-              let addedRow = shadowModel.rows.last,
+        guard AgentSessionRow.merge([], peers: hostedPeers, hiddenSessions: [], shadow: shadow, now: now).map({ $0.shadowKey ?? "" })
+                == ["cloud:cloud-opus-check-1a2b", "cloud:cloud-gemini-skillcheck-4m9x", "cloud:cloud-opus-pending-7p7p", "link:\(addedURL)"],
+              shadowModel.rows.count == 1, let addedRow = shadowModel.rows.last,
               addedRow.context == "claude.ai · added",
               addedRow.primary(title: nil) == "claude.ai chat 5bc5c9fa",
               shadowModel.detailLines(addedRow, width: 320).map(\.plain) == ["added 5m ago · claude.ai/chat/5bc5c9fa-adad-3a90-bdf1-0a1b65dea0bb"],

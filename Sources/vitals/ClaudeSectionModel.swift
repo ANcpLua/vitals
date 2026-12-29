@@ -111,9 +111,7 @@ struct ClaudeSectionModel: Equatable {
     let pendingQuestions: Set<String>
     /// How many mails wait for each chat, by inbox in lower case (`MailQueue.waitingCounts`).
     var waitingMail: [String: Int] = [:]
-    /// All hosted relay peers from the roster, kept so `mailActivity` feeds `lastCallAt` to Message agents, which
-    /// sorts hosted chats by it, even after a hosted chat leaves Active Sessions. No filter goes by it since
-    /// 2026-12-26: a hosted chat is never left out as quiet.
+    /// All hosted relay peers from the roster. They are no rows, and `titlesByPeerName` and `mailActivity` know them.
     private let hostedPeers: [AgentMailPeer]
 
     init(telemetry: ClaudeTelemetrySnapshot, geminiUsage: GeminiUsageSnapshot = .empty,
@@ -131,6 +129,9 @@ struct ClaudeSectionModel: Equatable {
             switch row.subject {
             // A browser tab has no mail address and cannot get one.
             case .geminiWeb: false
+            // A web chat runs elsewhere, and Alexander does not want to see chats they do not know (2026-12-29). Mail
+            // to and from it goes on. One that they added with **+** is a `webChat` and stays.
+            case .hosted: false
             // Signed in a moment ago; the reading under way tells who started it.
             case .peerOnly(let peer): !awaited.contains(peer.session.lowercased())
             default: true
@@ -437,9 +438,9 @@ struct ClaudeSectionModel: Equatable {
         return names.compactMap { $0 }.first { !$0.isEmpty && $0.lowercased() != shown && "cloud-" + $0.lowercased() != shown }
     }
 
-    /// The title of every chat that has an inbox.
+    /// The title of every chat that has an inbox, the hosted ones too, which are no rows: a checklist names its author.
     var titlesByPeerName: [String: String] {
-        Dictionary(rows.compactMap { row in row.peer.flatMap { peer in chatTitle(row).map { (peer.name, $0) } } },
+        Dictionary((rows + hostedPeers.map { AgentSessionRow(subject: .hosted($0)) }).compactMap { row in row.peer.flatMap { peer in chatTitle(row).map { (peer.name, $0) } } },
                    uniquingKeysWith: { first, _ in first })
     }
 
