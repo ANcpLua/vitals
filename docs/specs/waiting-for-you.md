@@ -59,9 +59,9 @@ Read at commit `087ba01` on 2026-11-30. CLI results were measured the same day w
   revision stayed at 9 when measured (`Checklist.swift:169`). Each real assignment is recorded as
   `assigned to human` or `assigned to agents` in the list's activity (`Checklist.swift:171`).
 - **Hosted chats.** Through the relay, `checklist_update` takes `add`, `check`, `uncheck`,
-  `assign_human` and `assign_agents` (`Sources/vitals/HostedAgentsProtocol.swift:46-50`). A hosted
+  `assign_human` and `assign_agents` (`Sources/pigeon/HostedAgentsProtocol.swift` in Pigeon). A hosted
   `add` has no flag, so the text convention decides, and the chat writes as a non-human actor named
-  `cloud-<chat>` (`HostedAgentsProtocol.swift:110-121`). Since 2026-12-21 it also takes `edit` and
+  `cloud-<chat>` (`HostedAgentsProtocol.swift`). Since 2026-12-21 it also takes `edit` and
   `remove`, and a chat on claude.ai or Gemini Web writes as a human actor with its platform in
   `via` (`README.md`, "Hosted agents").
 - **Window.** The checklist window shows a **Waiting for you** entry at the top of its sidebar
@@ -160,7 +160,7 @@ stay unchanged. When `assign` gets a target other than `human` or `agents`, the 
 When a hosted chat calls `checklist_update` with `assign_human` and then `assign_agents`, then the
 item's `forHuman` follows, and the activity records `assigned to human`.
 
-**Proof:** `vitals hosted-agents-selftest` (`Sources/vitals/HostedAgentsChecks.swift:81-91`). Not run
+**Proof:** `pigeon selftest` (`Sources/pigeon/HostedAgentsChecks.swift` in Pigeon). Not run
 for this spec; `./pack.sh check` runs it on CI for every pushed revision.
 
 ### A6

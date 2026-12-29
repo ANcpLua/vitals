@@ -137,6 +137,8 @@ extension LauncherStatus {
     /// The link to the relay that serves hosted chats.
     public enum RelayLink: Sendable, CaseIterable {
         case off, connecting, connected, notSetUp
+        /// The program that holds the link does not run.
+        case notRunning
 
         /// The word on the pill.
         public var word: String {
@@ -145,6 +147,7 @@ extension LauncherStatus {
             case .connecting: "RELAY …"
             case .connected: "RELAY ON"
             case .notSetUp: "RELAY SETUP"
+            case .notRunning: "RELAY DOWN"
             }
         }
     }
@@ -155,6 +158,7 @@ extension LauncherStatus {
         case .connecting: LauncherStatus(.attention, label)
         case .connected: LauncherStatus(.good, label)
         case .notSetUp: LauncherStatus(.bad, "\(label) · register the Agents Relay Link Token first")
+        case .notRunning: LauncherStatus(.bad, "\(label) · no mail to or from the cloud")
         }
     }
 

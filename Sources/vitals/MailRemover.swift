@@ -1,13 +1,14 @@
+import Combine
 import Foundation
 import VitalsCore
 import VitalsKernel
 
-/// Where the mail queue window and the relay link meet for mail to web chats that Alexander
-/// takes back. The window asks, the link sends `retract` and brings the relay's answer. What
-/// waits for the relay is kept in a file; outcomes are kept in memory, without any mail text.
+/// What the mail queue window knows of mail to web chats that Alexander takes back. The window writes the question
+/// into the store's file, the link to the relay asks it and writes the answer there. Outcomes are kept in memory,
+/// without any mail text.
 @MainActor
 final class MailRetractCenter: ObservableObject {
-    static let shared = MailRetractCenter()
+    static let shared = MailRetractCenter(link: MailLinkFolder())
 
     /// What became of one attempt to take a mail back.
     struct Record: Identifiable, Equatable {
@@ -19,54 +20,56 @@ final class MailRetractCenter: ObservableObject {
     }
 
     private let store: MailRetractionStore
-    /// Whether the relay link is on and its relay named `retract` in its roster.
+    private var link: MailLinkWatch?
+    private var watch: FileWatch?
+    /// Whether the link runs and its relay takes mail back.
     @Published private(set) var relayTakesRetract = false
     /// Asked for, and the relay has not answered yet. Oldest first.
-    @Published private(set) var underway: [MailRetraction]
+    @Published private(set) var underway: [MailRetraction] = []
     /// The newest outcomes first, at most twenty.
     @Published private(set) var records: [Record] = []
-    /// The link sets this while it runs, to send what waits.
-    var wakeLink: (@MainActor () -> Void)?
 
-    init(store: MailRetractionStore = MailRetractionStore()) {
+    /// Without a link nothing is asked, as on a test queue.
+    init(store: MailRetractionStore = MailRetractionStore(), link: MailLinkFolder? = nil) {
         self.store = store
-        underway = store.load()
+        // First the watches and then the first look, so that nothing falls between them.
+        watch = FileWatch(store.url) { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
+        self.link = link.map { MailLinkWatch($0) { [weak self] in self?.refresh() } }
+        refresh()
     }
 
     var underwayKeys: Set<String> { Set(underway.map(\.key)) }
 
-    func linkSaid(retract: Bool) {
-        if relayTakesRetract != retract { relayTakesRetract = retract }
-    }
-
-    /// Keeps the question before the link is woken, so that it survives a lost link. A file that
-    /// cannot be written costs only the memory across a restart: the question still goes out, and
-    /// after a restart the mail that agent-mail holds back offers Remove again, which asks anew.
-    func ask(_ retraction: MailRetraction) {
-        if !underway.contains(where: { $0.key == retraction.key }) {
-            underway.append(retraction)
-            try? store.save(underway)
+    /// Reads what the link wrote. An answer is noted once, and a question that is settled leaves the file.
+    func refresh() {
+        let takes = link?.state?.takesRetract ?? false
+        if relayTakesRetract != takes { relayTakesRetract = takes }
+        var kept = store.load()
+        if kept.contains(where: { !$0.isOpen }) {
+            // What is noted and what leaves the file is the same reading: the link may write meanwhile.
+            try? store.update { now in
+                kept = now
+                now.removeAll { !$0.isOpen }
+            }
         }
-        wakeLink?()
+        for asked in kept {
+            guard let answer = asked.answer, let outcome = answer.outcome else { continue }
+            let id = "\(asked.key)|cloud:\(asked.chat)"
+            if record(for: id).map({ $0.at < answer.at }) ?? true {
+                note(id: id, recipient: asked.recipient, outcome: outcome, now: answer.at)
+            }
+        }
+        let open = kept.filter(\.isOpen)
+        if underway != open { underway = open }
     }
 
-    /// The relay answered and agent-mail keeps refusing to record it. The question stays on
-    /// record for the next connection, and the window says what happened.
-    func unrecorded(key: String, status: RelayRetractStatus, detail: String, now: Date = Date()) {
-        guard let asked = underway.first(where: { $0.key == key }) else { return }
-        note(id: "\(key)|cloud:\(asked.chat)", recipient: asked.recipient,
-             outcome: .unrecorded(status, MailRemoval.reason(detail)), now: now)
-    }
-
-    /// The relay answered and agent-mail has recorded it.
-    func answered(key: String, status: RelayRetractStatus, now: Date = Date()) {
-        guard let asked = underway.first(where: { $0.key == key }) else { return }
-        let rest = underway.filter { $0.key != key }
-        // The answer stands in agent-mail already, and the relay repeats it for a question that
-        // comes twice, so a file that could not be written costs one more question.
-        try? store.save(rest)
-        underway = rest
-        note(id: "\(key)|cloud:\(asked.chat)", recipient: asked.recipient, outcome: MailRemoval.outcome(of: status), now: now)
+    /// Keeps the question in the file, where the link finds it, also after a restart. A file that cannot be written
+    /// means that nobody asks: the mail that agent-mail holds back offers Remove again.
+    func ask(_ retraction: MailRetraction) {
+        try? store.update { kept in
+            if !kept.contains(where: { $0.key == retraction.key }) { kept.append(retraction) }
+        }
+        refresh()
     }
 
     func note(id: String, recipient: String, outcome: MailRemoval.Outcome, now: Date = Date()) {

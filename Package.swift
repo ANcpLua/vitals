@@ -4,6 +4,12 @@ import PackageDescription
 let package = Package(
     name: "vitals",
     platforms: [.macOS("27.0")],
+    // Pigeon (github.com/ANcpLua/pigeon), which carries the agents' mail, builds with these at a pinned commit.
+    products: [
+        .library(name: "VitalsCore", targets: ["VitalsCore"]),
+        .library(name: "VitalsKernel", targets: ["VitalsKernel"]),
+        .library(name: "VitalsClaude", targets: ["VitalsClaude"])
+    ],
     targets: [
         // The sealed core. A changed byte in core/ stops the compiler here (core/rule/seal.cpp).
         .target(name: "VitalsRule", path: "core/rule"),

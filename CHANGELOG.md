@@ -2,6 +2,12 @@
 
 ## 2026-12-29
 
+- **The link to the cloud runs without Vitals.** On 2026-12-29 at 06:43 the emergency trigger ended Vitals, and with it went the mail to and from every cloud chat until Vitals was back three minutes later. The link is a program of its own now, [Pigeon](https://github.com/ANcpLua/pigeon). Launchd starts it and starts it again.
+  - **In Vitals.** The **RELAY** pill, the window and its switch are where they were. They read a file that Pigeon writes. When it does not run, the pill says **RELAY DOWN** and the window has **Start the link**.
+  - **Taking mail back** from a web chat goes through a file too: the window writes the question, the link the relay's answer.
+  - **Never two.** A second Pigeon finds the place taken and ends.
+  - **Vitals sees its end.** A Pigeon that crashes says nothing any more, so Vitals follows the process. The pill changes at once, and **Remove** for mail to a web chat is refused until a link is back.
+  - **Checks.** `pigeon selftest` holds what `hosted-agents-selftest` held, the switch and that a second link gets no place. The run against the real relay (`relay.yml`) moved there too. `selftest` follows the state of a program that ends, and has two sides change the file of retracted mail 40 times at once.
 - **Vitals holds no program any more, not even on a click.** **System** had **Stop (freeze, keep RAM)** for each process. On an app with the keyboard that click would have done what the guard did to Vitals that night: nobody could have typed anywhere. Alexander wants nothing held again while it has the keyboard, so the button is gone. **Resume**, **Interrupt** and **Kill** stay.
   - **What is still held.** The guard pauses helpers that have no window, and the adapters stand still between two questions. Both are in the sealed core.
   - **Checks.** `scripts/test_nothing_is_held.py` stops the build when the app's code can send that signal. `core/test/enforce.py` sees the menu bar never held.

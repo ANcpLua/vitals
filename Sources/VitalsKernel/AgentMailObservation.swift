@@ -3,37 +3,39 @@ import Foundation
 import SQLite3
 import VitalsCore
 
-struct MailDatabase: Sendable {
-    let url: URL
+public struct MailDatabase: Sendable {
+    public let url: URL
 
-    static var local: Self {
+    public init(url: URL) { self.url = url }
+
+    public static var local: Self {
         let directory = ProcessInfo.processInfo.environment["AGENT_MAIL_STATE"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/agent-mail")
         return Self(url: directory.appendingPathComponent("mail.sqlite"))
     }
 
-    struct BridgeSignature: Equatable, Sendable {
-        let outbound: [String]
-        let notices: [String]
-        let cancellations: [String]
+    public struct BridgeSignature: Equatable, Sendable {
+        public let outbound: [String]
+        public let notices: [String]
+        public let cancellations: [String]
 
         static let empty = Self(outbound: [], notices: [], cancellations: [])
 
-        var isEmpty: Bool {
+        public var isEmpty: Bool {
             outbound.isEmpty && notices.isEmpty && cancellations.isEmpty
         }
     }
 
-    struct Signature: Sendable {
-        let roster: MailRosterReading
-        let incoming: Set<String>
-        let bridge: BridgeSignature
+    public struct Signature: Sendable {
+        public let roster: MailRosterReading
+        public let incoming: Set<String>
+        public let bridge: BridgeSignature
         let dataVersion: Int64
     }
 
     // Read a transactionally consistent projection. Exclude lease heartbeats,
     // reconciliation caches and human_peer's renewal of the human registration.
-    func signature(includeInbox: Bool = true, includeBridge: Bool = false) -> Signature? {
+    public func signature(includeInbox: Bool = true, includeBridge: Bool = false) -> Signature? {
         let reader = MailDatabaseReader(url: url)
         defer { reader.close() }
         return reader.signature(includeInbox: includeInbox, includeBridge: includeBridge, allowCachedVersion: false)
@@ -43,7 +45,7 @@ struct MailDatabase: Sendable {
 /// Keeps one read-only SQLite connection and its prepared statements open across
 /// WAL updates so frequent agent-mail hook writes avoid repeated open/schema-parse/close
 /// churn. Every read rolls back immediately, so WAL checkpoints are never blocked.
-final class MailDatabaseReader: @unchecked Sendable {
+public final class MailDatabaseReader: @unchecked Sendable {
     private struct FileIdentity: Equatable {
         let dev: dev_t
         let ino: ino_t
@@ -67,7 +69,7 @@ final class MailDatabaseReader: @unchecked Sendable {
     private var lastIncludedBridge = false
     private var lastSignature: MailDatabase.Signature?
 
-    init(url: URL) {
+    public init(url: URL) {
         self.url = url
     }
 
@@ -75,13 +77,13 @@ final class MailDatabaseReader: @unchecked Sendable {
         closeUnlocked()
     }
 
-    func close() {
+    public func close() {
         lock.lock()
         closeUnlocked()
         lock.unlock()
     }
 
-    func signature(includeInbox: Bool, includeBridge: Bool = false, allowCachedVersion: Bool) -> MailDatabase.Signature? {
+    public func signature(includeInbox: Bool, includeBridge: Bool = false, allowCachedVersion: Bool) -> MailDatabase.Signature? {
         lock.lock()
         defer { lock.unlock() }
         var info = stat()
@@ -475,7 +477,7 @@ final class MailDatabaseReader: @unchecked Sendable {
 }
 
 @MainActor
-final class AgentMailObservation {
+public final class AgentMailObservation {
     private let database: MailDatabase
     private let reader: MailDatabaseReader
     private let includeInbox: Bool
@@ -492,7 +494,7 @@ final class AgentMailObservation {
     private var lastReading: ContinuousClock.Instant?
     private var running = false
 
-    init(database: MailDatabase, includeInbox: Bool = true, includeBridgeChanges: Bool = false,
+    public init(database: MailDatabase, includeInbox: Bool = true, includeBridgeChanges: Bool = false,
          coalesce: Duration = .milliseconds(60), apart: Duration = ScanPace.mail, changed: @escaping (MailRosterReading.Change?, Bool) -> Void) {
         self.database = database
         self.reader = MailDatabaseReader(url: database.url)
@@ -504,16 +506,16 @@ final class AgentMailObservation {
     }
 
     /// Who works, who rests and who reads mail as of the latest reading; nil before the first one.
-    var states: [MailInboxState]? { previous?.roster.states }
+    public var states: [MailInboxState]? { previous?.roster.states }
 
-    func start() {
+    public func start() {
         firstInspection = true
         lastReading = nil
         running = true
         schedule()
     }
 
-    func stop() {
+    public func stop() {
         running = false
         cancelExpiry()
         pending?.cancel()
