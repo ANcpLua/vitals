@@ -795,6 +795,7 @@ private struct AgentDrawer: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .help("Takes this chat off the list. The chat goes on, and + adds it again")
             }
         }
     }
