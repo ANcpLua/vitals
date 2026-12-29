@@ -408,6 +408,20 @@ actions:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Message", accessibility: "Message"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'Label("Message"'}
 
+  message_all:
+    label: Message all
+    does: opens Message agents with every agent chosen that has a card in that column. Never a subagent. Nothing is sent yet
+    symbol: bubble.left
+    uses:
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Message all", accessibility: "Message all"'}
+
+  message_everyone:
+    label: Message everyone
+    does: the same for all columns at once. Red. Never a subagent. Nothing is sent yet
+    symbol: bubble.left.and.bubble.right
+    uses:
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Message everyone", accessibility: "Message everyone"'}
+
   cancel:
     label: Cancel
     does: leaves without doing it

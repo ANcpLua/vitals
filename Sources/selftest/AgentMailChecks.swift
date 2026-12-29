@@ -180,7 +180,7 @@ private func checkAudienceAndReceipt() throws {
     let filtered = audience(AgentMailRecipientFilter())
     let unfiltered = audience(AgentMailRecipientFilter(skipSubagents: false, skipQuiet: false))
     guard audience(AgentMailRecipientFilter(skipWeb: true)).to == ["working", "run", "waiter", "desktop"],
-          audience(AgentMailRecipientFilter(skipWeb: true, chosen: "coordinator")).to.contains("coordinator") else {
+          audience(AgentMailRecipientFilter(skipWeb: true, chosen: ["coordinator"])).to.contains("coordinator") else {
         throw MailCheckFailure("Ignore all web agents keeps a web chat, or drops one that was chosen")
     }
     // Nobody is offered whom agent-mail can't reach, with or without filters; the hosted chat, 90 minutes after its

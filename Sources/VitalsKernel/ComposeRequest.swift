@@ -6,6 +6,8 @@ import Foundation
 public struct ComposeRequest: Codable, Equatable, Sendable {
     /// The agent to tick, by the address that never changes.
     public var to: String?
+    /// The agents to tick when there are several. A Pigeon from before 2026-12-30 doesn't know them and says `nobody`.
+    public var toEach: [String]?
     public var text: String?
     /// The text is a message that can go out as it is.
     public var isWhole = false
@@ -14,9 +16,10 @@ public struct ComposeRequest: Codable, Equatable, Sendable {
     public var nobody: String?
     public var note: String?
 
-    public init(to: String? = nil, text: String? = nil, isWhole: Bool = false, asksReply: Bool? = nil,
+    public init(to: String? = nil, toEach: [String]? = nil, text: String? = nil, isWhole: Bool = false, asksReply: Bool? = nil,
                 nobody: String? = nil, note: String? = nil) {
         self.to = to
+        self.toEach = toEach
         self.text = text
         self.isWhole = isWhole
         self.asksReply = asksReply

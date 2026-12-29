@@ -113,6 +113,27 @@ enum MenuInteractionChecks {
               board.allCards.count == cleanRows.count else {
             throw CommandError.failure("The menu did not render 4 platform lane columns with \(cleanRows.count) cards.")
         }
+        // Message all writes to the main agents of its column, Message everyone to those of all columns. No helper gets it.
+        var written: [[String]] = []
+        view.onMessageAll = { written.append($0.map(\.messagingName)) }
+        board.columns.forEach { $0.messageAllButton.press() }
+        view.messageEveryoneButton.press()
+        let columns = [["localOrchestrator-01", "RefTrace-21", "example-build"], ["neon-review"], ["cloud-opus-review-4r8t"], ["cloud-neon-web-7k2p"]]
+        guard Array(written.dropLast()) == columns, written.last.map(Set.init) == Set(columns.joined()),
+              Set(model.messagePeers(in: allRows).map(\.messagingName)) == Set(columns.joined()).union(["example-6b"]) else {
+            throw CommandError.failure("Message all and Message everyone write to \(written).")
+        }
+        view.layoutSubtreeIfNeeded()
+        for column in board.columns {
+            column.layoutSubtreeIfNeeded()
+            guard !column.messageAllButton.isHidden, column.bounds.contains(column.messageAllButton.frame), column.messageAllButton.frame.minX > 60 else {
+                throw CommandError.failure("Message all of \(column.lane.title) stands at \(column.messageAllButton.frame).")
+            }
+        }
+        guard !view.messageEveryoneButton.isHidden, view.bounds.contains(view.messageEveryoneButton.frame),
+              ClaudeSectionView(model: ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now)).messageEveryoneButton.isHidden else {
+            throw CommandError.failure("Message everyone stands at \(view.messageEveryoneButton.frame), or stands there with nobody to write to.")
+        }
         // A new reading of the same agents changes the cards that are there.
         guard view.update(SessionsPreview.samples(now: now.addingTimeInterval(1), telemetry: telemetry)),
               menu.items[1].view === board, board.allCards.count == cleanRows.count else {

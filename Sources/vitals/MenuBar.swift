@@ -453,6 +453,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             self?.menu.cancelTracking()
             self?.keepWarm(peer)
         }
+        view.onMessageAll = { [weak self] peers in
+            self?.menu.cancelTracking()
+            self?.messageAll(peers)
+        }
         view.onOptionsChange = { [weak self] updated in self?.activeAgentViewOptions = updated }
         view.onRequestRebuild = { [weak self] in self?.render() }
         view.sentence = sentence
@@ -535,6 +539,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// Message agents for one agent, with the text that keeps its cache warm. Only **Send** there sends it.
     private func keepWarm(_ peer: AgentMailPeer) {
         PigeonDoor.open(ComposeRequest(to: peer.name, text: PigeonDoor.keepWarm, isWhole: true, asksReply: false))
+    }
+
+    /// Message agents for a whole column or all of them, with an empty text. Only **Send** there sends it.
+    private func messageAll(_ peers: [AgentMailPeer]) {
+        PigeonDoor.open(ComposeRequest(toEach: peers.map(\.name), text: "",
+                                       nobody: "This Pigeon is older than Message all. Tick the agents here, or install Pigeon again."))
     }
 
     /// The open lists of one project, for a warm agent that knows them. No cold one is suggested.

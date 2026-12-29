@@ -197,11 +197,15 @@ final class ClaudeSectionView: NSView {
     private let closeColdButton = PillButton(symbol: nil, title: "", accessibility: "Close cold sessions")
     private let closeAgyButton = PillButton(symbol: nil, title: "", accessibility: "Close all agy chats")
     private let densityButton = PillButton(symbol: "rectangle.expand.vertical", title: "Details", accessibility: "Details of every agent")
+    /// Red, because it reaches every column at once.
+    let messageEveryoneButton = PillButton(symbol: "bubble.left.and.bubble.right", title: "Message everyone", accessibility: "Message everyone")
 
     /// Draws the block again after **+** or **Hide**, without asking for usage numbers.
     var onShadowChange: (@MainActor () -> Void)?
     /// Closes the menu and opens Message agents for the agent of a card.
     var onMessage: (@MainActor (AgentMailPeer) -> Void)?
+    /// The same for the agents of a column, or of all of them.
+    var onMessageAll: (@MainActor ([AgentMailPeer]) -> Void)?
     /// Closes the menu and opens the standalone SwiftUI Agents window.
     var onOpenWindow: (@MainActor () -> Void)?
     /// Called whenever the user toggles filter/density/expanded state so the menu controller remembers it while open.
@@ -296,6 +300,14 @@ final class ClaudeSectionView: NSView {
         }
         densityButton.toolTip = "Show or hide the details of every agent"
 
+        messageEveryoneButton.accentTone = .coral
+        messageEveryoneButton.isActive = true
+        messageEveryoneButton.toolTip = "Write to every agent with a card here, in all columns. No subagent gets it"
+        messageEveryoneButton.onClick = { [weak self] in
+            guard let self else { return }
+            self.onMessageAll?(self.model.messagePeers(in: self.model.displayedRows(for: self.viewOptions)))
+        }
+
         addButton.toolTip = "Copy a claude.ai or gemini.google.com chat address, then click + to list that chat"
         addButton.onClick = { [weak self] in self?.addWebChat() }
 
@@ -322,6 +334,7 @@ final class ClaudeSectionView: NSView {
         addSubview(closeColdButton)
         addSubview(closeAgyButton)
         addSubview(densityButton)
+        addSubview(messageEveryoneButton)
 
         apply()
     }
@@ -495,6 +508,7 @@ final class ClaudeSectionView: NSView {
         let hasRows = !model.rows.isEmpty
         scopeTrack.isHidden = !hasRows
         densityButton.isHidden = !hasRows
+        messageEveryoneButton.isHidden = model.messagePeers(in: model.displayedRows(for: viewOptions)).isEmpty
 
         cleanScopeButton.isActive = viewOptions.scope == .clean
         allScopeButton.setContent(symbol: nil, title: "All \(model.rows.count)")
@@ -570,10 +584,12 @@ final class ClaudeSectionView: NSView {
     }
 
     private func makeBoardView(lanes: [ClaudeSectionModel.AgentLaneGroup], width: CGFloat) -> AgentsBoardView {
-        AgentsBoardView(width: width, lanes: lanes, model: model) { [weak self] row, columnWidth, attached in
+        let board = AgentsBoardView(width: width, lanes: lanes, model: model) { [weak self] row, columnWidth, attached in
             guard let self else { return AgentCardView(width: columnWidth) }
             return self.makeCardView(for: row, width: columnWidth, attached: attached)
         }
+        for column in board.columns { column.onMessageAll = { [weak self] peers in self?.onMessageAll?(peers) } }
+        return board
     }
 
     private func makeCardView(for row: AgentSessionRow, width: CGFloat, attached: Bool) -> AgentCardView {
@@ -663,6 +679,11 @@ final class ClaudeSectionView: NSView {
             let densityW = densityButton.fittingWidth
             densityButton.frame = NSRect(x: rightBarX - densityW, y: barY + 1, width: densityW, height: 20)
             rightBarX = densityButton.frame.minX - 5
+            if !messageEveryoneButton.isHidden {
+                let everyoneW = messageEveryoneButton.fittingWidth
+                messageEveryoneButton.frame = NSRect(x: rightBarX - everyoneW, y: barY + 1, width: everyoneW, height: 20)
+                rightBarX = messageEveryoneButton.frame.minX - 5
+            }
 
             var chipX = scopeTrack.frame.maxX + 6
             for button in [coldFilterButton, closeColdButton, closeAgyButton] where !button.isHidden {
@@ -742,7 +763,9 @@ final class AgentsBoardView: NSView {
         let builtColumns = lanes.map { group -> AgentLaneColumnView in
             let attached = model.attachedHelpers(in: group.rows)
             let cards = group.rows.map { makeCard($0, colW, attached.contains($0.stableID)) }
-            return AgentLaneColumnView(lane: group.lane, cards: cards, width: colW, activityDotColor: Self.accent(group, model: model))
+            let column = AgentLaneColumnView(lane: group.lane, cards: cards, width: colW, activityDotColor: Self.accent(group, model: model))
+            column.recipients = model.messagePeers(in: group.rows)
+            return column
         }
         let maxColH = builtColumns.map(\.naturalHeight).max() ?? 48
         let totalH = maxColH + Self.topInset + Self.bottomInset
@@ -778,6 +801,7 @@ final class AgentsBoardView: NSView {
                 guard card.frame.height == height else { return false }
             }
             column.setActivity(Self.accent(group, model: model))
+            column.recipients = model.messagePeers(in: group.rows)
         }
         return true
     }
@@ -810,6 +834,16 @@ final class AgentLaneColumnView: NSView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let activityDot = NSView()
     private let countPill = NSTextField(labelWithString: "")
+    let messageAllButton = PillButton(symbol: "bubble.left", title: "Message all", accessibility: "Message all")
+    var onMessageAll: (@MainActor ([AgentMailPeer]) -> Void)?
+    /// Whom **Message all** writes to. Without anybody it is not there.
+    var recipients: [AgentMailPeer] = [] {
+        didSet {
+            guard messageAllButton.isHidden != recipients.isEmpty else { return }
+            messageAllButton.isHidden = recipients.isEmpty
+            needsLayout = true
+        }
+    }
 
     init(lane: AgentPlatformLane, cards: [AgentCardView], width: CGFloat, activityDotColor: NSColor?) {
         self.lane = lane
@@ -850,7 +884,16 @@ final class AgentLaneColumnView: NSView {
         addSubview(iconView)
         addSubview(titleLabel)
         addSubview(activityDot)
+        messageAllButton.isHidden = true
+        messageAllButton.toolTip = "Write to every agent with a card in this column. No subagent gets it"
+        messageAllButton.setAccessibilityLabel("Message all in \(lane.title)")
+        messageAllButton.onClick = { [weak self] in
+            guard let self else { return }
+            self.onMessageAll?(self.recipients)
+        }
+
         addSubview(countPill)
+        addSubview(messageAllButton)
         cards.forEach(addSubview)
 
         setAccessibilityElement(false)
@@ -880,6 +923,11 @@ final class AgentLaneColumnView: NSView {
         if !activityDot.isHidden {
             activityDot.frame = NSRect(x: countPill.frame.minX - 11, y: headerY + 11, width: 6, height: 6)
             titleMaxX = activityDot.frame.minX - 6
+        }
+        if !messageAllButton.isHidden {
+            let messageW = messageAllButton.fittingWidth
+            messageAllButton.frame = NSRect(x: titleMaxX - messageW, y: headerY + 5, width: messageW, height: 18)
+            titleMaxX = messageAllButton.frame.minX - 6
         }
         titleLabel.frame = NSRect(x: 26, y: headerY + 6, width: max(40, titleMaxX - 26), height: 16)
 

@@ -560,6 +560,16 @@ struct ClaudeSectionModel: Equatable {
         }
     }
 
+    /// Whom **Message all** and **Message everyone** write to: every agent with a card among these rows that agent-mail
+    /// takes mail for. Never one that works for another agent, whoever started it (Alexander, 2026-12-29).
+    func messagePeers(in rows: [AgentSessionRow]) -> [AgentMailPeer] {
+        let children = Set(self.rows.flatMap { $0.gemini?.subagents ?? [] }.map { $0.id.lowercased() })
+        return rows.compactMap { row in
+            guard case .main = place(row), let peer = row.messagePeer, !children.contains(peer.session.lowercased()) else { return nil }
+            return peer
+        }
+    }
+
     /// The menu's width: as wide as its platform columns like to be, and never narrower than for two of them, because
     /// the launcher and the quotas stand side by side above.
     @MainActor

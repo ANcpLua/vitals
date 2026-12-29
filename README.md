@@ -169,6 +169,9 @@ to yourself in Vitals stays quiet; one a web chat puts in front of you is announ
 that you reach your agents while Vitals is off or stuck: open Pigeon from Spotlight or the Dock then. The button
 **Messages**, its key and **Message** on an agent's card open it, the last with that agent ticked and a text that asks
 for a single dot, which keeps its cache warm. **Do it with me** and the checklist's hand-over open it with their text.
+**Message all** above each column opens it with every agent ticked that has a card there, and the red **Message
+everyone** with those of all columns. Neither writes to a subagent, whoever started it, or to a cold session that the
+filter hides.
 Vitals writes what to begin with into a file, and Pigeon shows it: nothing goes out before you press **Send** there.
 [What the window does](https://github.com/ANcpLua/pigeon/blob/main/docs/window.md) stands in Pigeon.
 
