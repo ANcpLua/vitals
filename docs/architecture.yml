@@ -697,12 +697,13 @@ actions:
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Done"'}
 
   recipients:
-    label: All agents, Ignore subagents, Ignore agents on this Mac without a response for 60 min or more
+    label: All agents, Ignore subagents, Ignore agents on this Mac without a response for 60 min or more, Ignore all web agents
     does: chooses who gets the message
     uses:
       - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("All agents"'}
       - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore subagents"'}
       - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore agents on this Mac without a response for 60 min or more"'}
+      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore all web agents"'}
 
   request_reply:
     label: Request a reply

@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- **Message agents: Ignore all web agents.** Alexander saw 24 chats under **claude.ai** and asked for this tick. It is on at first, takes every web and cloud chat off the list, and **All agents** does not write to them. The choice stays across restarts, and nothing is deleted. A chat that a mail's **Message** button chose stays in the list.
+  - **Checks.** `selftest` holds the filter and the chosen chat. Installed on 2026-12-29 at 06:19 before any test ran, on Alexander's word.
 - **The guard never holds the menu bar again.** On 2026-12-29 between 04:41 and 05:10 it held Vitals most of the time, because the CPU budget was empty. The menu and the windows stood still with the keyboard, and Alexander could not type in any app for minutes. Alexander decided that this must not be possible again, whatever is built, and that the guard goes on protecting from real emergencies.
   - **What it does now.** It tells the menu bar to slow down and lets it run. It still pauses helpers that have no window. When all of Vitals has used 60 s of CPU in ten minutes, it ends the menu bar, which gives the keyboard back, and keeps it away until the ten minutes hold less.
   - **What that costs.** The guard no longer forces the 5 %: busy use can pass them for some minutes, and a menu bar that runs wild comes to 13 % at most in ten minutes.
