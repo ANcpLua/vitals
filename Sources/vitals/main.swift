@@ -63,6 +63,7 @@ do {
     case "mail-queue": try MailQueueCommand.run(arguments)
     case "sketch": try SketchCommand.run(arguments)
     case "hotkeys": try HotkeysCommand.run(arguments)
+    case "guard": try GuardCommand.run(arguments)
     case "typing-pause": exit(try TypingPauseCommand.run(arguments))
     case "human-key":
         do { Printer.out(try HumanKey().publicKey()) }
@@ -103,6 +104,20 @@ do {
         AccessoryApplication.sharedForChecks()
         try CredentialMenu.keysLoadingSelftest()
         Printer.out("PASS  existing registry stays visible while credential checks run")
+    case "guard-menu-selftest":
+        AccessoryApplication.sharedForChecks()
+        Task { @MainActor in
+            do {
+                try await GuardMenuChecks.run()
+                Printer.out("PASS  guard window: one press asks once, and it says what came of it")
+                exit(0)
+            } catch {
+                Printer.err(String(describing: error))
+                exit(1)
+            }
+        }
+        // Not dispatchMain(), which lets go of the main thread that AppKit needs.
+        RunLoop.main.run()
     case "clipboard-panel-selftest":
         AccessoryApplication.sharedForChecks(takesKeyboard: true)
         try ClipboardPanelChecks.run()
@@ -139,7 +154,7 @@ do {
         controller.start()
         withExtendedLifetime(controller) { application.run() }
     default:
-        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | mail-queue | sketch [show [N]] | hotkeys [free | set WINDOW KEYS | reset WINDOW|all | undo] | typing-pause | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | adapters [DIRECTORY] | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | canaries [tests | runs | example] | sentence [history | set SENTENCE] | bar]")
+        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | mail-queue | sketch [show [N]] | hotkeys [free | set WINDOW KEYS | reset WINDOW|all | undo] | guard | typing-pause | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | adapters [DIRECTORY] | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | canaries [tests | runs | example] | sentence [history | set SENTENCE] | bar]")
     }
 } catch let CommandError.usage(syntax) {
     Printer.err("usage: vitals \(syntax)")

@@ -95,7 +95,7 @@ func runLauncherChecks() {
            && LauncherStatus.servers(1, tools: 1, probing: true).text == "1 server · 1 tool · checking", "the MCP button counts wrongly")
     expect(LauncherStatus.transcripts(files: 0).tone == .off && LauncherStatus.transcripts(files: 23).text == "23 files",
            "the Transcripts button counts wrongly")
-    expect(["relay", "placement", "keys", "dotfiles", "awake", "mcp", "hotkeys"].allSatisfy { LauncherPage(of: $0) == .second }
+    expect(["relay", "placement", "keys", "dotfiles", "awake", "mcp", "hotkeys", "guard"].allSatisfy { LauncherPage(of: $0) == .second }
                && ["system", "checklists", "board", "clipboard", "messages", "transcripts", "x-clips", "sketch", "canaries", "adapter.disk"]
                    .allSatisfy { LauncherPage(of: $0) == .first },
            "a feature stands on the wrong page")

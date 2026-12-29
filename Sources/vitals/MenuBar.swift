@@ -38,6 +38,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let mcp = MCPMenu()
     private let transcripts = TranscriptsMenu()
     private let hotkeys = HotkeysMenu()
+    private let guardMenu = GuardMenu()
     private let adapters = AdapterSlices()
     private let mailQueue = MailQueueFeature(hasWindow: { PigeonDoor.hasWindow })
     private let contacts = MailContactReader()
@@ -84,7 +85,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         dotfiles.slice,
         awake.slice,
         mcp.slice,
-        hotkeys.slice
+        hotkeys.slice,
+        guardMenu.slice
     ]
 
     /// The features above, then a button for each adapter (`adapters/README.md`).
@@ -167,6 +169,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         awake.onStatusChange = launcherChanged
         mcp.onChange = launcherChanged
         hotkeys.onStatusChange = launcherChanged
+        guardMenu.onStatusChange = launcherChanged
         canaries.onStatusChange = launcherChanged
         adapters.start(onChange: launcherChanged)
         mailQueue.onStatusChange = launcherChanged

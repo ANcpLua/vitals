@@ -117,6 +117,7 @@ enum PreviewCommands {
                       calm ? LauncherStatus(.good, "holding · lid open · AC") : LauncherStatus(.off, "off")),
                 entry("mcp", "MCP servers", "MCP", .symbol("server.rack"), .servers(calm ? 5 : 0, tools: 62, probing: false)),
                 entry("hotkeys", "Hotkeys", "Hotkeys", .symbol("command"), .hotkeys(WindowKeys(), refused: [])),
+                entry("guard", "Guard", "Guard", .symbol("shield.lefthalf.filled"), .guarding(calm ? GuardMenuChecks.on : .none)),
                 entry("transcripts", "Transcripts", "Transcripts", .symbol("doc.text.fill"), .transcripts(files: calm ? 23 : 0)),
                 entry("x-clips", "X Clips", "X Clips", .symbol("scissors"),
                       LauncherStatus(.neutral, "clip X posts and articles to ~/Desktop/x-clips")),
@@ -159,6 +160,11 @@ enum PreviewCommands {
         try write(MenuInteractionChecks.sampleListPanel().previewImage(), "list-window")
         try write(MenuListPanel(title: "Disk", autosaveName: "VitalsAdapterPreview", height: 240,
                                 source: { AdapterSlices.menu(said) }).previewImage(), "adapter-window")
+        for (name, state) in [("guard-window", GuardMenuChecks.on), ("guard-window-none", GuardState.none)] {
+            let feature = GuardMenu(read: { state }, remove: { .cancelled })
+            try write(feature.panel().previewImage(), name)
+            withExtendedLifetime(feature) {}
+        }
         let checklists = try ChecklistPanel.previewImages()
         for (name, image) in checklists { try write(image, name) }
         let now = Date()
@@ -169,7 +175,7 @@ enum PreviewCommands {
         // The longest sentence there may be, in the narrowest menu, which is the one without any agent.
         try SessionsPreview.write(ClaudeSectionModel(telemetry: quotas, sessions: .empty, now: now), sentence: SentenceLineChecks.widest,
                                   to: directory.appendingPathComponent("agents-menu-none.png"))
-        let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
+        let names = launchers.map(\.0) + ["system-window", "list-window", "adapter-window", "guard-window", "guard-window-none"] + checklists.map(\.name)
             + ["agents-menu"]
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }

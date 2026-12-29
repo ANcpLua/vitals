@@ -160,6 +160,7 @@ pack() (
         # the Dock, while the packed app shows there for half a second each time it starts.
         "$products/vitals" activation-selftest
         "$products/vitals" keys-menu-selftest
+        "$products/vitals" guard-menu-selftest
         # These open windows, and the clipboard and mail panels take the keyboard for seconds, 4.1 at a time on
         # 2026-12-29. So they run in CI, and on a Mac that somebody types on only when asked for.
         if [[ -n ${CI:-} || ${VITALS_WINDOW_CHECKS:-} == yes ]]; then

@@ -30,6 +30,9 @@ sudo core/install-guard.sh
 cat /var/run/vitals-guard.state
 ```
 
+To take it out again, open **Guard** on page 2 of the menu and press **Remove the guard…**, or run
+`sudo core/install-guard.sh --remove`.
+
 The snapshot should exit successfully and launchd should report `state = running`. The commands below assume `~/.local/bin` is on `PATH`.
 
 To let **Message agents…** prove that a message is yours, run `vitals human-key` once. It makes a signing key in this Mac's Secure Enclave and prints the public half. Put that text into `src/skills/agent-messaging/human_key.pem` of the dotfiles, commit it and run `chezmoi apply`. The key can't leave the Mac, so a new Mac needs its own, and so does this one if `~/Library/Application Support/Vitals/human-key` is lost: the next `vitals human-key` then makes a new key. Until the file matches, agents read signed mail as unconfirmed.

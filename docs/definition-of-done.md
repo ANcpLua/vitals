@@ -126,7 +126,8 @@ others gets a second try by itself.
 
 ## What this does not promise
 
-- Whoever has Alexander's password can remove the guard: `sudo core/install-guard.sh --remove`. Without the
+- Whoever has Alexander's password can remove the guard: **Remove the guard…** in the window **Guard**, or
+  `sudo core/install-guard.sh --remove`. Then `install.sh` also takes a build with a changed core. Without the
   password no program that runs as Alexander can stop or change it.
 - An agent that means to can write a new seal into the repository. `install.sh` then refuses the build,
   because the installed guard carries the seal Alexander installed. If the agent changes `install.sh` too, the

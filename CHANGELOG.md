@@ -2,6 +2,12 @@
 
 ## 2026-12-29
 
+- **Guard: a button that removes the guard, with your password.** Alexander asked for a button that takes away what needed sudo, with sudo as the condition. The guard is the only thing of Vitals that needs it, and until now it went only in Terminal.
+  - **Where.** **Guard** on page 2 of the menu. The button shows ✓ while the guard is on and – without one. The window says what the guard measured last and has **Remove the guard…**.
+  - **The password** goes into macOS' own dialog. Vitals never sees it, and Cancel changes nothing. What runs as root is written into Vitals: the steps of `core/install-guard.sh --remove` and nothing else.
+  - **What that costs.** Without a guard nothing ends a Vitals that runs wild, and an update also takes a build with a changed core. The window names the command that puts the guard back.
+  - **For agents.** `vitals guard` prints what the window says. It removes nothing.
+  - **Checks.** `selftest` compares the steps with the core's own and has macOS read the script without running it. `guard-menu-selftest` presses the button on an invented guard. **Not proven yet:** a real removal, which needs the password, and the click on the installed app.
 - **Message all above each column, and Message everyone in red.** Alexander writes to single agents from their cards in the menu and wanted one button for each column and a red one for all of them. Each opens Message agents with the agents ticked and an empty text. Nothing goes out before **Send**.
   - **Who gets it.** Every agent with a card among those the filter shows. Never a subagent, whoever started it: Alexander does not count them as agents. A cold session gets it only while the filter shows it.
   - **Pigeon.** It has to know several recipients (`ComposeRequest.toEach`). An older one opens with nobody ticked and says so.

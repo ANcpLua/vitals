@@ -12,6 +12,8 @@ installation or a Mac managed by the dotfiles. Run `vitals snapshot` for a termi
 To add a feature, write an [adapter](adapters/README.md): two small files. Whatever is added, a
 guard holds Vitals to 5 % of one CPU core and 500 MB ([Definition of Done](docs/definition-of-done.md)). It has to be
 installed once with your password, `sudo core/install-guard.sh`; until then nothing holds Vitals from outside.
+**Guard** on page 2 of the menu says whether it is on (`vitals guard` prints the same) and takes it out: macOS asks for
+your password in its own dialog, which Vitals does not see. The same command puts it back.
 
 Vitals lives in the menu bar and has no Dock icon. The Dock shows it for about half a second
 when it starts: the bundle does not declare itself an agent app, so that Claude's computer use
@@ -46,9 +48,10 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Sketch | the sketch pad, and switches drawing on the screen on | whether drawing on the screen is on |
 | Canaries | a sunny page with drawn canaries, for good vibes | that tests keep the Mac busy |
 | Hotkeys | the keys of the windows, to change them | how many were changed, or which macOS refused |
+| Guard | what holds Vitals to its limit, and **Remove the guard…** | whether a guard is on |
 
 The buttons stand on two pages. The menu opens on the first. **Page 2** at the bottom right shows **Hosted**, **Placement**,
-**API keys**, **Dotfiles**, **Stay awake**, **MCP** and **Hotkeys**, and **Page 1** in the same place leads back; the menu stays open.
+**API keys**, **Dotfiles**, **Stay awake**, **MCP**, **Hotkeys** and **Guard**, and **Page 1** in the same place leads back; the menu stays open.
 **Page 2** has a **!** when something there wants a look and a **×** when something is broken, and VoiceOver reads what it is.
 
 **A key for each window.** Control and Shift with one letter opens a window from any app, without the menu. The same

@@ -89,7 +89,7 @@ pages:
   is: the two pages of buttons in the menu, which opens on the first
   type: LauncherPage
   first: every feature that `second` does not name, a new one and an adapter too
-  second: [relay, placement, keys, dotfiles, awake, mcp, hotkeys]
+  second: [relay, placement, keys, dotfiles, awake, mcp, hotkeys, guard]
   button: Page 2, and Page 1 on the second page. It stands in the last cell of both and keeps the menu open
   shows: "! when a feature on the other page wants a look, × when one is broken"
   chosen_by: Alexander, in a sketch of 2026-12-27
@@ -213,6 +213,15 @@ features:
     window: MenuListPanel
     files: [HotkeysMenu.swift, HotKey.swift]
     cli: [hotkeys]
+  guard:
+    name: Guard
+    caption: Guard
+    shows: "✓ while the guard holds Vitals to its limit, – without one, ! when it is installed and silent"
+    window: MenuListPanel
+    files: [GuardMenu.swift, ../VitalsCore/GuardRemoval.swift, ../VitalsKernel/GuardRemover.swift]
+    asked_by: Alexander, 2026-12-29, "ein button … der die sudo entfernt mit sudo als requirement"
+    no_way_back: the window names the command. A button would build as root from a folder that every program can change
+    cli: [guard]
   agents:
     name: Agents
     caption: none, it opens from the agent list in the menu
@@ -331,6 +340,13 @@ actions:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Remove")'}
       - {window: Clipboard, file: ClipboardPanel.swift, code: 'NSButton(title: "Remove"'}
       - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Remove"'}
+
+  remove_guard:
+    label: Remove the guard…
+    does: takes out what `sudo core/install-guard.sh` installed. macOS asks for the password in its own dialog, and Cancel changes nothing
+    running: Removing…
+    uses:
+      - {window: Guard, file: GuardMenu.swift, code: '"Removing…" : "Remove the guard…"'}
 
   delete:
     label: Delete + what is lost
