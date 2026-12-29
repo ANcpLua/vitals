@@ -2,7 +2,8 @@
  *
  * It finds the menu bar process, adds up its CPU time and memory with everything it started, asks
  * the rule (core/rule) and does what the rule says: slow (written to a small file the app reads),
- * pause (SIGSTOP until the purse has filled), end the most expensive guest. It never reads what
+ * pause (SIGSTOP until the purse has filled) a guest, end the most expensive one, and in an emergency end the menu
+ * bar. The menu bar has all windows and the keyboard, so it gets no SIGSTOP, whatever the rule says. It never reads what
  * the app is, only what it costs, so no change to a window can get around it. A child of the menu
  * bar with everything below it is one window or tool, held and continued as one.
  *
@@ -87,10 +88,11 @@ static void tell(const member *m, int number) {
     if (!only_watch && alive(m->pid, m->started)) kill(m->pid, number);
 }
 
-/* Ends a process with everything below it. A child that is left behind would work on where nobody sees it. */
-static void end_tree(pid_t pid, uint64_t started) {
+/* Ends a process with everything below it. A child that is left behind would work on where nobody sees it. A guest
+ * stands still meanwhile, so that it starts nothing new; the menu bar never does, not even for that moment. */
+static void end_tree(pid_t pid, uint64_t started, bool guest) {
     if (only_watch || !alive(pid, started)) return;
-    kill(pid, SIGSTOP);
+    if (guest) kill(pid, SIGSTOP);
     vp_signal_below(pid, SIGKILL);
     kill(pid, SIGKILL);
 }
@@ -99,6 +101,7 @@ static void end_tree(pid_t pid, uint64_t started) {
  * so it has to be the last to hear of it. A parent always comes before its children here. Who is held is
  * told so in every look, because any program of Alexander's can let it go on. */
 static void set_stopped(int i, bool stop) {
+    if (members[i].group == VC_MENU_BAR) stop = false;
     if (!members[i].ended && (stop || members[i].stopped)) tell(&members[i], stop ? SIGSTOP : SIGCONT);
     members[i].stopped = stop;
 }
@@ -167,13 +170,13 @@ static const char *at_time(void) {
     return text;
 }
 
-static void one_too_many(pid_t pid, uint64_t started, int most, uint64_t now_us) {
+static void one_too_many(pid_t pid, uint64_t started, int most, bool guest, uint64_t now_us) {
     static uint64_t said;
     if (said == 0 || now_us - said >= 60000000) {
         fprintf(stderr, "%s  %s %d: more than %d processes\n", at_time(), only_watch ? "would end" : "ended", (int)pid, most);
         said = now_us;
     }
-    end_tree(pid, started);
+    end_tree(pid, started, guest);
 }
 
 /* What comes on top of the processes a group may have is ended, the newest first. Its memory is free then, so
@@ -188,7 +191,7 @@ static void end_the_crowd(vc_sample *sum) {
             }
             if (!newest) break;
             newest->on_top = true;
-            one_too_many(newest->pid, newest->started, most_of[g], sum->now_us);
+            one_too_many(newest->pid, newest->started, most_of[g], g != VC_MENU_BAR, sum->now_us);
             if (only_watch) continue;
             sum->ram[g] -= newest->ram;
             newest->ram = 0;
@@ -223,7 +226,7 @@ static bool note(pid_t pid, const vp_usage *use, pid_t top, pid_t root, uint64_t
             return false;
         }
         if (member_count == MAX_MEMBERS && !make_room()) {
-            one_too_many(pid, use->started, most_of[group], sum->now_us);
+            one_too_many(pid, use->started, most_of[group], group != VC_MENU_BAR, sum->now_us);
             return false;
         }
         const pid_t session = getsid(pid);
@@ -407,7 +410,7 @@ static void search(bool again, uint64_t now_us) {
         if (!is_menu_bar(pid, &use)) continue;
         const bool command = is_command(pid);
         if (root_count == MAX_ROOTS || have[command] >= most[command]) {
-            one_too_many(pid, use.started, most[command], now_us);
+            one_too_many(pid, use.started, most[command], false, now_us);
             continue;
         }
         have[command]++;
@@ -502,7 +505,7 @@ static void end_guest(member *m, const char *why) {
     const int64_t used = m->spent_us > m->episode_us ? m->spent_us : m->episode_us;
     fprintf(stderr, "%s  %s guest %d%s: %.1f s CPU, %.0f MB\n", at_time(), only_watch ? "would end" : "ended", (int)m->pid, why,
             (double)used / 1e6, (double)m->ram / 1e6);
-    end_tree(m->pid, m->started);
+    end_tree(m->pid, m->started, true);
     m->stopped = false;
 }
 
@@ -553,7 +556,7 @@ static void restart(const member *menu_bar) {
     pid_t helper;
     posix_spawn(&helper, arguments[0], NULL, NULL, arguments, NULL);
 #endif
-    end_tree(menu_bar->pid, menu_bar->started);
+    end_tree(menu_bar->pid, menu_bar->started, false);
 }
 
 static void restart_host(void) {

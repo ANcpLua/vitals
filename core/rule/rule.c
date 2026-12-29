@@ -39,28 +39,23 @@ vc_budget vc_budget_full(uint64_t now_us) {
 
 enum { MINUTES = VC_PROMISE_WINDOW_S / 60 + 1 };
 
-/* Books `cost` into the minute it was found in and returns what is left of the promise. */
-static int64_t left_of_promise(vc_budget *b, uint64_t before_us, int64_t cost) {
+/* Books `cost` into the minute it was found in and returns what is left until the emergency. */
+static int64_t left_before_emergency(vc_budget *b, uint64_t before_us, int64_t cost) {
     const uint64_t last = before_us / 60000000u, now = b->at_us / 60000000u;
     for (uint64_t m = last + 1; m <= now && m <= last + MINUTES; m++) b->minute_us[m % MINUTES] = 0;
     b->minute_us[now % MINUTES] += cost;
-    int64_t left = (int64_t)VC_PROMISE_WINDOW_S * VC_PROMISE_PPM;
+    int64_t left = VC_EMERGENCY_US;
     for (int m = 0; m < MINUTES; m++) left -= b->minute_us[m];
     return left;
 }
 
-/* Pauses an empty group and lets it go on. Only the menu bar goes on in slices while it is in debt:
- * windows can wait, and the adapter host has paid for its adapters before the guard sees it. */
+/* Pauses an empty group and lets it go on. Never the menu bar: whoever has the keyboard must not stand still. */
 static void take_turns(vc_budget *b, int g) {
     const int64_t left = b->left_us[g];
-    if (!b->paused[g]) b->turn_us[g] = most(b->turn_us[g], least(0, left - VC_SLICE_US));   /* a slice does not grow */
+    if (g == VC_MENU_BAR) return;
+    if (!b->paused[g]) b->turn_us[g] = most(b->turn_us[g], least(0, left - VC_SLICE_US));
     if (b->paused[g] ? left < b->turn_us[g] : left > b->turn_us[g] + VC_SLICE_US / 16) return;
-    if (b->paused[g]) {
-        b->turn_us[g] = least(0, left - VC_SLICE_US);
-    } else {
-        const int64_t slice = VC_SLICE_US + (b->turn_us[g] < 0 ? b->turn_us[g] - left : 0);
-        b->turn_us[g] = g == VC_MENU_BAR ? least(VC_RESUME_US, left + slice * 3 / 2) : VC_RESUME_US;
-    }
+    b->turn_us[g] = b->paused[g] ? least(0, left - VC_SLICE_US) : VC_RESUME_US;
     b->paused[g] = !b->paused[g];
 }
 
@@ -82,7 +77,8 @@ vc_verdict vc_judge(vc_budget b, vc_sample s) {
         flows_on = most(0, filled - group_purse[g]);
         b.left_us[g] = filled - flows_on - cost;
         used += cost;
-        if (g == VC_MENU_BAR) b.left_us[g] -= owed;
+        /* The menu bar owes no more than its purse, so that it is not slow for half an hour after a busy minute. */
+        if (g == VC_MENU_BAR) b.left_us[g] = most(b.left_us[g] - owed, -group_purse[g]);
         else if (b.left_us[g] < -group_purse[g]) {
             owed -= b.left_us[g] + group_purse[g];
             b.left_us[g] = -group_purse[g];
@@ -109,7 +105,7 @@ vc_verdict vc_judge(vc_budget b, vc_sample s) {
         v.action[g] = b.paused[g] ? VC_PAUSE
             : left < group_purse[g] / 2 || ram > VC_RAM_SOFT_BYTES ? VC_SLOW : VC_RUN;
         /* Only while it is paused: the guard ends one that is held, and in the short turns between nobody is. */
-        if (g != VC_MENU_BAR && b.paused[g] && b.over_since_us[g] != 0
+        if (b.paused[g] && b.over_since_us[g] != 0
             && since(b.at_us, b.over_since_us[g]) >= (uint64_t)VC_END_AFTER_US) {
             v.action[g] = VC_END;
             b.over_since_us[g] = 0;     /* the next one gets its own two minutes */
@@ -117,12 +113,15 @@ vc_verdict vc_judge(vc_budget b, vc_sample s) {
 
         /* Look again after a second; sooner when a pause ends, when one core could empty the purse, or
          * when all of them could put the group as deep into debt as its purse is large. */
+        if (g == VC_MENU_BAR) continue;     /* nothing but the emergency stops it */
         if (b.paused[g]) nap = least(nap, least(200000, (int64_t)until(left, b.turn_us[g], group_rate[g])));
         else if (cost > 0 || s.ram[g] > 0 || g != VC_ADAPTERS) nap = least(nap, most(left - b.turn_us[g], VC_SLICE_US));
         if (cost > 0 || !b.paused[g]) nap = least(nap, (left + group_purse[g]) / cores);
     }
-    /* And before all cores together could use up what is left of the ten minutes. */
-    nap = least(nap, left_of_promise(&b, before, used) / cores);
+    /* And before all cores together could reach the emergency. While it lasts a look each second is enough. */
+    const int64_t left = left_before_emergency(&b, before, used);
+    if (left > 0) nap = least(nap, left / cores);
+    else v.action[VC_MENU_BAR] = VC_END;
     v.check_in_us = (uint64_t)most(nap, VC_NAP_US);
 
     /* Memory cannot be slowed, only given back: first by the largest guest, by the menu bar only

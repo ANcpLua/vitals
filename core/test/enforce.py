@@ -282,13 +282,33 @@ def command(pid):
     return subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True).stdout
 
 
-def wild_menu_bar():
-    # The menu bar itself runs wild: it is held as well, never ended, and moves every few seconds.
+def states_of(scene, duration):
+    """Every state in which the menu bar was seen, looked at twenty times a second."""
+    states, end = set(), time.monotonic() + duration
+    while time.monotonic() < end:
+        states.add(table().get(scene.app.pid, (0, 0, 'gone'))[2][:1])
+        time.sleep(0.05)
+    return states
+
+
+def busy_menu_bar():
+    # The menu bar uses its purse up many times over. It has the windows and the keyboard, so it is told to slow down
+    # and never stands still, not for one look.
     with Scene(itself=['burn', '1']) as scene:
-        used, t = run_for(scene, seconds)
-        limit = 5.2 + 1.5 + 0.03 * t + 0.1 + hiccup() + 0.3
-        check(used <= limit, f'a wild menu bar: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
-        check(scene.app.poll() is None, 'a wild menu bar is never ended for CPU time')
+        states = states_of(scene, min(seconds, 40))
+        check('T' not in states and 'menu bar pause' not in scene.words(), f'a busy menu bar is never held ({sorted(states)})')
+        check(scene.app.poll() is None and json.loads(scene.state.read_text())['menuBar'] == 'slow', 'it lives on and is told to slow down')
+
+
+def emergency():
+    # A menu bar that runs wild has used 60 s in ten minutes. It is ended with everything it started, and not held before.
+    with Scene(itself=['burn', '4']) as scene:
+        end, states = time.monotonic() + 60 + 4 * hiccup(), set()
+        while time.monotonic() < end and scene.app.poll() is None:
+            states.add(table().get(scene.app.pid, (0, 0, 'gone'))[2][:1])
+            time.sleep(0.05)
+        check(scene.app.poll() is not None and 'restarted the menu bar' in scene.words() and 'T' not in states,
+              f'a menu bar that runs wild is ended after {time.monotonic() - scene.started:.0f} s and never held ({sorted(states)})')
 
 
 def new_helpers():
@@ -297,9 +317,9 @@ def new_helpers():
     with Scene(itself=['children']) as scene:
         time.sleep(seconds)
         t = time.monotonic() - scene.started
-        check(scene.app.poll() is None, 'a menu bar with ever new helpers is not ended')
-        used, limit = scene.close(), 5.2 + 3.0 + 0.03 * t + 0.1 + hiccup() + 0.3
-        check(2.0 <= used <= limit, f'a menu bar that starts ever new helpers: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
+        check('menu bar pause' not in scene.words(), 'a menu bar with ever new helpers is not held')
+        booked, used = scene.booked(), scene.close()
+        check(used >= 2.0 and booked >= 0.7 * used - 0.5, f'and their time is found: {used:.1f} s CPU in {t:.0f} s, booked {booked:.1f} s')
 
 
 def memory():
@@ -496,14 +516,13 @@ def cheap_and_unusual():
 
 
 def commands_that_wait():
-    # Commands that have lost their shell and wait for something pile up. The menu bar is held all the same.
+    # Commands that have lost their shell and wait for something pile up.
     with Scene(itself=['burn', '1']) as scene:
         for _ in range(40):
             scene.command('hold', '1')
-        used, t = run_for(scene, seconds)
-        limit = 5.2 + 1.5 + 0.03 * t + 0.1 + hiccup() + 0.3
+        time.sleep(min(seconds, 40))
         left = sum(c.poll() is None for c in scene.commands)
-        check(used <= limit, f'a wild menu bar beside 40 commands that wait: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
+        check(scene.app.poll() is None, 'a busy menu bar beside 40 commands that wait lives on')
         check(left == 24, f'of 40 commands that wait {left} are left')
 
 
@@ -540,8 +559,8 @@ def nobody_waits():
 
 
 def used_as_a_command():
-    # A command of the same program that has lost its shell looks like a second menu bar. It is held, and
-    # the real one is not. The guard sees it first while it is still the program that starts it, as launchd's.
+    # A command of the same program that has lost its shell looks like a second menu bar. Neither is
+    # held. The guard sees it first while it is still the program that starts it, as launchd's.
     with Scene(f'exec "{spin}" load 1') as scene:
         time.sleep(1.5)
         wild = subprocess.Popen(['/bin/sh', '-c', f'sleep 1.2; exec "{scene.program}" burn 1'], start_new_session=True)
@@ -550,10 +569,7 @@ def used_as_a_command():
         while time.monotonic() < end:
             states.add(table()[scene.app.pid][2])
             time.sleep(0.1)
-        rows, t = table(), seconds
-        used, limit = rows.get(wild.pid, (0, 0.0, ''))[1], allowed(t, 1) + 1.0 + hiccup()
-        check(used <= limit, f'a command that runs wild: {used:.1f} s CPU in {t:.0f} s, allowed {limit:.1f}')
-        check(not any('T' in s for s in states), f'and the menu bar is not paused for it ({sorted(states)})')
+        check(scene.app.poll() is None and not any('T' in s for s in states), f'the menu bar is not held for a command that runs wild ({sorted(states)})')
 
 
 def written(path):
@@ -790,7 +806,7 @@ def adapters():
 
 scenes = (
     (loops, ('one endless loop', 1)), (loops, ('four endless loops', 4)),
-    (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (wild_menu_bar, ()), (new_helpers, ()), (memory, ()), (adapters, ()), (many_processes, ()),
+    (short_processes, ()), (only_watching, ()), (cheap_window, ()), (beside_a_wild_window, ()), (busy_menu_bar, ()), (emergency, ()), (new_helpers, ()), (memory, ()), (adapters, ()), (many_processes, ()),
     (whole_window, ()), (let_go_on, ()), (crowd, ()), (left_behind, ()), (cheap_and_unusual, ()),
     (lost_work, ('of a window that nobody waited for', ('unwaited', f'"{spin}" burn 1 & sleep 3'))),
     (lost_work, ('that lost its parent after the menu bar ended', ('host', f'sleep 4; sh -c \'"{spin}" burn 1 & sleep 3\'; sleep 170'), True)),
@@ -857,4 +873,4 @@ if 0 < len(wrong) <= 4:
 if wrong:
     print(f'FAIL  {len(wrong)} of the {len(scenes)} enforcement scenes')
     sys.exit(1)
-print('PASS  enforcement: held from outside, alarms on time, the agent list within 3 s, menu bar never paused by a guest')
+print('PASS  enforcement: held from outside, alarms on time, the agent list within 3 s, menu bar never held')
