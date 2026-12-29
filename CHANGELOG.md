@@ -8,6 +8,9 @@
   - **Never two.** A second Pigeon finds the place taken and ends.
   - **Vitals sees its end.** A Pigeon that crashes says nothing any more, so Vitals follows the process. The pill changes at once, and **Remove** for mail to a web chat is refused until a link is back.
   - **Checks.** `pigeon selftest` holds what `hosted-agents-selftest` held, the switch and that a second link gets no place. The run against the real relay (`relay.yml`) moved there too. `selftest` follows the state of a program that ends, and has two sides change the file of retracted mail 40 times at once.
+- **X Clips saves on the Desktop**, in `~/Desktop/x-clips`, in place of `~/RiderProjects/x-clips`. Alexander asked for it and had already moved the folder there, with its Git repository and the videos that Git leaves out. Vitals moves nothing itself.
+  - **What that costs.** macOS asks whether Vitals may use the Desktop when the window first opens after an install or update, as it does for Downloads, because Vitals is signed ad hoc. The question says what the folder is for.
+  - **Checks.** `selftest` holds the folder.
 - **Vitals holds no program any more, not even on a click.** **System** had **Stop (freeze, keep RAM)** for each process. On an app with the keyboard that click would have done what the guard did to Vitals that night: nobody could have typed anywhere. Alexander wants nothing held again while it has the keyboard, so the button is gone. **Resume**, **Interrupt** and **Kill** stay.
   - **What is still held.** The guard pauses helpers that have no window, and the adapters stand still between two questions. Both are in the sealed core.
   - **Checks.** `scripts/test_nothing_is_held.py` stops the build when the app's code can send that signal. `core/test/enforce.py` sees the menu bar never held.
