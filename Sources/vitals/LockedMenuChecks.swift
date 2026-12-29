@@ -22,7 +22,8 @@ enum LockedMenuChecks {
         let window: LockedMenu
     }
 
-    static func sample(lock: MenuLock, width: CGFloat = 674, board: CGFloat = .greatestFiniteMagnitude, now: Date = .now,
+    /// - Parameter screen: The height that a screen has for it. The columns scroll when they need more.
+    static func sample(lock: MenuLock, width: CGFloat = 674, screen: CGFloat = 10_000, now: Date = .now,
                        opened: @escaping @MainActor () -> Void = {}) -> Sample {
         let quotas = [("Weekly · all models", 0.32), ("Weekly · Fable", 0.13), ("Gemini · 5-hour", 0.05), ("Gemini · Weekly", 0.03)]
         let telemetry = ClaudeTelemetrySnapshot(
@@ -46,7 +47,7 @@ enum LockedMenuChecks {
         menu.addItem(.wrapping(MenuTopRowView(launcher: launcher, usagePanel: usage, width: width), width: width))
         menu.addItem(.separator())
         let section = ClaudeSectionView(model: model, width: width)
-        section.boardLimit = board
+        section.boardLimit = MenuFit.boardLimit(screenHeight: screen, above: (menu.items[0].view?.frame.height ?? 0) + section.frame.height)
         section.add(to: menu)
         menu.addItem(.separator())
         for (title, key, action) in [(MenuLock.label, "l", #selector(Presses.lock)), ("Close menu", "w", #selector(Presses.close)),
@@ -68,7 +69,11 @@ enum LockedMenuChecks {
 
     private static func fail(_ reason: String) -> CommandError { .failure(reason) }
 
-    private static func pump(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+    /// Lets the app work until something is so, for 5 seconds at most: GitHub's runner can be slow.
+    private static func wait(until holds: () -> Bool) {
+        let end = Date().addingTimeInterval(5)
+        while !holds(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    }
 
     private static func checkButton() throws {
         let unlocked = MenuLock(isLocked: false), locked = unlocked.toggled
@@ -114,7 +119,8 @@ enum LockedMenuChecks {
     private static func checkWindow() throws {
         guard let visible = NSScreen.main?.visibleFrame else { return Printer.out("left out  the locked menu's window: there is no screen") }
         var left = 0
-        let sample = sample(lock: MenuLock(isLocked: true)) { left += 1 }
+        // One more row comes further down, so it leaves room for that.
+        let sample = sample(lock: MenuLock(isLocked: true), screen: visible.height - 40) { left += 1 }
         let window = sample.window
         // As far to the right as the readings can stand.
         window.open(at: NSPoint(x: visible.maxX - 40, y: visible.maxY), keyboard: false)
@@ -137,13 +143,13 @@ enum LockedMenuChecks {
             }
         }
 
-        // With more agents than there is room for, they scroll, and Quit stands within what `MenuFit` leaves for it.
-        let full = Self.sample(lock: MenuLock(isLocked: true), board: 200)
-        let above = full.menu.items[0].view.map(\.frame.height) ?? 0
-        _ = full.window.previewImage()
-        guard full.menu.items.contains(where: { $0.view is AgentsBoardScrollView }),
-              full.window.frame.height <= above + full.section.frame.height + 200 + MenuFit.chrome else {
-            throw fail("The locked menu is \(full.window.frame.height) points high and pushes Quit off the screen.")
+        // On a low screen, as the one of GitHub's runner with 674 points, the columns scroll and Quit stays in sight.
+        for height in [674.0, 700] {
+            let low = Self.sample(lock: MenuLock(isLocked: true), screen: height)
+            _ = low.window.previewImage()
+            guard low.menu.items.contains(where: { $0.view is AgentsBoardScrollView }), low.window.frame.height <= height else {
+                throw fail("The locked menu is \(low.window.frame.height) points high on a screen of \(height).")
+            }
         }
 
         // Without the keyboard the first click has to count, on a card's surface as on a button.
@@ -161,12 +167,12 @@ enum LockedMenuChecks {
         // What changes in the menu shows in the window, and its top stays where it is.
         let (top, height) = (window.frame.maxY, window.frame.height)
         sample.menu.insertItem(NSMenuItem(title: "One more", action: nil, keyEquivalent: ""), at: sample.menu.items.count - 1)
-        pump(0.05)
+        wait { ground.subviews.count == shown.count + 1 }
         guard ground.subviews.count == shown.count + 1, window.frame.height > height, window.frame.maxY == top else {
             throw fail("A new row of the menu does not show in the locked one.")
         }
         sample.menu.removeItem(at: sample.menu.items.count - 2)
-        pump(0.05)
+        wait { ground.subviews.count == shown.count }
         guard ground.subviews.count == shown.count, window.frame.height == height else { throw fail("A row that is gone still stands in the locked menu.") }
 
         // A window that a button opens is not covered. Nothing opened here, so the menu comes forward by itself.
@@ -175,7 +181,7 @@ enum LockedMenuChecks {
         guard left == 1, window.isVisible else { throw fail("A button of the locked menu does not say that it opens something, or closed the menu.") }
         window.makeWay()
         guard window.level == .normal else { throw fail("The locked menu lies in front of the window that its button opens.") }
-        pump(1.4)
+        wait { window.level == .floating }
         guard window.level == .floating, window.isVisible else { throw fail("The locked menu did not come forward again.") }
     }
 
