@@ -31,7 +31,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 
 | Button | Opens | Shows while closed |
 | --- | --- | --- |
-| **RELAY ON** pill | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up |
+| **RELAY ON** pill | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up, not running |
 | Pressure pill (**GREEN**, **YELLOW**, **RED**) | System: CPU, memory and disk, the top processes with 60 s of history, the network switch | memory pressure |
 | Placement | the hotspot placement window | nothing; it measures only while open |
 | Checklists | Progress checklists | how many lists are open |
@@ -42,7 +42,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | MCP | Claude Code's MCP servers | servers and tools |
 | Messages | one page: write to agents, and below it your mailbox and the mail between agents | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
-| X Clips | the human-only X clipper window (`~/RiderProjects/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
+| X Clips | the human-only X clipper window (`~/Desktop/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
 | Sketch | the sketch pad, for arrows and right angles | whether drawing on the screen is on |
 | Canaries | a sunny page with drawn canaries, for good vibes | that tests keep the Mac busy |
 | Hotkeys | the keys of the windows, to change them | how many were changed, or which macOS refused |
@@ -172,13 +172,14 @@ Only an agent that agent-mail can deliver to stands there, and each row says how
 it: a working agent reads it at its next step, **Mail wakes it** for an idle one with a waiter,
 **Reads it with its next message** for an idle one that nothing wakes, such as a session of
 Claude.app, and **Reads it at its next turn there** for a web or cloud chat, whose mail waits at
-the relay. Two filters, both on when the window opens, decide who else is left out:
+the relay. Three filters, all on at first, decide who else is left out:
 **Ignore subagents** leaves out agy chats that run as another chat's subagent, and
 **Ignore agents on this Mac without a response for 60 min or more** leaves out agents whose last
 activity (a Claude Code session's last API request, an agy chat's last transcript step) is an hour
-old or older, and agents without visible activity unless agent-mail reports them live. A web or
-cloud chat is never left out as quiet, because the time of its last call to the relay says nothing
-about whether it still works. Whoever a filter leaves out stands under **Left out** with the
+old or older, and agents without visible activity unless agent-mail reports them live.
+**Ignore all web agents** (since 2026-12-29) takes every web and cloud chat off the list, and keeps your
+choice across restarts. Their mail stays. With it off, no web or cloud chat is left out as quiet, because
+the time of its last call to the relay says nothing about whether it still works. Whoever one of the first two filters leaves out stands under **Left out** with the
 reason, before you send, and so does an agent that was active within the hour and that agent-mail
 can't reach; agents that ended are not listed.
 
@@ -289,12 +290,12 @@ agent-mail's own records such as a dead letter; the window says why in each case
 
 **Message** on an agent's card, in the menu and in the **Agents** window, opens **Message agents** with that agent
 ticked and a text that asks for a single dot, which keeps its cache warm. Nothing goes out before **Send**, and a
-text you had begun there stays. For a helper the button is among its details.
+text you had begun there stays and goes to that agent. For a helper the button is among its details.
 
 **Message @agent** writes to the recipient about the selected mail (since 2026-12-26). It opens
 **Message agents** with that agent ticked and a line that names the mail by sender, time and ID.
 The line quotes nothing, because under your signature another agent's words would read as yours.
-Nothing goes out before you press **Send**, and a message you had begun there stays. Beside the
+Nothing goes out before you press **Send**, and a message you had begun there stays and goes to that agent. Beside the
 button stands what a message meets, and **Message agents** says it again above **Send**:
 
 - **Working** or **Idle**: it reads the message at its next step, or the message wakes it.
@@ -412,7 +413,10 @@ In the terminal, `vitals gemini [--usage]` lists detected `agy` and `gemini.app`
 
 ## Hosted agents
 
-Vitals can open an outbound WebSocket to a hosted agents relay you run. The
+[Pigeon](https://github.com/ANcpLua/pigeon) holds an outbound WebSocket to a hosted agents relay you run. It is a program of its own since
+2026-12-29, started by launchd, so mail and checklists reach the cloud also while Vitals is off. That morning
+Vitals was ended and took every cloud chat's mail with it. Vitals shows the link and turns its switch. Where this
+section says Vitals sends, takes or refuses something over the link, Pigeon does it. The
 relay mirrors checklist contents and the agent-mail roster. Only what changed goes out: Vitals names every list with a short tag, the relay asks
 for those it lacks, and after that a changed list travels alone. Vitals commits
 checklist edits locally and runs mail through the installed `agent-mail` with
@@ -469,8 +473,9 @@ Add a file entry named **Agents Relay Link Token** in the [local key registry](d
 and point it at an owner-only token file. **Hosted agents** is off by default.
 Press the **RELAY** pill, the first button of the menu, and choose **Turn on** or
 **Turn off** in the window to change the link immediately. The pill is grey while off, amber
-while connecting, green when connected and red when the link token is missing. The window shows **Not set up**, **Off**,
-**Connecting**, or the time the relay connected. Turning the link off hides the
+while connecting, green when connected and red when the link token is missing or Pigeon does not run. The window shows **Not set up**, **Off**,
+**Connecting**, **Not running** with **Start the link**, or the time the relay connected. `pigeon state` prints the same,
+and `pigeon on` and `pigeon off` turn the switch. Turning the link off hides the
 relay's checklist mirror at once, which the relay clears ten minutes later, and cancels pending mail waits; the relay keeps the last roster
 and the two instruction files in its database and marks them with their time.
 After a network change Vitals pings the relay and reconnects only when no pong
@@ -483,11 +488,10 @@ still holds it. The button is a convenience, not a lock: processes running as yo
 macOS user can read that file as well. **Turn off** is what keeps the relay away from this
 Mac. A new passphrase only affects new logins.
 
-The default URL is `wss://agents.otel.cc/link`. For local testing, set
-`HostedAgentsURL` to a loopback WebSocket URL and reopen the menu to load it.
+The default URL is `wss://agents.otel.cc/link`. For local testing, run Pigeon's link with another one:
 
 ```sh
-defaults write dev.ancplua.vitals HostedAgentsURL -string 'ws://127.0.0.1:8080/link'
+PIGEON_URL='ws://127.0.0.1:8080/link' pigeon link
 ```
 
 A hosted chat can call `mail_wait` to wait for inbox records for up to 25 seconds
@@ -712,7 +716,7 @@ one hot key.
 ## X Clips
 
 Press **X Clips** in the menu to archive an X post or long-form X Article locally into
-`~/RiderProjects/x-clips`. The feature is UI-only (no `vitals` CLI subcommand or relay MCP
+`~/Desktop/x-clips`. The feature is UI-only (no `vitals` CLI subcommand or relay MCP
 tool) and does no polling or network work at rest.
 
 When the panel opens, it pre-fills a recognized `x.com`, `twitter.com`, or mirror-host status
@@ -724,9 +728,12 @@ writes `post.md`, `meta.json`, and `assets/` under `clips/<YYYY-MM-DD>-<handle>-
 rebuilds `INDEX.md`, and copies the `post.md` path to the clipboard. For login-walled posts, the
 **Manual fallback** section writes the same layout from pasted text. After either **Extract** or
 **Save manually** saves locally, Vitals asynchronously runs `git add`, `git commit`, and
-`git push` against any configured git remote on `~/RiderProjects/x-clips` while keeping video
+`git push` against any configured git remote on `~/Desktop/x-clips` while keeping video
 binaries (`*.mp4`, `*.mov`, `*.m4v`, `*.webm`, `*.mkv`) gitignored locally; offline or missing
 remotes surface a non-fatal inline warning without failing the local clip.
+
+macOS guards the Desktop: when **X Clips** first opens after an install or update, it asks whether
+Vitals may use that folder. Without **Allow** the list stays empty and nothing is saved.
 
 ## System and configuration
 

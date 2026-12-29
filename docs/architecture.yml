@@ -103,9 +103,10 @@ features:
     caption: Hosted
     key: ⌃⇧H
     shows: a pill with a word in place of the caption
-    pill: [RELAY OFF, RELAY …, RELAY ON, RELAY SETUP]
+    pill: [RELAY OFF, RELAY …, RELAY ON, RELAY SETUP, RELAY DOWN]
     window: MenuListPanel
-    files: [HostedAgentsMenu.swift, HostedAgentsControl.swift, HostedAgentsLink.swift, HostedAgentsProtocol.swift, HostedRules.swift]
+    files: [HostedAgentsMenu.swift]
+    program: Pigeon (github.com/ANcpLua/pigeon), which holds the link and runs without Vitals
   system:
     name: System
     caption: System
@@ -176,7 +177,7 @@ features:
     caption: Messages
     key: ⌃⇧M
     window: AgentMailPanel
-    files: [AgentMailPanel.swift, MailQueuePanel.swift, AgentMailBridge.swift, AgentMailObservation.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift, MailRetractCenter.swift, MailContactReader.swift, MailQueueCommand.swift]
+    files: [AgentMailPanel.swift, MailQueuePanel.swift, AgentQuestionsView.swift, AgentQuestionsModel.swift, MailRemover.swift, MailContactReader.swift, MailQueueCommand.swift]
     cli: [poll-status, human-key, mail-queue]
   transcripts:
     name: Transcripts
@@ -542,6 +543,7 @@ actions:
     not: ["Off"]
     uses:
       - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Turn off" : "Turn on"'}
+      - {window: Hosted agents, file: HostedAgentsMenu.swift, code: '"Start the link"'}
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Turn off"'}
 
   start_stop:
@@ -583,10 +585,9 @@ actions:
       - {window: Canary warning, file: CanaryWarningPanel.swift, code: 'CanaryButton(title: "Close"'}
 
   process_signals:
-    label: Stop (freeze, keep RAM), Resume, Interrupt (graceful), Kill (force)
+    label: Resume, Interrupt (graceful), Kill (force)
     does: sends a signal to a process. The bracket says what happens to it
     uses:
-      - {window: System, file: ProcessMenu.swift, code: '"Stop (freeze, keep RAM)"'}
       - {window: System, file: ProcessMenu.swift, code: '"Resume"'}
       - {window: System, file: ProcessMenu.swift, code: '"Interrupt (graceful)"'}
       - {window: System, file: ProcessMenu.swift, code: '"Kill (force)"'}
@@ -697,12 +698,13 @@ actions:
       - {window: Sketch, file: SketchMode.swift, code: 'title: "Done"'}
 
   recipients:
-    label: All agents, Ignore subagents, Ignore agents on this Mac without a response for 60 min or more
+    label: All agents, Ignore subagents, Ignore agents on this Mac without a response for 60 min or more, Ignore all web agents
     does: chooses who gets the message
     uses:
       - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("All agents"'}
       - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore subagents"'}
       - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore agents on this Mac without a response for 60 min or more"'}
+      - {window: Message agents, file: AgentMailPanel.swift, code: 'Toggle("Ignore all web agents"'}
 
   request_reply:
     label: Request a reply
@@ -804,11 +806,12 @@ places:
       human-key: the handle of the key that signs Alexander's messages
       last-key: when a key last went to a Vitals window
       sketch.sock: the connection to the Sketch program
+  link_data: {path: ~/Library/Application Support/Pigeon/, holds: "the switch (`on`), the state and the lock of the one link to the relay", written_by: Pigeon. Vitals reads it and turns the switch}
   adapter_data: {path: ~/Library/Caches, why: a file changed inside the app makes the Mac build Vitals again, rule: adapters/README.md}
   credentials: {path: ~/.config/vitals/}
   removed_checklist_items: {path: ~/Downloads/vitalschecklist/}
   sentence: {path: ~/Downloads/bissentance/sentences.txt, holds: "the most important sentence and every one before it, each with date, time and the one it replaced", rule: entries are added at the end and nothing is rewritten}
-  x_clips: {path: ~/RiderProjects/x-clips/}
+  x_clips: {path: ~/Desktop/x-clips/}
   agent_mail: {path: ~/.local/state/agent-mail/, written_by: agent-mail alone. Vitals reads it}
   log: {path: none. The macOS log with subsystem dev.ancplua.vitals, why: there is no log folder}
 

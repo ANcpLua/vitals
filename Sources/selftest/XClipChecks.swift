@@ -38,6 +38,9 @@ func runXClipChecks() async throws {
         if !condition { fail("x-clips: \(message)") }
     }
 
+    expect(XClipStore.defaultArchiveRoot.path == NSHomeDirectory() + "/Desktop/x-clips",
+           "clips do not go to the Desktop: \(XClipStore.defaultArchiveRoot.path)")
+
     // 1. URL parsing and clipboard auto-detection.
     let standard = XClipURL.parse("https://x.com/ExampleAuthor/status/1234567890123456789?s=20&t=abc123")
     expect(standard == XClipURL(handle: "ExampleAuthor", postID: "1234567890123456789"),

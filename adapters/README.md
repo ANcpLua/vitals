@@ -42,6 +42,8 @@ holds paths, one per line. When one of them changes, Vitals asks at once instead
 - Between two questions your program stands still, with everything it started. So do not start threads
   or timers: collect and answer when you are asked. Leave no helper behind that has a process group of its own
   and no parent (`(timeout 60 work &)`, or `set -m`): it is held like a window and not like your adapter.
+- Open no window and no dialog. Your program is held between two questions, and a held program with the keyboard keeps
+  it: nobody can type in any app then.
 - Write nothing beside your program. It runs inside the signed app, and a changed file there makes the Mac
   build and install Vitals again every 15 minutes. What you want to keep belongs in `~/Library/Caches`.
 - All adapters together get 0.4 % of one CPU core and 100 MB, each an equal part of it, and what one does

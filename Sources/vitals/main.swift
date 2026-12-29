@@ -121,11 +121,11 @@ do {
         AccessoryApplication.sharedForChecks()
         try MenuInteractionChecks.run()
         Printer.out("PASS  menu overflow actions, Placement and X Clips")
-    case "hosted-agents-selftest":
+    case "checklist-events-selftest":
         Task {
             do {
-                try await HostedAgentsChecks.run()
-                Printer.out("PASS  hosted agents switch, checklist identity, mail delivery, heartbeat drain and cancellable wait")
+                try await ChecklistEventChecks.run()
+                Printer.out("PASS  checklist events: agents hear of clicks once, and agy-is-neon")
                 exit(0)
             } catch {
                 Printer.err(String(describing: error))

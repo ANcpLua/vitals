@@ -84,6 +84,7 @@ pack() (
     python3 -I core/seal.py
     # As early: a button whose name docs/architecture.yml does not list, or the other way round.
     [[ $checks != yes ]] || python3 -I scripts/test_catalog.py
+    [[ $checks != yes ]] || python3 -I scripts/test_nothing_is_held.py
     digest=$(source_digest)
     core/build.sh "$stage/core"
     # Keep release compilation within the shared Mac's memory budget.
@@ -122,10 +123,10 @@ pack() (
         # The Definition of Done (docs/definition-of-done.md): the rule, the seal, the real guard.
         "$stage/core/check"
         # These two run real processes for four minutes, on a Mac without a fan. A core that is installed has passed
-        # them, and install.sh names one that CI has passed. CI itself always runs them.
+        # them. CI itself always runs them.
         installed=$(plutil -extract VitalsCoreSeal raw -o - "$HOME/Applications/Vitals.app/Contents/Info.plist" 2>/dev/null || true)
-        if [[ -z ${CI:-} && ( $seal == "$installed" || $seal == "${VITALS_CORE_CHECKED:-}" ) ]]; then
-            echo "ok    the core $seal has passed the seal and enforcement checks before: it is installed, or CI ran them"
+        if [[ -z ${CI:-} && $seal == "$installed" ]]; then
+            echo "ok    the core $seal is installed, so it has passed the seal and enforcement checks before"
         else
             python3 -I core/test/seal_test.py
             python3 -I core/test/enforce.py "$stage/core/vitals-guard" "$stage/core/vitals-host" "$stage/core/spin" --seconds 25
@@ -159,11 +160,17 @@ pack() (
         # the Dock, while the packed app shows there for half a second each time it starts.
         "$products/vitals" activation-selftest
         "$products/vitals" keys-menu-selftest
-        "$products/vitals" clipboard-panel-selftest
-        "$products/vitals" checklist-menu-selftest
-        "$products/vitals" agent-mail-panel-selftest
-        "$products/vitals" menu-overflow-selftest
-        "$app/Contents/MacOS/vitals" hosted-agents-selftest
+        # These open windows, and the clipboard and mail panels take the keyboard for seconds, 4.1 at a time on
+        # 2026-12-29. So they run in CI, and on a Mac that somebody types on only when asked for.
+        if [[ -n ${CI:-} || ${VITALS_WINDOW_CHECKS:-} == yes ]]; then
+            "$products/vitals" clipboard-panel-selftest
+            "$products/vitals" checklist-menu-selftest
+            "$products/vitals" agent-mail-panel-selftest
+            "$products/vitals" menu-overflow-selftest
+        else
+            echo 'left out  the checks that open windows: CI runs them, VITALS_WINDOW_CHECKS=yes runs them here'
+        fi
+        "$app/Contents/MacOS/vitals" checklist-events-selftest
     fi
     if [[ -n $output ]]; then
         publish_bundle "$app" "$output/Vitals.app"

@@ -30,12 +30,15 @@ public struct AgentMailRecipientFilter: Equatable, Sendable {
 
     public var skipSubagents: Bool
     public var skipQuiet: Bool
-    /// An agent Alexander chose to write to, by its original address: neither filter leaves it out.
+    /// Web and cloud chats, all of them (Alexander, 2026-12-29: 24 of them stood in the list).
+    public var skipWeb: Bool
+    /// An agent Alexander chose to write to, by its original address: no filter leaves it out.
     public var chosen: String?
 
-    public init(skipSubagents: Bool = true, skipQuiet: Bool = true, chosen: String? = nil) {
+    public init(skipSubagents: Bool = true, skipQuiet: Bool = true, skipWeb: Bool = false, chosen: String? = nil) {
         self.skipSubagents = skipSubagents
         self.skipQuiet = skipQuiet
+        self.skipWeb = skipWeb
         self.chosen = chosen
     }
 }
@@ -182,6 +185,8 @@ public enum AgentMailRecipients {
             }
             if peer.name == filter.chosen {
                 members.append(.init(peer: peer, reach: reach))
+            } else if filter.skipWeb, reach == .hosted {
+                continue    // Hidden without a word: a list of them is what the filter spares.
             } else if filter.skipSubagents, activity.isSubagent(peer) {
                 leftOut.append(.init(peer: peer, why: .subagent))
             } else if filter.skipQuiet, reach != .hosted, !(recent ?? peer.live) {

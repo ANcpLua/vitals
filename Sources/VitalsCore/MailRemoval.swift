@@ -83,6 +83,31 @@ public struct MailRetraction: Codable, Equatable, Sendable {
     /// The recipient as the window showed it.
     public let recipient: String
     public let askedAt: Date
+    /// The relay's answer, for whoever asked. The link and the window are two programs, so it travels with the question.
+    public var answer: Answer?
+
+    public struct Answer: Codable, Equatable, Sendable {
+        /// A `RelayRetractStatus`.
+        public let status: String
+        /// Why agent-mail did not record the answer. The question stays open then, and the next link asks again.
+        public let refusal: String?
+        public let at: Date
+
+        public init(status: RelayRetractStatus, refusal: String? = nil, at: Date) {
+            self.status = status.rawValue
+            self.refusal = refusal
+            self.at = at
+        }
+
+        public var outcome: MailRemoval.Outcome? {
+            RelayRetractStatus(rawValue: status).map { known in
+                refusal.map { .unrecorded(known, MailRemoval.reason($0)) } ?? MailRemoval.outcome(of: known)
+            }
+        }
+    }
+
+    /// The relay has not answered, or its answer is not on record.
+    public var isOpen: Bool { answer == nil || answer?.refusal != nil }
 
     public init(key: String, chat: String, recipient: String, askedAt: Date) {
         self.key = key

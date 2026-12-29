@@ -93,6 +93,11 @@ final class AgentMailModel: ObservableObject {
     /// "Ignore subagents" and "Ignore agents on this Mac without a response for 60 min or more"; both start on.
     @Published var skipSubagents = true { didSet { keepSelectionToRecipients(); draftChanged() } }
     @Published var skipQuiet = true { didSet { keepSelectionToRecipients(); draftChanged() } }
+    /// "Ignore all web agents", kept in the settings, because the draft's file is gone with its text.
+    @Published var skipWeb: Bool {
+        didSet { if drafts != nil { UserDefaults.standard.set(skipWeb, forKey: Self.skipWebKey) }; keepSelectionToRecipients() }
+    }
+    private static let skipWebKey = "AgentMailSkipWeb"
     let questions: AgentQuestionsModel
     @Published var questionAddress: String?
     @Published var discussion: AgentQuestion?
@@ -152,6 +157,8 @@ final class AgentMailModel: ObservableObject {
         self.database = database
         self.drafts = drafts
         self.sign = sign
+        // On until Alexander takes it off. Checks and previews, which have no draft file, see every chat.
+        skipWeb = drafts != nil && UserDefaults.standard.object(forKey: Self.skipWebKey) as? Bool ?? true
         if let found = drafts?.load() {
             kept = found
             let begun = found.restored
@@ -298,7 +305,7 @@ final class AgentMailModel: ObservableObject {
     }
 
     /// Turns the window to Compose for one agent, with a line about the mail it is about. Nothing is sent. A text
-    /// that is begun already stays as it is, with whom it goes to.
+    /// that is begun already stays, and goes to that agent alone.
     /// - Parameters:
     ///   - peer: The agent, or nil for one of the invented queue, whom no real mail may reach.
     ///   - whole: The text is a message that can go out as it is.
@@ -309,17 +316,27 @@ final class AgentMailModel: ObservableObject {
                nobody: String = "This mail is from the test queue, so nobody is ticked.", note: String? = nil) {
         resumesTyping = true
         guard !sending, ComposeDraft(text: draft).isEmpty || draft == prefilled else {
-            delivery = "The message you had begun is still here. Send it or delete its text, then press the button again."
+            // A text that is begun stays and goes to the agent whose button was pressed. An answer keeps its request.
+            guard !sending, replyingTo == nil, let peer else {
+                delivery = "The message you had begun is still here. Send it or delete its text, then press the button again."
+                return
+            }
+            tickOnly(peer)
+            delivery = "The text you had begun is still here and goes to @\(peer.messagingName) now."
             return
         }
         cancelReply()
         delivery = peer == nil ? nobody : note
-        toAll = false
         draft = reference
         prefilled = reference
         prefilledNote = delivery
         prefilledIsWhole = whole
         if let asksReply { requestReply = asksReply }
+        tickOnly(peer)
+    }
+
+    private func tickOnly(_ peer: AgentMailPeer?) {
+        toAll = false
         chosen = peer?.name
         selection = []
         // The list may not offer the agent yet: its tick comes with the roster.
@@ -382,12 +399,12 @@ final class AgentMailModel: ObservableObject {
         peers.filter { $0.live && $0.name != "human" }
     }
     /// Who Compose lists and "All agents" writes to: every inbox but `@human` that agent-mail can deliver to,
-    /// within the two filters, and who is left out and why. Unlike a broadcast, this reaches idle agents too, one
+    /// within the filters, and who is left out and why. Unlike a broadcast, this reaches idle agents too, one
     /// direct mail each.
     var audience: AgentMailAudience {
         AgentMailRecipients.audience(peers, activity: activity,
                                      filter: AgentMailRecipientFilter(skipSubagents: skipSubagents, skipQuiet: skipQuiet,
-                                                                      chosen: toAll ? nil : chosen),
+                                                                      skipWeb: skipWeb, chosen: toAll ? nil : chosen),
                                      now: .now)
     }
     var recipients: [AgentMailPeer] { audience.members.map(\.peer) }
@@ -986,6 +1003,8 @@ private struct AgentMailBrowser: View {
             .font(.callout)
         // A hosted chat is never left out as quiet: its mail waits at the relay.
         Toggle("Ignore agents on this Mac without a response for 60 min or more", isOn: $model.skipQuiet)
+            .font(.callout)
+        Toggle("Ignore all web agents", isOn: $model.skipWeb)
             .font(.callout)
     }
 

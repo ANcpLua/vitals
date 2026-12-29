@@ -386,7 +386,7 @@ guard !calmDiskDecision.state.diskFiring, calmDiskDecision.triggered.isEmpty els
 }
 print("ok    disk alarm follows real free space with recovery hysteresis")
 
-// Signals: Stop parks a child in SSTOP and Resume brings it back. Uses a
+// Signals: Resume brings back a child that somebody has held. Vitals itself holds nothing. Uses a
 // real `sleep` so the round trip goes through the kernel, not a mock.
 func processStatus(_ pid: pid_t) -> UInt32 {
     var info = proc_bsdinfo()
@@ -405,8 +405,8 @@ var argv: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("30"), 
 guard posix_spawn(&child, "/bin/sleep", nil, nil, &argv, environ) == 0, child > 0 else {
     fail("could not spawn the signal test child")
 }
-guard case .success = Signals.send(Signals.stop, to: child), waitStatus(child, stopped: true) else {
-    fail("Stop did not park pid \(child) in SSTOP (status \(processStatus(child)))")
+guard kill(child, SIGSTOP) == 0, waitStatus(child, stopped: true) else {
+    fail("could not hold pid \(child) in SSTOP (status \(processStatus(child)))")
 }
 guard case .success = Signals.send(Signals.resume, to: child), waitStatus(child, stopped: false) else {
     fail("Resume did not bring pid \(child) out of SSTOP (status \(processStatus(child)))")
@@ -415,7 +415,7 @@ _ = Signals.send(Signals.force, to: child)
 var exitStatus: Int32 = 0
 waitpid(child, &exitStatus, 0)
 argv.forEach { free($0) }
-print("ok    signals: Stop parks a child in SSTOP, Resume releases it")
+print("ok    signals: Resume releases a held child")
 
 runClipboardChecks()
 
@@ -701,6 +701,7 @@ do {
     await runAdapterChecks()
     try await runAgentMailChecks()
     await runMailRemovalChecks()
+    await runMailLinkChecks()
     await runHumanSignatureChecks()
     try await runXClipChecks()
 }

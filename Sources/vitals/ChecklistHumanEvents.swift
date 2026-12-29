@@ -131,7 +131,7 @@ final class ChecklistHumanEventDispatcher {
               lower != "cli",
               lower != "you",
               lower != "human",
-              lower != AgentMailBridge.bridgeActor.name.lowercased() else {
+              lower != ChecklistActor.mailBridge.name.lowercased() else {
             return nil
         }
         return bare

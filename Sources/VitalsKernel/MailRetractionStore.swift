@@ -3,8 +3,8 @@ import Foundation
 import VitalsCore
 
 /// The mail to web chats that Alexander took back and the relay has not answered for yet, kept
-/// in an owner-only file so that a lost link or a restart does not forget the question. It holds
-/// keys and names, never a mail's text.
+/// in an owner-only file so that a lost link or a restart does not forget the question. The window writes the
+/// question there and the link its answer. It holds keys and names, never a mail's text.
 public struct MailRetractionStore: Sendable {
     public let url: URL
 
@@ -24,6 +24,20 @@ public struct MailRetractionStore: Sendable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         return (try? decoder.decode([MailRetraction].self, from: data)) ?? []
+    }
+
+    /// Reads, changes and writes the file while no other program does.
+    public func update(_ change: (inout [MailRetraction]) -> Void) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let lock = Darwin.open(url.path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { Darwin.close(lock) }
+        guard flock(lock, LOCK_EX) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        var retractions = load()
+        let before = retractions
+        change(&retractions)
+        if retractions != before { try save(retractions) }
     }
 
     public func save(_ retractions: [MailRetraction]) throws {

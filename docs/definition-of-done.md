@@ -106,9 +106,15 @@ throttled.
 
 ## Checks
 
-CI runs all of them for each push. `./pack.sh check` and `install.sh` leave out `enforce.py` and `seal_test.py`,
-which run real processes for four minutes, when the core is the installed one. An update to a new core leaves them
-to CI and waits until they have passed there: the updater is a throttled job on a Mac without a fan.
+CI runs all of them for each push to `main` or a `claude/` branch and for each pull request. On the Mac, `./pack.sh check`
+and `./install.sh` leave out:
+
+- `enforce.py` and `seal_test.py`, which run real processes for four minutes, when the core is the installed one,
+- the four checks that open windows, two of which take the keyboard for seconds; `VITALS_WINDOW_CHECKS=yes` runs them,
+- the example adapters, one of which is slow on purpose.
+
+The automatic update runs no tests itself and waits until CI has passed the commit: the updater is a throttled job on a
+Mac without a fan, and somebody may be typing.
 `core/build.sh DIRECTORY` builds the core alone, on macOS and Linux. A scene of `enforce.py` that fails beside the
 others gets a second try by itself.
 

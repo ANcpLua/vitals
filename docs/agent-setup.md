@@ -10,9 +10,9 @@ git clone https://github.com/ANcpLua/vitals.git ~/RiderProjects/vitals
 cd ~/RiderProjects/vitals
 ```
 
-On a Mac managed by the dotfiles, `chezmoi apply` sets up automatic updates from published main and links the skills for agents. The update schedule and status command are in `~/.local/share/chezmoi/README.md`.
+On a Mac managed by the dotfiles, `chezmoi apply` sets up automatic updates from published main and links the skills for agents. The update schedule and status command are in `~/.local/share/chezmoi/README.md`. An update installs a commit once CI has passed it, and runs no tests on the Mac, only the build's checks of the seal and the signature (since 2026-12-29).
 
-For a direct install or reinstall, run `./install.sh` from the checkout. It builds and validates `~/Applications/Vitals.app`, links the CLI at `~/.local/bin/vitals` and restarts the LaunchAgent. Use the installer to restart with the lid closed and Stay awake active, since quitting clears the sleep override.
+For a direct install or reinstall, run `./install.sh` from the checkout. It builds `~/Applications/Vitals.app`, runs the local checks, links the CLI at `~/.local/bin/vitals` and restarts the LaunchAgent. The checks it leaves to CI are in the [Definition of Done](definition-of-done.md#checks). Use the installer to restart with the lid closed and Stay awake active, since quitting clears the sleep override.
 
 The restart closes every window of Vitals, so both ways wait for a pause in the typing: the app is replaced once no key has gone to one of its windows for 30 seconds (`vitals typing-pause`, since 2026-12-26). When somebody types on for five minutes, the automatic update leaves it to its next run 15 minutes later, and `./install.sh` goes on. **Progress checklists** and **Message agents** come back after the restart if they were open, the latter with the text begun in it, and with the keyboard if it had it, text stood in it and no key went down anywhere on the Mac for 30 seconds.
 

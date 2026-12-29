@@ -2,6 +2,24 @@
 
 ## 2026-12-29
 
+- **The link to the cloud runs without Vitals.** On 2026-12-29 at 06:43 the emergency trigger ended Vitals, and with it went the mail to and from every cloud chat until Vitals was back three minutes later. The link is a program of its own now, [Pigeon](https://github.com/ANcpLua/pigeon). Launchd starts it and starts it again.
+  - **In Vitals.** The **RELAY** pill, the window and its switch are where they were. They read a file that Pigeon writes. When it does not run, the pill says **RELAY DOWN** and the window has **Start the link**.
+  - **Taking mail back** from a web chat goes through a file too: the window writes the question, the link the relay's answer.
+  - **Never two.** A second Pigeon finds the place taken and ends.
+  - **Vitals sees its end.** A Pigeon that crashes says nothing any more, so Vitals follows the process. The pill changes at once, and **Remove** for mail to a web chat is refused until a link is back.
+  - **Checks.** `pigeon selftest` holds what `hosted-agents-selftest` held, the switch and that a second link gets no place. The run against the real relay (`relay.yml`) moved there too. `selftest` follows the state of a program that ends, and has two sides change the file of retracted mail 40 times at once.
+- **X Clips saves on the Desktop**, in `~/Desktop/x-clips`, in place of `~/RiderProjects/x-clips`. Alexander asked for it and had already moved the folder there, with its Git repository and the videos that Git leaves out. Vitals moves nothing itself.
+  - **What that costs.** macOS asks whether Vitals may use the Desktop when the window first opens after an install or update, as it does for Downloads, because Vitals is signed ad hoc. The question says what the folder is for.
+  - **Checks.** `selftest` holds the folder.
+- **Vitals holds no program any more, not even on a click.** **System** had **Stop (freeze, keep RAM)** for each process. On an app with the keyboard that click would have done what the guard did to Vitals that night: nobody could have typed anywhere. Alexander wants nothing held again while it has the keyboard, so the button is gone. **Resume**, **Interrupt** and **Kill** stay.
+  - **What is still held.** The guard pauses helpers that have no window, and the adapters stand still between two questions. Both are in the sealed core.
+  - **Checks.** `scripts/test_nothing_is_held.py` stops the build when the app's code can send that signal. `core/test/enforce.py` sees the menu bar never held.
+- **An update opens no test windows on the Mac any more.** The updater ran the local checks for each published commit, although CI runs them too, and those with windows were among them. On 2026-12-29 one held the keyboard for 4.1 seconds, on the morning on which Alexander could not type. Now an update waits until CI has passed the commit, then builds and installs it. While CI runs, has failed or cannot be asked, the installed Vitals stays, and the updater asks again 15 minutes later.
+  - **By hand.** `./install.sh` and `./pack.sh check` leave out the checks that open windows; `VITALS_WINDOW_CHECKS=yes` runs them.
+- **Message on a card ticks its agent, also when a text is begun.** Alexander pressed it on a card of the menu, and Message agents opened with nobody ticked, because an older text still stood there. The text stays now and that agent alone is ticked; the line under the message says so. An answer to a mail keeps its request.
+  - **Checks.** `agent-mail-panel-selftest` presses it with a text of one's own.
+- **Message agents: Ignore all web agents.** Alexander saw 24 chats under **claude.ai** and asked for this tick. It is on at first, takes every web and cloud chat off the list, and **All agents** does not write to them. The choice stays across restarts, and nothing is deleted. A chat that a mail's **Message** button chose stays in the list.
+  - **Checks.** `selftest` holds the filter and the chosen chat. Installed on 2026-12-29 at 06:19 before any test ran, on Alexander's word.
 - **The guard never holds the menu bar again.** On 2026-12-29 between 04:41 and 05:10 it held Vitals most of the time, because the CPU budget was empty. The menu and the windows stood still with the keyboard, and Alexander could not type in any app for minutes. Alexander decided that this must not be possible again, whatever is built, and that the guard goes on protecting from real emergencies.
   - **What it does now.** It tells the menu bar to slow down and lets it run. It still pauses helpers that have no window. When all of Vitals has used 60 s of CPU in ten minutes, it ends the menu bar, which gives the keyboard back, and keeps it away until the ten minutes hold less.
   - **What that costs.** The guard no longer forces the 5 %: busy use can pass them for some minutes, and a menu bar that runs wild comes to 13 % at most in ten minutes.

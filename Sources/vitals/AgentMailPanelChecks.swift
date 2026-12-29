@@ -550,9 +550,10 @@ enum AgentMailPanelChecks {
         model.draft += "Please answer."
         guard model.canSend else { throw CommandError.failure("A text about a mail can't be sent.") }
         model.write(to: first, beginning: "About another mail:\n\n")
-        guard model.selection == ["idle"], model.draft.hasSuffix("Please answer."), model.delivery != nil else {
-            throw CommandError.failure("A text that was begun was replaced.")
+        guard model.selection == ["first"], model.draft.hasSuffix("Please answer."), model.delivery != nil else {
+            throw CommandError.failure("A text that was begun was replaced, or the agent whose button was pressed is not the one ticked: \(model.selection)")
         }
+        model.write(to: idle, beginning: "About a mail:\n\n")
         model.toAll = true
         guard !model.recipients.contains(where: { $0.name == "idle" }), model.contact == nil else {
             throw CommandError.failure("All agents would wake the quiet agent of a mail.")
@@ -580,8 +581,8 @@ enum AgentMailPanelChecks {
         }
         model.draft = "My own words"
         model.write(to: model.peers.first { $0.name == "first" }, beginning: AgentMailModel.keepWarm, whole: true, asksReply: false)
-        guard model.selection == ["second"], model.draft == "My own words" else {
-            throw CommandError.failure("Message on a card took a text that was begun.")
+        guard model.selection == ["first"], model.draft == "My own words" else {
+            throw CommandError.failure("Message on a card took a text that was begun, or did not tick its agent: \(model.selection)")
         }
         model.selection = []
         model.draft = ""

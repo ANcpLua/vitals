@@ -1,6 +1,9 @@
 import Foundation
 
 public struct ChecklistActor: Codable, Sendable, Equatable {
+    /// Writes the lines about mail that is held or came back.
+    public static let mailBridge = ChecklistActor(name: "vitals-mail-bridge", human: false)
+
     public let name: String
     /// True for the person's click in the app and for a web chat's write, because the chat asks the
     /// person first. Gemini promises that while the action stands on "Always ask", and on "Allow"
