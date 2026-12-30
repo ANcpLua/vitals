@@ -719,11 +719,29 @@ public enum GeminiSessionStore {
 
     /// The windows of the chats on the shared server, by conversation ID in lower case.
     private static func windowPIDs(home: GeminiHome, agyPIDs: [Int32]) -> [String: Int32] {
+        AgyWindow.byConversation(windows(home: home, agyPIDs: agyPIDs))
+    }
+
+    /// The open windows in which no chat has begun yet, the newest first. A process without a terminal is no window, and
+    /// one that holds a chat's lock has a chat.
+    public static func windowsWithoutChat(home: GeminiHome = GeminiHome(), agyPIDs: [Int32]? = nil,
+                                          hasTerminal: (Int32) -> Bool = hasTerminal) -> [AgyNewWindow] {
+        let running = agyPIDs ?? runningAgyPIDs()
+        let servers = Set(sharedServers(home: home, agyPIDs: running).map(\.pid))
+        let new = AgyWindow.withoutChat(windows(home: home, agyPIDs: running.filter { !servers.contains($0) })).filter(hasTerminal)
+        guard !new.isEmpty else { return [] }
+        let withChat = Set(openLockPIDs(for: new, in: home.presenceDirectory).values)
+        return new.filter { !withChat.contains($0) }
+            .map { AgyNewWindow(pid: $0, cwd: Sampler.workingDirectory($0) ?? "", openedAt: processStartedAt($0)) }
+            .sorted { ($0.openedAt ?? .distantPast, $0.pid) > ($1.openedAt ?? .distantPast, $1.pid) }
+    }
+
+    private static func windows(home: GeminiHome, agyPIDs: [Int32]) -> [AgyWindow] {
         let logs = canonicalPath(home.logDirectory) + "/"
         // An agy sends its standard error to its own log. It opens other windows' logs too, but only to read them.
         let paths = agyPIDs.compactMap { pid in openPath(pid, STDERR_FILENO).map { (pid, $0) } }.filter { $0.1.hasPrefix(logs) }
         windowLogCache.withLock { cache in cache = cache.filter { known in paths.contains { $0.1 == known.key } } }
-        return AgyWindow.byConversation(paths.map { path in AgyWindow(pid: path.0, log: autoreleasepool { windowLog(at: path.1) }) })
+        return paths.map { path in AgyWindow(pid: path.0, log: autoreleasepool { windowLog(at: path.1) }) }
     }
 
     /// Reads only what the log has gained since the last look, up to its last whole line.
@@ -763,6 +781,13 @@ public enum GeminiSessionStore {
     /// Mirrors `ClaudeSessionStore.hasLostTerminal`: stdin is a `/dev/ttys*` while `e_tdev` is detached.
     public static func hasLostTerminal(_ pid: Int32) -> Bool {
         lostTerminalPath(pid) != nil
+    }
+
+    /// Whether a terminal shows the process.
+    public static func hasTerminal(_ pid: Int32) -> Bool {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        return pid > 0 && proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.e_tdev != UInt32.max
     }
 
     /// Kernel start time of `pid`, or nil if unavailable.

@@ -110,6 +110,16 @@ private func checkAgyWindows() {
         fail("agy windows, \(name): \(AgyWindow.byConversation(windows))")
     }
 
+    let unbegun: [(String, [AgyWindow], [Int32])] = [
+        ("one just opened, beside one with a chat", [window(11, started(11)), window(12, started(12) + shows(a))], [11]),
+        ("a window that left its chat", [window(11, started(11) + shows(a) + stopped)], [11]),
+        ("a log that two windows write", [window(11, started(11) + torn + helper)], []),
+        ("a log of another process, or without a start", [window(11, started(12)), window(13, helper)], [])
+    ]
+    for (name, windows, expected) in unbegun where AgyWindow.withoutChat(windows) != expected {
+        fail("agy windows without a chat, \(name): \(AgyWindow.withoutChat(windows))")
+    }
+
     // Real processes stand in for the windows and for servers. This one is the server that the file names.
     let home = GeminiHome(root: FileManager.default.temporaryDirectory.appendingPathComponent("vitals-agy-windows-\(UUID().uuidString)", isDirectory: true))
     defer { try? FileManager.default.removeItem(at: home.root) }
@@ -181,6 +191,19 @@ private func checkAgyWindows() {
               card.plainLine().contains("shared server pid \(getpid())  ·  window pid \(first)") else {
             fail("agy windows were not found by their logs: \(drawn.values.map { $0.plainLine() })")
         }
+        // A window that was just opened: it is found without a chat, until one begins in it.
+        let freshLog = try file(home.logDirectory.appendingPathComponent("cli-3.log"))
+        let fresh = try start("/bin/cat", error: freshLog)
+        try freshLog.write(contentsOf: Data(started(fresh).utf8))
+        func new(_ hasTerminal: (Int32) -> Bool = { _ in true }) -> [AgyNewWindow] {
+            GeminiSessionStore.windowsWithoutChat(home: home, agyPIDs: pids + [fresh], hasTerminal: hasTerminal)
+        }
+        guard new().map(\.pid) == [fresh], new()[0].cwd == Sampler.workingDirectory(getpid()), new()[0].openedAt != nil,
+              new({ _ in false }).isEmpty else {
+            fail("a window without a chat was not found, or one without a terminal was: \(new())")
+        }
+        try freshLog.write(contentsOf: Data(shows(b).utf8))
+        guard new().isEmpty else { fail("a window whose chat has begun still counts as new: \(new())") }
         // The first window goes to another chat after its card was drawn, and comes back.
         try logs[0].write(contentsOf: Data((stopped + shows(b, at: "08:00:01")).utf8))
         let moved = end(card, pids)

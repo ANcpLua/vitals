@@ -24,6 +24,12 @@ public struct AgyWindow: Sendable {
             }
     }
 
+    /// The windows in which no chat has begun: agy gives a chat its ID with the first message (its logs, 2026-12-30),
+    /// so until then no lock, roster or list of chats knows the window. Only what is certain, as above.
+    public static func withoutChat(_ windows: [AgyWindow]) -> [Int32] {
+        windows.filter { $0.log.conversation == nil && $0.log.process == $0.pid && !$0.log.hasSeveralWriters }.map(\.pid)
+    }
+
     /// What a window's log has said so far. Takes the log in pieces of whole lines, such as
     /// `I1226 06:18:20.301123     800 conversation_manager.go:2297] Streaming conversation ID`.
     public struct Log: Sendable {
@@ -52,5 +58,19 @@ public struct AgyWindow: Sendable {
                 }
             }
         }
+    }
+}
+
+/// An open `agy` window whose chat has not begun. It has no address yet, so no mail reaches it.
+public struct AgyNewWindow: Sendable, Equatable, Identifiable {
+    public let pid: Int32
+    public let cwd: String
+    public let openedAt: Date?
+    public var id: Int32 { pid }
+
+    public init(pid: Int32, cwd: String, openedAt: Date?) {
+        self.pid = pid
+        self.cwd = cwd
+        self.openedAt = openedAt
     }
 }
