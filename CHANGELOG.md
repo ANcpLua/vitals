@@ -1,5 +1,9 @@
 # Vitals changes
 
+## 2026-12-30
+
+- **Notruf is called Friends.** Alexander wanted the gentler name. The symbol on the desktop, the app, its window and what the chats read say Friends now. The bird, `sing` and what the program does are as before. The folder `notruf` and the program in it keep their name.
+
 ## 2026-12-29
 
 - **Notruf and sing: a way to the agents that needs no Vitals.** On 2026-12-29 Vitals stood still with the keyboard, and nothing on the Mac could tell an agent. [Notruf](notruf/README.md) is a program of its own with a symbol on the desktop. Its watch ends Vitals and wakes every chat on the Mac when the mouse is held in a lower corner for three seconds. `sing`, or `/sing` in Claude Code, wakes them and leaves Vitals alone, and `sing loud` is the whole of it.

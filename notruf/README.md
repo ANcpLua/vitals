@@ -1,4 +1,6 @@
-# Notruf
+# Friends
+
+Bis zum 30.12.2026 hieß es für Alexander Notruf. Der Ordner, das Programm `notruf` und `~/Library/Application Support/Notruf` heißen weiter so.
 
 Der Notruf läuft außerhalb von Vitals und braucht keine Tastatur.
 Er sichert kurz den Zustand des Mac, beendet ein hängendes Vitals und weckt die lokalen Agenten über `agent-mail`.
@@ -11,8 +13,8 @@ Er sichert kurz den Zustand des Mac, beendet ein hängendes Vitals und weckt die
 
 Das fertige Programm liegt danach unter `.build/notruf`.
 
-- **Einbauen:** `./notruf/install.sh` legt `~/Applications/Notruf.app` an und ein Symbol **Notruf** auf den Schreibtisch. Es löst nichts aus und überschreibt dort nichts. Danach braucht der Notruf weder diesen Ordner noch Vitals. Liegt in `~/Library/Application Support/Notruf/symbol.png` ein quadratisches Bild, wird es das Symbol, mit rotem Rand.
-- **Wache starten:** Doppelklick auf **Notruf** auf dem Schreibtisch, oder ⌘Leertaste, `Notruf`, Enter. Ein Terminal-Fenster geht auf und bleibt offen.
+- **Einbauen:** `./notruf/install.sh` legt `~/Applications/Friends.app` an und ein Symbol **Friends** auf den Schreibtisch. Es löst nichts aus und überschreibt dort nichts. Danach braucht der Notruf weder diesen Ordner noch Vitals. Liegt in `~/Library/Application Support/Notruf/symbol.png` ein quadratisches Bild, wird es das Symbol, mit rotem Rand.
+- **Wache starten:** Doppelklick auf **Friends** auf dem Schreibtisch, oder ⌘Leertaste, `Friends`, Enter. Ein Terminal-Fenster geht auf und bleibt offen.
 - **Wache ohne Einbau:** `notruf/Notruf.command` doppelt klicken. Es baut nur, wenn `.build/notruf` fehlt oder älter als der Code ist.
 - **Wache im Terminal:** `.build/notruf wache`. Maus 3 Sekunden in eine untere Ecke eines Bildschirms halten, links oder rechts. Zu Beginn ertönt ein kurzer Ton. Wegziehen bricht ab. Ein neues Auslösen ist erst möglich, nachdem die Maus die Ecke verlassen hat. Beenden mit `Ctrl-C`. Es gibt immer nur eine Wache: Eine zweite sagt das und endet.
 - **Sofort auslösen:** `.build/notruf auslösen` (oder `ausloesen`). Ohne Argument zeigt das Programm nur die Hilfe.

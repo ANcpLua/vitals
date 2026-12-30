@@ -1,6 +1,6 @@
 ---
 name: sing
-description: Ruft alle Chats auf dem Mac, auch die mitten in einer Arbeit, und zeigt, wer wirklich wach ist. "/sing loud" ist der ganze Notruf und beendet auch Vitals. Nur Alexander tippt das.
+description: Ruft alle Chats auf dem Mac, auch die mitten in einer Arbeit, und zeigt, wer wirklich wach ist. "/sing loud" ist Friends, der ganze Notruf und beendet auch Vitals. Nur Alexander tippt das.
 argument-hint: "[loud | vitals | NAME ...]"
 disable-model-invocation: true
 allowed-tools: Bash(sing *)

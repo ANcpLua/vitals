@@ -1,36 +1,36 @@
 #!/bin/bash
-# Legt Notruf.app in ~/Applications und ein Symbol "Notruf" auf den Schreibtisch. Startet keine Wache und löst nichts aus.
+# Legt Friends.app in ~/Applications und ein Symbol "Friends" auf den Schreibtisch. Bis zum 30.12.2026 hieß es Notruf. Startet keine Wache und löst nichts aus.
 # Danach braucht der Notruf weder diesen Ordner noch Vitals.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 root="$(cd "$here/.." && pwd -P)"
-app="$HOME/Applications/Notruf.app"
-icon="$HOME/Desktop/Notruf"
+app="$HOME/Applications/Friends.app"
+icon="$HOME/Desktop/Friends"
 
 "$here/build.sh"
 "$root/.build/notruf" selftest >/dev/null
 stage="$(mktemp -d "${TMPDIR:-/tmp}/notruf.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
-new="$stage/Notruf.app"
+new="$stage/Friends.app"
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
-swiftc -O -swift-version 6 -warnings-as-errors "$here/start.swift" -o "$new/Contents/MacOS/Notruf"
+swiftc -O -swift-version 6 -warnings-as-errors "$here/start.swift" -o "$new/Contents/MacOS/Friends"
 cp "$root/.build/notruf" "$new/Contents/Resources/notruf"
-printf '#!/bin/bash\nclear\nexec "$(dirname "$0")/notruf" wache\n' > "$new/Contents/Resources/Notruf.command"
-chmod 0755 "$new/Contents/Resources/Notruf.command"
+printf '#!/bin/bash\nclear\nexec "$(dirname "$0")/notruf" wache\n' > "$new/Contents/Resources/Friends.command"
+chmod 0755 "$new/Contents/Resources/Friends.command"
 # Ein eigenes Bild bleibt auf dem Mac: Das Repo ist öffentlich.
 own="$HOME/Library/Application Support/Notruf/symbol.png"
-if [ -e "$own" ]; then swift "$here/icon.swift" "$stage/Notruf.iconset" "$own"; else swift "$here/icon.swift" "$stage/Notruf.iconset"; fi
-iconutil -c icns "$stage/Notruf.iconset" -o "$new/Contents/Resources/Notruf.icns"
+if [ -e "$own" ]; then swift "$here/icon.swift" "$stage/Friends.iconset" "$own"; else swift "$here/icon.swift" "$stage/Friends.iconset"; fi
+iconutil -c icns "$stage/Friends.iconset" -o "$new/Contents/Resources/Friends.icns"
 cat > "$new/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>dev.ancplua.notruf</string>
-    <key>CFBundleName</key><string>Notruf</string>
-    <key>CFBundleExecutable</key><string>Notruf</string>
-    <key>CFBundleIconFile</key><string>Notruf</string>
+    <key>CFBundleName</key><string>Friends</string>
+    <key>CFBundleExecutable</key><string>Friends</string>
+    <key>CFBundleIconFile</key><string>Friends</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>LSMinimumSystemVersion</key><string>27.0</string>
@@ -54,6 +54,13 @@ mv "$new" "$app"
 touch "$app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 echo "Installiert: $app"
+
+# Was unter dem alten Namen liegt, zeigt auf das alte Programm. Nur eigene Verweise gehen weg, das Programm in den Papierkorb.
+old="$HOME/Applications/Notruf.app"
+for link in "$HOME/Desktop/Notruf" "$HOME/.local/bin/sing" "$HOME/.claude/skills/sing"; do
+    case "$(readlink "$link" 2>/dev/null || true)" in "$old"|"$old"/*) rm "$link" ;; esac
+done
+if [ -d "$old" ]; then mv "$old" "$HOME/.Trash/Notruf $(date +%Y-%m-%d-%H%M%S).app"; fi
 
 lege() {  # ZIEL ORT NAME
     if [ "$(readlink "$2" 2>/dev/null || true)" = "$1" ]; then
