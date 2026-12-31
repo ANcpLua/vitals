@@ -2,6 +2,11 @@
 
 ## 2026-12-31
 
+- **A chat you named goes by that name.** The list of mail said `@localOrchestrator-441` for the chat that Alexander had named dino, beside `@Hanyo`, and they wanted all of them like Hanyo. Now the mail says `@dino`, and the opened mail adds the number as the other name. **Owners** shows the name for a sign with the number.
+  - **When the number stays.** While nobody named the chat, and while another chat has the same name. Mail to the number arrives as before. The rule is agent-mail's (`chosen_name` in `mail_peers.py`), whose store says since today which name a person gave. With an older agent-mail everything reads as before.
+  - **Also fixed.** **Owners** said of a chat with a number below 10, such as `@localOrchestrator-01`, that it is not on the mail list.
+  - **Pigeon** has the window with the mail and needs a build with this commit.
+  - **Checks.** The selftest and both adapters' tests, on invented chats, with and without the new column. **Not proven yet:** the windows on the installed apps.
 - **Owners.** Alexander wanted to see who owns what. The new button opens a window with each product of the checklist titled `Owner`: its owner, since
   when, and what is open. The number on the button counts the products that nobody owns, and those stand on top. It is the first button that comes
   from an [adapter](adapters/owners/run), a small shell script. It stands on page 2: on the first page, which is full, it

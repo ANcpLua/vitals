@@ -271,7 +271,8 @@ public final class MailDatabaseReader: @unchecked Sendable {
         let boss = tableColumns(db: db, table: "names").contains("boss") ? "boss" : "''"
         let given = [
             "id", "name", named ? "address" : "''", named ? "ref" : "''", "label", "cwd",
-            "ifnull(\(column("via", or: "''")),'')||' '||ifnull(\(column("hosted_address", or: "''")),'')", column("signed_out", or: "0"),
+            "ifnull(\(column("via", or: "''")),'')||' '||ifnull(\(column("hosted_address", or: "''")),'')||' '||\(column("chosen", or: "0"))",
+            column("signed_out", or: "0"),
             tables.contains("aliases")
                 ? "(SELECT group_concat(address,char(10)) FROM aliases WHERE aliases.id=peers.id AND kind='name')" : "''",
             hasNames ? "(SELECT group_concat(ifnull(n,'')||' '||ifnull(role,'')||' '||ifnull(held,'')||' '||ifnull(\(boss),''),char(10) ORDER BY n) FROM names WHERE names.id=peers.id)" : "''",

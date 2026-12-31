@@ -357,8 +357,20 @@ public final class MailQueueStore: @unchecked Sendable {
                         ORDER BY since, n LIMIT 1), '')
               """
             : "''"
+        // Since 2026-12-31 the name a person gave a chat stands in the number's place (`chosen_name` in its
+        // `mail_peers.py`, read at dotfiles 14e38f7). The rule is explained in adapters/agents/run.c, which has it too.
+        // A store from before has no such column, and its chats keep their numbers.
+        let chosen = peerColumns.contains("chosen")
+            ? """
+              (id LIKE 'agy:%' OR chosen) AND lower(address) NOT IN ('', lower(name), 'cordinator')
+              AND rtrim(lower(address), '0123456789') NOT IN ('local-', 'localworker-', 'localorchestrator-')
+              AND NOT EXISTS(SELECT 1 FROM peers AS other LEFT JOIN aliases ON aliases.id = other.id AND aliases.kind = 'name'
+              WHERE other.id <> peers.id AND other.cleared_at = 0 AND (other.label = peers.address
+              OR lower(peers.address) IN (lower(other.name), lower(other.address), lower(aliases.address))))
+              """
+            : "0"
         let peerSQL = """
-            SELECT id, name, \(peerText("address")), \(peerText("hosted_address")), \(unread), \(numbered)
+            SELECT id, name, \(peerText("address")), \(peerText("hosted_address")), \(unread), \(numbered), \(chosen)
             FROM peers ORDER BY id
             """
         guard let peers = Self.rows(db, peerSQL, { statement -> MailQueuePeer in
@@ -368,6 +380,7 @@ public final class MailQueueStore: @unchecked Sendable {
             let counted = hosted && sqlite3_column_type(statement, 4) != SQLITE_NULL
             return MailQueuePeer(id: id, stored: given.isEmpty ? text(statement, 1) : given,
                                  numbered: hosted ? "" : text(statement, 5),
+                                 chosen: sqlite3_column_int64(statement, 6) != 0,
                                  unreadAtRelay: counted ? Int(sqlite3_column_int64(statement, 4)) : nil)
         }) else {
             return .failure(.unreadable(String(cString: sqlite3_errmsg(db))))
@@ -446,7 +459,8 @@ public enum MailQueueFixture {
     ///   - legacy: True leaves out the columns agent-mail added after 2026-12-10, as an older
     ///     store has them. Such a store keeps no removed mail, so nothing in it can be put back.
     ///   - numbered: True gives the two Claude sessions a number, as agent-mail does since
-    ///     2026-12-24: the builder is `localWorker-12` and the reviewer `localOrchestrator-07`.
+    ///     2026-12-24: the builder is `localWorker-12` and the reviewer `localOrchestrator-07`. A person
+    ///     named the reviewer, so its name stands in the number's place (since 2026-12-31).
     ///   - more: So many further unread notes, for a list that is longer than its window.
     ///
     /// A store that is not `legacy` also has an archive: mail to a chat that ended, of which two
@@ -481,7 +495,10 @@ public enum MailQueueFixture {
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, label TEXT NOT NULL, cwd TEXT NOT NULL,
                 active INTEGER NOT NULL, until REAL NOT NULL, turn TEXT NOT NULL,
                 address TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT ''
-                \(newer ? ", hosted_address TEXT NOT NULL DEFAULT '', unread_count INTEGER NOT NULL DEFAULT 0, open_requests INTEGER NOT NULL DEFAULT 0" : ""));
+                \(newer ? ", hosted_address TEXT NOT NULL DEFAULT '', unread_count INTEGER NOT NULL DEFAULT 0, open_requests INTEGER NOT NULL DEFAULT 0, cleared_at REAL NOT NULL DEFAULT 0, chosen INTEGER NOT NULL DEFAULT 0" : ""));
+            CREATE TABLE aliases (
+                id TEXT NOT NULL, kind TEXT NOT NULL, address TEXT NOT NULL, since REAL NOT NULL,
+                PRIMARY KEY(id,kind,address));
             CREATE TABLE mail (
                 n INTEGER PRIMARY KEY, recipient TEXT NOT NULL, sender TEXT NOT NULL,
                 body TEXT NOT NULL, timestamp REAL NOT NULL, tag TEXT NOT NULL,
@@ -531,6 +548,7 @@ public enum MailQueueFixture {
                     (9,\(quoted(docs)),'Worker','',1,1),
                     (0,\(quoted(docs)),'','',3,1),
                     (\(endedNumber),\(quoted(ended)),'Worker','',0.2,1);
+                \(newer ? "UPDATE peers SET chosen=1 WHERE id=\(quoted(reviewer));" : "")
                 """)
         }
 

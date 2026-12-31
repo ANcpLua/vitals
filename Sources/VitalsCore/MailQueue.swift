@@ -78,11 +78,11 @@ public struct MailQueueRow: Equatable, Sendable {
 /// An inbox as agent-mail's `peers` table names it, with what the relay last said about a hosted one.
 public struct MailQueuePeer: Equatable, Sendable {
     public let id: String
-    /// The name to show, which is the one agents write to: the name with the chat's number
-    /// (`localWorker-35`), else the address agent-mail wrote for the inbox, else its original name.
+    /// The name to show, which is the one agents write to: the name a person gave the chat, else the one with its
+    /// number (`localWorker-35`), else the address agent-mail wrote for the inbox, else its original name.
     public let name: String
-    /// The chat's other name, where it has one that tells more than the shown one: its session's
-    /// name on this Mac beside its number, or a web chat's own name beside `cloud-17`.
+    /// The chat's other name, where it has one that tells more than the shown one: its number beside the name a
+    /// person gave it, its session's name beside its number, or a web chat's own name beside `cloud-17`.
     public let also: String?
     /// Mail the relay holds unread for a hosted chat, or nil for an inbox the relay does not count.
     public let unreadAtRelay: Int?
@@ -94,16 +94,17 @@ public struct MailQueuePeer: Equatable, Sendable {
         self.unreadAtRelay = unreadAtRelay
     }
 
-    /// An inbox as the store names it. agent-mail's own list calls a chat by its number and keeps
-    /// the session's name as another name that reaches it (`mail_roster.py`, dotfiles 9b2f5f9,
-    /// 2026-12-26), so the window and an agent name the same chat alike.
+    /// An inbox as the store names it. agent-mail's own list calls a chat by the name a person gave it, else by
+    /// its number, and keeps the other one as a name that reaches it too (`mail_roster.py`, dotfiles 14e38f7,
+    /// 2026-12-31), so the window and an agent name the same chat alike.
     /// - Parameters:
     ///   - stored: The address agent-mail wrote for the inbox, else its original name.
     ///   - numbered: The name with the chat's number, or empty for a chat without one.
-    public init(id: String, stored: String, numbered: String, unreadAtRelay: Int? = nil) {
+    ///   - chosen: Whether a person gave the chat the stored name, and it reaches this chat alone.
+    public init(id: String, stored: String, numbered: String, chosen: Bool = false, unreadAtRelay: Int? = nil) {
         let chat = id.hasPrefix("cloud:") ? String(id.dropFirst("cloud:".count)) : ""
-        let shown = numbered.isEmpty ? stored : numbered
-        let other = numbered.isEmpty ? chat : stored
+        let shown = numbered.isEmpty || chosen ? stored : numbered
+        let other = numbered.isEmpty ? chat : chosen ? numbered : stored
         // `cloud-sample` beside the chat `sample` tells nothing new.
         let repeats = other.isEmpty || other.lowercased() == shown.lowercased()
             || "cloud-\(other)".lowercased() == shown.lowercased()

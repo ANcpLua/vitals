@@ -842,5 +842,8 @@ roles:
     not: the role in the address, because a chat with nobody above it is called orchestrator too
   number:
     rule: stays with the chat when its role changes. The number finds it, so @local-45 and @localWorker-45 are the same agent
+  name a person gave:
+    rule: "stands in the number's place in every window, as @dino for @localOrchestrator-45, and the number still finds the chat. While two chats have the same name, both show their numbers"
+    source: Alexander on 2026-12-31. agent-mail decides it (`chosen_name` in the dotfiles' mail_peers.py)
   status: proposed by Claude on 2026-12-27. Alexander left open whether the two are one
   source: dotfiles src/skills/agent-messaging/references/addresses.md, read 2026-12-27

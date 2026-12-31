@@ -61,11 +61,20 @@ with tempfile.TemporaryDirectory() as home:
     database.execute("INSERT INTO aliases VALUES('claude:c', 'name', 'digger')")
     database.commit()
     day = lambda ago: '{0.tm_mday}.{0.tm_mon}.'.format(time.localtime(now - ago * 86400))
-    write('c.json', 'Owner', 'Salt · Owner: @cloud-2 since 2.1.', 'Sand · Owner: @cloud-b since 2.1.', 'Ice · Owner: @localWorker-7 since 2.1.', 'Snow · Owner: @localWorker-8 since 2.1.',
+    write('c.json', 'Owner', 'Salt · Owner: @cloud-2 since 2.1.', 'Sand · Owner: @cloud-b since 2.1.', 'Ice · Owner: @localWorker-07 since 2.1.', 'Snow · Owner: @localWorker-08 since 2.1.',
           'Shovels · Owner: @digger since 2.1.', 'Boots · Owner: @long-gone since 2.1.', 'Hats · Owner: Alexander since 2.1.')
-    expect('7 products, each with an owner, 3 of them quiet for days', 'fine', None, [
-        ('Salt: @cloud-2', f'since 2.1. · last heard {day(5)}'), ('Sand: @cloud-b', 'since 2.1.'), ('Ice: @localWorker-7', 'since 2.1.'), ('Snow: @localWorker-8', f'since 2.1. · last heard {day(3)}'),
-        ('Shovels: @digger', 'since 2.1.'), ('Boots: @long-gone', 'since 2.1. · not on the mail list'), ('Hats: Alexander', 'since 2.1.')])
+    def seven(ice):
+        expect('7 products, each with an owner, 3 of them quiet for days', 'fine', None, [
+            ('Salt: @cloud-2', f'since 2.1. · last heard {day(5)}'), ('Sand: @cloud-b', 'since 2.1.'), (f'Ice: {ice}', 'since 2.1.'), ('Snow: @localWorker-08', f'since 2.1. · last heard {day(3)}'),
+            ('Shovels: @digger', 'since 2.1.'), ('Boots: @long-gone', 'since 2.1. · not on the mail list'), ('Hats: Alexander', 'since 2.1.')])
+    seven('@localWorker-07')
+    # agent-mail says since 2026-12-31 which name a person gave: a sign with the number shows it.
+    for column in ('names ADD held INTEGER DEFAULT 1', 'peers ADD label TEXT', 'peers ADD cleared_at REAL DEFAULT 0', 'peers ADD chosen INTEGER DEFAULT 0'):
+        database.execute(f'ALTER TABLE {column}')
+    seven('@localWorker-07')
+    database.execute("UPDATE peers SET chosen=1 WHERE id='claude:c'")
+    database.commit()
+    seven('@Shoveler')
     adapter.stdin.close()
     adapter.wait(5)
-print('ok    the owners: found by title, read in German and English, a product without one counts, and who is quiet is named')
+print('ok    the owners: found by title, read in German and English, a product without one counts, who is quiet is named, and a number is the name a person gave')

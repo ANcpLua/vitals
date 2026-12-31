@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import subprocess
 import sys
@@ -190,6 +191,47 @@ with tempfile.TemporaryDirectory() as folder:
         database.execute('UPDATE names SET held=0 WHERE n=0')
     if '@localWorker-08' not in rows():
         fail('a chat that gave up the place that no rule touches has no number')
+    # The name a person gave stands in the number's place, as long as it reaches this chat alone. agy gives none itself.
+    with database:
+        database.execute('CREATE TABLE aliases(id TEXT, kind TEXT, address TEXT)')
+        for column in ('chosen', 'cleared_at'):
+            database.execute(f'ALTER TABLE peers ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0')
+    called = lambda: tuple(next(a['address'] for a in ask()['agents'] if a.get('session') == s) for s in ('dddddddd-0000', 'twin'))
+    dino, neo = "WHERE id='claude:dddddddd-0000'", "WHERE id='agy:twin'"
+    for change, shown in (
+            (f"UPDATE peers SET address='automatic-title' {dino}", ('@localWorker-07', '@renamed')),
+            (f"UPDATE peers SET address='dino', chosen=1 {dino}", ('@dino', '@renamed')),
+            (f"UPDATE peers SET address='Dino' {neo}", ('@localWorker-07', '@localWorker-08')),
+            (f"UPDATE peers SET cleared_at=1 {neo}", ('@dino', '@localWorker-08')),
+            (f"UPDATE peers SET address='Neo', cleared_at=0 {neo}", ('@dino', '@Neo')),
+            ("INSERT INTO aliases VALUES('agy:twin', 'name', 'DINO')", ('@localWorker-07', '@Neo')),
+            ("UPDATE aliases SET kind='ref'", ('@dino', '@Neo')),
+            (f"UPDATE peers SET label='dino' {neo}", ('@localWorker-07', '@Neo')),
+            (f"UPDATE peers SET address='local-99' {dino}", ('@localWorker-07', '@Neo')),
+            (f"UPDATE peers SET address='claude-new' {dino}", ('@localWorker-07', '@Neo')),
+            (f"UPDATE peers SET address='Cordinator' {dino}", ('@localWorker-07', '@Neo')),
+            (f"UPDATE peers SET address='dino-2' {dino}", ('@dino-2', '@Neo'))):
+        with database:
+            database.execute(change)
+        if called() != shown:
+            fail(f'after {change} the chats are {called()} and not {shown}')
+    if rows()['@dino-2']['role'] != 'worker':
+        fail('a chat that a person named has lost its role')
+    for said in ('@dino-2', '@localOrchestrator-07'):
+        (state / 'orchestrator.json').write_text(json.dumps({'address': said}))
+        if rows()['@dino-2']['role'] != 'orchestrator':
+            fail(f'@orchestrator is {said}, and the chat with that name or number is not shown as it')
+    (state / 'orchestrator.json').unlink()
+    with database:
+        for column in ('chosen', 'cleared_at'):
+            database.execute(f'ALTER TABLE peers DROP COLUMN {column}')
+    if called() != ('@localWorker-07', '@localWorker-08'):
+        fail(f'without the column an agent-mail from before 2026-12-31 has, the chats are {called()}')
+    # Three programs that share no code have this rule.
+    rules = [re.search(r"\(id LIKE 'agy:%' OR chosen\).*?lower\(aliases\.address\)\)+", re.sub(r'[\s"\\]+', ' ', (root / place).read_text()))[0].rstrip(')')
+             for place in ('adapters/agents/run.c', 'adapters/owners/run', 'Sources/VitalsKernel/MailQueueStore.swift')]
+    if len(set(rules)) != 1:
+        fail('the rule for the name a person gave is not the same in:\n' + '\n'.join(rules))
     with database:
         database.execute('DROP TABLE names')
         # The relay numbers the hosted chats.

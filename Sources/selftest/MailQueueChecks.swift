@@ -116,17 +116,19 @@ func runMailQueueChecks() {
     expect(named.mails.filter(\.kind.isPeerMail).map(\.messageID) == ["m1", "m2"],
            "only a peer's message, request or answer may count as mail that can be taken back")
     // A chat with a number is called by it, as agent-mail's own list calls it, and the name it has
-    // from its session stands beside it in the opened mail. A web chat's own name stands beside
+    // from its session stands beside it in the opened mail. With a name that a person gave it is the
+    // other way round. A web chat's own name stands beside
     // its `cloud-17`. A second name that says the same again is left out.
     let numberedPeers = [
         MailQueuePeer(id: "claude:a", stored: "Local-session-from-a-project", numbered: "localWorker-35"),
         MailQueuePeer(id: "claude:b", stored: "reviewer", numbered: ""),
         MailQueuePeer(id: "cloud:sample-web-7k2p", stored: "cloud-17", numbered: ""),
         MailQueuePeer(id: "cloud:plain", stored: "cloud-plain", numbered: ""),
-        MailQueuePeer(id: "claude:c", stored: "LOCALWORKER-36", numbered: "localWorker-36")
+        MailQueuePeer(id: "claude:c", stored: "LOCALWORKER-36", numbered: "localWorker-36"),
+        MailQueuePeer(id: "claude:d", stored: "dino", numbered: "localOrchestrator-37", chosen: true)
     ]
-    expect(numberedPeers.map(\.name) == ["localWorker-35", "reviewer", "cloud-17", "cloud-plain", "localWorker-36"]
-           && numberedPeers.map(\.also) == ["Local-session-from-a-project", nil, "sample-web-7k2p", nil, nil],
+    expect(numberedPeers.map(\.name) == ["localWorker-35", "reviewer", "cloud-17", "cloud-plain", "localWorker-36", "dino"]
+           && numberedPeers.map(\.also) == ["Local-session-from-a-project", nil, "sample-web-7k2p", nil, nil, "localOrchestrator-37"],
            "an inbox is not called by its number with its other name beside it: \(numberedPeers.map(\.name)), \(numberedPeers.map(\.also))")
     let twoNames = MailQueue(rows: [
         row(1, to: "cloud:sample-web-7k2p", state: "forwarded", sender: "Local-session-from-a-project",
@@ -332,26 +334,48 @@ func runMailQueueChecks() {
         guard case let .success(numberedShot)? = MailQueueStore(url: numberedURL).read() else {
             fail("mail queue: a store that numbers its chats was not read")
         }
-        let byID = Dictionary(numberedShot.peers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        func called(_ id: String) -> String {
-            guard let peer = byID[id] else { return "missing" }
-            return peer.also.map { "\(peer.name) (\($0))" } ?? peer.name
+        func called(_ ids: [String], in shot: MailQueueSnapshot) -> [String] {
+            ids.map { id in
+                guard let peer = shot.peers.first(where: { $0.id == id }) else { return "missing" }
+                return peer.also.map { "\(peer.name) (\($0))" } ?? peer.name
+            }
         }
-        let chats = [MailQueueFixture.builder, MailQueueFixture.reviewer, MailQueueFixture.docs,
-                     MailQueueFixture.webChat, "human:local"].map(called)
+        let chats = called([MailQueueFixture.builder, MailQueueFixture.reviewer, MailQueueFixture.docs,
+                            MailQueueFixture.webChat, "human:local"], in: numberedShot)
         // The docs chat holds row 0 of `names` beside its number 9: it is the chat that no rule
-        // touches, under a name that is not `cordinator`, and is called by that name.
-        expect(chats == ["localWorker-12 (builder)", "localOrchestrator-07 (reviewer)", "neon-docs",
+        // touches, under a name that is not `cordinator`, and is called by that name. A person named the reviewer.
+        expect(chats == ["localWorker-12 (builder)", "reviewer (localOrchestrator-07)", "neon-docs",
                          "cloud-07 (sample-web-7k2p)", "human"],
                "the store's chats are not named by their numbers, or the chat in row 0 is: \(chats)")
+        // Two chats with one name are told apart by their numbers, and an agent-mail from before 2026-12-31 does not
+        // say which name a person gave. scripts/test_agents_adapter.py has the rest of the rule.
+        for (change, names) in [
+            ("UPDATE peers SET address='Reviewer', chosen=1 WHERE id='\(MailQueueFixture.builder)'",
+             ["localWorker-12 (Reviewer)", "localOrchestrator-07 (reviewer)"]),
+            ("UPDATE peers SET address='lead' WHERE id='\(MailQueueFixture.builder)'",
+             ["lead (localWorker-12)", "reviewer (localOrchestrator-07)"]),
+            ("ALTER TABLE peers DROP COLUMN chosen", ["localWorker-12 (lead)", "localOrchestrator-07 (reviewer)"])
+        ] {
+            var writer: OpaquePointer?
+            guard sqlite3_open_v2(numberedURL.path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+                  sqlite3_exec(writer, change, nil, nil, nil) == SQLITE_OK else {
+                fail("mail queue: the numbered store could not be changed: \(change)")
+            }
+            sqlite3_close_v2(writer)
+            guard case let .success(shot)? = MailQueueStore(url: numberedURL).read() else {
+                fail("mail queue: the numbered store was not read after \(change)")
+            }
+            let found = called([MailQueueFixture.builder, MailQueueFixture.reviewer], in: shot)
+            expect(found == names, "after \(change) the chats are called \(found)")
+        }
         let numberedQueue = MailQueue(rows: numberedShot.rows, peers: numberedShot.peers)
         let manyUnread = numberedQueue.mails(in: .unread)
         expect(manyUnread.count == 37 && manyUnread.first?.place == .leaving
                && manyUnread.last?.text.hasPrefix("Invented note 30 of 30") == true,
                "a long queue is not listed newest first: \(manyUnread.count) unread, the last is \(manyUnread.last?.firstLine ?? "none")")
         let numberedFirst = numberedQueue.mails[0]
-        expect(numberedFirst.sender == "@localWorker-12" && numberedFirst.recipient == "@localOrchestrator-07"
-               && numberedFirst.otherNames == "@localWorker-12 also goes by builder. @localOrchestrator-07 also goes by reviewer.",
+        expect(numberedFirst.sender == "@localWorker-12" && numberedFirst.recipient == "@reviewer"
+               && numberedFirst.otherNames == "@localWorker-12 also goes by builder. @reviewer also goes by localOrchestrator-07.",
                "a mail in a numbered store is from \(numberedFirst.sender) to \(numberedFirst.recipient): \(numberedFirst.otherNames ?? "no other names")")
         // What an agent reads with `vitals mail-queue` is what the window lists: the same groups in
         // the same order, both names of a chat, the words on the row and the place's sentence. It

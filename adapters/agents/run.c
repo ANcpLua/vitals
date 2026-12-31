@@ -302,7 +302,7 @@ static const char *column(const char *name, const char *otherwise) {
  * counts: for two hours it is listed, as in the menu, and for ten minutes it is working, as for agent-mail. */
 enum { HOSTED_LISTED_S = 7200, HOSTED_WORKING_S = 600 };
 static const char *const LISTING =
-    "WITH called AS (SELECT id, %s AS given, %s AS duty FROM mail.peers), "
+    "WITH called AS (SELECT id, %s AS given, %s AS chosen, %s AS duty FROM mail.peers), "
     "every AS (SELECT peers.id AS id, live.pid AS pid, %s AS oneshot, %s AS signed_out, name AS original, %s AS ref, given, duty, "
     "    substr(peers.id, 1, instr(peers.id || ':', ':') - 1) AS harness, substr(peers.id, instr(peers.id || ':', ':') + 1) AS session, "
     "    CASE WHEN peers.id LIKE 'cloud:%%' THEN min(until, %s + %d) ELSE until END AS until, "
@@ -310,7 +310,7 @@ static const char *const LISTING =
     /* When it stops working without anybody writing to the database. */
     "    CASE WHEN peers.id LIKE 'cloud:%%' THEN %s + %d ELSE until END AS rests, "
     "    coalesce(nullif(%s, ''), address_for(live.called, name), nullif(%s, ''), name) AS own, "
-    "    '@' || ltrim(replace(replace(replace(replace(coalesce(given, nullif(%s, ''), address_for(live.called, name), "
+    "    '@' || ltrim(replace(replace(replace(replace(coalesce(called.chosen, given, nullif(%s, ''), address_for(live.called, name), "
     "      nullif(%s, ''), name), "
     "      ' ', ''), char(9), ''), char(10), ''), char(13), ''), '@') AS address "
     "  FROM mail.peers JOIN called ON called.id = peers.id "
@@ -371,6 +371,16 @@ static bool read_parents(other *agy) {
     "AND NOT EXISTS(SELECT 1 FROM mail.names AS kept WHERE kept.id = peers.id AND kept.n = 0 AND kept.held = 1) " \
     "ORDER BY since, n LIMIT 1)"
 
+/* Since 2026-12-31 the name a person gave a chat stands in the number's place: Claude Code's sessions with `chosen`, and
+ * agy's, which gives none itself. Not when it looks like a number or reaches another inbox too (chosen_name in
+ * mail_peers.py). The same rule stands in MailQueueStore.swift and owners/run; scripts/test_agents_adapter.py compares. */
+#define CHOSEN \
+    "(id LIKE 'agy:%' OR chosen) AND lower(address) NOT IN ('', lower(name), 'cordinator') " \
+    "AND rtrim(lower(address), '0123456789') NOT IN ('local-', 'localworker-', 'localorchestrator-') " \
+    "AND NOT EXISTS(SELECT 1 FROM peers AS other LEFT JOIN aliases ON aliases.id = other.id AND aliases.kind = 'name' " \
+    "WHERE other.id <> peers.id AND other.cleared_at = 0 AND (other.label = peers.address " \
+    "OR lower(peers.address) IN (lower(other.name), lower(other.address), lower(aliases.address))))"
+
 /* The whole answer, and when the next row lapses without anybody writing to the database. */
 static char *listing(double now, double *lapse) {
     const char *const called = column("last_call", "until"), *const address = column("address", "''"),
@@ -380,6 +390,7 @@ static char *listing(double now, double *lapse) {
     const bool numbered = names == 5 && *address == 'a';
     char *sql = sqlite3_mprintf(LISTING,
                                 numbered ? NUMBERED("'local' || iif(role = 'Worker', role, 'Orchestrator') || printf('-%02d', n)") : "NULL",
+                                *column("chosen", "") ? "iif(" CHOSEN ", address, NULL)" : "NULL",
                                 numbered ? NUMBERED("iif(role = 'Worker', 'worker', 'orchestrator')") : "NULL", column("oneshot", "0"), column("signed_out", "0"), column("ref", "''"),
                                 called, HOSTED_LISTED_S, called, HOSTED_WORKING_S, called, HOSTED_WORKING_S,
                                 hosted, address, hosted, address);

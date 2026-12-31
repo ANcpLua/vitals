@@ -64,7 +64,7 @@ session files. `adapters/check.py` refuses a row that breaks this:
 
 | Row | Fields |
 | --- | --- |
-| a main agent on the mail list | `"kind": "main"`, `"address": "@name"`, and `"role"`: `orchestrator` or `worker`, the one in its name `localOrchestrator-N` or `localWorker-N`, or `orchestrator` when it is `@orchestrator`. A hosted chat (`cloud-N`) and one without a number have none. The number is the chat, its role can change |
+| a main agent on the mail list | `"kind": "main"`, `"address": "@name"`, and `"role"`: `orchestrator` or `worker`, as agent-mail's table `names` says and its number shows (`localOrchestrator-N`, `localWorker-N`), or `orchestrator` when it is `@orchestrator`. A hosted chat (`cloud-N`) and one without a number have none. The number is the chat, its role can change. A name that a person gave stands in the number's place |
 | a main agent without an address | `"kind": "main"`, `"pid"`: the window shows only the button that wakes it |
 | a subagent | `"kind": "subagent"`, `"parent": "@name"`, never an address or a role of its own |
 

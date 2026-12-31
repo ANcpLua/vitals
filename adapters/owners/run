@@ -4,7 +4,7 @@
 # A line without "Owner: @…" is a product that nobody owns, and the badge counts those. Whether an owner is still
 # there is agent-mail's to say: a web chat by its last call, a chat on the Mac by its end.
 lists="$HOME/Library/Application Support/Vitals/checklists"
-mail="$HOME/.local/state/agent-mail/mail.sqlite"
+store="$HOME/.local/state/agent-mail/mail.sqlite"
 while read -r _; do
     # The list is looked up again only when it is not where it was: there are hundreds of them.
     grep -qE '"title" ?: ?"Owner"' "$list" 2>/dev/null ||
@@ -13,15 +13,26 @@ while read -r _; do
         echo '{"text": "No checklist is titled Owner", "state": "off"}'
         continue
     fi
-    heard=$(/usr/bin/sqlite3 -readonly "$mail" "
+    # Two lines: who was last heard when, and the name a person gave the chat of a number (the rule is explained in
+    # ../agents/run.c). An agent-mail from before 2026-12-31 has no `chosen`: the second line is missing then.
+    mail=$(/usr/bin/sqlite3 -readonly "$store" "
         WITH chats AS (SELECT id, name, address, hosted_address, CASE WHEN id LIKE 'cloud:%' THEN last_call
                               WHEN signed_out > 0 THEN signed_out WHEN until < unixepoch() THEN until END AS last FROM peers)
         SELECT json_group_object('@' || lower(who), last) FROM (SELECT name AS who, last FROM chats
             UNION ALL SELECT address, last FROM chats UNION ALL SELECT hosted_address, last FROM chats
             UNION ALL SELECT aliases.address, last FROM aliases JOIN chats USING (id)
-            UNION ALL SELECT kind || '-' || n, last FROM names JOIN chats USING (id), (SELECT 'localOrchestrator' AS kind UNION SELECT 'localWorker'))
-        WHERE who <> ''" 2>/dev/null)
-    /usr/bin/jq -c --argjson heard "${heard:-null}" '
+            UNION ALL SELECT kind || printf('-%02d', n), last FROM names JOIN chats USING (id), (SELECT 'localOrchestrator' AS kind UNION SELECT 'localWorker'))
+        WHERE who <> '';
+        SELECT json_group_object('@' || kind || printf('-%02d', n), '@' || address)
+        FROM peers JOIN names USING (id), (SELECT 'localorchestrator' AS kind UNION SELECT 'localworker')
+        WHERE n > 0 AND held = 1 AND (id LIKE 'agy:%' OR chosen) AND lower(address) NOT IN ('', lower(name), 'cordinator')
+            AND rtrim(lower(address), '0123456789') NOT IN ('local-', 'localworker-', 'localorchestrator-')
+            AND NOT EXISTS(SELECT 1 FROM peers AS other LEFT JOIN aliases ON aliases.id = other.id AND aliases.kind = 'name'
+                WHERE other.id <> peers.id AND other.cleared_at = 0 AND (other.label = peers.address
+                OR lower(peers.address) IN (lower(other.name), lower(other.address), lower(aliases.address))))" 2>/dev/null)
+    /usr/bin/jq -c --arg mail "$mail" '
+        ($mail | split("\n") | map(fromjson)) as [$heard, $names]
+        | def called: $names[ascii_downcase] // .;
         def cut($n): if length > $n then .[:$n - 1] + "…" else . end;
         # The day of its last sign of life, for a chat that has been quiet for two days or more. Nothing for a person.
         def quiet: ascii_downcase as $who | if $heard == null or (startswith("@") | not) then empty
@@ -41,7 +52,7 @@ while read -r _; do
                  + (if $quiet == 0 then "" else ", \($quiet) of them quiet for days" end)),
            state: (if $free == 0 then "fine" else "look" end),
            rows: (sort_by(.owners != []) | map({
-               text: (.product + ": " + (if .owners == [] then "no owner" else (.owners | map(.[0]) | join(" and ")) end)),
+               text: (.product + ": " + (if .owners == [] then "no owner" else (.owners | map(.[0] | called) | join(" and ")) end)),
                detail: ([(.owners | map(.[1]) | unique | if . == [] then empty else "since " + join(" and ") end), (.quiet | select(. != "")),
                          (.open | if . == "" then empty else "Open: " + . end)] | join(" · "))}))}
         + (if $free == 0 then {} else {badge: $free} end)' "$list" 2>/dev/null ||
