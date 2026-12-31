@@ -31,6 +31,8 @@ public struct AgentSessionCopy: Equatable, Sendable {
     public var cacheStats: String?
     public var cacheHint: String?
     public var transcriptPaths: [String]
+    /// What is kept of the agent beside its logs, and where the rest of a short copy is.
+    public var notes: [String] = []
 
     public init(
         primary: String,
@@ -159,7 +161,7 @@ public struct AgentSessionCopy: Equatable, Sendable {
             }
         }
 
-        return result
+        return result + notes
     }
 
     public var text: String {

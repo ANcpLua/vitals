@@ -204,18 +204,25 @@ public struct AgentTranscriptGroup: Codable, Equatable, Sendable {
         return parts.joined(separator: " · ")
     }
 
+    /// The chat's own log and what of it the agent still has in its context, without earlier logs and subagents.
+    public func currentLogLines(
+        homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        compaction: LogCompaction? = nil
+    ) -> [String] {
+        guard let current else { return [] }
+        let suffix = current.exists ? "" : " (missing)"
+        return ["jsonl: \(current.abbreviatedPath(homeDirectory: homeDirectory))\(suffix)"] + (compaction?.lines.map { "  " + $0 } ?? [])
+    }
+
     /// Plain lines listing full paths for tooltips and clipboard copies.
     public func detailPathLines(
         homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path,
-        maxSubagents: Int? = nil
+        maxSubagents: Int? = nil,
+        compaction: LogCompaction? = nil
     ) -> [String] {
-        var lines: [String] = []
-        if let current {
-            let suffix = current.exists ? "" : " (missing)"
-            lines.append("jsonl: \(current.abbreviatedPath(homeDirectory: homeDirectory))\(suffix)")
-            if let full = current.abbreviatedFullPath(homeDirectory: homeDirectory) {
-                lines.append("jsonl full: \(full)")
-            }
+        var lines = currentLogLines(homeDirectory: homeDirectory, compaction: compaction)
+        if let full = current?.abbreviatedFullPath(homeDirectory: homeDirectory) {
+            lines.append("jsonl full: \(full)")
         }
         for old in earlier {
             let suffix = old.exists ? "" : " (missing)"
@@ -225,13 +232,25 @@ public struct AgentTranscriptGroup: Codable, Equatable, Sendable {
             }
         }
         let shown = maxSubagents.map { Array(subagents.prefix($0)) } ?? subagents
-        for sub in shown {
-            let indent = sub.depth > 1 ? String(repeating: "  ", count: min(sub.depth - 1, 4)) : ""
-            let suffix = sub.exists ? "" : " (missing)"
-            let state = sub.status.map { " (\($0))" } ?? ""
-            lines.append("\(indent)↳ \(sub.label)\(state): \(sub.abbreviatedPath(homeDirectory: homeDirectory))\(suffix)")
-            if let full = sub.abbreviatedFullPath(homeDirectory: homeDirectory) {
-                lines.append("\(indent)  full: \(full)")
+        // A chat with 150 subagents has them in one or two folders: named once, the text is half as long.
+        func folder(_ sub: SubagentTranscript) -> String { (sub.path as NSString).deletingLastPathComponent }
+        let folders = Dictionary(grouping: shown, by: folder)
+        var named = Set<String>()
+        for first in shown where named.insert(folder(first)).inserted {
+            let together = folders[folder(first)] ?? []
+            let isShared = together.count > 1
+            if isShared {
+                lines.append("\(together.count) subagents in \(AgentTranscriptFormat.abbreviate(folder(first), homeDirectory: homeDirectory)):")
+            }
+            for sub in together {
+                let indent = String(repeating: "  ", count: min(max(sub.depth - 1, 0), 4) + (isShared ? 1 : 0))
+                let suffix = sub.exists ? "" : " (missing)"
+                let state = sub.status.map { " (\($0))" } ?? ""
+                let file = isShared ? (sub.path as NSString).lastPathComponent : sub.abbreviatedPath(homeDirectory: homeDirectory)
+                lines.append("\(indent)↳ \(sub.label)\(state): \(file)\(suffix)")
+                if let full = sub.abbreviatedFullPath(homeDirectory: homeDirectory) {
+                    lines.append("\(indent)  full: \(full)")
+                }
             }
         }
         if let maxSubagents, subagents.count > maxSubagents {

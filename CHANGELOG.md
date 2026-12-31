@@ -2,6 +2,14 @@
 
 ## 2026-12-31
 
+- **Copy hands over the chat, Copy full all of it.** Alexander wants to give an agent's work to another one, with what its subagents did, and without 150 of them in every copy. On a card in the menu and in **Agents**:
+  - **Copy** names the log of the chat itself, the line from which it is in the agent's context now, and the lines of the stretch before the last compaction. **Copy all** does so for every agent.
+  - **Copy full** adds the earlier logs, every subagent with its log, the agent's note, trail and long pastes of the mods, long results of its tools, and for `agy` the long log, the `.log` files of its commands and its `brain` folder. The folder of the subagents stands there once instead of on every line.
+  - **`vitals copy NAME [--full]`** prints the same, so an agent that got the short one can look up the rest.
+  - **Paths and no contents**, as before. A log can have more than 100 MB and hold a key, and the clipboard keeps a history.
+  - **It was not the logs that made it slow.** **Copy** had named every subagent since 2026-12-04 and still did. What stood still on 2026-12-29 was the menu that the guard held, which it no longer does. The log is read only after a click, beside the menu and piece by piece: 150 MB took 0.3 s in a trial on Linux.
+  - **Copy path** is gone from the cards, because **Copy** has the path. **Transcripts** still has it.
+  - **Checks.** The selftest, on invented agents of both kinds, and `menu-overflow-selftest` for the buttons. **Not proven yet:** real clicks on the installed app.
 - **A chat you named goes by that name.** The list of mail said `@localOrchestrator-441` for the chat that Alexander had named dino, beside `@Hanyo`, and they wanted all of them like Hanyo. Now the mail says `@dino`, and the opened mail adds the number as the other name. **Owners** shows the name for a sign with the number.
   - **When the number stays.** While nobody named the chat, and while another chat has the same name. Mail to the number arrives as before. The rule is agent-mail's (`chosen_name` in `mail_peers.py`), whose store says since today which name a person gave. With an older agent-mail everything reads as before.
   - **Also fixed.** **Owners** said of a chat with a number below 10, such as `@localOrchestrator-01`, that it is not on the mail list.
