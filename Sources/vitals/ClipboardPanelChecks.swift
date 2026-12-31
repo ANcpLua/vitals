@@ -233,7 +233,7 @@ enum ClipboardPanelChecks {
             throw CommandError.failure("Command-Delete did not handle the selected result.")
         }
         try finishRemoval()
-        let remaining = history.removing(texts[1])
+        let remaining = ClipboardHistory(entries: [texts[0], kept, removed, texts[2]])
         guard try ClipboardStore.read(from: url) == remaining, panel.selectedEntry == texts[2] else {
             throw CommandError.failure("Filtered Delete lost the surviving text selection or changed another row.")
         }
@@ -295,7 +295,7 @@ enum ClipboardPanelChecks {
         panel.removeButton.performClick(nil)
         try finishRemoval()
         guard monitor.lastError == nil, monitor.removalError == nil,
-              try ClipboardStore.read(from: url) == withCapture.removing(removed),
+              try ClipboardStore.read(from: url)?.entries == [withCapture.entries[0], texts[0], kept, texts[2]],
               panel.selectedEntry == kept, ClipboardStore.imageData(digest: digest, in: folder) == nil,
               let survivor = kept.image?.digest, ClipboardStore.imageData(digest: survivor, in: folder) != nil else {
             throw CommandError.failure("Remove did not persist and prune the selected image.")

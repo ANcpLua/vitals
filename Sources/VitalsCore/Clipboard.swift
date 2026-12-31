@@ -285,20 +285,6 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         return ClipboardHistory(entries: Array(entries.prefix(max)))
     }
 
-    /// The entries a limit would drop, newest first: what an export has to
-    /// hold before the limit is lowered.
-    public func overflow(beyond limit: ClipboardLimit) -> [ClipboardEntry] {
-        guard let max = limit.maxEntries, entries.count > max else { return [] }
-        return Array(entries.dropFirst(max))
-    }
-
-    public func removing(_ entry: ClipboardEntry) -> ClipboardHistory {
-        guard let index = entries.firstIndex(where: { $0.hasSameContent(as: entry) }) else { return self }
-        var next = self
-        next.entries.remove(at: index)
-        return next
-    }
-
     /// Restore selection within the visible results across a reload. A writer
     /// may have inserted or moved rows in the same transaction as the removal.
     public static func selection(afterReload visible: [ClipboardEntry], previously: [ClipboardEntry],
@@ -314,11 +300,6 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
                let index = visible.firstIndex(where: { $0.hasSameContent(as: previously[previous]) }) { return index }
         }
         return min(selectedRow, visible.count - 1)
-    }
-
-    public func filtered(_ query: String) -> [ClipboardEntry] {
-        guard let search = ClipboardSearch(query) else { return entries }
-        return entries.filter(search.matches)
     }
 
     /// Files the store may keep; everything else in the image folder is an
