@@ -1,0 +1,33 @@
+#!/bin/sh
+# Who owns which product. The catalog is the checklist titled "Owner", one line for each product:
+#   nami: collector and tools (ANcpLua/nami) · Owner: @Hanyo since 26.12. · Holds: … · Open: …
+# A line without "Owner: @…" is a product that nobody owns, and the badge counts those.
+lists="$HOME/Library/Application Support/Vitals/checklists"
+while read -r _; do
+    # The list is looked up again only when it is not where it was: there are hundreds of them.
+    grep -qE '"title" ?: ?"Owner"' "$list" 2>/dev/null ||
+        list=$(grep -lE '"title" ?: ?"Owner"' "$lists"/*.json 2>/dev/null | head -n 1)
+    if [ -z "$list" ]; then
+        echo '{"text": "No checklist is titled Owner", "state": "off"}'
+        continue
+    fi
+    /usr/bin/jq -c '
+        def cut($n): if length > $n then .[:$n - 1] + "…" else . end;
+        [.items[].text | select(test("^(Legende|Legend)\\b") | not) | split(" · ") as $parts
+            | ([$parts[1:][] | select(test("\\bOwner: "))][0] // "" | gsub("\\([^)]*\\)"; "")) as $sign
+            | [$sign | scan("(@[\\w.-]+|\\p{Lu}\\p{L}+) +(?:seit|since) +(\\d{1,2}\\.\\d{1,2}\\.)")] as $owners
+            | {product: ($parts[0] | gsub(" *\\([^)]*\\)"; "") | cut(80)), $owners,
+               open: ([$parts[1:][] | select(test("^(Offen|Open): "))][0] // "" | sub("^\\w+: "; "") | cut(160))}]
+        | (map(select(.owners == [])) | length) as $free
+        | {text: (if length == 0 then "The list Owner has no product yet"
+                  elif $free == 0 and length == 1 then "1 product, with an owner"
+                  elif $free == 0 then "\(length) products, each with an owner"
+                  else "\($free) of \(length) products without an owner" end),
+           state: (if $free == 0 then "fine" else "look" end),
+           rows: (sort_by(.owners != []) | map({
+               text: (.product + ": " + (if .owners == [] then "no owner" else (.owners | map(.[0]) | join(" and ")) end)),
+               detail: ([(.owners | map(.[1]) | unique | if . == [] then empty else "since " + join(" and ") end),
+                         (.open | if . == "" then empty else "Open: " + . end)] | join(" · "))}))}
+        + (if $free == 0 then {} else {badge: $free} end)' "$list" 2>/dev/null ||
+        echo '{"text": "The list Owner cannot be read", "state": "broken"}'
+done

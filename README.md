@@ -47,6 +47,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Sketch | the sketch pad, and switches drawing on the screen on | whether drawing on the screen is on |
 | Canaries | a sunny page with drawn canaries, for good vibes | that tests keep the Mac busy |
 | Hotkeys | the keys of the windows, to change them | how many were changed, or which macOS refused |
+| Owners | each product of the checklist titled `Owner`: who owns it, since when, what is open | how many products nobody owns |
 
 The buttons stand on two pages. The menu opens on the first. **Page 2** at the bottom right shows **Hosted**, **Placement**,
 **API keys**, **Dotfiles**, **Stay awake**, **MCP** and **Hotkeys**, and **Page 1** in the same place leads back; the menu stays open.

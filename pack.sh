@@ -137,6 +137,7 @@ pack() (
         # One of the examples is slow on purpose. How soon it gets an answer out depends on what else the Mac does.
         [[ -z ${CI:-} ]] || python3 -I adapters/check.py --host "$stage/core/vitals-host" examples/adapters
         python3 scripts/test_agents_adapter.py "$app/Contents/Resources/adapters"
+        python3 scripts/test_owners_adapter.py "$app/Contents/Resources/adapters"
         python3 scripts/test_credential_health.py
         python3 scripts/test_example_registry.py
         python3 scripts/test_file_keys.py "$app/Contents/MacOS/vitals"
