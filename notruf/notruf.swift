@@ -103,6 +103,8 @@ struct MailChat: Decodable, Equatable, Sendable {
     var idleSeconds: Double?
     /// The session it runs in, the same as in the environment of its shell.
     var session: String?
+    /// It is compacting its context and reads its mail afterwards.
+    var compacting: Bool?
     /// The name Alexander sees, and the sign that tells two chats of the same name apart.
     let label: String?
     let ref: String?
@@ -116,6 +118,8 @@ struct WakeResult: Equatable, Sendable {
     var awake: [String] = []
     /// They were at work before it and read it with their next step.
     var working: [String] = []
+    /// They compact their context, which no mail interrupts, and read the call afterwards.
+    var compacting: [String] = []
     /// They have the message and do not stir.
     var silent: [String] = []
     var missed: [String] = []
@@ -364,6 +368,7 @@ enum NotrufLogic {
             "Vitals: \(vitals)",
             "Wach: \(names(chats.awake))",
             "Arbeitet schon, liest es beim nächsten Schritt: \(names(chats.working))",
+            "Macht gerade Compact, liest es danach: \(names(chats.compacting))",
             "Angeschrieben, rührt sich nicht: \(names(chats.silent))",
             "Nicht erreicht: \(names(chats.missed))",
         ] + (chats.problem.map { ["Problem beim Wecken: \($0)"] } ?? []) + [
@@ -1660,11 +1665,18 @@ enum TriggerEngine {
         // Awake is who begins a turn or writes back. What the nudging Claude says about it counts for nothing: on 2026-12-29
         // it was misread. And an answer alone is too little: that evening a chat woke, read the call and chose not to answer.
         var open = asked
-        while !open.isEmpty, SystemClock.monotonicSeconds() - began < (open.values.allSatisfy { $0.live == true } ? min(patience, seconds) : seconds) {
+        // Whoever compacts takes nothing in until that is done. On 2026-12-29 that was four minutes, and `sing` said after one that
+        // the chat does not stir.
+        func compacts(_ list: [MailChat]) -> Set<String> { Set(list.filter { $0.compacting == true }.map(\.address)) }
+        var compacting = compacts(chats)
+        func busy(_ chat: MailChat) -> Bool { chat.live == true || compacting.contains(chat.address) }
+        while !open.isEmpty, SystemClock.monotonicSeconds() - began < (open.values.allSatisfy(busy) ? min(patience, seconds) : seconds) {
             let mail = SubprocessRunner.run(executable: agentMailPath, arguments: ["--app", "notruf", "read"], timeoutSeconds: 10.0)
             let now = SubprocessRunner.run(executable: agentMailPath, arguments: ["list", "--json"], timeoutSeconds: 10.0)
             let since = SystemClock.monotonicSeconds() - began
-            let answers = NotrufLogic.answeredRequests(mail.stdout), stirred = NotrufLogic.stirred(NotrufLogic.chats(now.stdout), after: since)
+            let current = NotrufLogic.chats(now.stdout)
+            let answers = NotrufLogic.answeredRequests(mail.stdout), stirred = NotrufLogic.stirred(current, after: since)
+            if !current.isEmpty { compacting = compacts(current) }
             for (request, chat) in open {
                 let answered = answers.contains(request)
                 guard answered || chat.live != true && stirred.contains(chat.address) else { continue }
@@ -1675,9 +1687,13 @@ enum TriggerEngine {
             }
             if !open.isEmpty { Thread.sleep(forTimeInterval: 0.5) }
         }
-        for chat in open.values { log.append(step: "wecken", participant: chat.address, result: chat.live == true ? "arbeitet noch" : "still") }
-        result.working = open.values.filter { $0.live == true }.map(\.shown)
-        result.silent = open.values.filter { $0.live != true }.map(\.shown)
+        for chat in open.values {
+            let state = compacting.contains(chat.address) ? "macht Compact" : chat.live == true ? "arbeitet noch" : "still"
+            log.append(step: "wecken", participant: chat.address, result: state)
+        }
+        result.compacting = open.values.filter { compacting.contains($0.address) }.map(\.shown)
+        result.working = open.values.filter { $0.live == true && !compacting.contains($0.address) }.map(\.shown)
+        result.silent = open.values.filter { !busy($0) }.map(\.shown)
         result.problem = nudged.withLock { $0 }.map { "schlafende Chats ließen sich nicht anstupsen (\($0))" }
         return result
     }
@@ -1704,6 +1720,7 @@ enum TriggerEngine {
         func line(_ word: String, _ list: [String]) { if !list.isEmpty { printLine("\(word): \(list.sorted().joined(separator: ", "))") } }
         line("Wach", result.awake)
         line("Gerufen, arbeitet noch und liest es beim nächsten Schritt", result.working)
+        line("Gerufen, macht gerade Compact und liest es danach", result.compacting)
         line("Rührt sich nicht", result.silent)
         line("Nicht erreicht", result.missed)
         if let problem = result.problem { printLine("Problem: \(problem)") }
@@ -2306,12 +2323,13 @@ enum SelfTest {
                 try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
             }
             // "ruht" answers only after the nudge, "leise" wakes and does not answer, "stumm" sleeps on, "eifrig" works all the time,
+            // "kompakt" compacts its context the whole time,
             // "weg" takes no mail, "selbst" is the chat that sings, and "notruf" is this program's own mailbox.
             try program("agent-mail", """
             #!/bin/sh
             d=$(dirname "$0")
             case "$*" in
-            "list --json") echo '[{"address":"wach","harness":"claude","reachable":true,"label":"Wach"},{"address":"ruht","harness":"claude","reachable":true,"parked":true,"ref":"r1"},{"address":"stumm","harness":"agy","reachable":true,"parked":true},{"address":"weg","harness":"claude","reachable":true},{"address":"fort","harness":"claude","reachable":false},{"address":"eifrig","harness":"claude","reachable":true,"live":true},{"address":"selbst","harness":"claude","reachable":true,"live":true,"session":"s1"},{"address":"notruf-1","harness":"app","reachable":true,"live":true,"label":"notruf"},{"address":"leise","harness":"claude","reachable":true,"live":'"$([ -s "$d/post" ] && echo true || echo false)"'}]' ;;
+            "list --json") echo '[{"address":"wach","harness":"claude","reachable":true,"label":"Wach"},{"address":"ruht","harness":"claude","reachable":true,"parked":true,"ref":"r1"},{"address":"stumm","harness":"agy","reachable":true,"parked":true},{"address":"weg","harness":"claude","reachable":true},{"address":"fort","harness":"claude","reachable":false},{"address":"eifrig","harness":"claude","reachable":true,"live":true},{"address":"kompakt","harness":"claude","reachable":true,"parked":true,"compacting":true},{"address":"selbst","harness":"claude","reachable":true,"live":true,"session":"s1"},{"address":"notruf-1","harness":"app","reachable":true,"live":true,"label":"notruf"},{"address":"leise","harness":"claude","reachable":true,"live":'"$([ -s "$d/post" ] && echo true || echo false)"'}]' ;;
             *"@weg "*) exit 1 ;;
             *" send "*) for w in "$@"; do case $w in @*) n=${w#@} ;; esac; done; echo "$n" >> "$d/post"; echo "{\\"requestID\\":\\"q-$n\\"}" ;;
             *" read") [ -e "$d/gestupst" ] && r=',{"in_reply_to":"q-ruht"}'; echo "[{\\"in_reply_to\\":\\"q-wach\\"}$r]" ;;
@@ -2328,17 +2346,17 @@ enum SelfTest {
                 return Array(all.dropFirst(seen))
             }
             let mailed = post().sorted()
-            func busy() -> Bool {
+            func busy(_ name: String) -> Bool {
                 let began = SystemClock.monotonicSeconds()
-                return TriggerEngine.sing(["eifrig"], homeDirectory: folder.path, seconds: 30, patience: 1) == 0 && SystemClock.monotonicSeconds() - began < 10
+                return TriggerEngine.sing([name], homeDirectory: folder.path, seconds: 30, patience: 1) == 0 && SystemClock.monotonicSeconds() - began < 10
             }
-            return Set(result.awake) == ["Wach", "ruht", "leise"] && result.silent == ["stumm"] && result.working.sorted() == ["eifrig", "selbst"]
-                && result.missed == ["weg"] && mailed == ["eifrig", "leise", "ruht", "selbst", "stumm", "wach"] && result.problem == nil
+            return Set(result.awake) == ["Wach", "ruht", "leise"] && result.silent == ["stumm"] && result.working.sorted() == ["eifrig", "selbst"] && result.compacting == ["kompakt"]
+                && result.missed == ["weg"] && mailed == ["eifrig", "kompakt", "leise", "ruht", "selbst", "stumm", "wach"] && result.problem == nil
                 // `sing` writes to all but the chat that sings, also to those in a turn, or to the one named.
                 && TriggerEngine.sing([], homeDirectory: folder.path, seconds: 1, own: ["s1"]) == 1
-                && post().sorted() == ["eifrig", "leise", "ruht", "stumm", "wach"]
-                // It does not wait a minute for one that works.
-                && busy() && post() == ["eifrig"]
+                && post().sorted() == ["eifrig", "kompakt", "leise", "ruht", "stumm", "wach"]
+                // It does not wait a minute for one that works or compacts.
+                && busy("eifrig") && post() == ["eifrig"] && busy("kompakt") && post() == ["kompakt"]
                 && TriggerEngine.sing(["@Wach"], homeDirectory: folder.path, seconds: 2) == 0 && post() == ["wach"]
                 && TriggerEngine.sing(["niemand"], homeDirectory: folder.path, seconds: 1) == 1 && post().isEmpty
         }
@@ -2360,9 +2378,9 @@ enum SelfTest {
         }
 
         check("fenster: jede Gruppe steht da, auch eine leere") {
-            let result = WakeResult(awake: ["Karte"], silent: ["b"], problem: "p")
+            let result = WakeResult(awake: ["Karte"], compacting: ["k"], silent: ["b"], problem: "p")
             let lines = NotrufLogic.summary(vitals: "beendet", chats: result, file: "Bericht: f", input: .maus)
-            return lines.contains("Wach: Karte") && lines.contains("Angeschrieben, rührt sich nicht: b")
+            return lines.contains("Wach: Karte") && lines.contains("Angeschrieben, rührt sich nicht: b") && lines.contains("Macht gerade Compact, liest es danach: k")
                 && lines.contains("Arbeitet schon, liest es beim nächsten Schritt: niemand") && lines.contains("Nicht erreicht: niemand") && lines.contains("Problem beim Wecken: p")
                 && lines.contains { $0.hasPrefix("Cloud-Chats: ") } && lines.contains { $0.hasPrefix("Vitals wieder starten: Enter") }
         }

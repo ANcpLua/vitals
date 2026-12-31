@@ -30,7 +30,7 @@ Das fertige Programm liegt danach unter `.build/notruf`.
    - Cloud-Chats schreibt der Notruf nicht an. Ihre Verbindung zum Mac hält Pigeon, und sie läuft weiter, wenn Vitals beendet wird.
 3. Sichert höchstens 1 Sekunde lang Prozesse (über `libproc`), die vordere App (über `NSWorkspace`) und freien Plattenplatz. Programmargumente und Fenstertitel werden nicht gespeichert. Ein Schreibfehler hält weder das Wecken noch das Beenden auf.
 4. Beendet nur eigene Vitals-Prozesse aus `$HOME/Applications/Vitals.app/Contents/MacOS/vitals` mit Elternprozess 1 und ohne erstes Argument oder mit `bar`, dazu deren Kinder innerhalb von `Vitals.app`. Vor jedem `SIGKILL` prüft das Programm PID und Startzeit erneut. Danach ruft es `/bin/launchctl bootout gui/<uid>/dev.ancplua.vitals` mit Zeitgrenze auf.
-5. Schreibt am Ende ins Fenster: ob Vitals beendet wurde, wer wach ist, wer schon arbeitet, wer sich nicht rührt, wer nicht erreicht wurde, wo der Bericht liegt und wie Vitals zurückkommt. Ein geschlossenes Fenster bricht nichts ab.
+5. Schreibt am Ende ins Fenster: ob Vitals beendet wurde, wer wach ist, wer schon arbeitet, wer gerade Compact macht, wer sich nicht rührt, wer nicht erreicht wurde, wo der Bericht liegt und wie Vitals zurückkommt. Ein geschlossenes Fenster bricht nichts ab.
 
 ## Textformat
 
@@ -45,7 +45,7 @@ Die Protokolldatei ist UTF-8. Jede Zeile ist ein Ereignis mit acht Feldern, getr
 | 5 | Eingang | `maus` oder `terminal` |
 | 6 | Schritt | `start`, `sperre`, `zustand`, `vitals`, `wecken`, `ende` |
 | 7 | Teilnehmer | `-`, `platte`, `vorn`, `pid:200`, `dev.ancplua.vitals`, `agent-alpha` |
-| 8 | Ergebnis | `SIGKILL gesendet`, `quittiert`, `aufgewacht`, `arbeitet noch`, `still`, `liegt im Postfach`, `Postfach nicht erreicht`, `gehört dazu` |
+| 8 | Ergebnis | `SIGKILL gesendet`, `quittiert`, `aufgewacht`, `arbeitet noch`, `macht Compact`, `still`, `liegt im Postfach`, `Postfach nicht erreicht`, `gehört dazu` |
 
 Tabs und Zeilenumbrüche in Werten werden durch Leerzeichen ersetzt, damit jedes Ereignis genau eine Zeile bleibt.
 
@@ -66,6 +66,6 @@ Derselbe Weg mit sanfterem Namen, für den Alltag (Alexander, 29.12.2026). `inst
 | `sing loud` | der ganze Notruf, wie die Maus in der Ecke |
 | `sing vitals` | startet Vitals wieder |
 
-Seit dem 29.12.2026 überspringt `sing` arbeitende Chats nicht mehr („ein notruf UNTERBRICHT ALLES“, Alexander). Ohne Namen lässt es nur den Chat aus, in dem es läuft, erkannt an seiner Sitzung; `sing NAME` und `sing loud` lassen auch den nicht aus. Ein Claude-Code-Chat, der arbeitet, liest den Ruf nach seinem nächsten Tool-Schritt und macht danach weiter. Ein laufender Befehl wird nicht abgebrochen. `sing` wartet bis zu 60 Sekunden, solange ein Chat fehlt, der beim Ruf nicht gearbeitet hat. Fehlen nur noch arbeitende, hört es auf, sobald seit dem Start zehn Sekunden um sind, und nennt sie als gerufen: Wer selbst gerade singt, kann so lange nicht antworten.
+Seit dem 29.12.2026 überspringt `sing` arbeitende Chats nicht mehr („ein notruf UNTERBRICHT ALLES“, Alexander). Ohne Namen lässt es nur den Chat aus, in dem es läuft, erkannt an seiner Sitzung; `sing NAME` und `sing loud` lassen auch den nicht aus. Ein Claude-Code-Chat, der arbeitet, liest den Ruf nach seinem nächsten Tool-Schritt und macht danach weiter. Ein laufender Befehl wird nicht abgebrochen. Ein Compact unterbricht er auch nicht: Der Chat liest ihn direkt danach, am 29.12.2026 nach gut vier Minuten, und `sing` nennt ihn so lange „macht gerade Compact“ (seit 31.12.2026, `agent-mail` sagt es in seiner Liste). `sing` wartet bis zu 60 Sekunden, solange ein Chat fehlt, der beim Ruf weder gearbeitet noch ein Compact gemacht hat. Fehlen nur noch solche, hört es auf, sobald seit dem Start zehn Sekunden um sind, und nennt sie als gerufen: Wer selbst gerade singt, kann so lange nicht antworten.
 
 Jeder Weckruf kostet jeden Chat einen Zug. Darum lädt Claude Code den Skill nur, wenn Alexander `/sing` tippt (`disable-model-invocation`), und in der Shell eines Chats verweigert `sing` ohne `--typed`. Das hält ein Versehen auf, keine Absicht. Der Skill liegt hier und nicht in `ANcpLua/claude-skills`: Er braucht diesen Mac, und claude.ai nimmt keinen Skill mit diesem Schlüssel an.
