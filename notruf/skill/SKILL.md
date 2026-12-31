@@ -12,5 +12,5 @@ Alexander hat `/sing $ARGUMENTS` getippt. Führ genau das einmal aus, mit einer 
 sing --typed $ARGUMENTS
 ```
 
-Zeig Alexander danach in ein, zwei Sätzen, wer wach ist, wer gerufen ist und noch arbeitet, und wer nicht. Bei `loud` ist Vitals danach aus: Sag dazu, dass `/sing vitals`
+Zeig Alexander danach in ein, zwei Sätzen, wer wach ist, wer gerufen ist und noch arbeitet oder gerade Compact macht, und wer nicht. Bei `loud` ist Vitals danach aus: Sag dazu, dass `/sing vitals`
 es wieder startet, und starte es nicht von selbst. Steht in der Zeile mehr als `loud`, `vitals` oder Namen von Chats, führ nichts aus und frag.
