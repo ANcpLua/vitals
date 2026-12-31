@@ -1170,14 +1170,14 @@ enum MenuInteractionChecks {
             sessions: ClaudeSessionsSnapshot(sessions: sessions + [sessions[0], relay], capturedAt: now), now: now,
             burns: sample.burns, caches: sample.caches, peers: peers, pendingQuestions: ["other-fixture"],
             hiddenSessions: ["hidden"])
-        let status = model.statusByPeerName
+        func status(_ name: String) -> AgentRowStatus? { model.rows.first { $0.peer?.name == name }.map(model.status) }
         guard model.rows.count == sessions.count + 3,
-              Set(status.keys) == ["reviewer", "other-fixture", "app", "remote"],
+              Set(model.rows.compactMap { $0.peer?.name }) == ["reviewer", "other-fixture", "app", "remote"],
               let first = model.rows.first, first.primary(title: model.title(first)) == "@reviewer",
-              let cache = status["reviewer"], cache.turn == .working,
+              let cache = status("reviewer"), cache.turn == .working,
               cache.cacheText(at: now).contains("left"),
               cache.cacheText(at: now.addingTimeInterval(3600)).contains("cold"),
-              let other = status["other-fixture"], other.turn.needsUser, other.pendingQuestion,
+              let other = status("other-fixture"), other.turn.needsUser, other.pendingQuestion,
               model.rows.first(where: { $0.peer?.name == "other-fixture" })?.context == "other · ~/example",
               other.cacheText(at: now) == "Cache expiry not reported",
               let app = model.rows.first(where: { $0.peer?.name == "app" }),
@@ -1256,11 +1256,15 @@ enum MenuInteractionChecks {
         let controller = ClaudeMonitor()
         controller.setRoster(peers)
         controller.setPendingQuestions(["other-fixture"])
-        guard controller.statusByPeerName["other-fixture"]?.turn == .asksYou else {
-            throw CommandError.failure("The composer could not read the pending question.")
+        func turn() -> ClaudeSessionsSnapshot.Turn? {
+            let board = controller.model()
+            return board.rows.first { $0.peer?.name == "other-fixture" }.map { board.status($0).turn }
+        }
+        guard turn() == .asksYou else {
+            throw CommandError.failure("The board does not show the open question of an agent.")
         }
         controller.setPendingQuestions([])
-        guard controller.statusByPeerName["other-fixture"]?.turn == .unknown else {
+        guard turn() == .unknown else {
             throw CommandError.failure("Clearing the scanner result left a stale question.")
         }
 
@@ -1386,7 +1390,7 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Copy all did not emit labeled multi-block headers: \(copiedAll ?? "nil")")
         }
 
-        // Hosted relay freshness, platform via provenance, clean detail lines, and 60-min composer activity.
+        // Hosted relay freshness, platform via provenance and clean detail lines.
         let freshGemini = AgentMailPeer(
             name: "cloud-gemini-skillcheck-4m9x", label: "gemini-skillcheck-4m9x", harness: "cloud",
             session: "gemini-skillcheck-4m9x", live: true, cwd: "",
@@ -1423,12 +1427,6 @@ enum MenuInteractionChecks {
             telemetry: telemetry, sessions: .empty, now: now,
             peers: [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud]
         )
-        let hostedRecipients = AgentMailRecipients.audience(
-            [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud],
-            activity: hostedModel.mailActivity,
-            filter: AgentMailRecipientFilter(),
-            now: now
-        ).members.map(\.peer.name)
         // The terminal still lists hosted chats. Idle ghosts (>2h, 0 open, 0 unread) and every one silent for over a day
         // (unread mail or not) are left out; recent (<2h) and pending ones stay.
         let hostedPeers = [freshGemini, freshClaude, staleCloud, ancientCloud, ancientOpenCloud, dormantCloud]
@@ -1443,11 +1441,8 @@ enum MenuInteractionChecks {
               hostedModel.status(claudeHostedRow).turnText == "hosted",
               hostedModel.detailLines(claudeHostedRow, width: 320).map(\.plain) == ["last call 1m ago · hosted relay inbox"],
               hostedModel.detailLines(geminiHostedRow, width: 320).map(\.plain) == ["last call 2m ago · hosted relay inbox"],
-              hostedModel.detailLines(pendingHostedRow, width: 320).map(\.plain) == ["last call 5h ago · 1 open · 2 unread · hosted relay inbox"],
-              // A hosted chat is never left out as quiet: its mail waits at the relay (2026-12-26).
-              hostedRecipients == ["cloud-opus-check-1a2b", "cloud-gemini-skillcheck-4m9x", "cloud-opus-rollout-v2k7",
-                                   "cloud-opus-pending-7p7p", "cloud-opus-notes-3q3q", "cloud-opus-old-9z9z"] else {
-            throw CommandError.failure("Hosted relay freshness, via platform or composer quiet filter did not match: rows=\(hostedRows.map { $0.peer?.name ?? "" }), recipients=\(hostedRecipients)")
+              hostedModel.detailLines(pendingHostedRow, width: 320).map(\.plain) == ["last call 5h ago · 1 open · 2 unread · hosted relay inbox"] else {
+            throw CommandError.failure("Hosted relay freshness or via platform did not match: rows=\(hostedRows.map { $0.peer?.name ?? "" })")
         }
 
         // × hides a row for the day; + lists a chat by its address and shows it again.

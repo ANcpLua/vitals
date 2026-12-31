@@ -111,7 +111,7 @@ struct ClaudeSectionModel: Equatable {
     let pendingQuestions: Set<String>
     /// How many mails wait for each chat, by inbox in lower case (`MailQueue.waitingCounts`).
     var waitingMail: [String: Int] = [:]
-    /// All hosted relay peers from the roster. They are no rows, and `titlesByPeerName` and `mailActivity` know them.
+    /// All hosted relay peers from the roster. They are no rows, and `titlesByPeerName` knows them.
     private let hostedPeers: [AgentMailPeer]
 
     init(telemetry: ClaudeTelemetrySnapshot, geminiUsage: GeminiUsageSnapshot = .empty,
@@ -647,42 +647,6 @@ struct ClaudeSectionModel: Equatable {
     private var usageBlockHeight: CGFloat {
         let messageHeight: CGFloat = telemetry.usage.unavailableMessage != nil ? Self.messageHeight : 0
         return messageHeight + CGFloat(usageBars.count) * Self.usageRowHeight
-    }
-
-    var statusByPeerName: [String: AgentRowStatus] {
-        var result: [String: AgentRowStatus] = [:]
-        for row in rows {
-            if let name = row.peer?.name { result[name] = status(row) }
-        }
-        return result
-    }
-
-    /// What "All agents" in Message agents filters on: each Claude Code session's last API
-    /// request, each agy chat's last transcript step, and which agy conversations are subagents.
-    var mailActivity: AgentMailActivity {
-        var activity = AgentMailActivity()
-        for row in rows {
-            switch row.subject {
-            case .claude(let session, _):
-                if let last = caches[session.pid]?.main?.lastRequestAt {
-                    activity.lastActive[session.sessionId.lowercased()] = last
-                }
-            case .antigravity(let gemini, _), .geminiWeb(let gemini):
-                if let last = gemini.lastActiveAt { activity.lastActive[gemini.sessionId.lowercased()] = last }
-                for child in gemini.subagents {
-                    activity.subagentSessions.insert(child.id.lowercased())
-                    if let modified = child.modifiedAt { activity.lastActive[child.id.lowercased()] = modified }
-                }
-            case .webChat, .hosted, .peerOnly:
-                break
-            }
-        }
-        for peer in hostedPeers {
-            if let last = peer.lastCallAt {
-                activity.lastActive[peer.session.lowercased()] = last
-            }
-        }
-        return activity
     }
 
     func status(_ row: AgentSessionRow) -> AgentRowStatus {

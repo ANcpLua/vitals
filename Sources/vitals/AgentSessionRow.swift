@@ -470,8 +470,7 @@ struct AgentSessionRow: Equatable, Identifiable {
     }
 }
 
-/// Shared by menu rows and the composer. Render the saved cache at the current
-/// clock time so a recipient picker can remain open across expiry.
+/// What the menu and the Agents window say of a row.
 struct AgentRowStatus: Equatable, Sendable {
     let turn: ClaudeSessionsSnapshot.Turn
     let pendingQuestion: Bool

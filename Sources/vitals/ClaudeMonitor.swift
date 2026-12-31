@@ -211,9 +211,6 @@ final class ClaudeMonitor {
         }
     }
 
-    var statusByPeerName: [String: AgentRowStatus] { model().statusByPeerName }
-    var mailActivity: AgentMailActivity { model().mailActivity }
-
     private func changed() {
         recent = nil
         onChange?()
