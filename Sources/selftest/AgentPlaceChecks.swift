@@ -1,3 +1,4 @@
+import Foundation
 import VitalsCore
 
 // The board must never show a helper like a main agent, nor any name but the one in the mail roster.
@@ -27,6 +28,15 @@ func runAgentPlaceChecks() {
            "an agent's number is not its key in every spelling")
     expect(AgentPlace.key("@cloudOrchestrator-07") == "cloud-07" && ["local-", "localworker", "localworker-4a", "locally-12", "local-1-2", "localworkerorchestrator-1", "loca"]
         .allSatisfy { AgentPlace.key($0) == $0 }, "a name that only looks like a number loses a part")
+
+    // A name that a person gave stands as the address; agent-mail decides that. A number is none, nor is the address a chat
+    // had from the start, and nobody names a web chat or one that has signed out here.
+    func named(_ address: String, _ harness: String = "claude", signedOut: Date? = nil) -> Bool {
+        AgentMailPeer(name: "Claude-example-1a2b", label: "x", harness: harness, session: "s", live: true, cwd: "/example", address: address, signedOut: signedOut).isNamed
+    }
+    expect(named("river") && named("river", "agy") && named("local-river") && named("river [00cf40]"), "a chat with a name of its own counts as one without")
+    expect(["", "claude-example-1a2b", "local-45", "localWorker-45", "localOrchestrator-45 [00cf40]"].allSatisfy { !named($0) }
+           && !named("river", "cloud") && !named("river", "app") && !named("river", signedOut: Date()), "a chat that nobody named counts as named")
 
     // agent-mail's word comes first, then the process list.
     func place(_ address: String?, _ chain: [String] = [], _ starter: AgentStarter? = nil, detached: Bool = false) -> AgentPlace {

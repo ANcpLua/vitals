@@ -10,14 +10,14 @@ func runComposeDraftChecks() {
         fail("a draft without text counted as one, or one with text as none")
     }
     // A reply is kept for the one who asked: after a restart its text must not stand ready for all agents.
-    let reply = ComposeDraft(text: "answer", recipients: ["first"], toAll: true, requestReply: true,
+    let reply = ComposeDraft(text: "answer", recipients: ["first"], toAll: true, toNamed: true, requestReply: true,
                              skipSubagents: false, signed: false, replyID: "request")
     guard reply.restored == ComposeDraft(text: "answer", requestReply: true, skipSubagents: false, signed: false,
                                          replyID: "request"),
           reply.replyOnly == reply.restored else {
         fail("a reply came back with \"All agents\" or with ticks")
     }
-    let plain = ComposeDraft(text: "note", recipients: ["first", "second"], toAll: true, skipQuiet: false)
+    let plain = ComposeDraft(text: "note", recipients: ["first", "second"], toNamed: true, skipQuiet: false)
     guard plain.restored == plain else { fail("a draft that is no reply changed on its way back") }
 
     // Ticks return as their agents show: one is offered at once, one after its activity is known, one never.

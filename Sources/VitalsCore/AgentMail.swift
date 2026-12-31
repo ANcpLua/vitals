@@ -114,6 +114,13 @@ public struct AgentMailPeer: Codable, Equatable, Identifiable, Sendable {
     /// The one name to show for this inbox.
     public var messagingName: String { address.isEmpty ? name : address }
     public var harnessKind: AgentHarness { AgentHarness(rawValue: harness) }
+    /// Whether a person named this chat of this Mac. agent-mail decides it (`chosen_name` in `mail_peers.py`): it writes
+    /// such a name as the address, and the number for every other chat.
+    public var isNamed: Bool {
+        guard harnessKind == .claude || harnessKind == .agy, signedOut == nil else { return false }
+        let shown = Self.target(address).key
+        return !shown.isEmpty && shown != name.lowercased() && AgentPlace.number(shown) == nil
+    }
     /// What stays behind when this chat is ended now, for the question between the two clicks of **Exit**. Short,
     /// because a narrow card says it in one button.
     public func leftBehind(unread: Int) -> String? {

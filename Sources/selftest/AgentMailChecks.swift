@@ -185,6 +185,20 @@ private func checkAudienceAndReceipt() throws {
           audience(AgentMailRecipientFilter(skipWeb: true, chosen: ["coordinator"])).to.contains("coordinator") else {
         throw MailCheckFailure("Ignore all web agents keeps a web chat, or drops one that was chosen")
     }
+    // Only the chats that Alexander named: the rest is gone without a word, and the other filters hold for the named ones.
+    func named(_ name: String, _ address: String, harness: String = "claude") -> AgentMailPeer {
+        AgentMailPeer(name: name, label: name, harness: harness, session: name, live: false, cwd: "/example", address: address, reachable: true)
+    }
+    let mixed = [named("waiter", "river"), named("desktop", "local-05"), named("sleeper", "stone", harness: "agy"), named("child", "local-06", harness: "agy"),
+                 named("coordinator", "cloud-07", harness: "cloud")]
+    func onlyNamed(_ filter: AgentMailRecipientFilter) -> [[String]] {
+        let found = AgentMailRecipients.audience(mixed, activity: activity, filter: filter, now: now)
+        return [found.members.map(\.peer.messagingName), found.leftOut.map { "\($0.peer.messagingName): \($0.reason(now: now))" }]
+    }
+    guard onlyNamed(AgentMailRecipientFilter(onlyNamed: true)) == [["river"], ["stone: quiet for 3 h"]],
+          onlyNamed(AgentMailRecipientFilter(skipQuiet: false, onlyNamed: true, chosen: ["desktop"])) == [["river", "local-05", "stone"], []] else {
+        throw MailCheckFailure("Only renamed: \(onlyNamed(AgentMailRecipientFilter(onlyNamed: true)))")
+    }
     // Nobody is offered whom agent-mail can't reach, with or without filters; the hosted chat, 90 minutes after its
     // last call, is no quiet agent; an agent out of reach that worked five minutes ago is named, an ended one is not.
     // A subagent out of reach is named only while subagents are not ignored.

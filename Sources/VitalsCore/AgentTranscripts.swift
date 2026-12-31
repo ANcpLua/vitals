@@ -182,13 +182,9 @@ public struct AgentTranscriptGroup: Codable, Equatable, Sendable {
         return result
     }
 
-    /// Single-line compact label for a session row in the Agents menu.
+    /// Single-line compact label for a session row in the Agents menu. It leaves out the subagents' files.
     public var compactLine: String? {
-        guard let current else {
-            guard !subagents.isEmpty else { return nil }
-            let word = subagents.count == 1 ? "subagent" : "subagents"
-            return "jsonl: \(subagents.count) \(word)"
-        }
+        guard let current else { return nil }
         var name = current.shortFileName
         if current.fullPath != nil { name += " (+full)" }
         if !current.exists { name += " (missing)" }
@@ -196,10 +192,6 @@ public struct AgentTranscriptGroup: Codable, Equatable, Sendable {
         let earlierCount = earlier.count
         if earlierCount > 0 {
             parts.append("+\(earlierCount) earlier")
-        }
-        if !subagents.isEmpty {
-            let word = subagents.count == 1 ? "subagent" : "subagents"
-            parts.append("\(subagents.count) \(word)")
         }
         return parts.joined(separator: " · ")
     }

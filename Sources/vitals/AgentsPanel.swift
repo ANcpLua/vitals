@@ -532,7 +532,7 @@ private struct AgentsBrowser: View {
             LazyVStack(spacing: 7) {
                 let attached = store.section.attachedHelpers(in: group.rows)
                 ForEach(group.rows) { row in
-                    AgentBoardRow(row: row, attached: attached.contains(row.stableID), store: store)
+                    AgentBoardRow(row: row, main: attached[row.stableID], store: store)
                 }
             }
         }
@@ -546,38 +546,40 @@ private struct AgentsBrowser: View {
 /// dashed frame.
 private struct AgentBoardRow: View {
     let row: AgentSessionRow
-    let attached: Bool
+    /// The main agent that a helper stands below.
+    let main: String?
     @ObservedObject var store: AgentsPanelModel
 
     var body: some View {
         switch store.section.place(row) {
         case .main, .unlisted: AgentSwiftUICard(row: row, store: store)
-        case .helper: AgentHelperLine(row: row, attached: attached, store: store)
+        case .helper: AgentHelperLine(row: row, main: main, store: store)
         }
     }
 }
 
 private struct AgentHelperLine: View {
     let row: AgentSessionRow
-    /// Below its own main agent.
-    let attached: Bool
+    let main: String?
     @ObservedObject var store: AgentsPanelModel
 
     var body: some View {
         let status = store.section.status(row)
         let name = store.section.boardName(row)
+        let lead = store.section.lead(row, below: main)
+        let beside = [lead.whose, store.section.chatTitle(row)].compactMap(\.self).joined(separator: " · ")
         let expanded = store.options.isExpanded(row.stableID)
         VStack(alignment: .leading, spacing: 4) {
             Button { store.options.toggleExpanded(row.stableID) } label: {
                 HStack(spacing: 6) {
-                    Text(attached ? "↳" : "◦").foregroundStyle(.secondary)
+                    Text(lead.mark).foregroundStyle(.secondary)
                     Text(name)
                         .fontWeight(.medium)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .layoutPriority(1)
-                    if let title = store.section.chatTitle(row) {
-                        Text(title).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    if !beside.isEmpty {
+                        Text(beside).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     }
                     Spacer(minLength: 6)
                     Text(status.boardText).foregroundStyle(status.turn.boardColor).fixedSize()
@@ -585,7 +587,7 @@ private struct AgentHelperLine: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Helper \(name)")
+            .accessibilityLabel(["Helper", name, lead.whose].compactMap(\.self).joined(separator: " "))
             .accessibilityValue("\(status.turnText), \(expanded ? "expanded" : "collapsed")")
             if expanded { AgentDrawer(row: row, store: store) }
         }

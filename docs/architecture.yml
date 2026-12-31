@@ -412,7 +412,7 @@ actions:
 
   message_all:
     label: Message all
-    does: opens Message agents with every agent chosen that has a card in that column. Never a subagent. Nothing is sent yet
+    does: opens Message agents with every agent chosen that has a card in that column. In Renamed with every chat in it. Never a subagent. Nothing is sent yet
     symbol: bubble.left
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Message all", accessibility: "Message all"'}
@@ -791,8 +791,11 @@ words:
   hosted agent: {means: a web or cloud chat known through the relay}
   mail list: {means: the agents that agent-mail knows, in_code: roster}
   main agent: {means: an agent with nobody above it. A card}
-  helper: {means: an agent that got its order from another one. An indented line below it}
-  subagent: {means: runs inside another agent's session and has no address of its own}
+  helper: {means: "an agent that got its order from another one. An indented line below it, or a card in Renamed when Alexander named the helper and not the other one"}
+  "↳": {means: "works for another agent: the one right above, or the one behind `for`. Nothing else has this sign"}
+  "◦": {means: works for another agent, and nobody knows which}
+  Renamed: {means: "the column of the chats on this Mac that a person named, Claude Code and agy mixed. Each stands there and in no other column", in_code: AgentPlatformLane.renamed}
+  subagent: {means: runs inside another agent's session and has no address of its own. Agents does not show it (since 2026-12-31); its transcript stands in Transcripts}
   chain: {means: "who gave whom the order, from left to right"}
   warm: {means: the agent's prompt cache still holds}
   cold: {means: the prompt cache is gone, and the next message costs the full context}

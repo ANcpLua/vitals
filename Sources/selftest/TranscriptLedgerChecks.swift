@@ -110,7 +110,7 @@ func runTranscriptLedgerChecks() {
               gRotated.current?.path == s2.path,
               gRotated.earlier.map(\.path) == [s1.path],
               Set(gRotated.subagents.map(\.path)) == [sub1.path, sub2.path],
-              gRotated.compactLine == "jsonl: 22222222….jsonl · +1 earlier · 2 subagents" else {
+              gRotated.compactLine == "jsonl: 22222222….jsonl · +1 earlier" else {
             fail("session rotation inside one terminal dropped earlier .jsonl or subagent: \(gRotated)")
         }
 

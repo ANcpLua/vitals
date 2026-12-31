@@ -8,6 +8,8 @@ public struct ComposeDraft: Codable, Equatable, Sendable {
     /// The agents ticked by name, as agent-mail names them.
     public var recipients: [String]
     public var toAll: Bool
+    /// To every chat that Alexander named, and to nobody else.
+    public var toNamed: Bool
     public var requestReply: Bool
     /// The two filters of the list. An agent ticked with a filter off would be left out with it on again.
     public var skipSubagents: Bool
@@ -17,11 +19,12 @@ public struct ComposeDraft: Codable, Equatable, Sendable {
     /// The request this text answers, when it is a reply.
     public var replyID: String?
 
-    public init(text: String = "", recipients: [String] = [], toAll: Bool = false, requestReply: Bool = false,
+    public init(text: String = "", recipients: [String] = [], toAll: Bool = false, toNamed: Bool = false, requestReply: Bool = false,
                 skipSubagents: Bool = true, skipQuiet: Bool = true, signed: Bool = true, replyID: String? = nil) {
         self.text = text
         self.recipients = recipients
         self.toAll = toAll
+        self.toNamed = toNamed
         self.requestReply = requestReply
         self.skipSubagents = skipSubagents
         self.skipQuiet = skipQuiet
@@ -36,6 +39,7 @@ public struct ComposeDraft: Codable, Equatable, Sendable {
         text = try values.decode(String.self, forKey: .text)
         recipients = try values.decodeIfPresent([String].self, forKey: .recipients) ?? []
         toAll = try values.decodeIfPresent(Bool.self, forKey: .toAll) ?? false
+        toNamed = try values.decodeIfPresent(Bool.self, forKey: .toNamed) ?? false
         requestReply = try values.decodeIfPresent(Bool.self, forKey: .requestReply) ?? false
         skipSubagents = try values.decodeIfPresent(Bool.self, forKey: .skipSubagents) ?? true
         skipQuiet = try values.decodeIfPresent(Bool.self, forKey: .skipQuiet) ?? true
@@ -46,12 +50,13 @@ public struct ComposeDraft: Codable, Equatable, Sendable {
     /// Without text there is nothing to keep: ticks and switches alone are set again in a moment.
     public var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
 
-    /// A reply's text is kept for the one who asked and for nobody else. "All agents" and ticks from before the
+    /// A reply's text is kept for the one who asked and for nobody else. "All agents", "Only renamed" and ticks from before the
     /// reply stay out of the file: after a restart the text would otherwise stand in Compose, one key away from
     /// going to all of them.
     public var replyOnly: ComposeDraft {
         var reply = self
         reply.toAll = false
+        reply.toNamed = false
         reply.recipients = []
         return reply
     }

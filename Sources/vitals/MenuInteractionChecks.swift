@@ -53,18 +53,19 @@ enum MenuInteractionChecks {
         let nobody = "Not in the mail list"
         let clean = cleanRows.map(model.boardName)
         guard model.coldRows.map({ $0.session?.name }) == ["Review notes"],
-              clean == ["@localOrchestrator-01", "@nightly-analyzer", "@localWorker-02", "@RefTrace-21", "@example-build", "@neon-review",
-                        "@neon-skill-check", "@helium-refactor", nobody],
-              allRows.map(model.boardName).filter({ !clean.contains($0) }) == ["@example-6b"],
-              model.isDetachedCold(cleanRows[7]), !model.isDetachedCold(cleanRows[6]) else {
+              clean == ["@localOrchestrator-01", "@localWorker-02", "@localWorker-10", "@nightly-analyzer", "@localOrchestrator-21", "@example-build",
+                        "@neon-skill-check", "@localOrchestrator-08", nobody],
+              allRows.map(model.boardName).filter({ !clean.contains($0) }) == ["@localOrchestrator-06"],
+              model.isDetachedCold(cleanRows[2]), !model.isDetachedCold(cleanRows[6]) else {
             throw CommandError.failure("The board does not list main agents with their helpers below and the nameless last: \(clean).")
         }
         try checkBoardLooks(model, rows: allRows)
         try checkBoardWindow(model, rows: model.displayedRows(for: AgentViewOptions()))
         // In its own column a helper of another column's agent stands alone.
         guard let agy = model.displayedLanes().first(where: { $0.lane == .antigravity }), model.attachedHelpers(in: agy.rows).isEmpty else {
-            throw CommandError.failure("The detached agy chats look like helpers of the agy chat above them.")
+            throw CommandError.failure("The detached agy chat looks like a helper of the agy chat above it.")
         }
+        try checkRenamed(now: now, telemetry: telemetry)
         try checkBoardOrder(now: now, telemetry: telemetry)
         try checkWebChats(model)
         try checkTitles(now: now, telemetry: telemetry)
@@ -74,17 +75,17 @@ enum MenuInteractionChecks {
         let copyAll = model.copyAllText()
         guard copyAll.contains("Background skill check"),
               copyAll.contains("Stale detached refactor"),
-              copyAll.contains("@example-6b"), copyAll.contains("Sort the example files") else {
+              copyAll.contains("@localOrchestrator-06"), copyAll.contains("Sort the example files") else {
             throw CommandError.failure("Copy all dropped a detached or cold agent.")
         }
 
         let cleanLanes = model.displayedLanes(for: AgentViewOptions())
-        guard cleanLanes.map(\.lane) == [.claudeCode, .antigravity],
-              model.menuWidth(for: AgentViewOptions()) == 674,
+        guard cleanLanes.map(\.lane) == [.claudeCode, .antigravity, .renamed],
+              model.menuWidth(for: AgentViewOptions()) == 926,
               model.menuWidth(for: AgentViewOptions(), maxWidth: 600) == 600,
               // Nobody there: the launcher and the quotas still stand side by side.
               ClaudeSectionModel(telemetry: telemetry, sessions: .empty, now: now).menuWidth(for: AgentViewOptions()) == 674 else {
-            throw CommandError.failure("Multi-lane grouping or adaptive width clamping failed for 2 lanes.")
+            throw CommandError.failure("Multi-lane grouping or adaptive width clamping failed for 3 lanes.")
         }
         // Verify MenuTopRowView pairs the 352pt LauncherView beside ClaudeUsagePanelView without overlap.
         let topLauncher = LauncherView(entries: [], width: 352) {}
@@ -110,18 +111,19 @@ enum MenuInteractionChecks {
         view.add(to: menu)
         guard menu.items.count == 2,
               let board = menu.items[1].view as? AgentsBoardView,
-              board.columns.map(\.lane) == [.claudeCode, .antigravity],
+              board.columns.map(\.lane) == [.claudeCode, .antigravity, .renamed],
               board.allCards.count == cleanRows.count else {
-            throw CommandError.failure("The menu did not render 2 platform lane columns with \(cleanRows.count) cards.")
+            throw CommandError.failure("The menu did not render 3 columns with \(cleanRows.count) cards.")
         }
-        // Message all writes to the main agents of its column, Message everyone to those of all columns. No helper gets it.
+        // Message all writes to the main agents of its column, Message everyone to those of all columns. No helper gets it
+        // but one that Alexander named.
         var written: [[String]] = []
         view.onMessageAll = { written.append($0.map(\.messagingName)) }
         board.columns.forEach { $0.messageAllButton.press() }
         view.messageEveryoneButton.press()
-        let columns = [["localOrchestrator-01", "RefTrace-21", "example-build"], ["neon-review"]]
+        let columns = [["localOrchestrator-01", "localOrchestrator-21"], ["localOrchestrator-08"], ["nightly-analyzer", "example-build", "neon-skill-check"]]
         guard Array(written.dropLast()) == columns, written.last.map(Set.init) == Set(columns.joined()),
-              Set(model.messagePeers(in: allRows).map(\.messagingName)) == Set(columns.joined()).union(["example-6b"]) else {
+              Set(model.messagePeers(in: allRows).map(\.messagingName)) == Set(columns.joined()).union(["localOrchestrator-06"]) else {
             throw CommandError.failure("Message all and Message everyone write to \(written).")
         }
         view.layoutSubtreeIfNeeded()
@@ -177,7 +179,7 @@ enum MenuInteractionChecks {
         close.press()
         guard log.ended == [[41_003]], log.copied.count == 1, close.currentTitle == "closed 1 · copied",
               log.copied[0].hasPrefix("1 Claude Code session was closed because its prompt cache was cold."),
-              log.copied[0].contains("@example-6b · /Users/example/RiderProjects/example"),
+              log.copied[0].contains("@localOrchestrator-06 · /Users/example/RiderProjects/example"),
               log.copied[0].contains("resume: cd '/Users/example/RiderProjects/example' && claude --resume '00000000-0000-4000-8000-000000041003'") else {
             throw CommandError.failure("The second click did not end the cold session and copy its handoff prompt: \(log.ended), \(log.copied.first?.prefix(200) ?? "nothing copied").")
         }
@@ -257,17 +259,18 @@ enum MenuInteractionChecks {
     private static func checkBoardLooks(_ model: ClaudeSectionModel, rows: [AgentSessionRow]) throws {
         // The title stands in the second line of a card and nowhere in the first; other names never show.
         let foreign = ["Label of", "earlier-", "-example-", "Explore desktop"]
-        let titles = ["@localOrchestrator-01": "Sessions view", "Not in the mail list": "Sort the example files"]
+        let titles = ["@localOrchestrator-01": "Sessions view", "Not in the mail list": "Sort the example files",
+                      "@nightly-analyzer": "input needed · ↳ for @localOrchestrator-01 · Nightly analyzer run"]
         var heights: [String: Set<CGFloat>] = [:]
         let attached = model.attachedHelpers(in: rows)
-        guard Set(rows.filter { attached.contains($0.stableID) }.map(model.boardName)) == ["@nightly-analyzer", "@localWorker-02"] else {
+        guard Set(rows.filter { attached[$0.stableID] != nil }.map(model.boardName)) == ["@localWorker-02", "@localWorker-10", "@neon-skill-check"] else {
             throw CommandError.failure("A helper stands below an agent that is not its own.")
         }
         for row in rows {
             let place = model.place(row)
             for expanded in [false, true] {
                 let card = AgentCardView(width: 320)
-                card.update(row, model: model, expanded: expanded, attached: attached.contains(row.stableID))
+                card.update(row, model: model, expanded: expanded, below: attached[row.stableID])
                 card.layoutSubtreeIfNeeded()
                 func texts(_ view: NSView) -> [String] {
                     (view.isHidden ? [] : [(view as? NSTextField)?.stringValue, view.toolTip].compactMap { $0 }
@@ -285,11 +288,11 @@ enum MenuInteractionChecks {
                 // A reading that changes nothing about a closed card leaves its layers alone.
                 if !expanded {
                     let before = card.drawings
-                    card.update(row, model: model, expanded: false, attached: attached.contains(row.stableID))
+                    card.update(row, model: model, expanded: false, below: attached[row.stableID])
                     guard card.drawings == before else { throw CommandError.failure("\(name) is drawn again although nothing changed.") }
-                    card.update(row, model: model, expanded: false, attached: !attached.contains(row.stableID))
+                    card.update(row, model: model, expanded: false, below: attached[row.stableID] == nil ? "@example-other" : nil)
                     guard card.drawings == before + 1 else { throw CommandError.failure("\(name) looks as before although it changed.") }
-                    card.update(row, model: model, expanded: false, attached: attached.contains(row.stableID))
+                    card.update(row, model: model, expanded: false, below: attached[row.stableID])
                 }
                 // The command that opens the conversation again carries the ID of the running session.
                 if let session = row.session {
@@ -319,7 +322,7 @@ enum MenuInteractionChecks {
                     }
                 case .helper(let name):
                     if !expanded { heights["helper", default: []].insert(card.frame.height) }
-                    guard card.accessibilityLabel() == "Helper \(name)", shown.contains(where: { $0.hasPrefix((attached.contains(row.stableID) ? "↳ " : "◦ ") + name) }), card.copyButton.isHidden else {
+                    guard card.accessibilityLabel() == "Helper \(name)", shown.contains(where: { $0.hasPrefix("↳ " + name) }), card.copyButton.isHidden else {
                         throw CommandError.failure("The helper \(name) reads \(String(describing: card.accessibilityLabel())), \(shown).")
                     }
                 case .unlisted:
@@ -519,9 +522,52 @@ enum MenuInteractionChecks {
         let shown = model.displayedRows(for: AgentViewOptions(scope: .all))
         let names = shown.map(model.boardName)
         guard names == ["@localOrchestrator-01", "@localOrchestrator-02", "@localWorker-03", "@localOrchestrator-04", "@local-06", "@local-07", "gemini.app chat", "@localWorker-05"],
-              Set(shown.filter { model.attachedHelpers(in: shown).contains($0.stableID) }.map(model.boardName)) == ["@localOrchestrator-02", "@localWorker-03"],
+              Set(shown.filter { model.attachedHelpers(in: shown)[$0.stableID] != nil }.map(model.boardName)) == ["@localOrchestrator-02", "@localWorker-03"],
               model.rows.count == shown.count else {
             throw CommandError.failure("The board reads \(names), counted as \(model.rows.count).")
+        }
+    }
+
+    /// The chats that Alexander named stand together in one column, Claude Code and agy mixed, and nowhere else. One of them
+    /// is a card, or a line below another named one that gave it its work. `↳` says whose the work is.
+    private static func checkRenamed(now: Date, telemetry: ClaudeTelemetrySnapshot) throws {
+        func session(_ pid: Int32) -> ClaudeSession {
+            ClaudeSession(pid: pid, sessionId: "s\(pid)", name: "s\(pid)", status: .idle, cwd: "/example", startedAt: now, updatedAt: now, version: nil)
+        }
+        func agy(_ id: String, subagents: [SubagentTranscript] = []) -> GeminiSession {
+            GeminiSession(environment: .antigravity, sessionId: id, pid: 90, status: .idle, subagents: subagents, isSharedServer: true)
+        }
+        func peer(_ harness: String, _ session: String, _ chain: String...) -> AgentMailPeer {
+            AgentMailPeer(name: "\(harness)-example-\(session)", label: "x", harness: harness, session: session, live: true, cwd: "/example",
+                          address: String(chain.last!.dropFirst()), chain: chain)
+        }
+        let child = SubagentTranscript(id: "d", label: "x", parentSessionId: "c", path: "/example/d.jsonl", modifiedAt: now)
+        let model = ClaudeSectionModel(
+            telemetry: telemetry, sessions: ClaudeSessionsSnapshot(sessions: [1, 2, 3, 4].map(session), capturedAt: now), now: now,
+            gemini: [agy("a"), agy("b"), agy("c", subagents: [child]), agy("e")],
+            peers: [peer("claude", "s1", "@localOrchestrator-01"), peer("claude", "s2", "@river"), peer("claude", "s3", "@river", "@stone"),
+                    peer("claude", "s4", "@stone", "@localWorker-04"), peer("agy", "a", "@localOrchestrator-01", "@maple"),
+                    peer("agy", "b", "@localOrchestrator-77", "@localWorker-08"), peer("agy", "c", "@localOrchestrator-09"),
+                    peer("agy", "e", "@unbekannt", "@localWorker-10")])
+        let lanes = model.displayedLanes()
+        func read(_ rows: [AgentSessionRow]) -> [String] {
+            let attached = model.attachedHelpers(in: rows)
+            return rows.map { row in
+                guard model.place(row).isHelper else { return [model.boardName(row), model.cardSubtitle(row)].compactMap(\.self).joined(separator: " ") }
+                let lead = model.lead(row, below: attached[row.stableID])
+                return [lead.mark, model.boardName(row), lead.whose].compactMap(\.self).joined(separator: " ")
+            }
+        }
+        guard lanes.map(\.lane) == [.claudeCode, .antigravity, .renamed], lanes.map({ read($0.rows) }) == [
+            ["@localOrchestrator-01 s1", "↳ @localWorker-04 for @stone"],
+            // Whoever gave the order may have ended, and a subagent is not to be seen.
+            ["@localOrchestrator-09 x", "↳ @localWorker-08 for @localOrchestrator-77", "◦ @localWorker-10"],
+            ["@river s2", "↳ @stone", "@maple ↳ for @localOrchestrator-01 · x"]
+        ] else {
+            throw CommandError.failure("The chats with a name of their own stand like this: \(lanes.map { read($0.rows) }).")
+        }
+        guard lanes.map({ model.messagePeers(in: $0.rows).map(\.messagingName) }) == [["localOrchestrator-01"], ["localOrchestrator-09"], ["river", "stone", "maple"]] else {
+            throw CommandError.failure("Message all writes to \(lanes.map { model.messagePeers(in: $0.rows).map(\.messagingName) }).")
         }
     }
 
@@ -1049,7 +1095,7 @@ enum MenuInteractionChecks {
         let panelModel = AgentsPanelModel(section: SessionsPreview.samples(now: now, telemetry: telemetry))
         var panelCopied: String?
         panelModel.copyText = { panelCopied = $0 }
-        panelModel.options.searchQuery = "helium-ref"
+        panelModel.options.searchQuery = "localworker-10"
         guard panelModel.displayedRows.count == 1,
               panelModel.displayedRows[0].gemini?.title == "Stale detached refactor" else {
             throw CommandError.failure("AgentsPanel search did not match the detached cold agent.")
@@ -1057,7 +1103,7 @@ enum MenuInteractionChecks {
         panelModel.copyAll()
         guard let copied = panelCopied,
               copied.contains("Background skill check"),
-              copied.contains("@example-6b") else {
+              copied.contains("@localOrchestrator-06") else {
             throw CommandError.failure("AgentsPanel Copy all did not export every agent regardless of search/filter.")
         }
     }
@@ -1674,7 +1720,7 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Missing row in transcript menu check.")
         }
         let lines = model.detailLines(row, width: 320).map(\.plain)
-        guard lines.contains("jsonl: 22222222….jsonl · +1 earlier · 1 subagent") else {
+        guard lines.contains("jsonl: 22222222….jsonl · +1 earlier") else {
             throw CommandError.failure("Compact transcript line missing on agent row: \(lines)")
         }
         let tip = model.copyText(for: row)

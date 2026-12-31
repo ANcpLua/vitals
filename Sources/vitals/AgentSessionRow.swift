@@ -7,10 +7,12 @@ extension AgentMailPeer {
     var displayFolder: String { (cwd as NSString).abbreviatingWithTildeInPath }
 }
 
-/// Platform columns for the multi-lane Agents board (in fixed left-to-right order).
+/// The columns of the Agents board, in fixed left-to-right order: one for each platform, and one for the chats of this
+/// Mac that Alexander named themselves, whatever they run on (2026-12-31).
 enum AgentPlatformLane: String, CaseIterable, Equatable, Hashable, Identifiable, Sendable {
     case claudeCode
     case antigravity
+    case renamed
     case claudeWeb
     case geminiWeb
 
@@ -20,6 +22,7 @@ enum AgentPlatformLane: String, CaseIterable, Equatable, Hashable, Identifiable,
         switch self {
         case .claudeCode: "Claude Code"
         case .antigravity: "agy"
+        case .renamed: "Renamed"
         case .claudeWeb: "claude.ai"
         case .geminiWeb: "gemini.google.com"
         }
@@ -29,6 +32,7 @@ enum AgentPlatformLane: String, CaseIterable, Equatable, Hashable, Identifiable,
         switch self {
         case .claudeCode: "terminal"
         case .antigravity: "sparkles"
+        case .renamed: "tag"
         case .claudeWeb: "cloud"
         case .geminiWeb: "globe"
         }
@@ -74,8 +78,9 @@ struct AgentSessionRow: Equatable, Identifiable {
 
     var id: String { stableID }
 
-    /// Which platform column this agent belongs to in the multi-lane Agents view.
+    /// Which column this agent belongs to. It stands in one only.
     var platformLane: AgentPlatformLane {
+        if peer?.isNamed == true { return .renamed }
         switch subject {
         case .claude:
             return .claudeCode

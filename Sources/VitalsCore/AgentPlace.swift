@@ -59,13 +59,18 @@ public enum AgentPlace: Equatable, Sendable {
     /// `@local-45`, `@localWorker-45` and `@localOrchestrator-45` are the same agent.
     public static func key(_ address: String) -> String {
         let name = AgentMailPeer.target(address).key
+        return number(name) ?? name
+    }
+
+    /// `local-45` for an address in lower case that is agent-mail's number for a chat, nil for a name.
+    static func number(_ name: String) -> String? {
         // By hand: every drawing of the board asks for each of an agent's names, and as a regular expression this was
         // 9 % of what the open menu used (2026-12-26).
         let place = name.prefix(5)
-        guard place == "local" || place == "cloud" else { return name }
+        guard place == "local" || place == "cloud" else { return nil }
         var rest = name.dropFirst(5)
         for role in ["worker", "orchestrator"] where rest.hasPrefix(role) { rest = rest.dropFirst(role.count); break }
-        guard rest.hasPrefix("-"), rest.count > 1, rest.dropFirst().utf8.allSatisfy({ (48...57).contains($0) }) else { return name }
+        guard rest.hasPrefix("-"), rest.count > 1, rest.dropFirst().utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
         return String(place + rest)
     }
 

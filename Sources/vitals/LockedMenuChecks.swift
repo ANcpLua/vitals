@@ -143,8 +143,8 @@ enum LockedMenuChecks {
             }
         }
 
-        // On a low screen, as the one of GitHub's runner with 674 points, the columns scroll and Quit stays in sight.
-        for height in [674.0, 700] {
+        // On a low screen the columns scroll and Quit stays in sight.
+        for height in [560.0, 640] {
             let low = Self.sample(lock: MenuLock(isLocked: true), screen: height)
             _ = low.window.previewImage()
             guard low.menu.items.contains(where: { $0.view is AgentsBoardScrollView }), low.window.frame.height <= height else {

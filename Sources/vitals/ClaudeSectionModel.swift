@@ -106,6 +106,8 @@ struct ClaudeSectionModel: Equatable {
     private var places: [String: AgentPlace] = [:]
     /// By row; the rows of the agents above it, nearest first.
     private var above: [String: [String]] = [:]
+    /// By row; the board's name of whoever gave it its work, for the agents that work for one that is known.
+    private var orderers: [String: String] = [:]
     /// False until agent-mail has answered once; until then nobody is known not to be in the mail list.
     var rosterRead = true
     let pendingQuestions: Set<String>
@@ -147,7 +149,13 @@ struct ClaudeSectionModel: Equatable {
         self.pendingQuestions = pendingQuestions
         self.hostedPeers = peers.filter { $0.harnessKind == .cloud }
         self.places = Dictionary(rows.map { ($0.stableID, placed($0)) }, uniquingKeysWith: { first, _ in first })
-        self.above = orderers()
+        findOrderers()
+        // A chat that Alexander named is a card of its own, unless it works for another one that they named: then it
+        // stands below that one, in the same column.
+        let named = Set(rows.filter { $0.platformLane == .renamed }.map(\.stableID))
+        for row in rows where named.contains(row.stableID) && place(row).isHelper && named.isDisjoint(with: above[row.stableID] ?? []) {
+            places[row.stableID] = .main(name: boardName(row))
+        }
     }
 
     /// The board's row for an address, or for an agent that is not on the board one with what agent-mail says of it.
@@ -210,30 +218,16 @@ struct ClaudeSectionModel: Equatable {
         }
     }
 
-    /// What runs inside an agent, without an address of its own: how many, never a name.
-    func subagentLine(_ row: AgentSessionRow) -> String? {
-        let working: [Bool]
-        switch row.subject {
-        case .claude(let session, _):
-            working = (caches[session.pid]?.subagents ?? []).map { now.timeIntervalSince($0.lastRequestAt) < Self.subagentQuiet }
-        case .antigravity(let gemini, _):
-            working = gemini.subagents.compactMap { child in
-                guard let modified = child.modifiedAt, now.timeIntervalSince(modified) < PromptCacheScanner.subagentWindow else { return nil }
-                return now.timeIntervalSince(modified) < Self.subagentQuiet
-            }
-        default:
-            return nil
-        }
-        guard !working.isEmpty else { return nil }
-        let busy = working.filter { $0 }.count
-        return "↳ \(working.count) \(working.count == 1 ? "subagent" : "subagents") · " + (busy > 0 ? "▶ \(busy) working" : "✓ done")
+    /// How a helper's line begins: `↳` for work that somebody gave it, and `◦` when nobody knows who. Whose work it is
+    /// stands behind its name, unless that agent is the one right above.
+    /// - Parameter main: The name of the agent whose helpers these are, nil in a column without it.
+    func lead(_ row: AgentSessionRow, below main: String?) -> (mark: String, whose: String?) {
+        guard let orderer = orderers[row.stableID] else { return (main == nil ? "◦" : "↳", nil) }
+        return ("↳", orderer == main ? nil : "for \(orderer)")
     }
 
-    /// A subagent that asked its model nothing for this long is taken for done.
-    static let subagentQuiet: TimeInterval = 90
-
-    /// For each row the rows above it, nearest first: agent-mail's word, then the agent that started it.
-    private func orderers() -> [String: [String]] {
+    /// Fills in for each row the rows above it, nearest first: agent-mail's word, then the agent that started it.
+    private mutating func findOrderers() {
         var addresses: [String: String] = [:], others: [String: String] = [:], processes: [Int32: String] = [:]
         for row in rows {
             if let pid = ownPID(row) { processes[pid] = row.stableID }
@@ -241,15 +235,25 @@ struct ClaudeSectionModel: Equatable {
             for name in [peer.messagingName, peer.name] { addresses[AgentPlace.key(name)] = row.stableID }
             for name in peer.aliases { others[AgentPlace.key(name)] = row.stableID }
         }
-        return rows.reduce(into: [:]) { result, row in
-            let named = (AgentPlace.orderers(row.peer?.chain ?? []) + [row.peer?.reportTo].compactMap { $0 }).compactMap { name in
-                let key = AgentPlace.key(name)
-                return addresses[key] ?? others[key]
+        func found(_ name: String) -> String? {
+            let key = AgentPlace.key(name)
+            return addresses[key] ?? others[key]
+        }
+        func name(_ id: String) -> String? {
+            switch places[id] {
+            case .main(let name), .helper(let name): name
+            case .unlisted, nil: nil
             }
+        }
+        for row in rows {
+            let names = AgentPlace.orderers(row.peer?.chain ?? []) + [row.peer?.reportTo].compactMap { $0 }
             var starter: String?
             if let pid = ownPID(row), case .agent(let process) = starters[pid] { starter = processes[process] }
-            let found = (named + [starter].compactMap { $0 }).filter { $0 != row.stableID }
-            if !found.isEmpty { result[row.stableID] = found }
+            let rowsAbove = (names.compactMap(found) + [starter].compactMap { $0 }).filter { $0 != row.stableID }
+            if !rowsAbove.isEmpty { above[row.stableID] = rowsAbove }
+            guard place(row).isHelper else { continue }
+            // One that has ended has no row any more. agent-mail still knows its name.
+            orderers[row.stableID] = names.first.map { found($0).flatMap(name) ?? $0 } ?? starter.flatMap(name)
         }
     }
 
@@ -369,16 +373,16 @@ struct ClaudeSectionModel: Equatable {
         return AgentBoardOrder.arranged(rows, place: place, boss: { boss(of: $0, in: shown).flatMap { indices[$0] } })
     }
 
-    /// The helpers that stand below their own main agent in a list of rows. The others belong to an
-    /// agent of another column or to none here, and must not look like its neighbour's.
-    func attachedHelpers(in shown: [AgentSessionRow]) -> Set<String> {
+    /// The helpers that stand below their own main agent in a list of rows, each with that agent's name. The others
+    /// belong to an agent of another column or to none here, and must not look like its neighbour's.
+    func attachedHelpers(in shown: [AgentSessionRow]) -> [String: String] {
         let ids = Set(shown.map(\.stableID))
-        var main: String?
-        var attached: Set<String> = []
+        var main: (id: String, name: String)?
+        var attached: [String: String] = [:]
         for row in shown {
             switch place(row) {
-            case .main: main = row.stableID
-            case .helper: if let main, boss(of: row, in: ids) == main { attached.insert(row.stableID) }
+            case .main(let name): main = (row.stableID, name)
+            case .helper: if let main, boss(of: row, in: ids) == main.id { attached[row.stableID] = main.name }
             case .unlisted: main = nil
             }
         }
@@ -391,7 +395,9 @@ struct ClaudeSectionModel: Equatable {
     }
 
     /// The small second line: what the chat is about, since its address alone does not tell one from another
-    /// (Alexander, 2026-12-24). A blocked turn says first what it waits for, and a hosted chat has only its mail.
+    /// (Alexander, 2026-12-24). A blocked turn says first what it waits for, a card that works for another agent then for
+    /// whom, and a hosted chat has only its mail. What runs inside an agent is not here: Alexander wants no subagents to see
+    /// (2026-12-31).
     /// - Parameter countsMail: False where **Read** beside it has the number.
     func cardSubtitle(_ row: AgentSessionRow, countsMail: Bool = true) -> String? {
         var parts: [String] = []
@@ -404,8 +410,8 @@ struct ClaudeSectionModel: Equatable {
         case .antigravity, .geminiWeb, .webChat, .hosted, .peerOnly:
             break
         }
+        if let orderer = orderers[row.stableID] { parts.append("↳ for \(orderer)") }
         if let title = chatTitle(row) { parts.append(title) }
-        if let subagents = subagentLine(row) { parts.append(subagents) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -574,7 +580,7 @@ struct ClaudeSectionModel: Equatable {
         var id: AgentPlatformLane { lane }
     }
 
-    /// Non-empty platform lanes in fixed left-to-right order: Claude Code, agy, claude.ai, gemini.google.com.
+    /// The columns that have somebody, in fixed left-to-right order: Claude Code, agy, Renamed, claude.ai, gemini.google.com.
     func displayedLanes(for options: AgentViewOptions = AgentViewOptions()) -> [AgentLaneGroup] {
         let visible = displayedRows(for: options)
         return AgentPlatformLane.allCases.compactMap { lane in
@@ -584,12 +590,14 @@ struct ClaudeSectionModel: Equatable {
     }
 
     /// Whom **Message all** and **Message everyone** write to: every agent with a card among these rows that agent-mail
-    /// takes mail for. Never one that works for another agent, whoever started it (Alexander, 2026-12-29).
+    /// takes mail for. Never one that works for another agent, whoever started it (Alexander, 2026-12-29), unless they
+    /// named it: their mail to all renamed agents is for each of those (2026-12-31).
     func messagePeers(in rows: [AgentSessionRow]) -> [AgentMailPeer] {
         let children = Set(self.rows.flatMap { $0.gemini?.subagents ?? [] }.map { $0.id.lowercased() })
         return rows.compactMap { row in
-            guard case .main = place(row), let peer = row.messagePeer, !children.contains(peer.session.lowercased()) else { return nil }
-            return peer
+            guard let peer = row.messagePeer, !children.contains(peer.session.lowercased()) else { return nil }
+            if case .main = place(row) { return peer }
+            return peer.isNamed ? peer : nil
         }
     }
 

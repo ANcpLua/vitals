@@ -116,8 +116,9 @@ enum SessionsPreview {
             session: "neon-web-7k2p", live: true, cwd: "",
             via: "gemini-web", lastCallAt: now.addingTimeInterval(-90)
         )
-        // Everyone is in the mail roster but `unlisted`. The background session reports
-        // to the first one, which also gave a worker its order, and the detached chats are helpers without one.
+        // Everyone is in the mail roster but `unlisted`. Three have a name that a person gave: the background session, which
+        // reports to the first one, one that nobody stands above, and the agy chat that works for that one. A number is
+        // what agent-mail calls the others, and the first one gave two of them an order, one on agy.
         let unlisted = session(41_007, "Sort the example files", home + "/RiderProjects/example", .idle, hours: 0.02)
         let helper = session(41_008, "Another title", home + "/RiderProjects/vitals", .busy, hours: 0.5)
         func peer(_ session: String, _ address: String, _ harness: String = "claude", reportTo: String? = nil, chain: [String] = []) -> AgentMailPeer {
@@ -126,9 +127,11 @@ enum SessionsPreview {
         }
         let localPeers = [
             peer(warm.sessionId, "localOrchestrator-01", chain: ["@localOrchestrator-01"]), peer(waiting.sessionId, "nightly-analyzer", reportTo: "@localOrchestrator-01"),
-            peer(expiring.sessionId, "RefTrace-21"), peer(cold.sessionId, "example-6b"), peer(failing.sessionId, "example-build"),
-            peer(helper.sessionId, "localWorker-02", chain: ["@localOrchestrator-01", "@localWorker-02"]), peer(neon.sessionId, "neon-review", "agy"),
-            peer(detachedWarm.sessionId, "neon-skill-check", "agy"), peer(detachedCold.sessionId, "helium-refactor", "agy")
+            peer(expiring.sessionId, "localOrchestrator-21", chain: ["@localOrchestrator-21"]), peer(cold.sessionId, "localOrchestrator-06", chain: ["@localOrchestrator-06"]),
+            peer(failing.sessionId, "example-build", chain: ["@example-build"]),
+            peer(helper.sessionId, "localWorker-02", chain: ["@localOrchestrator-01", "@localWorker-02"]), peer(neon.sessionId, "localOrchestrator-08", "agy", chain: ["@localOrchestrator-08"]),
+            peer(detachedWarm.sessionId, "neon-skill-check", "agy", chain: ["@example-build", "@neon-skill-check"]),
+            peer(detachedCold.sessionId, "localWorker-10", "agy", chain: ["@localOrchestrator-01", "@localWorker-10"])
         ]
         let pr = BoundPullRequest(number: 700, repo: "example-org/example", branch: "bugfix/example-branch", baseRef: "develop")
         let sampleGeminiUsage = GeminiUsageSnapshot(

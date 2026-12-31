@@ -309,7 +309,7 @@ final class ClaudeSectionView: NSView {
 
         messageEveryoneButton.accentTone = .coral
         messageEveryoneButton.isActive = true
-        messageEveryoneButton.toolTip = "Write to every agent with a card here, in all columns. No subagent gets it"
+        messageEveryoneButton.toolTip = "Write to every agent with a card here, in all columns, and to every chat you named. No subagent gets it"
         messageEveryoneButton.onClick = { [weak self] in
             guard let self else { return }
             self.onMessageAll?(self.model.messagePeers(in: self.model.displayedRows(for: self.viewOptions)))
@@ -588,15 +588,15 @@ final class ClaudeSectionView: NSView {
     }
 
     private func makeBoardView(lanes: [ClaudeSectionModel.AgentLaneGroup], width: CGFloat) -> AgentsBoardView {
-        let board = AgentsBoardView(width: width, lanes: lanes, model: model) { [weak self] row, columnWidth, attached in
+        let board = AgentsBoardView(width: width, lanes: lanes, model: model) { [weak self] row, columnWidth, main in
             guard let self else { return AgentCardView(width: columnWidth) }
-            return self.makeCardView(for: row, width: columnWidth, attached: attached)
+            return self.makeCardView(for: row, width: columnWidth, below: main)
         }
         for column in board.columns { column.onMessageAll = { [weak self] peers in self?.onMessageAll?(peers) } }
         return board
     }
 
-    private func makeCardView(for row: AgentSessionRow, width: CGFloat, attached: Bool) -> AgentCardView {
+    private func makeCardView(for row: AgentSessionRow, width: CGFloat, below main: String?) -> AgentCardView {
         let expanded = viewOptions.isExpanded(row.stableID)
         let card = AgentCardView(width: width)
         card.copyText = { [weak self] text in self?.copyText(text) }
@@ -626,7 +626,7 @@ final class ClaudeSectionView: NSView {
             self.copyText(AgySessionExit.resumeCommand(gemini))
             self.endAgySession(gemini, finished)
         }
-        card.update(row, model: model, expanded: expanded, attached: attached, reading: viewOptions.readings[row.stableID])
+        card.update(row, model: model, expanded: expanded, below: main, reading: viewOptions.readings[row.stableID])
         return card
     }
 
@@ -760,8 +760,8 @@ final class AgentsBoardScrollView: NSScrollView {
     }
 }
 
-/// Multi-lane horizontal board grouping agents into side-by-side platform columns
-/// (`Claude Code`, `agy`, `claude.ai`, `gemini.google.com`).
+/// Multi-lane horizontal board grouping agents into side-by-side columns
+/// (`Claude Code`, `agy`, `Renamed`, `claude.ai`, `gemini.google.com`).
 @MainActor
 final class AgentsBoardView: NSView {
     private static let outerHorizontalInset: CGFloat = 12
@@ -775,7 +775,7 @@ final class AgentsBoardView: NSView {
         width: CGFloat,
         lanes: [ClaudeSectionModel.AgentLaneGroup],
         model: ClaudeSectionModel,
-        makeCard: (AgentSessionRow, CGFloat, Bool) -> AgentCardView
+        makeCard: (AgentSessionRow, CGFloat, String?) -> AgentCardView
     ) {
         let gap: CGFloat = lanes.count >= 4 ? 8 : 10
         self.columnGap = gap
@@ -784,7 +784,7 @@ final class AgentsBoardView: NSView {
 
         let builtColumns = lanes.map { group -> AgentLaneColumnView in
             let attached = model.attachedHelpers(in: group.rows)
-            let cards = group.rows.map { makeCard($0, colW, attached.contains($0.stableID)) }
+            let cards = group.rows.map { makeCard($0, colW, attached[$0.stableID]) }
             let column = AgentLaneColumnView(lane: group.lane, cards: cards, width: colW, activityDotColor: Self.accent(group, model: model))
             column.recipients = model.messagePeers(in: group.rows)
             return column
@@ -819,7 +819,7 @@ final class AgentsBoardView: NSView {
             let attached = model.attachedHelpers(in: group.rows)
             for (card, row) in zip(column.cards, group.rows) {
                 let height = card.frame.height
-                card.update(row, model: model, expanded: options.isExpanded(row.stableID), attached: attached.contains(row.stableID),
+                card.update(row, model: model, expanded: options.isExpanded(row.stableID), below: attached[row.stableID],
                             reading: options.readings[row.stableID])
                 guard card.frame.height == height else { return false }
             }
@@ -843,7 +843,7 @@ final class AgentsBoardView: NSView {
     }
 }
 
-/// One vertical platform column (`Claude Code`, `agy`, `claude.ai`, `gemini.google.com`) holding its own card stack.
+/// One vertical column (`AgentPlatformLane`) holding its own card stack.
 @MainActor
 final class AgentLaneColumnView: NSView {
     private static let headerHeight: CGFloat = 28
@@ -908,7 +908,8 @@ final class AgentLaneColumnView: NSView {
         addSubview(titleLabel)
         addSubview(activityDot)
         messageAllButton.isHidden = true
-        messageAllButton.toolTip = "Write to every agent with a card in this column. No subagent gets it"
+        messageAllButton.toolTip = lane == .renamed ? "Write to every chat here that you named, and to nobody else"
+            : "Write to every agent with a card in this column. No subagent gets it"
         messageAllButton.setAccessibilityLabel("Message all in \(lane.title)")
         messageAllButton.onClick = { [weak self] in
             guard let self else { return }
@@ -1022,7 +1023,7 @@ final class AgentCardView: NSView {
     /// What a closed card shows, as it was last drawn.
     private struct Look: Equatable {
         let name: String, title: String?, subtitle: String?, harness: String, workspace: String?
-        let place: AgentPlace, attached: Bool
+        let place: AgentPlace, below: String?, whose: String?
         let turn: ClaudeSessionsSnapshot.Turn, state: String
         let context: String, contextTone: AgentTone
         /// The gauge moves in steps of a point, not with every second.
@@ -1364,7 +1365,7 @@ final class AgentCardView: NSView {
 
     private var chevronPointsDown: Bool?
 
-    private func look(_ row: AgentSessionRow, model: ClaudeSectionModel, status: AgentRowStatus, attached: Bool) -> Look {
+    private func look(_ row: AgentSessionRow, model: ClaudeSectionModel, status: AgentRowStatus, below main: String?) -> Look {
         let context = model.compactContext(row)
         var chip = model.compactCacheChip(row)
         if let shown = chip, case .gauge(let share) = shown.kind {
@@ -1372,7 +1373,7 @@ final class AgentCardView: NSView {
         }
         return Look(name: model.boardName(row), title: model.chatTitle(row), subtitle: model.cardSubtitle(row, countsMail: model.readable(row) == 0),
                     harness: row.harnessBadge,
-                    workspace: row.shortWorkspace, place: model.place(row), attached: attached, turn: status.turn, state: status.boardText,
+                    workspace: row.shortWorkspace, place: model.place(row), below: main, whose: model.lead(row, below: main).whose, turn: status.turn, state: status.boardText,
                     context: context.text, contextTone: context.tone, chip: chip, detached: row.isDetachedSurface ? model.isDetachedCold(row) : nil,
                     alert: model.cardAlert(row), dimmed: isDimmed(row, model: model), contrast: Palette.increaseContrast,
                     message: row.messagePeer?.messagingName, readable: model.readable(row), width: frame.width)
@@ -1383,9 +1384,9 @@ final class AgentCardView: NSView {
         return true
     }
 
-    /// - Parameter attached: A helper that stands below its own main agent.
+    /// - Parameter main: The name of the main agent that a helper stands below.
     /// - Parameter reading: What **Read** shows among the details of an open card.
-    func update(_ row: AgentSessionRow, model: ClaudeSectionModel, expanded: Bool, attached: Bool = false, reading: AgentReading? = nil) {
+    func update(_ row: AgentSessionRow, model: ClaudeSectionModel, expanded: Bool, below main: String? = nil, reading: AgentReading? = nil) {
         self.row = row
         self.rowID = row.stableID
         self.place = model.place(row)
@@ -1398,7 +1399,7 @@ final class AgentCardView: NSView {
         let turn = status.turn
         // A reading changes one or two agents; the other cards look as before and keep their layers. An open one is
         // always filled again, because its details count seconds.
-        let now = expanded ? nil : look(row, model: model, status: status, attached: attached)
+        let now = expanded ? nil : look(row, model: model, status: status, below: main)
         if let now, now == look { return }
         look = now
         drawings += 1
@@ -1415,14 +1416,16 @@ final class AgentCardView: NSView {
             : accentColor.cgColor
 
         let helper = place.isHelper
-        nameLabel.stringValue = (helper ? (attached ? "↳ " : "◦ ") : "") + model.boardName(row)
+        let lead = model.lead(row, below: main)
+        nameLabel.stringValue = (helper ? lead.mark + " " : "") + model.boardName(row)
         nameLabel.font = NSFont.systemFont(ofSize: helper ? 11 : 12.5, weight: helper ? .medium : .semibold)
         nameLabel.textColor = place == .unlisted ? Palette.secondary : helper ? Palette.primary.withAlphaComponent(0.85) : Palette.primary
-        if helper, let title = model.chatTitle(row) {
+        let beside = [lead.whose, model.chatTitle(row)].compactMap(\.self)
+        if helper, !beside.isEmpty {
             let oneLine = NSMutableParagraphStyle()
             oneLine.lineBreakMode = .byTruncatingTail
             let line = NSMutableAttributedString(string: nameLabel.stringValue, attributes: [.font: nameLabel.font as Any, .foregroundColor: nameLabel.textColor as Any])
-            line.append(NSAttributedString(string: "  " + title, attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: Palette.secondary]))
+            line.append(NSAttributedString(string: "  " + beside.joined(separator: " · "), attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: Palette.secondary]))
             line.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: line.length))
             nameLabel.attributedStringValue = line
         }
@@ -1586,7 +1589,7 @@ final class AgentCardView: NSView {
         hideButton.isHidden = !expanded || row.shadowKey == nil
         hideButton.toolTip = "Takes this chat off the list. The chat goes on, and + adds it again"
 
-        setAccessibilityLabel(helper ? "Helper \(model.boardName(row))" : model.boardName(row))
+        setAccessibilityLabel(helper ? ["Helper", model.boardName(row), lead.whose].compactMap(\.self).joined(separator: " ") : model.boardName(row))
         setAccessibilityRole(.button)
         setAccessibilityHelp("Press to expand or collapse agent details")
         setAccessibilityExpanded(expanded)

@@ -31,13 +31,16 @@ public struct AgentMailRecipientFilter: Equatable, Sendable {
     public var skipQuiet: Bool
     /// Web and cloud chats, all of them (Alexander, 2026-12-29: 24 of them stood in the list).
     public var skipWeb: Bool
+    /// Every chat that Alexander did not name (2026-12-31, "message only renamed agents ignore rest").
+    public var onlyNamed: Bool
     /// The agents Alexander chose to write to, by their original addresses: no filter leaves them out.
     public var chosen: Set<String>
 
-    public init(skipSubagents: Bool = true, skipQuiet: Bool = true, skipWeb: Bool = false, chosen: Set<String> = []) {
+    public init(skipSubagents: Bool = true, skipQuiet: Bool = true, skipWeb: Bool = false, onlyNamed: Bool = false, chosen: Set<String> = []) {
         self.skipSubagents = skipSubagents
         self.skipQuiet = skipQuiet
         self.skipWeb = skipWeb
+        self.onlyNamed = onlyNamed
         self.chosen = chosen
     }
 }
@@ -166,12 +169,14 @@ public enum AgentMailRecipients {
     /// 90 minutes after its last call, got nothing of a message to all).
     ///
     /// Left out, with the reason: a reachable agent that a filter drops, and one that can't be reached although it
-    /// showed activity within the hour and has not ended. Agents that ended are left out without a word.
+    /// showed activity within the hour and has not ended. Agents that ended are left out without a word, and so is whoever
+    /// `skipWeb` and `onlyNamed` drop: a list of them is what those two spare.
     public static func audience(_ peers: [AgentMailPeer], activity: AgentMailActivity,
                                 filter: AgentMailRecipientFilter, now: Date) -> AgentMailAudience {
         var members: [AgentMailAudience.Member] = []
         var leftOut: [AgentMailAudience.LeftOut] = []
         for peer in peers where !peer.name.isEmpty && peer.name != "human" {
+            if filter.onlyNamed, !peer.isNamed, !filter.chosen.contains(peer.name) { continue }
             let reach = AgentMailReach(peer)
             let last = activity.lastActive(peer)
             let recent = last.map { now.timeIntervalSince($0) < AgentMailRecipientFilter.quietLimit }
@@ -185,7 +190,7 @@ public enum AgentMailRecipients {
             if filter.chosen.contains(peer.name) {
                 members.append(.init(peer: peer, reach: reach))
             } else if filter.skipWeb, reach == .hosted {
-                continue    // Hidden without a word: a list of them is what the filter spares.
+                continue
             } else if filter.skipSubagents, activity.isSubagent(peer) {
                 leftOut.append(.init(peer: peer, why: .subagent))
             } else if filter.skipQuiet, reach != .hosted, !(recent ?? peer.live) {
