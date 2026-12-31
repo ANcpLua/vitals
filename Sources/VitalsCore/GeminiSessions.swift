@@ -20,8 +20,6 @@ public struct ImplicitCache: Equatable, Sendable {
     public let requests: Int
     /// Requests that paid most of the prompt again instead of reading it.
     public let misses: Int
-    /// Input tokens those misses paid in full.
-    public let missRepaidTokens: Int
     public let lastMissAt: Date?
     /// Cache reads over all prompt tokens, 0...1.
     public let hitRatio: Double
@@ -29,8 +27,6 @@ public struct ImplicitCache: Equatable, Sendable {
     public let recacheTokens: Int
     /// Auto-compaction checkpoints (`CHECKPOINT`) observed in the transcript, kept separate from eviction misses.
     public let compactions: Int
-    /// Cache read share of the most recent model step, 0...1.
-    public let lastHitRatio: Double?
     /// True when the most recent model step itself was an eviction miss.
     public let lastRequestMissed: Bool
 
@@ -46,18 +42,16 @@ public struct ImplicitCache: Equatable, Sendable {
     public static let freshWindow: TimeInterval = 5 * 60
     public static let coldThreshold: TimeInterval = 90 * 60
 
-    public init(lastRequestAt: Date, requests: Int, misses: Int = 0, missRepaidTokens: Int = 0,
-                lastMissAt: Date? = nil, hitRatio: Double, recacheTokens: Int,
-                compactions: Int = 0, lastHitRatio: Double? = nil, lastRequestMissed: Bool = false) {
+    public init(lastRequestAt: Date, requests: Int, misses: Int = 0, lastMissAt: Date? = nil,
+                hitRatio: Double, recacheTokens: Int,
+                compactions: Int = 0, lastRequestMissed: Bool = false) {
         self.lastRequestAt = lastRequestAt
         self.requests = requests
         self.misses = misses
-        self.missRepaidTokens = missRepaidTokens
         self.lastMissAt = lastMissAt
         self.hitRatio = hitRatio
         self.recacheTokens = recacheTokens
         self.compactions = compactions
-        self.lastHitRatio = lastHitRatio
         self.lastRequestMissed = lastRequestMissed
     }
 
@@ -245,7 +239,7 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
         return TokenFormat.shortContext(tokens, window: contextWindow ?? 0)
     }
 
-    /// The calls and the context, like `×6 · 180k (35%) ctx`, as on Claude rows.
+    /// The calls and the context, like `×6 · 180k (35%) ctx`.
     public var shortBurn: String {
         [recentCalls > 0 ? "×\(recentCalls)" : "", contextText].filter { !$0.isEmpty }.joined(separator: " · ")
     }

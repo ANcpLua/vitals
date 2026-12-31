@@ -498,21 +498,15 @@ private struct SessionFiles {
         promptCache: (TranscriptFile, Bool) -> PromptCache?
     ) -> SessionCache {
         let mainCache = main.flatMap { promptCache($0, false) }
-        var recent: [(child: Child, cache: PromptCache)] = []
-        for child in children where child.directSubagent
-            && now.timeIntervalSince(child.file.revision.modified) < PromptCacheScanner.subagentWindow {
-            if let cache = promptCache(child.file, true) {
-                recent.append((child, cache))
-            }
-        }
-        recent.sort { $0.cache.lastRequestAt > $1.cache.lastRequestAt }
-        let subagents = recent.prefix(PromptCacheScanner.maxSubagents).map { child, cache in
-            SubagentCache(id: child.id, label: child.label, cache: cache, path: child.file.url.path)
-        }
+        let subagents = children
+            .filter { $0.directSubagent && now.timeIntervalSince($0.file.revision.modified) < PromptCacheScanner.subagentWindow }
+            .compactMap { promptCache($0.file, true) }
+            .sorted { $0.lastRequestAt > $1.lastRequestAt }
+            .prefix(PromptCacheScanner.maxSubagents)
         let instructions = PromptCacheScanner.instructionFiles(home: home, cwd: session.cwd, agentsFiles: agentsFiles)
         let hint = PromptCacheText.hint(mainCache, runningVersion: session.version,
                                         instructionsEdited: PromptCacheScanner.edited(instructions, after: session.startedAt), now: now)
-        return SessionCache(main: mainCache, subagents: subagents, hint: hint)
+        return SessionCache(main: mainCache, subagents: Array(subagents), hint: hint)
     }
 
     func observation(for session: ClaudeSession, burn: SessionBurn, now: Date) -> AgentTranscriptObservation {

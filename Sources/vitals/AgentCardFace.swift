@@ -14,13 +14,12 @@ extension ClaudeSessionsSnapshot.Turn {
     }
 }
 
-/// An agent as a card: its state as a bar and a word, its name, what the chat is about, and what it runs on. The
-/// Agents window and the recipients in Message agents draw the same one, so an agent looks the same in both. Each
-/// puts its own controls into it. The menu draws its cards in AppKit (`AgentCardView`) from the same model.
+/// An agent as a card in the Agents window: its state as a bar and a word, its name, what the chat is about, and
+/// what it runs on. The menu draws its cards in AppKit (`AgentCardView`) from the same model.
 struct AgentCardFace<Leading: View, BeforeState: View, AfterState: View, BesideTitle: View, Details: View>: View {
     let row: AgentSessionRow
     let model: ClaudeSectionModel
-    /// Under the pointer, or ticked.
+    /// Under the pointer.
     var raised = false
     var open = false
     @ViewBuilder var leading: Leading

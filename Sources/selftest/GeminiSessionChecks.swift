@@ -486,7 +486,7 @@ private func checkAgyTranscriptParsing() {
     {"step_index":6,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:59:30Z","model":"gemini-4-neon-xhigh","input_tokens":900,"cache_read_tokens":20000,"output_tokens":50}
     """
     guard let missed = GeminiSessionParser.parseAgyTranscript(missLog, now: now).cache,
-          missed.requests == 5, missed.misses == 1, missed.missRepaidTokens == 101_000,
+          missed.requests == 5, missed.misses == 1,
           missed.compactions == 0, !missed.lastRequestMissed,
           missed.lastMissAt == GeminiSessionParser.parseTimestamp("2026-12-04T09:58:30Z"),
           missed.lastRequestAt == GeminiSessionParser.parseTimestamp("2026-12-04T09:59:30Z"),
@@ -505,7 +505,7 @@ private func checkAgyTranscriptParsing() {
     """
     guard let compacted = GeminiSessionParser.parseAgyTranscript(compactLog, now: now).cache,
           compacted.compactions == 1, compacted.misses == 1, compacted.lastRequestMissed,
-          compacted.missRepaidTokens == 32_000, compacted.lastHitRatio == 0.0 else {
+          compacted.lastMissAt == GeminiSessionParser.parseTimestamp("2026-12-04T09:53:00Z") else {
         fail("CHECKPOINT / model-switch / eviction miss separation failed: \(String(describing: GeminiSessionParser.parseAgyTranscript(compactLog, now: now).cache))")
     }
     // Until the first answer after a compaction the size before it is no longer shown, as it stood for minutes.

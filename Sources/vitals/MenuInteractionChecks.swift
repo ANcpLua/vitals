@@ -1188,8 +1188,7 @@ enum MenuInteractionChecks {
               model.rows[1].primary(title: nil) == sessions[1].name,
               model.status(model.rows[1]).turn == .needsYou,
               model.status(model.rows[2]).turn == .asksYou,
-              sample.caches[sessions[0].pid]?.subagents.contains(where: { $0.label == "Explore desktop store" }) == true,
-              !model.detailLines(first, width: 320).contains(where: { $0.plain.contains("Explore desktop store") }) else {
+              sample.caches[sessions[0].pid]?.subagents.count == 1 else {
             throw CommandError.failure("Agent identity, question or main-thread cache disagrees across menu surfaces.")
         }
 
@@ -1298,7 +1297,7 @@ enum MenuInteractionChecks {
             lastContext: 180_000,
             averageContext: 180_000,
             cache: ImplicitCache(lastRequestAt: now.addingTimeInterval(-22 * 60), requests: 10, misses: 1,
-                                 missRepaidTokens: 170_000, hitRatio: 0.91, recacheTokens: 180_000)
+                                 hitRatio: 0.91, recacheTokens: 180_000)
         )
         let webSession = GeminiSession(
             environment: .geminiApp,

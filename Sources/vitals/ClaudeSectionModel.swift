@@ -215,7 +215,7 @@ struct ClaudeSectionModel: Equatable {
         let working: [Bool]
         switch row.subject {
         case .claude(let session, _):
-            working = (caches[session.pid]?.subagents ?? []).map { now.timeIntervalSince($0.cache.lastRequestAt) < Self.subagentQuiet }
+            working = (caches[session.pid]?.subagents ?? []).map { now.timeIntervalSince($0.lastRequestAt) < Self.subagentQuiet }
         case .antigravity(let gemini, _):
             working = gemini.subagents.compactMap { child in
                 guard let modified = child.modifiedAt, now.timeIntervalSince(modified) < PromptCacheScanner.subagentWindow else { return nil }

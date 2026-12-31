@@ -50,12 +50,10 @@ extension GeminiSessionParser {
         private var totalCacheRead: Int
         private var lastRequestAt: Date?
         private var cacheMisses: Int
-        private var missRepaidTokens: Int
         private var lastMissAt: Date?
         private var compactions: Int
         private var pendingCompaction: Bool
         private var previousUsageModel: String?
-        private var lastHitRatio: Double?
         private var lastRequestMissed: Bool
         private var plannerCalls: [PlannerCall]
 
@@ -74,12 +72,10 @@ extension GeminiSessionParser {
             totalCacheRead: 0,
             lastRequestAt: nil,
             cacheMisses: 0,
-            missRepaidTokens: 0,
             lastMissAt: nil,
             compactions: 0,
             pendingCompaction: false,
             previousUsageModel: nil,
-            lastHitRatio: nil,
             lastRequestMissed: false,
             plannerCalls: []
         )
@@ -224,7 +220,6 @@ extension GeminiSessionParser {
                     // Reading less than half the prior context while paying at least `ImplicitCache.missFloor`
                     // fresh tokens indicates an implicit-cache eviction or prefix miss.
                     cacheMisses += 1
-                    missRepaidTokens += input
                     lastMissAt = createdAt ?? lastMissAt
                     lastRequestMissed = true
                 } else {
@@ -232,7 +227,6 @@ extension GeminiSessionParser {
                 }
                 if let createdAt { lastRequestAt = max(lastRequestAt ?? createdAt, createdAt) }
                 lastContext = promptTokens
-                lastHitRatio = Double(cacheRead) / Double(promptTokens)
                 if let model { previousUsageModel = model }
                 cacheRequests += 1
                 totalInput += input
@@ -275,10 +269,9 @@ extension GeminiSessionParser {
             let cache = lastRequestAt.flatMap { at -> ImplicitCache? in
                 guard denominator > 0, let lastContext else { return nil }
                 return ImplicitCache(
-                    lastRequestAt: at, requests: cacheRequests, misses: cacheMisses,
-                    missRepaidTokens: missRepaidTokens, lastMissAt: lastMissAt,
+                    lastRequestAt: at, requests: cacheRequests, misses: cacheMisses, lastMissAt: lastMissAt,
                     hitRatio: Double(totalCacheRead) / Double(denominator), recacheTokens: lastContext,
-                    compactions: compactions, lastHitRatio: lastHitRatio, lastRequestMissed: lastRequestMissed
+                    compactions: compactions, lastRequestMissed: lastRequestMissed
                 )
             }
             let activity: Date?

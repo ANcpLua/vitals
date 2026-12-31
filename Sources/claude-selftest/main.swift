@@ -580,7 +580,7 @@ do {
     ].joined(separator: "\n")
     let cache = PromptCacheParser.parse(transcript, subagent: false)
     expect(cache?.requests == 3 && cache?.ttl == 3_600 && cache?.ttlSource == .observed, "cache requests and ttl: \(String(describing: cache))")
-    expect(cache?.misses == 1 && cache?.lastMissCause == .expired && cache?.missRecacheTokens == 102_500, "expired miss: \(String(describing: cache))")
+    expect(cache?.misses == 1 && cache?.lastMissCause == .expired, "expired miss: \(String(describing: cache))")
     expect(cache?.recacheTokens == 102_502 && cache?.lastRequestAt == t0.addingTimeInterval(4_600), "recache tokens and last request")
     let switched = PromptCacheParser.parse([
         request("a", at: t0, read: 0, write: 80_000, oneHour: false),
@@ -597,14 +597,13 @@ do {
     // agy names no fixed TTL: show elapsed idle time + empirical warmth bands (fresh <5m, variable 5-90m,
     // likely cold >=90m) without a misleading countdown bar, keeping compactions separate from evictions.
     let implicitFresh = PromptCache(implicit: ImplicitCache(lastRequestAt: now.addingTimeInterval(-2 * 60), requests: 10, misses: 2,
-                                                            missRepaidTokens: 400_000, hitRatio: 0.96, recacheTokens: 392_000))
+                                                            hitRatio: 0.96, recacheTokens: 392_000))
     let implicitFreshMiss = PromptCache(implicit: ImplicitCache(lastRequestAt: now.addingTimeInterval(-30), requests: 10, misses: 3,
-                                                                missRepaidTokens: 500_000, hitRatio: 0.89, recacheTokens: 392_000,
-                                                                compactions: 1, lastHitRatio: 0.08, lastRequestMissed: true))
+                                                                hitRatio: 0.89, recacheTokens: 392_000,
+                                                                compactions: 1, lastRequestMissed: true))
     let implicit = PromptCache(implicit: ImplicitCache(lastRequestAt: now.addingTimeInterval(-22 * 60), requests: 10, misses: 2,
-                                                       missRepaidTokens: 400_000, hitRatio: 0.96, recacheTokens: 392_000,
-                                                       compactions: 1, lastHitRatio: 0.98))
-    expect(implicit.ttl == PromptCache.implicitWindow && implicit.ttlSource == .estimated && implicit.missRecacheTokens == 400_000,
+                                                       hitRatio: 0.96, recacheTokens: 392_000, compactions: 1))
+    expect(implicit.ttl == PromptCache.implicitWindow && implicit.ttlSource == .estimated && implicit.misses == 2,
            "implicit cache window: \(implicit)")
     expect(PromptCacheText.line(implicitFresh, now: now) == "cache ● 2m idle · hit 96% · misses 2",
            "implicit fresh line: \(PromptCacheText.line(implicitFresh, now: now))")
@@ -623,8 +622,6 @@ do {
     expect(PromptCacheText.hint(upgraded, runningVersion: "2.1.292", instructionsEdited: false, now: now) == "Claude Code upgrade: expect one full re-read", "pending upgrade hint")
     let smallCold = PromptCache(ttl: 300, lastRequestAt: now.addingTimeInterval(-900), requests: 2, hitRatio: 0.5, recacheTokens: 50_000, version: "2.1.291")
     expect(PromptCacheText.hint(smallCold, runningVersion: "2.1.292", instructionsEdited: false, now: now) == nil, "a cold cache gets no re-read hint")
-    let subagent = SubagentCache(id: "a", label: "Run tests", cache: PromptCache(ttl: 300, lastRequestAt: now.addingTimeInterval(-280), requests: 4, misses: 2, missRecacheTokens: 180_000, hitRatio: 0.4, recacheTokens: 92_000))
-    expect(PromptCacheText.subagentLine(subagent, now: now) == "↳ Run tests · ● ▓░░░░ 20s left · misses 2, re-paid 180k", "subagent line: \(PromptCacheText.subagentLine(subagent, now: now))")
 
     let config = CacheTTLConfig.parse(settings: Data(#"{"promptCacheTtl":"5m","env":{"CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL":"1h"}}"#.utf8), environment: ["CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"])
     expect(config == CacheTTLConfig(main: 3_600, subagent: 3_600), "ttl overrides: \(config)")
@@ -707,22 +704,23 @@ do {
     try Data(mainRequest.utf8).write(to: main)
     try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: main.path)
     let child = request("child", at: t0, read: 50, write: 0, sidechain: true)
+    let deepChild = request("child", at: t0, read: 60, write: 0, sidechain: true)
     let staleChild = request("stale", at: t0.addingTimeInterval(-3600), read: 50, write: 0, sidechain: true)
     for file in [direct, stale, deep] {
-        let payload = file == stale ? staleChild : child
+        let payload = file == stale ? staleChild : (file == deep ? deepChild : child)
         try Data(payload.utf8).write(to: file)
         let modified = file == stale ? t0.addingTimeInterval(-3600) : t0
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
     }
     let readBefore = SessionTranscriptScanner.bytesRead.withLock { $0 }
-    let recentFilesOnce = mainRequest.utf8.count + 2 * child.utf8.count
+    let recentFilesOnce = mainRequest.utf8.count + child.utf8.count + deepChild.utf8.count
     func bytesRead() -> Int { SessionTranscriptScanner.bytesRead.withLock { $0 } - readBefore }
     let scanner = SessionTranscriptScanner()
     let first = scanner.scan([session], autoFix: [:], home: home, now: t0)
     expect(first.burns.first?.counts.calls == 3 && first.burns.first?.lastContext == 12,
            "burn includes recent nested transcripts and takes context from the main session")
-    expect(first.caches[session.pid]?.subagents.map(\.id) == ["direct"]
-           && first.caches[session.pid]?.subagents.first?.label == "Run tests"
+    // 50 read and 2 paid: the direct one. The one below it read 60.
+    expect(first.caches[session.pid]?.subagents.map(\.recacheTokens) == [52]
            && Set((first.observations[session.pid]?.subagents ?? []).map(\.id)) == ["direct", "stale", "deep"]
            && bytesRead() == recentFilesOnce,
            "cache lists recent direct subagents, observation keeps stale subagents, and stale subagents read 0 bytes")
@@ -896,7 +894,6 @@ do {
     }
     expect(cache(300).expiresAt == asked.addingTimeInterval(300) && cache(3_600).expiresAt == asked.addingTimeInterval(3_600),
            "the countdown runs from the last request, one TTL long")
-    expect(PromptCacheText.ttl(300) == "5m" && PromptCacheText.ttl(3_600) == "1h", "TTL names")
     expect(CacheTTLConfig.seconds("5m") == 300 && CacheTTLConfig.seconds(" 1H ") == 3_600 && CacheTTLConfig.seconds("60") == nil
            && CacheTTLConfig.mainDefault == 3_600 && CacheTTLConfig.subagentDefault == 300,
            "TTL settings are 5m and 1h in seconds; a bare number is no setting")

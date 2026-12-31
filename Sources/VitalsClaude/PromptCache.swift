@@ -35,8 +35,6 @@ public struct PromptCache: Codable, Equatable, Sendable {
     public let requests: Int
     /// Requests that paid most of the prompt again instead of reading it.
     public let misses: Int
-    /// Tokens those misses wrote back into the cache.
-    public let missRecacheTokens: Int
     public let lastMissAt: Date?
     public let lastMissCause: MissCause?
     /// Cache reads over all prompt tokens, 0...1.
@@ -48,30 +46,26 @@ public struct PromptCache: Codable, Equatable, Sendable {
     public let version: String?
     /// Auto-compaction checkpoints (`CHECKPOINT`) for `agy` transcripts, separate from eviction misses.
     public let compactions: Int
-    /// Cache read share of the most recent model step (for `agy`), 0...1.
-    public let lastHitRatio: Double?
     /// True when the most recent model step itself missed the implicit cache (for `agy`).
     public let lastRequestMissed: Bool
 
     public init(
         ttl: TimeInterval, ttlSource: TTLSource = .observed, lastRequestAt: Date, requests: Int, misses: Int = 0,
-        missRecacheTokens: Int = 0, lastMissAt: Date? = nil, lastMissCause: MissCause? = nil,
+        lastMissAt: Date? = nil, lastMissCause: MissCause? = nil,
         hitRatio: Double, recacheTokens: Int, version: String? = nil,
-        compactions: Int = 0, lastHitRatio: Double? = nil, lastRequestMissed: Bool = false
+        compactions: Int = 0, lastRequestMissed: Bool = false
     ) {
         self.ttl = ttl
         self.ttlSource = ttlSource
         self.lastRequestAt = lastRequestAt
         self.requests = requests
         self.misses = misses
-        self.missRecacheTokens = missRecacheTokens
         self.lastMissAt = lastMissAt
         self.lastMissCause = lastMissCause
         self.hitRatio = hitRatio
         self.recacheTokens = recacheTokens
         self.version = version
         self.compactions = compactions
-        self.lastHitRatio = lastHitRatio
         self.lastRequestMissed = lastRequestMissed
     }
 
@@ -106,38 +100,22 @@ extension PromptCache {
     public init(implicit cache: ImplicitCache) {
         self.init(
             ttl: Self.implicitWindow, ttlSource: .estimated, lastRequestAt: cache.lastRequestAt,
-            requests: cache.requests, misses: cache.misses, missRecacheTokens: cache.missRepaidTokens,
-            lastMissAt: cache.lastMissAt, hitRatio: cache.hitRatio, recacheTokens: cache.recacheTokens,
-            compactions: cache.compactions, lastHitRatio: cache.lastHitRatio,
-            lastRequestMissed: cache.lastRequestMissed
+            requests: cache.requests, misses: cache.misses, lastMissAt: cache.lastMissAt,
+            hitRatio: cache.hitRatio, recacheTokens: cache.recacheTokens,
+            compactions: cache.compactions, lastRequestMissed: cache.lastRequestMissed
         )
-    }
-}
-
-/// A subagent transcript under `<session>/subagents`, labelled from its
-/// `.meta.json` description.
-public struct SubagentCache: Codable, Equatable, Sendable {
-    public let id: String
-    public let label: String
-    public let cache: PromptCache
-    public let path: String?
-
-    public init(id: String, label: String, cache: PromptCache, path: String? = nil) {
-        self.id = id
-        self.label = label
-        self.cache = cache
-        self.path = path
     }
 }
 
 public struct SessionCache: Codable, Equatable, Sendable {
     /// Nil until the session's first API response.
     public let main: PromptCache?
-    public let subagents: [SubagentCache]
+    /// Of its latest subagents, newest first.
+    public let subagents: [PromptCache]
     /// At most one, and only where it applies.
     public let hint: String?
 
-    public init(main: PromptCache?, subagents: [SubagentCache] = [], hint: String? = nil) {
+    public init(main: PromptCache?, subagents: [PromptCache] = [], hint: String? = nil) {
         self.main = main
         self.subagents = subagents
         self.hint = hint
@@ -226,7 +204,6 @@ public enum PromptCacheParser {
         let fallback = configured ?? (subagent ? CacheTTLConfig.subagentDefault : CacheTTLConfig.mainDefault)
         var ttl: TimeInterval?
         var misses = 0
-        var missTokens = 0
         var lastMissAt: Date?
         var lastMissCause: PromptCache.MissCause?
         var read = 0
@@ -238,7 +215,6 @@ public enum PromptCacheParser {
             if let previous, counts.cacheRead < previous.latest.counts.context / 2,
                counts.cacheWrite + counts.input >= missFloor {
                 misses += 1
-                missTokens += counts.cacheWrite
                 lastMissAt = request.at
                 lastMissCause = cause(request, after: previous, ttl: ttl ?? fallback)
             }
@@ -255,7 +231,6 @@ public enum PromptCacheParser {
             lastRequestAt: last.at,
             requests: requests.count,
             misses: misses,
-            missRecacheTokens: missTokens,
             lastMissAt: lastMissAt,
             lastMissCause: lastMissCause,
             hitRatio: total == 0 ? 0 : Double(read) / Double(total),
@@ -341,10 +316,6 @@ public enum PromptCacheText {
     /// A large cold session where Pro and Max offer resuming from a summary.
     public static let largeSession = 100_000
 
-    public static func ttl(_ seconds: TimeInterval) -> String {
-        seconds >= 3_600 ? "\(Int(seconds / 3_600))h" : "\(Int(seconds / 60))m"
-    }
-
     /// "912k": always in thousands.
     public static func kilo(_ tokens: Int) -> String {
         "\(max(1, Int((Double(tokens) / 1_000).rounded())))k"
@@ -403,17 +374,6 @@ public enum PromptCacheText {
         return "cache ○ cold"
             + " · next message re-caches \(kilo(cache.recacheTokens)) tokens"
             + (cache.lastMissCause.map { " · last miss: \($0.rawValue)" } ?? "")
-    }
-
-    /// "↳ Verify candidates · ● ▓▓░░░ 2m left · misses 1, re-paid 180k";
-    /// the misses only when there were some.
-    public static func subagentLine(_ subagent: SubagentCache, now: Date) -> String {
-        let cache = subagent.cache
-        let state = cache.isWarm(now: now)
-            ? "● \(bar(cache, now: now)) \(left(cache, now: now))"
-            : "○ cold · re-caches \(kilo(cache.recacheTokens))"
-        let misses = cache.misses == 0 ? "" : " · misses \(cache.misses), re-paid \(kilo(cache.missRecacheTokens))"
-        return "↳ \(subagent.label) · \(state)\(misses)"
     }
 
     /// One hint at most, in this order: a large cold session, a pending

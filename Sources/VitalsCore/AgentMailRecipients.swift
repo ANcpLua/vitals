@@ -1,8 +1,7 @@
 import Foundation
 
-/// What Vitals knows about the activity of agent-mail inboxes, keyed by their lowercased session
-/// or conversation ID: a Claude Code session's last API request, an agy chat's last transcript
-/// step, and the agy child conversations that run as subagents of another chat.
+/// When each agent-mail inbox was last active, and which agy conversations run as subagents of
+/// another chat, both by lowercased session or conversation ID. Pigeon fills it.
 public struct AgentMailActivity: Equatable, Sendable {
     /// Lowercased conversation IDs of agy subagents. Such a child registers its own inbox.
     public var subagentSessions: Set<String>

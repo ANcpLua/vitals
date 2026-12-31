@@ -62,10 +62,10 @@ enum SessionsPreview {
                           startedAt: now.addingTimeInterval(-hours * 3_600), updatedAt: now, version: "2.1.292",
                           waitingFor: waitingFor)
         }
-        func cache(ttl: TimeInterval, ago: TimeInterval, requests: Int, misses: Int = 0, repaid: Int = 0,
+        func cache(ttl: TimeInterval, ago: TimeInterval, requests: Int, misses: Int = 0,
                    cause: PromptCache.MissCause? = nil, hit: Double, prompt: Int) -> PromptCache {
             PromptCache(ttl: ttl, lastRequestAt: now.addingTimeInterval(-ago), requests: requests, misses: misses,
-                        missRecacheTokens: repaid, lastMissAt: misses > 0 ? now.addingTimeInterval(-ago - 900) : nil,
+                        lastMissAt: misses > 0 ? now.addingTimeInterval(-ago - 900) : nil,
                         lastMissCause: cause, hitRatio: hit, recacheTokens: prompt, version: "2.1.292")
         }
         let home = "/Users/example"
@@ -75,14 +75,13 @@ enum SessionsPreview {
         let expiring = session(41_002, "Rename the interfaces", home + "/RiderProjects/RefTrace", .idle, hours: 5)
         let cold = session(41_003, "Review notes", home + "/RiderProjects/example", .idle, hours: 16)
         let failing = session(41_004, "Migrate the build paths", home + "/RiderProjects/example", .idle, hours: 16)
-        let coldCache = cache(ttl: 3_600, ago: 3 * 3_600, requests: 212, misses: 2, repaid: 1_300_000, cause: .expired, hit: 0.94, prompt: 912_000)
+        let coldCache = cache(ttl: 3_600, ago: 3 * 3_600, requests: 212, misses: 2, cause: .expired, hit: 0.94, prompt: 912_000)
         let neon = GeminiSession(
             environment: .antigravity, sessionId: "0a1b2c3d-0000-4000-8000-000000000000", pid: 41_006,
             title: "Review today's commits", model: "gemini-4-neon-xhigh", status: .idle, cwd: home + "/RiderProjects/vitals",
             lastActiveAt: now.addingTimeInterval(-34 * 60), lastContext: 392_000,
             cache: ImplicitCache(lastRequestAt: now.addingTimeInterval(-34 * 60), requests: 185, misses: 3,
-                                 missRepaidTokens: 1_100_000, hitRatio: 0.96, recacheTokens: 392_000,
-                                 compactions: 1, lastHitRatio: 0.98)
+                                 hitRatio: 0.96, recacheTokens: 392_000, compactions: 1)
         )
         let detachedWarm = GeminiSession(
             environment: .antigravity, sessionId: "11111111-2222-4333-8444-555555555555", pid: 41_099,
@@ -154,13 +153,11 @@ enum SessionsPreview {
             caches: [
                 warm.pid: SessionCache(
                     main: cache(ttl: 3_600, ago: 22 * 60, requests: 48, hit: 0.91, prompt: 240_000),
-                    subagents: [SubagentCache(id: "a1", label: "Explore desktop store",
-                                              cache: cache(ttl: 300, ago: 170, requests: 12, hit: 0.84, prompt: 61_000))]
+                    subagents: [cache(ttl: 300, ago: 170, requests: 12, hit: 0.84, prompt: 61_000)]
                 ),
                 expiring.pid: SessionCache(
-                    main: cache(ttl: 3_600, ago: 52 * 60, requests: 30, misses: 1, repaid: 140_000, hit: 0.88, prompt: 180_000),
-                    subagents: [SubagentCache(id: "a2", label: "Run the test target",
-                                              cache: cache(ttl: 300, ago: 280, requests: 9, misses: 2, repaid: 180_000, cause: .expired, hit: 0.41, prompt: 92_000))]
+                    main: cache(ttl: 3_600, ago: 52 * 60, requests: 30, misses: 1, hit: 0.88, prompt: 180_000),
+                    subagents: [cache(ttl: 300, ago: 280, requests: 9, misses: 2, cause: .expired, hit: 0.41, prompt: 92_000)]
                 ),
                 cold.pid: SessionCache(main: coldCache, hint: PromptCacheText.hint(coldCache, runningVersion: "2.1.292", instructionsEdited: false, now: now)),
                 failing.pid: SessionCache(main: cache(ttl: 3_600, ago: 6 * 60, requests: 21, hit: 0.9, prompt: 150_000))
