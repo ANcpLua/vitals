@@ -2,11 +2,6 @@ import Foundation
 
 /// Pure parsers and classifiers for Antigravity (`agy`) and `gemini.google.com/app/<id>`.
 public enum GeminiSessionParser {
-    /// Matches ClaudeBurn's threshold rule so token labels stay consistent across the app.
-    public static func formatTokens(_ value: Double) -> String {
-        TokenFormat.count(value)
-    }
-
     public static func isNeonModel(_ model: String?) -> Bool {
         guard let model else { return false }
         return model.range(of: #"\bneon\b|[-_]neon(?:[-_]|$)"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -15,12 +10,6 @@ public enum GeminiSessionParser {
     public static func isHeliumModel(_ model: String?) -> Bool {
         guard let model else { return false }
         return model.range(of: #"\bhelium\b|[-_]helium(?:[-_]|$)"#, options: [.regularExpression, .caseInsensitive]) != nil
-    }
-
-    /// Models admitted for Antigravity (`agy`) agent-mail access: Gemini Neon and Gemini Helium.
-    /// Carbon, Hydrogen, Argon, and Claude-in-agy stay excluded.
-    public static func isAllowedAgyModel(_ model: String?) -> Bool {
-        isNeonModel(model) || isHeliumModel(model)
     }
 
     /// Formats `gemini-4-neon-xhigh` as `neon xhigh` and `gemini-helium-xhigh` as `helium xhigh`.

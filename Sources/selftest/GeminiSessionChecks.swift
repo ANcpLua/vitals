@@ -367,6 +367,7 @@ private func checkGeminiModelsAndAnnotations() {
           !GeminiSessionParser.isNeonModel("gemini-helium-xhigh"),
           !GeminiSessionParser.isNeonModel("claude-opus-5-5-high"),
           !GeminiSessionParser.isNeonModel("gemini-4-hydrogen-high"),
+          !GeminiSessionParser.isNeonModel("gemini-4-carbon-high"),
           !GeminiSessionParser.isNeonModel(nil) else {
         fail("Neon model detection misclassified a model name")
     }
@@ -379,15 +380,6 @@ private func checkGeminiModelsAndAnnotations() {
           !GeminiSessionParser.isHeliumModel("claude-opus-5-5-high"),
           !GeminiSessionParser.isHeliumModel(nil) else {
         fail("Helium model detection misclassified a model name")
-    }
-    guard GeminiSessionParser.isAllowedAgyModel("gemini-4-neon-xhigh"),
-          GeminiSessionParser.isAllowedAgyModel("gemini-helium-xhigh"),
-          GeminiSessionParser.isAllowedAgyModel("Gemini Helium (Low)"),
-          !GeminiSessionParser.isAllowedAgyModel("gemini-4-carbon-high"),
-          !GeminiSessionParser.isAllowedAgyModel("gemini-4-hydrogen-high"),
-          !GeminiSessionParser.isAllowedAgyModel("claude-opus-5-5-high"),
-          !GeminiSessionParser.isAllowedAgyModel(nil) else {
-        fail("Allowed agy model detection misclassified a model name")
     }
     guard GeminiSessionParser.displayModel("gemini-4-neon-xhigh") == "neon xhigh",
           GeminiSessionParser.displayModel("Gemini 4 Neon (High)") == "neon high",
@@ -433,13 +425,6 @@ private func checkGeminiModelsAndAnnotations() {
           !GeminiSessionParser.isNeonCloudPeer(claudeCloud),
           !GeminiSessionParser.isNeonCloudPeer(genericCloud) else {
         fail("hosted cloud peer classifier mislabeled a mailbox")
-    }
-
-    guard GeminiSessionParser.formatTokens(999_500) == "1.0M",
-          GeminiSessionParser.formatTokens(9_950) == "10k",
-          GeminiSessionParser.formatTokens(1_500) == "1.5k",
-          GeminiSessionParser.formatTokens(420) == "420" else {
-        fail("Gemini token unit threshold mismatch")
     }
 
     func neon(calls: Int = 0, last: Int? = nil, average: Int? = nil, model: String = "gemini-4-neon-xhigh") -> GeminiSession {
