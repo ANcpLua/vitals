@@ -261,7 +261,7 @@ enum MenuInteractionChecks {
         // The title stands in the second line of a card and nowhere in the first; other names never show.
         let foreign = ["Label of", "earlier-", "-example-", "Explore desktop"]
         let titles = ["@localOrchestrator-01": "Sessions view", "Not in the mail list": "Sort the example files",
-                      "@nightly-analyzer": "input needed · ↳ for @localOrchestrator-01 · Nightly analyzer run"]
+                      "@nightly-analyzer": "input needed · ↳ for @local-01 · Nightly analyzer run"]
         var heights: [String: Set<CGFloat>] = [:]
         let attached = model.attachedHelpers(in: rows)
         guard Set(rows.filter { attached[$0.stableID] != nil }.map(model.boardName)) == ["@localWorker-02", "@localWorker-10", "@neon-skill-check"] else {
@@ -562,8 +562,8 @@ enum MenuInteractionChecks {
         guard lanes.map(\.lane) == [.claudeCode, .antigravity, .renamed], lanes.map({ read($0.rows) }) == [
             ["@localOrchestrator-01 s1", "↳ @localWorker-04 for @stone"],
             // Whoever gave the order may have ended, and a subagent is not to be seen.
-            ["@localOrchestrator-09 x", "↳ @localWorker-08 for @localOrchestrator-77", "◦ @localWorker-10"],
-            ["@river s2", "↳ @stone", "@maple ↳ for @localOrchestrator-01 · x"]
+            ["@localOrchestrator-09 x", "↳ @localWorker-08 for @local-77", "◦ @localWorker-10"],
+            ["@river s2", "↳ @stone", "@maple ↳ for @local-01 · x"]
         ] else {
             throw CommandError.failure("The chats with a name of their own stand like this: \(lanes.map { read($0.rows) }).")
         }

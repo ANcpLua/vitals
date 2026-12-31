@@ -62,6 +62,12 @@ public enum AgentPlace: Equatable, Sendable {
         return number(name) ?? name
     }
 
+    /// `@local-45` for `@localOrchestrator-45`, which agent-mail takes as well, and a name as it is. For a line that would
+    /// lose the number at its end.
+    public static func short(_ address: String) -> String {
+        number(AgentMailPeer.target(address).key).map { "@" + $0 } ?? address
+    }
+
     /// `local-45` for an address in lower case that is agent-mail's number for a chat, nil for a name.
     static func number(_ name: String) -> String? {
         // By hand: every drawing of the board asks for each of an agent's names, and as a regular expression this was

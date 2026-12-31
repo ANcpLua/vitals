@@ -223,7 +223,7 @@ struct ClaudeSectionModel: Equatable {
     /// - Parameter main: The name of the agent whose helpers these are, nil in a column without it.
     func lead(_ row: AgentSessionRow, below main: String?) -> (mark: String, whose: String?) {
         guard let orderer = orderers[row.stableID] else { return (main == nil ? "◦" : "↳", nil) }
-        return ("↳", orderer == main ? nil : "for \(orderer)")
+        return ("↳", orderer == main ? nil : "for \(AgentPlace.short(orderer))")
     }
 
     /// Fills in for each row the rows above it, nearest first: agent-mail's word, then the agent that started it.
@@ -410,7 +410,7 @@ struct ClaudeSectionModel: Equatable {
         case .antigravity, .geminiWeb, .webChat, .hosted, .peerOnly:
             break
         }
-        if let orderer = orderers[row.stableID] { parts.append("↳ for \(orderer)") }
+        if let orderer = orderers[row.stableID] { parts.append("↳ for \(AgentPlace.short(orderer))") }
         if let title = chatTitle(row) { parts.append(title) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

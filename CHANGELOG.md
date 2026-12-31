@@ -6,7 +6,7 @@
   - **Who counts as named.** agent-mail decides it, as for the names in the mail: whoever goes by a name and not by a number.
   - **Message all** above the column writes to every chat in it and to nobody else, also to one that works for another chat. So does **Message everyone** now. Until today neither wrote to an agent that works for another one; for those without a name that stays so.
   - **`↳` means work that another agent gave, and nothing else.** Below that agent it stands alone as before. Where the agent is in another column, the line names it: `↳ @localWorker-47 for @dino`. Until now that was a `◦` that said nothing. `◦` is left for work of which nobody knows whose it is.
-  - **A named chat that works for one without a name** is a card in **Renamed**, with `↳ for @localOrchestrator-45` before its title. For one with a name it stands below that one.
+  - **A named chat that works for one without a name** is a card in **Renamed**, with `↳ for @local-45` before its title, the short form of `@localOrchestrator-45`. For one with a name it stands below that one.
   - **Subagents are gone from Agents.** The line `↳ 2 subagents · done` on a card and their number in its details. Only an agent starts them, for itself, and the arrow looked like the one for work. **Copy full** hands their logs over.
   - **Pigeon** gets the same group and a way to write to the named chats alone; it needs a build with this commit.
   - **Checks.** The selftest and `menu-overflow-selftest`, on invented agents. **Not proven yet:** the look and the click on the installed app.

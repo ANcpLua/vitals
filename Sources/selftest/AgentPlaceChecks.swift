@@ -28,6 +28,8 @@ func runAgentPlaceChecks() {
            "an agent's number is not its key in every spelling")
     expect(AgentPlace.key("@cloudOrchestrator-07") == "cloud-07" && ["local-", "localworker", "localworker-4a", "locally-12", "local-1-2", "localworkerorchestrator-1", "loca"]
         .allSatisfy { AgentPlace.key($0) == $0 }, "a name that only looks like a number loses a part")
+    expect(["@localOrchestrator-45", "@Dino", "@local-45"].map(AgentPlace.short) == ["@local-45", "@Dino", "@local-45"],
+           "a line shortens an address wrongly")
 
     // A name that a person gave stands as the address; agent-mail decides that. A number is none, nor is the address a chat
     // had from the start, and nobody names a web chat or one that has signed out here.
