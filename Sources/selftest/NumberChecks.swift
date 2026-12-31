@@ -11,9 +11,9 @@ private func frame(
         monotonicNanos: nanos,
         cpu: CpuFrame(user: busy, system: 0, idle: idle, nice: 0, cores: cores),
         memory: MemoryFrame(
-            pageSize: 16_384, total: 16 * 1_073_741_824, freePages: 1_000, activePages: 0, inactivePages: 0,
+            pageSize: 16_384, total: 16 * 1_073_741_824, freePages: 1_000,
             wiredPages: 0, compressedPages: 0, externalPages: 0, purgeablePages: 0, internalPages: 0,
-            swapins: 0, swapouts: 0, swapUsed: 0, swapTotal: 0, pressureLevel: 1),
+            swapouts: 0, swapUsed: 0, swapTotal: 0, pressureLevel: 1),
         disk: DiskFrame(freeBytes: 1, importantUsageBytes: 1, totalBytes: 2),
         processes: processNanos.sorted { $0.key < $1.key }.map {
             ProcessFrame(pid: $0.key, ppid: 1, name: "p\($0.key)", cpuNanos: $0.value, residentBytes: 1, footprintBytes: 1)
