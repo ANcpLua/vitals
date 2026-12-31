@@ -529,7 +529,6 @@ public struct FxTweet: Decodable, Sendable {
 public enum XClipKind: String, Codable, Equatable, Sendable {
     case post
     case article
-    case thread
 }
 
 public enum XClipAssetKind: String, Codable, Equatable, Sendable {

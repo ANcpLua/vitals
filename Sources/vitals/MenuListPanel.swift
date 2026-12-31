@@ -88,10 +88,6 @@ final class MenuListPanel: NSPanel {
     /// The rows as they are drawn, top to bottom.
     var rows: [NSView] { stack.arrangedSubviews }
 
-    func toggle() {
-        if isVisible { close() } else { open() }
-    }
-
     /// - Parameter activating: False leaves the application in front where it is; the checks use it.
     func open(activating: Bool = true) {
         let wasVisible = isVisible

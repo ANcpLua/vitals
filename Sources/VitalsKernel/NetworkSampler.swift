@@ -38,10 +38,6 @@ public enum NetworkSampler {
         }
     }
 
-    public static func capture() -> Result<NetworkFrame, MetricsError> {
-        run(slot: nil)
-    }
-
     /// Runs `nettop` off the Swift cooperative thread pool and terminates the
     /// child immediately if the calling task is cancelled (e.g. menu closed).
     public static func captureAsync() async -> Result<NetworkFrame, MetricsError>? {
@@ -57,7 +53,7 @@ public enum NetworkSampler {
         }
     }
 
-    private static func run(slot: CancellationSlot?) -> Result<NetworkFrame, MetricsError> {
+    private static func run(slot: CancellationSlot) -> Result<NetworkFrame, MetricsError> {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = ["-P", "-L", "1", "-J", "bytes_in,bytes_out"]
@@ -66,10 +62,10 @@ public enum NetworkSampler {
         process.standardError = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe
-        if let slot, !slot.attach(process) {
+        if !slot.attach(process) {
             return .failure(.unexpected(name: "nettop cancelled", value: 0))
         }
-        defer { slot?.clear() }
+        defer { slot.clear() }
         do {
             try process.run()
         } catch {

@@ -64,13 +64,6 @@ public struct ImplicitCache: Equatable, Sendable {
     public func idle(now: Date) -> TimeInterval {
         max(0, now.timeIntervalSince(lastRequestAt))
     }
-
-    public func warmth(now: Date) -> Warmth {
-        let elapsed = idle(now: now)
-        if elapsed < Self.freshWindow { return .fresh }
-        if elapsed < Self.coldThreshold { return .variable }
-        return .likelyCold
-    }
 }
 
 /// A live local Antigravity (`agy`) session or an open `gemini.google.com/app/<id>` browser tab.
@@ -127,14 +120,6 @@ public struct GeminiSession: Equatable, Identifiable, Sendable {
 
     public var isNeon: Bool {
         environment == .antigravity && GeminiSessionParser.isNeonModel(model)
-    }
-
-    public var isHelium: Bool {
-        environment == .antigravity && GeminiSessionParser.isHeliumModel(model)
-    }
-
-    public var isAllowedAgyModel: Bool {
-        environment == .antigravity && GeminiSessionParser.isAllowedAgyModel(model)
     }
 
     public init(
@@ -303,8 +288,6 @@ public struct GeminiSessionsSnapshot: Equatable, Sendable {
         self.sessions = sessions
         self.capturedAt = capturedAt
     }
-
-    public static let empty = GeminiSessionsSnapshot(sessions: [], capturedAt: .distantPast)
 
     public var antigravityCount: Int { sessions.filter { $0.environment == .antigravity }.count }
     public var geminiAppCount: Int { sessions.filter { $0.environment == .geminiApp }.count }

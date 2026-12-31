@@ -321,10 +321,6 @@ public struct ClipboardHistory: Codable, Equatable, Sendable {
         return entries.filter(search.matches)
     }
 
-    public var summary: ClipboardSummary {
-        ClipboardSummary(entries: entries.count, images: imageDigests.count, limit: .standard)
-    }
-
     /// Files the store may keep; everything else in the image folder is an
     /// orphan from a dropped or cleared entry.
     public var imageDigests: Set<String> {

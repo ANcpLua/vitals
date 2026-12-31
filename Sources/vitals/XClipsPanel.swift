@@ -266,7 +266,6 @@ final class XClipsModel: ObservableObject {
 @MainActor
 final class XClipsPanel: NSPanel {
     let model: XClipsModel
-    private let usesAutosave: Bool
 
     static func slice(toggle: @escaping @MainActor () -> Void) -> LauncherSlice {
         LauncherSlice(id: "x-clips") {
@@ -283,7 +282,6 @@ final class XClipsPanel: NSPanel {
 
     init(model: XClipsModel = XClipsModel(), autosave: Bool = true) {
         self.model = model
-        self.usesAutosave = autosave
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 580, height: 520),
             styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],

@@ -68,7 +68,6 @@ public struct SessionBurn: Codable, Equatable, Sendable {
         self.asksUser = asksUser
     }
 
-    public var tokens: Int { counts.total }
     public var tokensPerMinute: Double { Double(counts.total) / minutes }
     public var outputPerMinute: Double { Double(counts.output) / minutes }
     public var weightedPerMinute: Double { counts.weighted / minutes }

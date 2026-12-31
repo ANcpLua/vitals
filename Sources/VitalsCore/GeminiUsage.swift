@@ -148,7 +148,6 @@ public enum GeminiUsageParser {
                 let groups: [Group]
             }
 
-            let name: String?
             let data: DataPayload?
         }
 

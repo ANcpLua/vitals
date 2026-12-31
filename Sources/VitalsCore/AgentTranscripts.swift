@@ -115,10 +115,6 @@ public struct SubagentTranscript: Codable, Equatable, Hashable, Sendable {
         self.exists = exists
     }
 
-    public var fileName: String {
-        URL(fileURLWithPath: path).lastPathComponent
-    }
-
     public func abbreviatedPath(
         homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> String {

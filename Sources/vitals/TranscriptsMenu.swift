@@ -71,10 +71,6 @@ final class TranscriptsMenu: NSObject {
         return true
     }
 
-    func discard() {
-        rootItem = nil
-    }
-
     struct Entry {
         let row: AgentSessionRow
         let label: String

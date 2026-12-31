@@ -80,7 +80,6 @@ final class ClaudeMonitor {
     private var pullRequestsFetchedAt = Date.distantPast
     private var pullRequestFetchInFlight = false
 
-    var hasTelemetry: Bool { telemetry != nil }
     var sessionDirectories: [String] { Set(lastScan?.discovery.sessions.sessions.map(\.cwd) ?? []).sorted() }
 
     func setRoster(_ peers: [AgentMailPeer]) {

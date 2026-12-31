@@ -179,14 +179,9 @@ public struct SketchRect: Equatable, Sendable {
         self.width = width
         self.height = height
     }
-
-    public func contains(_ point: SketchPoint) -> Bool {
-        point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height
-    }
 }
 
-/// The white pill with a mark's number. Its place is worked out here alone, for drawing it and for telling
-/// a click on it from a stroke.
+/// The white pill with a mark's number. Its place is worked out here alone.
 public enum SketchPill {
     public static let height = 20.0
     /// Room between the pill and the line of its own stroke, and more of it to where the stroke ended:

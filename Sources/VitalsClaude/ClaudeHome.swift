@@ -50,9 +50,4 @@ public struct ClaudeHome: Sendable, Equatable {
     public var installedPluginsURL: URL {
         pluginsDirectory.appendingPathComponent("installed_plugins.json")
     }
-
-    public var daemonRosterURL: URL {
-        root.appendingPathComponent("daemon", isDirectory: true)
-            .appendingPathComponent("roster.json")
-    }
 }

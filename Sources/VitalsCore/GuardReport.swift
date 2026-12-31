@@ -5,7 +5,6 @@ import Foundation
 public struct GuardReport: Equatable, Sendable, Decodable {
     public let menuBar: String
     public let windows: String
-    public let adapters: String
     /// Mean of the last ten minutes, of one core.
     public let cpuPercent10m: Double
     public let ramMB: Int

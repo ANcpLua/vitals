@@ -299,10 +299,6 @@ public final class XClipStore: Sendable {
             .appendingPathComponent("post.md", isDirectory: false)
     }
 
-    public func folderURL(for entry: XClipIndexEntry) -> URL {
-        clipsDirectory.appendingPathComponent(entry.folderName, isDirectory: true)
-    }
-
     /// Stages tracked files (respecting `.gitignore` so video binaries stay local), commits, and pushes.
     /// Non-fatal: offline or push errors return `.warning(...)` while preserving the local clip.
     public func syncGit(folderName: String, authorHandle: String, postID: String) async -> XClipGitSyncResult {

@@ -115,7 +115,6 @@ public struct MCPSnapshot: Sendable, Equatable {
 }
 
 public enum MCPConfigError: Error, Equatable {
-    case unreadable(String)
     case malformed(String)
 }
 

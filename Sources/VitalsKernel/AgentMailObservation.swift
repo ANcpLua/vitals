@@ -30,15 +30,6 @@ public struct MailDatabase: Sendable {
         public let roster: MailRosterReading
         public let incoming: Set<String>
         public let bridge: BridgeSignature
-        let dataVersion: Int64
-    }
-
-    // Read a transactionally consistent projection. Exclude lease heartbeats,
-    // reconciliation caches and human_peer's renewal of the human registration.
-    public func signature(includeInbox: Bool = true, includeBridge: Bool = false) -> Signature? {
-        let reader = MailDatabaseReader(url: url)
-        defer { reader.close() }
-        return reader.signature(includeInbox: includeInbox, includeBridge: includeBridge, allowCachedVersion: false)
     }
 }
 
@@ -215,8 +206,7 @@ public final class MailDatabaseReader: @unchecked Sendable {
         let signature = MailDatabase.Signature(
             roster: MailRosterReading(peers.map(Self.inbox), now: Date().timeIntervalSince1970, runs: Self.runs),
             incoming: incomingTags,
-            bridge: bridge,
-            dataVersion: dataVersion
+            bridge: bridge
         )
         lastDataVersion = dataVersion
         lastIncludedInbox = includeInbox
