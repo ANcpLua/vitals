@@ -87,11 +87,23 @@ final class AgentsPanelModel: ObservableObject {
     }
 
     func copyAll() {
-        copyText(section.copyAllText())
-        let count = section.rows.count
-        copyAllNotice = "Copied \(count)"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
-            if self?.copyAllNotice == "Copied \(count)" { self?.copyAllNotice = nil }
+        let section = section, count = section.rows.count
+        Clipboard.read({ section.copyAllText() }) { text in
+            self.copyText(text)
+            self.copyAllNotice = "Copied \(count)"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                if self?.copyAllNotice == "Copied \(count)" { self?.copyAllNotice = nil }
+            }
+        }
+    }
+
+    /// Copies one agent, and shows it on the button for a moment once it is on the clipboard.
+    func copy(_ row: AgentSessionRow, full: Bool = false, flash: Binding<Bool>) {
+        let agent = section.agentCopy(for: row)
+        Clipboard.read({ agent.text(full: full) }) { text in
+            self.copyText(text)
+            flash.wrappedValue = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { flash.wrappedValue = false }
         }
     }
 
@@ -340,7 +352,7 @@ private struct AgentsBrowser: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .disabled(store.section.rows.isEmpty)
-            .help("Copy every agent, cold ones too, with full transcript paths")
+            .help("Copy every agent, cold ones too, each with the log of its chat")
             .accessibilityLabel("Copy all agents")
         }
         .padding(.horizontal, 16)
@@ -610,9 +622,7 @@ private struct AgentSwiftUICard: View {
         AgentCardFace(row: row, model: model, raised: hovered, open: expanded) {
         } beforeState: {
             Button {
-                store.copyText(model.copyText(for: row))
-                copiedFlash = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedFlash = false }
+                store.copy(row, flash: $copiedFlash)
             } label: {
                 Image(systemName: copiedFlash ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 10.5, weight: .semibold))
@@ -621,7 +631,7 @@ private struct AgentSwiftUICard: View {
                     .background(RoundedRectangle(cornerRadius: 5).fill(.white.opacity(hovered ? 0.10 : 0.0)))
             }
             .buttonStyle(.plain)
-            .help("Copy agent summary and transcript paths")
+            .help(ClaudeSectionModel.copyHelp)
             .accessibilityLabel("Copy agent details")
         } afterState: {
             // A click anywhere on the card does the same; this is the card for the keyboard, VoiceOver and agents.
@@ -660,7 +670,7 @@ private struct AgentDrawer: View {
     let row: AgentSessionRow
     @ObservedObject var store: AgentsPanelModel
     @ViewState private var copiedFlash = false
-    @ViewState private var copiedLogFlash = false
+    @ViewState private var copiedFullFlash = false
     @ViewState private var copiedResumeFlash = false
 
     private var model: ClaudeSectionModel { store.section }
@@ -733,25 +743,23 @@ private struct AgentDrawer: View {
     private func actions(logPath: String?, exitKey: String?) -> some View {
         HStack(spacing: 8) {
             Button {
-                store.copyText(model.copyText(for: row))
-                copiedFlash = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedFlash = false }
+                store.copy(row, flash: $copiedFlash)
             } label: {
                 Label(copiedFlash ? "Copied" : "Copy", systemImage: copiedFlash ? "checkmark" : "doc.on.doc")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .help(ClaudeSectionModel.copyHelp)
 
             if let logPath {
                 Button {
-                    store.copyText(logPath)
-                    copiedLogFlash = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { copiedLogFlash = false }
+                    store.copy(row, full: true, flash: $copiedFullFlash)
                 } label: {
-                    Label(copiedLogFlash ? "Copied" : "Copy path", systemImage: copiedLogFlash ? "checkmark" : "doc.on.doc")
+                    Label(copiedFullFlash ? "Copied" : "Copy full", systemImage: copiedFullFlash ? "checkmark" : "doc.on.doc")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .help(ClaudeSectionModel.copyFullHelp)
 
                 Button {
                     store.revealInFinder([URL(fileURLWithPath: logPath)])

@@ -318,11 +318,13 @@ final class ClaudeSectionView: NSView {
         addButton.toolTip = "Copy a claude.ai or gemini.google.com chat address, then click + to list that chat"
         addButton.onClick = { [weak self] in self?.addWebChat() }
 
-        copyAllButton.toolTip = "Copy every agent, cold ones too, with full transcript paths"
+        copyAllButton.toolTip = "Copy every agent, cold ones too, each with the log of its chat"
         copyAllButton.onClick = { [weak self] in
-            guard let self else { return }
-            self.copyText(self.model.copyAllText())
-            self.copyAllButton.flashSuccess("Copied \(self.model.rows.count)")
+            guard let model = self?.model else { return }
+            Clipboard.read({ model.copyAllText() }) { text in
+                self?.copyText(text)
+                self?.copyAllButton.flashSuccess("Copied \(model.rows.count)")
+            }
         }
 
         popOutButton.toolTip = "Open Agents in a resizable window with search"
@@ -498,7 +500,7 @@ final class ClaudeSectionView: NSView {
             : turns.contains(.working) ? Palette.blue : Palette.detail
 
         copyAllButton.isHidden = model.rows.isEmpty
-        copyAllButton.toolTip = "Copy all \(model.rows.count) agents, cold ones too, with transcript paths"
+        copyAllButton.toolTip = "Copy all \(model.rows.count) agents, cold ones too, each with the log of its chat"
         applyFilterBar()
         needsLayout = true
     }
@@ -1000,10 +1002,11 @@ final class AgentCardView: NSView {
     private var detailLines: [SessionLine] = []
 
     let copyButton = PillButton(symbol: "doc.on.doc", title: "", accessibility: "Copy agent details")
-    let drawerCopyButton = PillButton(symbol: "doc.on.doc", title: "Copy", accessibility: "Copy full agent details")
+    let drawerCopyButton = PillButton(symbol: "doc.on.doc", title: "Copy", accessibility: "Copy")
+    /// Only where there is a log.
+    let copyFullButton = PillButton(symbol: "doc.on.doc", title: "Copy full", accessibility: "Copy full")
     let resumeButton = PillButton(symbol: "doc.on.doc", title: "", accessibility: "Copy the command that resumes this session")
     private var resumeCommand: String?
-    let copyLogButton = PillButton(symbol: "doc.on.doc", title: "Copy path", accessibility: "Copy transcript path")
     let exitButton = PillButton(symbol: "xmark.circle", title: "Exit", accessibility: "Exit session")
     /// Beside the title of a card, and in a row of its own among a helper's details, whose line has no room for it.
     let messageButton = PillButton(symbol: "bubble.left", title: "Message", accessibility: "Message")
@@ -1019,7 +1022,7 @@ final class AgentCardView: NSView {
     private(set) var rowID = ""
     private var row: AgentSessionRow?
     /// Put together only when it is copied.
-    private var copiedText: () -> String = { "" }
+    private var copied: () -> AgentCopy? = { nil }
     /// What a closed card shows, as it was last drawn.
     private struct Look: Equatable {
         let name: String, title: String?, subtitle: String?, harness: String, workspace: String?
@@ -1145,18 +1148,13 @@ final class AgentCardView: NSView {
         drawerDivider.isHidden = true
 
         copyButton.isSubtle = true
-        copyButton.toolTip = "Copy this agent's full summary and transcript paths"
-        copyButton.onClick = { [weak self] in self?.copySession() }
+        copyButton.toolTip = ClaudeSectionModel.copyHelp
+        copyButton.onClick = { [weak self] in self?.copySession { $0.copyButton.flashSymbolSuccess() } }
 
-        drawerCopyButton.onClick = { [weak self] in
-            self?.copySession()
-            self?.drawerCopyButton.flashSuccess("Copied")
-        }
-        copyLogButton.onClick = { [weak self] in
-            guard let self, let path = self.logPath else { return }
-            self.copyText(path)
-            self.copyLogButton.flashSuccess("Copied")
-        }
+        drawerCopyButton.toolTip = ClaudeSectionModel.copyHelp
+        drawerCopyButton.onClick = { [weak self] in self?.copySession { $0.drawerCopyButton.flashSuccess("Copied") } }
+        copyFullButton.toolTip = ClaudeSectionModel.copyFullHelp
+        copyFullButton.onClick = { [weak self] in self?.copySession(full: true) { $0.copyFullButton.flashSuccess("Copied") } }
         resumeButton.showsWhatIsCut = true
         resumeButton.onClick = { [weak self] in
             guard let self, let command = self.resumeCommand else { return }
@@ -1196,7 +1194,7 @@ final class AgentCardView: NSView {
         cardSurface.addSubview(drawerDivider)
         cardSurface.addSubview(drawerCopyButton)
         cardSurface.addSubview(resumeButton)
-        cardSurface.addSubview(copyLogButton)
+        cardSurface.addSubview(copyFullButton)
         cardSurface.addSubview(exitButton)
         cardSurface.addSubview(hideButton)
         cardSurface.addSubview(messageButton)
@@ -1255,11 +1253,13 @@ final class AgentCardView: NSView {
         onToggleExpand?(row.stableID)
     }
 
-    @objc private func copySession() {
-        let text = copiedText()
-        guard row != nil, !text.isEmpty else { return }
-        copyText(text)
-        copyButton.flashSymbolSuccess()
+    private func copySession(full: Bool = false, then answer: @escaping @MainActor (AgentCardView) -> Void) {
+        guard let agent = copied() else { return }
+        // The menu may have drawn the card anew before the log is read.
+        Clipboard.read({ agent.text(full: full) }) { [copyText, weak self] text in
+            copyText(text)
+            if let self { answer(self) }
+        }
     }
 
     private func hideClicked() {
@@ -1318,14 +1318,14 @@ final class AgentCardView: NSView {
         exitButton.showsWhatIsCut = asking
         exitTakesRow = asking && exitLeaves != nil
         drawerCopyButton.isHidden = !isExpanded || exitTakesRow
-        copyLogButton.isHidden = !isExpanded || exitTakesRow || logPath == nil
+        copyFullButton.isHidden = !isExpanded || exitTakesRow || logPath == nil
         exitButton.accentTone = asking ? .amber : .coral
         exitButton.isActive = asking
         exitButton.isEnabled = !leaving
         needsLayout = true
     }
 
-    private var buttons: [PillButton] { [copyButton, readButton, messageButton, drawerCopyButton, resumeButton, copyLogButton, exitButton, hideButton] }
+    private var buttons: [PillButton] { [copyButton, readButton, messageButton, drawerCopyButton, copyFullButton, resumeButton, exitButton, hideButton] }
 
     override func accessibilityChildren() -> [Any]? { buttons.filter { !$0.isHidden } }
 
@@ -1334,7 +1334,7 @@ final class AgentCardView: NSView {
         if onToggleExpand != nil {
             onToggleExpand?(row.stableID)
         } else {
-            copySession()
+            copySession { $0.copyButton.flashSymbolSuccess() }
         }
         return true
     }
@@ -1391,7 +1391,7 @@ final class AgentCardView: NSView {
         self.rowID = row.stableID
         self.place = model.place(row)
         self.isExpanded = expanded
-        self.copiedText = { model.copyText(for: row) }
+        self.copied = { model.agentCopy(for: row) }
         self.logPath = model.primaryTranscriptPath(for: row)
         self.contextText = model.contextText(row)
 
@@ -1574,8 +1574,7 @@ final class AgentCardView: NSView {
         resumeButton.isHidden = !expanded || resumeCommand == nil
         resumeButton.setContent(symbol: "doc.on.doc", title: resumeCommand ?? "")
         resumeButton.toolTip = resumeCommand.map { "Copy: \($0)" }
-        copyLogButton.isHidden = !expanded || logPath == nil
-        copyLogButton.toolTip = logPath.map { "Copy transcript path: \($0)" } ?? nil
+        copyFullButton.isHidden = !expanded || logPath == nil
 
         if expanded, let key = exitKey {
             exitButton.isHidden = false
@@ -1766,9 +1765,8 @@ final class AgentCardView: NSView {
             drawerCopyButton.frame = NSRect(x: actionLeft, y: y, width: copyBtnW, height: Self.actionBarHeight)
             actionLeft = drawerCopyButton.frame.maxX + 6
 
-            if !copyLogButton.isHidden {
-                let logBtnW = max(72, copyLogButton.fittingWidth)
-                copyLogButton.frame = NSRect(x: actionLeft, y: y, width: logBtnW, height: Self.actionBarHeight)
+            if !copyFullButton.isHidden {
+                copyFullButton.frame = NSRect(x: actionLeft, y: y, width: max(72, copyFullButton.fittingWidth), height: Self.actionBarHeight)
             }
             if !exitButton.isHidden {
                 let exitW = exitTakesRow ? innerW : max(52, exitButton.fittingWidth)
@@ -2122,5 +2120,18 @@ enum Clipboard {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+    }
+
+    /// False in the checks, which look at what was copied right after the click.
+    @MainActor static var readsAside = true
+
+    /// For a text that is put together out of logs, of which one can have more than 100 MB: the menu stays usable meanwhile.
+    @MainActor
+    static func read(_ text: @escaping @Sendable () -> String, then take: @escaping @MainActor @Sendable (String) -> Void) {
+        guard readsAside else { return take(text()) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let text = text()
+            DispatchQueue.main.async { take(text) }
+        }
     }
 }

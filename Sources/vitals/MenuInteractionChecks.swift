@@ -10,6 +10,7 @@ import VitalsMCP
 enum MenuInteractionChecks {
     static func run() throws {
         AccessoryApplication.shared()
+        Clipboard.readsAside = false
         let snapshot = processSnapshot()
         try checkPlacement(snapshot)
         try checkMembers(snapshot)
@@ -468,7 +469,7 @@ enum MenuInteractionChecks {
         panel.store.options.expandedIDs = [mains[0].stableID]
         let open = buttons()
         guard open.contains(where: { $0.label.hasPrefix("Agent \(model.boardName(mains[0]))") && $0.value.hasSuffix(", expanded") }),
-              ["Copy", "Copy path", "Show in Finder", "Exit"].allSatisfy({ name in open.contains { $0.label == name } }) else {
+              ["Copy", "Copy full", "Show in Finder", "Exit"].allSatisfy({ name in open.contains { $0.label == name } }) else {
             throw CommandError.failure("An open card in the window offers \(open.map(\.label)).")
         }
         func exit() -> NSRect? {
@@ -1429,7 +1430,7 @@ enum MenuInteractionChecks {
               copyAllButton.accessibilityPerformPress(),
               let allText = copiedAll,
               allText.contains("Address & harness: @neon-example-0123456789 · agy\nModel & effort: neon xhigh\nState & PID: working · pid 55001\n"),
-              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (35%) ctx\nCache stats: cache ◐ 22m idle (no TTL) · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\n  jsonl full: /example/transcript_full.jsonl"),
+              allText.contains("Conversation: \(agySession.sessionId)\nTitle: agy-neon-sample\nContext & burn: ×6 · 180k (35%) ctx\nCache stats: cache ◐ 22m idle (no TTL) · hit 91% · misses 1\nTranscript paths:\n  jsonl: /example/transcript.jsonl\nEarlier logs, subagents, notes and the rest: vitals copy @neon-example-0123456789 --full"),
               !allText.contains("Fixture Web Chat"), !allText.contains("@cloud-") else {
             throw CommandError.failure("Copy all did not emit labeled multi-block headers: \(copiedAll ?? "nil")")
         }
@@ -1537,6 +1538,25 @@ enum MenuInteractionChecks {
               agyCopied == model.copyText(for: agyRow), agyCopied?.contains("Model & effort: neon xhigh") == true,
               rowView.toolTip == nil else {
             throw CommandError.failure("Standalone agy cards must offer Exit when expanded, show how near the chat is to its compaction, and copy labeled headers.")
+        }
+        // Copy leaves out what Copy full has, and an agent without a log has nothing more to give.
+        rowView.layoutSubtreeIfNeeded()
+        guard agyCopied?.contains("transcript_full") == false, rowView.copyFullButton.accessibilityPerformPress(),
+              agyCopied?.contains("\n  jsonl full: /example/transcript_full.jsonl") == true, agyCopied?.contains("--full") == false,
+              rowView.copyFullButton.frame.minX >= rowView.drawerCopyButton.frame.maxX,
+              rowView.copyFullButton.frame.maxX <= rowView.exitButton.frame.minX else {
+            throw CommandError.failure("Copy full does not give the whole agent, or lies over another button: \(agyCopied ?? "nothing copied")")
+        }
+        // Off the main thread: the click returns before the text is there.
+        Clipboard.readsAside = true
+        agyCopied = nil
+        rowView.copyFullButton.press()
+        let answered = agyCopied != nil
+        let deadline = Date().addingTimeInterval(5)
+        while agyCopied == nil, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        Clipboard.readsAside = false
+        guard !answered, agyCopied == model.copyText(for: agyRow, full: true) else {
+            throw CommandError.failure("Copy full holds up the menu while it reads the log, or copies nothing.")
         }
         rowView.exitButton.press()
         guard endedAgy.isEmpty, rowView.exitButton.currentTitle == "Exit?" else {
@@ -1723,7 +1743,11 @@ enum MenuInteractionChecks {
         guard lines.contains("jsonl: 22222222….jsonl · +1 earlier") else {
             throw CommandError.failure("Compact transcript line missing on agent row: \(lines)")
         }
-        let tip = model.copyText(for: row)
+        let short = model.copyText(for: row)
+        guard short.contains("22222222-2222-4222-8222-222222222222.jsonl"), !short.contains("11111111"), !short.contains("Explore fixture") else {
+            throw CommandError.failure("Copy does not keep to the log of the chat itself: \(short)")
+        }
+        let tip = model.copyText(for: row, full: true)
         guard tip.contains("22222222-2222-4222-8222-222222222222.jsonl"),
               tip.contains("earlier jsonl: /example/11111111-1111-4111-8111-111111111111.jsonl"),
               tip.contains("Explore fixture: /example/subagents/agent-1.jsonl") else {

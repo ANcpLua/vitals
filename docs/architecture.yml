@@ -218,7 +218,7 @@ features:
     caption: none, it opens from the agent list in the menu
     window: AgentsPanel
     files: [AgentsPanel.swift, AgentCardFace.swift, AgentSessionRow.swift, ClaudeSectionView.swift, ClaudeSectionModel.swift]
-    cli: [claude, gemini, burn, end-session]
+    cli: [claude, gemini, burn, copy, end-session]
   sentence:
     name: Most important sentence
     place: the header of Agents in the menu, between the title and the buttons. Text in whole, on one or two lines
@@ -256,10 +256,18 @@ actions:
     uses:
       - {window: Progress checklists, file: ChecklistPanelViews.swift, code: 'Button("Copy")'}
       - {window: Progress checklists, file: ChecklistBoardViews.swift, code: 'Button("Copy")'}
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy", accessibility: "Copy full agent details"'}
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy", accessibility: "Copy"'}
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "", accessibility: "Copy agent details"'}
       - {window: Agents, file: AgentsPanel.swift, code: 'copiedFlash ? "Copied" : "Copy"'}
       - {window: Sketch pad, file: SketchPadPanel.swift, code: 'button("Copy"'}
+
+  copy_full:
+    label: Copy full
+    does: copies all that belongs to an agent, where Copy keeps to the log of its chat. Both name files and hold nothing out of them
+    symbol: as for copy
+    uses:
+      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy full", accessibility: "Copy full"'}
+      - {window: Agents, file: AgentsPanel.swift, code: 'copiedFullFlash ? "Copied" : "Copy full"'}
 
   copy_named:
     label: Copy + what
@@ -283,8 +291,6 @@ actions:
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy all paths (\(paths.count))"'}
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy all transcript paths"'}
       - {window: Transcripts, file: TranscriptsMenu.swift, code: '"Copy transcript_full.jsonl path"'}
-      - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy path", accessibility: "Copy transcript path"'}
-      - {window: Agents, file: AgentsPanel.swift, code: 'copiedLogFlash ? "Copied" : "Copy path"'}
       - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Copy path")'}
       - {window: X Clips, file: XClipsPanel.swift, code: 'Button("Copy folder path")'}
 

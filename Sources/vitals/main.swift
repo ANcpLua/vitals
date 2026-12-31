@@ -56,6 +56,7 @@ do {
     case "gemini": try ClaudeCommands.gemini(arguments)
     case "burn": ClaudeCommands.burn()
     case "transcripts": try ClaudeCommands.transcripts(arguments)
+    case "copy": try ClaudeCommands.copy(arguments)
     case "end-session": try ClaudeCommands.endSession(arguments)
     case "mcp": ClaudeCommands.mcp(refresh: arguments.first == "refresh")
     case "keys": try KeysCommand.run(arguments)
@@ -143,7 +144,7 @@ do {
         controller.start()
         withExtendedLifetime(controller) { application.run() }
     default:
-        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | end-session PID | checklist | mail-queue | sketch [show [N]] | hotkeys [free | set WINDOW KEYS | reset WINDOW|all | undo] | typing-pause | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | adapters [DIRECTORY] | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | canaries [tests | runs | example] | sentence [history | set SENTENCE] | bar]")
+        throw CommandError.usage("[snapshot | json | predict <pid> | watch [s] [diskGB] | claude | gemini | burn | transcripts [--json] | copy NAME [--full] | end-session PID | checklist | mail-queue | sketch [show [N]] | hotkeys [free | set WINDOW KEYS | reset WINDOW|all | undo] | typing-pause | agy-is-neon <uuid> | human-key | poll-status REQUEST_ID | dotfiles | adapters [DIRECTORY] | keys [init|check|restore|set NAME|path NAME] | mcp [refresh] | awake | placement [s] [Mbit/s] | canaries [tests | runs | example] | sentence [history | set SENTENCE] | bar]")
     }
 } catch let CommandError.usage(syntax) {
     Printer.err("usage: vitals \(syntax)")

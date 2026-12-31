@@ -148,20 +148,7 @@ enum ClaudeCommands {
         default: throw CommandError.usage("transcripts [--json]")
         }
         let now = Date()
-        let home = ClaudeHome()
-        let ledgerStore = TranscriptLedgerStore()
-        let sample = try? SystemCommands.sample()
-        let claudePIDs = (sample?.processes ?? []).filter { $0.name == "claude" }.map(\.pid)
-        let agyPIDs = (sample?.processes ?? []).filter { $0.name == "agy" }.map(\.pid)
-        let browsers = Set((sample?.processes ?? []).map(\.name))
-        let scan = ClaudeMonitor.scanSessions(
-            candidates: claudePIDs,
-            agyPIDs: sample == nil ? nil : agyPIDs,
-            runningBrowsers: sample == nil ? nil : browsers,
-            root: home.root,
-            now: now,
-            ledgerStore: ledgerStore
-        )
+        let scan = scan(now: now)
         let peers = RegisteredRoster.snapshot()
         let rows = AgentSessionRow.merge(
             scan.discovery.sessions.sessions,
@@ -247,6 +234,43 @@ enum ClaudeCommands {
                 Printer.out("  \(line)")
             }
         }
+    }
+
+    /// What **Copy** and **Copy full** put on the clipboard, for an agent that looks up another one.
+    static func copy(_ arguments: [String]) throws {
+        let named = arguments.filter { $0 != "--full" }
+        guard named.count == 1, arguments.count <= 2 else { throw CommandError.usage("copy NAME|SESSION-ID [--full]") }
+        func plain(_ name: String) -> String { (name.hasPrefix("@") ? String(name.dropFirst()) : name).lowercased() }
+        let now = Date()
+        let scan = scan(now: now)
+        let model = ClaudeSectionModel(
+            telemetry: ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .unavailable, label: "", detail: ""),
+                                               usage: .unavailable("not read"), capturedAt: now),
+            sessions: scan.discovery.sessions, now: now, burns: scan.transcripts.burns(at: now), caches: scan.transcripts.caches,
+            gemini: scan.gemini.sessions, peers: RegisteredRoster.snapshot(), hiddenSessions: scan.discovery.hidden,
+            transcripts: scan.transcriptGroups
+        )
+        let row = model.rows.first { row in
+            let names = [row.primary(title: model.title(row)), row.originalAddress, row.session?.sessionId, row.gemini?.sessionId]
+            return (names.compactMap(\.self) + row.earlierNames).map(plain).contains(plain(named[0]))
+        }
+        guard let row else {
+            let running = model.rows.map { $0.primary(title: model.title($0)) }.joined(separator: ", ")
+            throw CommandError.failure("no agent called \(named[0]) runs here. Running: \(running.isEmpty ? "none" : running)")
+        }
+        Printer.out(model.copyText(for: row, full: arguments.contains("--full")))
+    }
+
+    private static func scan(now: Date) -> ClaudeMonitor.Scan {
+        let processes = (try? SystemCommands.sample())?.processes
+        return ClaudeMonitor.scanSessions(
+            candidates: (processes ?? []).filter { $0.name == "claude" }.map(\.pid),
+            agyPIDs: processes?.filter { $0.name == "agy" }.map(\.pid),
+            runningBrowsers: processes.map { Set($0.map(\.name)) },
+            root: ClaudeHome().root,
+            now: now,
+            ledgerStore: TranscriptLedgerStore()
+        )
     }
 
     static func mcp(refresh: Bool) {

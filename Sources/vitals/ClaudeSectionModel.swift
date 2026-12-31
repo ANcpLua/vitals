@@ -865,13 +865,11 @@ struct ClaudeSectionModel: Equatable {
     }
 
     /// Structured labeled summary used by row click copy and Copy all.
-    func sessionCopy(for row: AgentSessionRow) -> AgentSessionCopy {
+    private func sessionCopy(for row: AgentSessionRow) -> AgentSessionCopy {
         let primary = row.primary(title: title(row))
         let isAddress = row.peer != nil
         let rowStatus = status(row)
         let cacheText = rowStatus.cacheText(at: now)
-        let group = transcriptGroup(for: row)
-        let transcriptPaths = group?.detailPathLines() ?? []
 
         if row.addressOnly {
             return AgentSessionCopy(
@@ -989,15 +987,23 @@ struct ClaudeSectionModel: Equatable {
             contextBurn: contextBurn,
             autoFixLines: autoFixLines,
             cacheStats: cacheStats,
-            cacheHint: cacheHint,
-            transcriptPaths: transcriptPaths
+            cacheHint: cacheHint
         )
     }
 
-    func copyText(for row: AgentSessionRow) -> String {
-        sessionCopy(for: row).text
+    /// What the Copy buttons take. The logs are read only for its text.
+    func agentCopy(for row: AgentSessionRow) -> AgentCopy {
+        AgentCopy(summary: sessionCopy(for: row), logs: transcriptGroup(for: row))
     }
 
+    static let copyHelp = "Copy who this agent is and the log of its chat, for another agent"
+    static let copyFullHelp = "Copy all of it: earlier logs, every subagent's log, its note and what else is kept of it"
+
+    func copyText(for row: AgentSessionRow, full: Bool = false) -> String {
+        agentCopy(for: row).text(full: full)
+    }
+
+    /// Each agent as **Copy** gives it. With all subagents of all agents nobody could paste it.
     func copyAllText() -> String {
         AgentSessionCopy.joinBlocks(rows.map { copyText(for: $0) })
     }
