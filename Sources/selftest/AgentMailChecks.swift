@@ -149,6 +149,8 @@ private func checkAudienceAndReceipt() throws {
         chat("sleeper", reachable: true),
         chat("child-closed", harness: "agy"),
         chat("coordinator", harness: "cloud", lastCall: ago(90)),
+        chat("old", harness: "cloud", lastCall: ago(4_320)),
+        chat("notes", harness: "cloud", lastCall: ago(4_320)),
         chat("human", harness: "human", live: true),
     ]
     let reach = Dictionary(uniqueKeysWithValues: roster.map { ($0.name, AgentMailReach($0)) })
@@ -171,7 +173,7 @@ private func checkAudienceAndReceipt() throws {
 
     let activity = AgentMailActivity(subagentSessions: ["child", "child-closed"], lastActive: [
         "working": ago(1), "waiter": ago(10), "desktop": ago(20), "closed": ago(5), "ended": ago(31),
-        "child": ago(2), "sleeper": ago(200), "coordinator": ago(90), "child-closed": ago(3),
+        "child": ago(2), "sleeper": ago(200), "coordinator": ago(90), "old": ago(4_320), "notes": ago(4_320), "child-closed": ago(3),
     ])
     func audience(_ filter: AgentMailRecipientFilter) -> (to: [String], out: [String]) {
         let found = AgentMailRecipients.audience(roster, activity: activity, filter: filter, now: now)
@@ -186,9 +188,9 @@ private func checkAudienceAndReceipt() throws {
     // Nobody is offered whom agent-mail can't reach, with or without filters; the hosted chat, 90 minutes after its
     // last call, is no quiet agent; an agent out of reach that worked five minutes ago is named, an ended one is not.
     // A subagent out of reach is named only while subagents are not ignored.
-    guard filtered.to == ["working", "run", "waiter", "desktop", "coordinator"],
+    guard filtered.to == ["working", "run", "waiter", "desktop", "coordinator", "notes", "old"],
           filtered.out == ["child: subagent", "closed: idle, and agent-mail has closed its address", "sleeper: quiet for 3 h"],
-          unfiltered.to == ["working", "child", "run", "waiter", "desktop", "coordinator", "sleeper"],
+          unfiltered.to == ["working", "child", "run", "waiter", "desktop", "coordinator", "sleeper", "notes", "old"],
           unfiltered.out == ["child-closed: idle, and agent-mail has closed its address",
                              "closed: idle, and agent-mail has closed its address"] else {
         throw MailCheckFailure("who gets a message and who is left out: \(filtered) \(unfiltered)")

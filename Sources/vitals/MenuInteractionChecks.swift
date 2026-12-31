@@ -1600,13 +1600,22 @@ enum MenuInteractionChecks {
         // How full the session is, not the average of its calls. Seen on 2026-12-23: 49 own calls of 757k and 53 of its
         // subagents of 113k made an average of 422k while the session stood at 795k.
         for (counts, last, percent, words) in [(TokenCounts(), 1_000_000, "100%", "1.0M (100%) ctx"),
-                                               (TokenCounts(calls: 102, cacheRead: 102 * 422_176), 795_315, "80%", "795k (80%) ctx")] {
+                                               (TokenCounts(calls: 102, cacheRead: 102 * 422_176), 795_315, "80%", "795k (80%) ctx"),
+                                               // Without a latest call the average has to do.
+                                               (TokenCounts(calls: 10, cacheRead: 3_563_000), nil, "36%", "356k (36%) ctx")] as [(TokenCounts, Int?, String, String)] {
             claudeModel.burns = [claudeSession.pid: SessionBurn(pid: claudeSession.pid, name: claudeSession.name, cwd: claudeSession.cwd,
                                                                 counts: counts, minutes: 15, lastContext: last)]
             rowView.update(claudeRow, model: claudeModel, expanded: false)
             guard claudeModel.compactContext(claudeRow).text == percent,
                   (rowView.accessibilityValue() as? String)?.contains(words) == true else {
                 throw CommandError.failure("Claude cards must show token usage with 1M-base percentage, not \(claudeModel.compactContext(claudeRow).text) for \(words).")
+            }
+        }
+        for (age, chip) in [(0.0, "60m"), (61, "58m"), (3_541, "59s"), (3_600, "cold")] {
+            claudeModel.caches = [claudeSession.pid: SessionCache(main: PromptCache(ttl: 3_600, lastRequestAt: now.addingTimeInterval(-age),
+                                                                                    requests: 1, hitRatio: 0.9, recacheTokens: 1_000))]
+            guard claudeModel.compactCacheChip(claudeRow)?.text == chip else {
+                throw CommandError.failure("The card of a Claude session gives its cache \(claudeModel.compactCacheChip(claudeRow)?.text ?? "no time"), not \(chip).")
             }
         }
     }
