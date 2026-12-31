@@ -89,7 +89,7 @@ pages:
   is: the two pages of buttons in the menu, which opens on the first
   type: LauncherPage
   first: every feature that `second` does not name, a new one and an adapter too
-  second: [relay, placement, keys, dotfiles, awake, mcp, hotkeys]
+  second: [relay, placement, keys, dotfiles, awake, mcp, hotkeys, adapter.owners]
   button: Page 2, and Page 1 on the second page. It stands in the last cell of both and keeps the menu open
   shows: "! when a feature on the other page wants a look, × when one is broken"
   chosen_by: Alexander, in a sketch of 2026-12-27

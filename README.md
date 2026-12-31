@@ -50,7 +50,7 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 | Owners | each product of the checklist titled `Owner`: who owns it, since when, what is open | how many products nobody owns |
 
 The buttons stand on two pages. The menu opens on the first. **Page 2** at the bottom right shows **Hosted**, **Placement**,
-**API keys**, **Dotfiles**, **Stay awake**, **MCP** and **Hotkeys**, and **Page 1** in the same place leads back; the menu stays open.
+**API keys**, **Dotfiles**, **Stay awake**, **MCP**, **Hotkeys** and **Owners**, and **Page 1** in the same place leads back; the menu stays open.
 **Page 2** has a **!** when something there wants a look and a **×** when something is broken, and VoiceOver reads what it is.
 
 **The lock** at the top right, or ⌘L, decides when the menu closes. Unlocked, it closes when you click elsewhere, like any menu.

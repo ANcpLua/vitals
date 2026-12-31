@@ -4,7 +4,8 @@
 
 - **Owners.** Alexander wanted to see who owns what. The new button opens a window with each product of the checklist titled `Owner`: its owner, since
   when, and what is open. The number on the button counts the products that nobody owns, and those stand on top. It is the first button that comes
-  from an [adapter](adapters/owners/run), 40 lines of shell without any Swift.
+  from an [adapter](adapters/owners/run), 33 lines of shell. It stands on page 2: on the first page, which is full, it
+  would have added a row to the menu.
   - **It only reads.** A sign is changed in the list, as before.
   - **Checks.** `scripts/test_owners_adapter.py`, on invented lists. **Not proven yet:** the button and the window on the installed app.
   - **Not in it.** The sign of an agent that left without a word stays up, because nothing takes it down yet.

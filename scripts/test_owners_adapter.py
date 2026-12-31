@@ -27,8 +27,7 @@ with tempfile.TemporaryDirectory() as home:
         line = adapter.stdout.readline().rstrip('\n')
         answer = json.loads(line)
         got = (problem(line, 'owners'), answer['text'], answer['state'], answer.get('badge'), rows and [(r['text'], r['detail']) for r in answer['rows']])
-        if got != (None, text, state, badge, rows):
-            sys.exit(f'FAIL  the owners:\n  got      {got}\n  expected {(None, text, state, badge, rows)}')
+        assert got == (None, text, state, badge, rows), f'the owners say {got}'
 
     expect('No checklist is titled Owner', 'off')
     write('a.json', 'Owner of the snow shovels', 'Shovel · Owner: @nobody since 1.1.')
