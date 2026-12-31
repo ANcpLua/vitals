@@ -1,8 +1,10 @@
 #!/bin/sh
 # Who owns which product. The catalog is the checklist titled "Owner", one line for each product:
 #   nami: collector and tools (ANcpLua/nami) · Owner: @Hanyo since 26.12. · Holds: … · Open: …
-# A line without "Owner: @…" is a product that nobody owns, and the badge counts those.
+# A line without "Owner: @…" is a product that nobody owns, and the badge counts those. Whether an owner is still
+# there is agent-mail's to say: a web chat by its last call, a chat on the Mac by its end.
 lists="$HOME/Library/Application Support/Vitals/checklists"
+mail="$HOME/.local/state/agent-mail/mail.sqlite"
 while read -r _; do
     # The list is looked up again only when it is not where it was: there are hundreds of them.
     grep -qE '"title" ?: ?"Owner"' "$list" 2>/dev/null ||
@@ -11,22 +13,36 @@ while read -r _; do
         echo '{"text": "No checklist is titled Owner", "state": "off"}'
         continue
     fi
-    /usr/bin/jq -c '
+    heard=$(/usr/bin/sqlite3 -readonly "$mail" "
+        WITH chats AS (SELECT id, name, address, hosted_address, CASE WHEN id LIKE 'cloud:%' THEN last_call
+                              WHEN signed_out > 0 THEN signed_out WHEN until < unixepoch() THEN until END AS last FROM peers)
+        SELECT json_group_object('@' || lower(who), last) FROM (SELECT name AS who, last FROM chats
+            UNION ALL SELECT address, last FROM chats UNION ALL SELECT hosted_address, last FROM chats
+            UNION ALL SELECT aliases.address, last FROM aliases JOIN chats USING (id)
+            UNION ALL SELECT kind || '-' || n, last FROM names JOIN chats USING (id), (SELECT 'localOrchestrator' AS kind UNION SELECT 'localWorker'))
+        WHERE who <> ''" 2>/dev/null)
+    /usr/bin/jq -c --argjson heard "${heard:-null}" '
         def cut($n): if length > $n then .[:$n - 1] + "…" else . end;
+        # The day of its last sign of life, for a chat that has been quiet for two days or more. Nothing for a person.
+        def quiet: ascii_downcase as $who | if $heard == null or (startswith("@") | not) then empty
+            elif $heard | has($who) | not then "not on the mail list"
+            else $heard[$who] | select(. != null and now - . > 172800) | "last heard " + (localtime | strftime("%d.%m.") | gsub("(?<d>^|\\.)0"; .d)) end;
         [.items[].text | select(test("^(Legende|Legend)\\b") | not) | split(" · ") as $parts
             | ([$parts[1:][] | select(test("\\bOwner: "))][0] // "" | gsub("\\([^)]*\\)"; "")) as $sign
             | [$sign | scan("(@[\\w.-]+|\\p{Lu}\\p{L}+) +(?:seit|since) +(\\d{1,2}\\.\\d{1,2}\\.)")] as $owners
             | {product: ($parts[0] | gsub(" *\\([^)]*\\)"; "") | cut(80)), $owners,
                open: ([$parts[1:][] | select(test("^(Offen|Open): "))][0] // "" | sub("^\\w+: "; "") | cut(160))}]
-        | (map(select(.owners == [])) | length) as $free
-        | {text: (if length == 0 then "The list Owner has no product yet"
+        | map(.quiet = ([.owners[] | .[0] | quiet] | unique | join(" and ")))
+        | (map(select(.owners == [])) | length) as $free | (map(select(.quiet != "")) | length) as $quiet
+        | {text: ((if length == 0 then "The list Owner has no product yet"
                   elif $free == 0 and length == 1 then "1 product, with an owner"
                   elif $free == 0 then "\(length) products, each with an owner"
-                  else "\($free) of \(length) products without an owner" end),
+                  else "\($free) of \(length) products without an owner" end)
+                 + (if $quiet == 0 then "" else ", \($quiet) of them quiet for days" end)),
            state: (if $free == 0 then "fine" else "look" end),
            rows: (sort_by(.owners != []) | map({
                text: (.product + ": " + (if .owners == [] then "no owner" else (.owners | map(.[0]) | join(" and ")) end)),
-               detail: ([(.owners | map(.[1]) | unique | if . == [] then empty else "since " + join(" and ") end),
+               detail: ([(.owners | map(.[1]) | unique | if . == [] then empty else "since " + join(" and ") end), (.quiet | select(. != "")),
                          (.open | if . == "" then empty else "Open: " + . end)] | join(" · "))}))}
         + (if $free == 0 then {} else {badge: $free} end)' "$list" 2>/dev/null ||
         echo '{"text": "The list Owner cannot be read", "state": "broken"}'

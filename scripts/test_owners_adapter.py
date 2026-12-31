@@ -3,9 +3,11 @@
 import json
 import os
 import pathlib
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 
 root = pathlib.Path(__file__).resolve().parents[1]
 program = pathlib.Path(sys.argv[1]).resolve() / 'owners/run'     # sys.argv[1]: where adapters/build.sh wrote
@@ -44,6 +46,26 @@ with tempfile.TemporaryDirectory() as home:
     os.replace(lists / 'a.json', lists / 'b.json')
     write('c.json', 'Owner', 'Salt · Owner: @cloud-2 since 2.1.')
     expect('1 product, with an owner', 'fine', None, [('Salt: @cloud-2', 'since 2.1.')])
+
+    # Who was last heard when, from an invented mail database. Until now there was none, and nobody was called quiet.
+    state = pathlib.Path(home) / '.local/state/agent-mail'
+    state.mkdir(parents=True)
+    now = time.time()
+    database = sqlite3.connect(state / 'mail.sqlite')
+    database.executescript("""CREATE TABLE peers(id TEXT, name TEXT, address TEXT DEFAULT '', hosted_address TEXT DEFAULT '', until REAL, last_call REAL DEFAULT 0, signed_out REAL DEFAULT 0);
+                              CREATE TABLE names(n INTEGER, id TEXT, role TEXT DEFAULT ''); CREATE TABLE aliases(id TEXT, kind TEXT, address TEXT)""")
+    database.executemany('INSERT INTO peers VALUES(?,?,?,?,?,?,?)', [
+        ('cloud:a', 'cloud-a', '', 'cloud-2', now + 9e5, now - 5 * 86400, 0), ('cloud:b', 'cloud-b', '', 'cloud-3', now + 9e5, now - 86400, 0),
+        ('claude:c', 'claude-c', 'Shoveler', '', now + 600, 0, 0), ('claude:d', 'claude-d', '', '', now + 600, 0, now - 3 * 86400)])
+    database.executemany('INSERT INTO names VALUES(?,?,?)', [(7, 'claude:c', 'Orchestrator'), (8, 'claude:d', 'Worker')])
+    database.execute("INSERT INTO aliases VALUES('claude:c', 'name', 'digger')")
+    database.commit()
+    day = lambda ago: '{0.tm_mday}.{0.tm_mon}.'.format(time.localtime(now - ago * 86400))
+    write('c.json', 'Owner', 'Salt · Owner: @cloud-2 since 2.1.', 'Sand · Owner: @cloud-b since 2.1.', 'Ice · Owner: @localWorker-7 since 2.1.', 'Snow · Owner: @localWorker-8 since 2.1.',
+          'Shovels · Owner: @digger since 2.1.', 'Boots · Owner: @long-gone since 2.1.', 'Hats · Owner: Alexander since 2.1.')
+    expect('7 products, each with an owner, 3 of them quiet for days', 'fine', None, [
+        ('Salt: @cloud-2', f'since 2.1. · last heard {day(5)}'), ('Sand: @cloud-b', 'since 2.1.'), ('Ice: @localWorker-7', 'since 2.1.'), ('Snow: @localWorker-8', f'since 2.1. · last heard {day(3)}'),
+        ('Shovels: @digger', 'since 2.1.'), ('Boots: @long-gone', 'since 2.1. · not on the mail list'), ('Hats: Alexander', 'since 2.1.')])
     adapter.stdin.close()
     adapter.wait(5)
-print('ok    the owners: found by title, read in German and English, and a product without one counts')
+print('ok    the owners: found by title, read in German and English, a product without one counts, and who is quiet is named')
