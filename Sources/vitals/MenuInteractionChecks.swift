@@ -358,6 +358,10 @@ enum MenuInteractionChecks {
         ], capturedAt: now), now: now, burns: [1: burn(1, title: "Automatic", given: "before the clear"), 2: burn(2, title: "Automatic title", given: nil),
                                                3: burn(3, title: "Automatic", given: "renamed here")], peers: [web])
         func row(_ pid: Int32) -> AgentSessionRow { model.rows.first { $0.session?.pid == pid }! }
+        let nameless = AgentSessionRow(subject: .claude(session(4, "", nil), peer: nil))
+        guard nameless.primary(title: "Untitled task") == "Untitled task", nameless.primary(title: nil) == "claude-4" else {
+            throw CommandError.failure("A session without a name is called \(nameless.primary(title: nil)).")
+        }
         let titles = [1, 2, 3].map { model.chatTitle(row($0)) }
         guard titles == ["after the clear", "Automatic title", "renamed here"],
               model.titlesByPeerName["cloud-opus-plan-1a2b"] == "opus-plan-1a2b" else {
@@ -1592,22 +1596,24 @@ enum MenuInteractionChecks {
             pid: 55_002, sessionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", name: "claude-1m",
             status: .idle, cwd: "/example", startedAt: now, updatedAt: now, version: "2.1.337"
         )
-        let claudeBurn = SessionBurn(
-            pid: claudeSession.pid, name: claudeSession.name, cwd: claudeSession.cwd,
-            counts: TokenCounts(), minutes: 15, lastContext: 1_000_000
-        )
-        let claudeModel = ClaudeSectionModel(
+        var claudeModel = ClaudeSectionModel(
             telemetry: telemetry,
             sessions: ClaudeSessionsSnapshot(sessions: [claudeSession], capturedAt: now),
             now: now,
-            burns: [claudeSession.pid: claudeBurn],
             peers: [AgentMailPeer(name: "claude-1m", label: "claude-1m", harness: "claude", session: claudeSession.sessionId, live: true, cwd: "/example")]
         )
         let claudeRow = claudeModel.rows[0]
-        rowView.update(claudeRow, model: claudeModel, expanded: false)
-        guard claudeModel.compactContext(claudeRow).text == "100%",
-              (rowView.accessibilityValue() as? String)?.contains("1.0M (100%) ctx") == true else {
-            throw CommandError.failure("Claude cards must show token usage with 1M-base percentage.")
+        // How full the session is, not the average of its calls. Seen on 2026-12-23: 49 own calls of 757k and 53 of its
+        // subagents of 113k made an average of 422k while the session stood at 795k.
+        for (counts, last, percent, words) in [(TokenCounts(), 1_000_000, "100%", "1.0M (100%) ctx"),
+                                               (TokenCounts(calls: 102, cacheRead: 102 * 422_176), 795_315, "80%", "795k (80%) ctx")] {
+            claudeModel.burns = [claudeSession.pid: SessionBurn(pid: claudeSession.pid, name: claudeSession.name, cwd: claudeSession.cwd,
+                                                                counts: counts, minutes: 15, lastContext: last)]
+            rowView.update(claudeRow, model: claudeModel, expanded: false)
+            guard claudeModel.compactContext(claudeRow).text == percent,
+                  (rowView.accessibilityValue() as? String)?.contains(words) == true else {
+                throw CommandError.failure("Claude cards must show token usage with 1M-base percentage, not \(claudeModel.compactContext(claudeRow).text) for \(words).")
+            }
         }
     }
 

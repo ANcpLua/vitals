@@ -23,7 +23,6 @@ public struct TokenCounts: Codable, Equatable, Sendable {
         self.cacheRead = cacheRead
     }
 
-    public var total: Int { input + output + cacheWrite + cacheRead }
     public var weighted: Double { Double(input) + 1.25 * Double(cacheWrite) + 0.1 * Double(cacheRead) + 5 * Double(output) }
     /// Average tokens a call carried in: the size of the conversation.
     public var context: Int { calls == 0 ? 0 : (input + cacheWrite + cacheRead) / calls }
@@ -68,19 +67,8 @@ public struct SessionBurn: Codable, Equatable, Sendable {
         self.asksUser = asksUser
     }
 
-    public var tokensPerMinute: Double { Double(counts.total) / minutes }
     public var outputPerMinute: Double { Double(counts.output) / minutes }
     public var weightedPerMinute: Double { counts.weighted / minutes }
-
-    /// "×10 · 350k (35%) ctx": calls in the window, subagents' included, and how full the session is, which is
-    /// what its latest call carried against the 1M base. The average over the calls stood here until 2026-12-23: a
-    /// session at 795k (80%) read 432k (43%) beside twelve small subagents. `long` still gives the average.
-    /// Without calls in the window the context alone, and nothing when the transcript has no call at all.
-    public var short: String {
-        let context = lastContext ?? counts.context
-        let full = context > 0 ? TokenFormat.shortContext(context) : ""
-        return counts.calls > 0 ? "×\(counts.calls)" + (full.isEmpty ? "" : " · \(full)") : full
-    }
 
     public var long: String {
         if counts.calls == 0 {

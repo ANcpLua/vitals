@@ -377,33 +377,24 @@ do {
         updatedAt: registryNow,
         version: "2.1.261"
     )
-    let registeredNames = textSession.rowNames(mailAddress: "claude-example-d6", transcriptTitle: "Investigate build output")
-    expect(registeredNames.primary == "@claude-example-d6" && registeredNames.secondary == "Investigate build output",
-           "the mailbox address takes precedence over native name and transcript title")
-    let nativeNames = textSession.rowNames(mailAddress: nil, transcriptTitle: "ancplua-d6")
-    expect(nativeNames.primary == "@ancplua-d6" && nativeNames.secondary == nil, "show the native address once")
-    let spaced = registry.sessions.first { $0.pid == 3001 }?.rowNames(mailAddress: nil, transcriptTitle: nil)
-    expect(spaced?.primary == "@\"Setup health check\"", "quote multi-word native addresses")
-    expect(paddedStart?.rowNames(mailAddress: nil, transcriptTitle: nil).primary == "claude-7",
-           "an unnamed registry record has a plain display label")
-    expect(paddedStart?.rowNames(mailAddress: nil, transcriptTitle: "Untitled task").primary == "Untitled task",
-           "use a transcript title for an unnamed session without inventing an address")
+    expect(paddedStart?.registryName == nil && paddedStart?.name == "claude-7", "an unnamed registry record has a plain display label")
     expect(
         ClaudeSessionText.line(textSession)
             == "ancplua-d6  ·  interactive  ·  busy  ·  pid 64779  ·  /Users/ancplua  ·  session 8fda8e42-ad9a-4e43-9a38-11f4af698120  ·  Claude Code 2.1.261",
         "session clipboard line has the wrong shape: \(ClaudeSessionText.line(textSession))"
     )
     expect(
-        ClaudeSessionText.lines(registry.sessions)
-            == "example-app-82  ·  interactive  ·  busy  ·  pid 2663  ·  /Users/ancplua/projects/example-app  ·  session b30104f9  ·  Claude Code 2.1.239\n"
-            + "shell-one  ·  interactive  ·  shell  ·  pid 3005  ·  /Users/ancplua  ·  session sh05\n"
-            + "Setup health check  ·  background  ·  waiting: input needed  ·  pid 3001  ·  /Users/ancplua  ·  session bg01\n"
-            + "no-status  ·  interactive  ·  terminal closed, was unknown  ·  pid 3009  ·  /Users/ancplua  ·  session un09\n"
-            + "fresh-idle  ·  interactive  ·  idle  ·  pid 3007  ·  /Users/ancplua  ·  session id07\n"
-            + "numeric job id  ·  interactive  ·  idle  ·  pid 3008  ·  /Users/ancplua  ·  session pk08\n"
-            + "ancplua-bd  ·  interactive  ·  idle  ·  pid 1274  ·  /Users/ancplua  ·  session f2b61b80\n"
-            + "three days idle  ·  background  ·  idle  ·  pid 3010  ·  /Users/ancplua  ·  session old3010\n",
-        "session clipboard text does not list every session, one per line, version optional"
+        registry.sessions.map { ClaudeSessionText.line($0) } == [
+            "example-app-82  ·  interactive  ·  busy  ·  pid 2663  ·  /Users/ancplua/projects/example-app  ·  session b30104f9  ·  Claude Code 2.1.239",
+            "shell-one  ·  interactive  ·  shell  ·  pid 3005  ·  /Users/ancplua  ·  session sh05",
+            "Setup health check  ·  background  ·  waiting: input needed  ·  pid 3001  ·  /Users/ancplua  ·  session bg01",
+            "no-status  ·  interactive  ·  terminal closed, was unknown  ·  pid 3009  ·  /Users/ancplua  ·  session un09",
+            "fresh-idle  ·  interactive  ·  idle  ·  pid 3007  ·  /Users/ancplua  ·  session id07",
+            "numeric job id  ·  interactive  ·  idle  ·  pid 3008  ·  /Users/ancplua  ·  session pk08",
+            "ancplua-bd  ·  interactive  ·  idle  ·  pid 1274  ·  /Users/ancplua  ·  session f2b61b80",
+            "three days idle  ·  background  ·  idle  ·  pid 3010  ·  /Users/ancplua  ·  session old3010"
+        ],
+        "a session's line has the wrong shape, or the version is not optional"
     )
 
     let credential = try ClaudeCredentialStore.decode(Data(
@@ -470,7 +461,7 @@ let transcript = [
 let counted = ClaudeTranscripts.counts(in: transcript, since: budgetNow.addingTimeInterval(-900))
 expect(counted.calls == 2 && counted.input == 110 && counted.output == 2 && counted.cacheWrite == 4 && counted.cacheRead == 6,
        "transcript counts must dedupe by message id and honor the window, got \(counted)")
-expect(counted.total == 122 && counted.context == 60 && abs(counted.weighted - (110 + 5 + 0.6 + 10)) < 0.01, "totals, context and price weighting")
+expect(counted.context == 60 && abs(counted.weighted - (110 + 5 + 0.6 + 10)) < 0.01, "context and price weighting")
 
 // A number no usage row has must not end the app: launchd would start it into the same line again.
 let absurd = (1...3).map { line("assistant", id: "x\($0)", at: budgetNow.addingTimeInterval(-60), tokens: Int.max) }.joined(separator: "\n")
@@ -480,14 +471,12 @@ expect(held.calls == 3 && held.context > 0 && TranscriptFacts.read(absurd).lastC
 
 // Burn presentation.
 let burn = SessionBurn(pid: 4242, name: "ancplua-a4", cwd: "/Users/ancplua/x", counts: TokenCounts(calls: 10, input: 320, output: 16_976, cacheWrite: 20_621, cacheRead: 3_542_066), minutes: 15)
-expect(burn.short == "×10 · 356k (36%) ctx" && burn.long.contains("356k (36%) context each")
-       && abs(burn.outputPerMinute - 1_131.7) < 0.1 && abs(burn.tokensPerMinute - 238_665.5) < 0.1,
-       "burn presentation: \(burn.short) | \(burn.long) | \(burn.outputPerMinute)")
+expect(burn.long == "10 calls in 15 min, 356k (36%) context each, 1.1k output/min, 236k cache read/min, weighted 31k/min",
+       "burn presentation: \(burn.long)")
 
-// The row says how full the session is. Seen on 2026-12-23: 49 own calls of 757k and 53 of its subagents of 113k
-// made an average of 422k while the session stood at 795k.
+// `vitals burn` gives the average over the calls. How full the session is stands on its card (`menu-overflow-selftest`).
 let crowded = SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(calls: 102, cacheRead: 102 * 422_176), minutes: 15, lastContext: 795_315)
-expect(crowded.short == "×102 · 795k (80%) ctx" && crowded.long.contains("422k (42%) context each"), "session beside subagents: \(crowded.short) | \(crowded.long)")
+expect(crowded.long.contains("422k (42%) context each"), "session beside subagents: \(crowded.long)")
 
 // Transcript facts: title, latest context, and whether the turn ended on a question.
 do {
@@ -535,8 +524,8 @@ do {
     let summary = ClaudeSessionsSnapshot(sessions: [a, b, c], capturedAt: now).turnSummary { $0.pid == 1 }
     expect(summary == "1 working · 1 asks you · 1 done", "turn summary: \(summary)")
     let quiet = SessionBurn(pid: 1, name: "x", cwd: "/x", counts: TokenCounts(), minutes: 15, lastContext: 230_000)
-    expect(quiet.short == "230k (23%) ctx" && quiet.long == "no calls in the last 15 min, last context 230k (23%)",
-           "without calls in the window the latest context still shows with % of 1M: \(quiet.short) | \(quiet.long)")
+    expect(quiet.long == "no calls in the last 15 min, last context 230k (23%)",
+           "without calls in the window the latest context still shows with % of 1M: \(quiet.long)")
 }
 
 // A closed terminal tab leaves the process reading from a terminal it no longer controls.
@@ -597,11 +586,6 @@ do {
     expect(cache?.requests == 3 && cache?.ttl == 3_600 && cache?.ttlSource == .observed, "cache requests and ttl: \(String(describing: cache))")
     expect(cache?.misses == 1 && cache?.lastMissCause == .expired && cache?.missRecacheTokens == 102_500, "expired miss: \(String(describing: cache))")
     expect(cache?.recacheTokens == 102_502 && cache?.lastRequestAt == t0.addingTimeInterval(4_600), "recache tokens and last request")
-    if let cache {
-        let last = cache.lastRequestAt
-        let texts = [0, 61, 3_541, 3_600].map { PromptCacheText.brief(cache, now: last.addingTimeInterval($0)) }
-        expect(texts == ["Cache · 60 min left", "Cache · 59 min left", "Cache · 1 min left", "Cache expired"], "cache time in a row: \(texts)")
-    }
     let switched = PromptCacheParser.parse([
         request("a", at: t0, read: 0, write: 80_000, oneHour: false),
         request("b", at: t0.addingTimeInterval(60), read: 3_000, write: 80_000, oneHour: false, model: "claude-sonnet-5-5")
@@ -937,37 +921,31 @@ do {
         expect(PromptCacheText.kilo(row.tokens) == row.text, "kilo(\(row.tokens)): got \(PromptCacheText.kilo(row.tokens)), want \(row.text)")
     }
 
-    // Token sums: cache reads are part of the context and of the total, and weigh a tenth in the price.
-    let counts: [(counts: TokenCounts, total: Int, context: Int, weighted: Double, mistake: String)] = [
-        (TokenCounts(calls: 10, input: 320, output: 16_976, cacheWrite: 20_621, cacheRead: 3_542_066), 3_579_983, 356_300, 465_182.85,
+    // Token sums: cache reads are part of the context, and weigh a tenth in the price.
+    let counts: [(counts: TokenCounts, context: Int, weighted: Double, mistake: String)] = [
+        (TokenCounts(calls: 10, input: 320, output: 16_976, cacheWrite: 20_621, cacheRead: 3_542_066), 356_300, 465_182.85,
          "a context of 2 094 would leave out the cache reads, 3 563 007 would not divide by the calls"),
-        (TokenCounts(calls: 1, input: 100, output: 50, cacheWrite: 0, cacheRead: 0), 150, 100, 350, "output is not part of the context and weighs five times"),
-        (TokenCounts(calls: 4, input: 0, output: 0, cacheWrite: 0, cacheRead: 1_000_000), 1_000_000, 250_000, 100_000, "a cache read weighs a tenth"),
-        (TokenCounts(calls: 2, input: 0, output: 0, cacheWrite: 80_000, cacheRead: 0), 80_000, 40_000, 100_000, "a cache write weighs 1.25"),
-        (TokenCounts(calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0), 0, 0, 0, "no calls: no division by zero")
+        (TokenCounts(calls: 1, input: 100, output: 50, cacheWrite: 0, cacheRead: 0), 100, 350, "output is not part of the context and weighs five times"),
+        (TokenCounts(calls: 4, input: 0, output: 0, cacheWrite: 0, cacheRead: 1_000_000), 250_000, 100_000, "a cache read weighs a tenth"),
+        (TokenCounts(calls: 2, input: 0, output: 0, cacheWrite: 80_000, cacheRead: 0), 40_000, 100_000, "a cache write weighs 1.25"),
+        (TokenCounts(calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0), 0, 0, "no calls: no division by zero")
     ]
     for row in counts {
-        expect(row.counts.total == row.total && row.counts.context == row.context && abs(row.counts.weighted - row.weighted) < 0.001,
-               "token sums of \(row.counts): got total \(row.counts.total), context \(row.counts.context), weighted \(row.counts.weighted); "
-               + "want \(row.total), \(row.context), \(row.weighted) (\(row.mistake))")
+        expect(row.counts.context == row.context && abs(row.counts.weighted - row.weighted) < 0.001,
+               "token sums of \(row.counts): got context \(row.counts.context), weighted \(row.counts.weighted); "
+               + "want \(row.context), \(row.weighted) (\(row.mistake))")
     }
     let sum = counts[0].counts + counts[1].counts
-    expect(sum == TokenCounts(calls: 11, input: 420, output: 17_026, cacheWrite: 20_621, cacheRead: 3_542_066)
-           && sum.total == counts[0].total + counts[1].total, "adding two windows adds every counter and the calls")
+    expect(sum == TokenCounts(calls: 11, input: 420, output: 17_026, cacheWrite: 20_621, cacheRead: 3_542_066),
+           "adding two windows adds every counter and the calls")
     // Per-minute rates divide by the window's minutes, not its seconds.
     let rates = SessionBurn(pid: 1, name: "s", cwd: "/", counts: counts[0].counts, minutes: 15)
-    expect(abs(rates.tokensPerMinute - 238_665.53) < 0.01 && abs(rates.outputPerMinute - 1_131.73) < 0.01
-           && abs(rates.weightedPerMinute - 31_012.19) < 0.01 && ClaudeBurn.window == 15 * 60,
-           "per-minute rates over a 15-minute window: \(rates.tokensPerMinute), \(rates.outputPerMinute), \(rates.weightedPerMinute)")
+    expect(abs(rates.outputPerMinute - 1_131.73) < 0.01 && abs(rates.weightedPerMinute - 31_012.19) < 0.01 && ClaudeBurn.window == 15 * 60,
+           "per-minute rates over a 15-minute window: \(rates.outputPerMinute), \(rates.weightedPerMinute)")
     let fullBurn = SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15, lastContext: 1_000_000)
     let emptyBurn = SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15)
-    expect(rates.short == "×10 · 356k (36%) ctx"
-           && SessionBurn(pid: 1, name: "s", cwd: "/", counts: TokenCounts(), minutes: 15, lastContext: 230_400).short == "230k (23%) ctx"
-           && fullBurn.short == "1.0M (100%) ctx"
-           && fullBurn.long == "no calls in the last 15 min, last context 1.0M (100%)"
-           && emptyBurn.short.isEmpty
-           && emptyBurn.long == "no calls in the last 15 min",
-           "the short burn text shows the context per call with % of 1M, or the last context without calls")
+    expect(fullBurn.long == "no calls in the last 15 min, last context 1.0M (100%)" && emptyBurn.long == "no calls in the last 15 min",
+           "without calls the burn text names the last context, or nothing when there is none")
 }
 
 // Transcript lineage (`derived-from`), fallback project resolution, and earlier/nested subagents.

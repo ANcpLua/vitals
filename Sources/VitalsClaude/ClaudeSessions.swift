@@ -92,22 +92,6 @@ public struct ClaudeSession: Sendable, Equatable, Identifiable {
         return terminalClosed ? "terminal closed, was \(text)" : text
     }
 
-    /// Prefer the shared mailbox address; otherwise show Claude's native @ mention.
-    public func rowNames(mailAddress: String?, transcriptTitle: String?) -> (primary: String, secondary: String?) {
-        let title = transcriptTitle.flatMap { $0.isEmpty ? nil : $0 }
-        guard let address = mailAddress.flatMap({ $0.isEmpty ? nil : $0 }) ?? registryName else {
-            return (title ?? name, nil)
-        }
-        let mention: String
-        if address.range(of: "[^a-zA-Z0-9_-]", options: .regularExpression) == nil {
-            mention = "@\(address)"
-        } else {
-            let escaped = address.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            mention = "@\"\(escaped)\""
-        }
-        return (mention, title == address || title == mention ? nil : title)
-    }
-
     /// `~/projects/example-app` for display.
     public func abbreviatedCwd(
         homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
@@ -398,7 +382,7 @@ private struct Lenient<Value: Decodable>: Decodable {
     }
 }
 
-/// Plain-text form of the session list, shaped like Claude Code's own
+/// Plain-text form of a session, shaped like a line of Claude Code's own
 /// ListAgents output so it can be pasted straight into a chat, plus the
 /// fields only Vitals knows (pid, cwd, full session id, version). No short
 /// bracketed ref: Claude Code derives that one internally and does not write
@@ -419,11 +403,5 @@ public enum ClaudeSessionText {
             parts.append("Claude Code \(version)")
         }
         return parts.joined(separator: separator)
-    }
-
-    /// One line per session, newline-terminated, in registry order
-    /// (working first, then waiting, then the rest; newest first in each).
-    public static func lines(_ sessions: [ClaudeSession]) -> String {
-        sessions.map { line($0) + "\n" }.joined()
     }
 }
