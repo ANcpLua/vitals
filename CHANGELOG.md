@@ -8,8 +8,9 @@
   - **`↳` means work that another agent gave, and nothing else.** Below that agent it stands alone as before. Where the agent is in another column, the line names it: `↳ @localWorker-47 for @dino`. Until now that was a `◦` that said nothing. `◦` is left for work of which nobody knows whose it is.
   - **A named chat that works for one without a name** is a card in **Renamed**, with `↳ for @local-45` before its title, the short form of `@localOrchestrator-45`. For one with a name it stands below that one.
   - **Subagents are gone from Agents.** The line `↳ 2 subagents · done` on a card and their number in its details. Only an agent starts them, for itself, and the arrow looked like the one for work. **Copy full** hands their logs over.
-  - **Pigeon** gets the same group and a way to write to the named chats alone; it needs a build with this commit.
-  - **Checks.** The selftest and `menu-overflow-selftest`, on invented agents. **Not proven yet:** the look and the click on the installed app.
+  - **Pigeon** gets the same group and a way to write to the named chats alone, **Only renamed agents**, since its `b331654`.
+  - **The columns of the Agents window are equally wide.** Each took the width of its first card, and in a narrow one **detached** broke into two lines.
+  - **Checks.** The selftest and `menu-overflow-selftest`, on invented agents. On the installed `2d8d278`, by computer use: the menu showed the four named chats in **Renamed**, and **Message all** there opened **Message agents** with those four ticked and no other. Nothing was sent.
 - **Copy hands over the chat, Copy full all of it.** Alexander wants to give an agent's work to another one, with what its subagents did, and without 150 of them in every copy. On a card in the menu and in **Agents**:
   - **Copy** names the log of the chat itself, the line from which it is in the agent's context now, and the lines of the stretch before the last compaction. **Copy all** does so for every agent.
   - **Copy full** adds the earlier logs, every subagent with its log, the agent's note, trail and long pastes of the mods, long results of its tools, and for `agy` the long log, the `.log` files of its commands and its `brain` folder. The folder of the subagents stands there once instead of on every line.

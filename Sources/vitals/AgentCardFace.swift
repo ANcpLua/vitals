@@ -106,6 +106,7 @@ struct AgentCardFace<Leading: View, BeforeState: View, AfterState: View, BesideT
             Text(row.harnessBadge)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.primary.opacity(0.85))
+                .fixedSize()
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.09)))
@@ -115,6 +116,7 @@ struct AgentCardFace<Leading: View, BeforeState: View, AfterState: View, BesideT
                 Text("detached")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(isCold ? Color(nsColor: Palette.amber) : .secondary)
+                    .fixedSize()
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(

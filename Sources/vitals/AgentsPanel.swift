@@ -506,8 +506,9 @@ private struct AgentsBrowser: View {
             ScrollView([.horizontal, .vertical]) {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(store.displayedLanes) { group in
+                        // One width for all: between two widths a column took that of its first card.
                         laneColumn(group)
-                            .frame(minWidth: 316, maxWidth: 360, alignment: .top)
+                            .frame(width: 360, alignment: .top)
                     }
                 }
                 .padding(14)
