@@ -295,11 +295,7 @@ private struct AgentsBrowser: View {
     private var summaryLine: String {
         let turns = store.section.rows.map { store.section.status($0) }
             .filter { !$0.turnText.isEmpty && !$0.isHosted }.map(\.turn)
-        let counts = Dictionary(grouping: turns, by: { $0 })
-        if store.section.rows.isEmpty { return "none running" }
-        return ClaudeSessionsSnapshot.Turn.summaryOrder.compactMap { turn in
-            counts[turn].map { "\($0.count) \(turn.rawValue)" }
-        }.joined(separator: " · ")
+        return store.section.rows.isEmpty ? "none running" : ClaudeSessionsSnapshot.turnSummary(turns)
     }
 
     private var headerBar: some View {

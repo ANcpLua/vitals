@@ -517,12 +517,8 @@ do {
            && ClaudeSessionsSnapshot.turn(.idle, asksUser: false) == .done
            && ClaudeSessionsSnapshot.turn(.waiting, asksUser: false) == .needsYou
            && ClaudeSessionsSnapshot.turn(.shell, asksUser: true) == .working, "turn from status and question")
-    let now = Date()
-    let a = ClaudeSession(pid: 1, sessionId: "a", name: "x-1", status: .idle, cwd: "/x", startedAt: now, updatedAt: now, version: nil)
-    let b = ClaudeSession(pid: 2, sessionId: "b", name: "x-2", status: .idle, cwd: "/x", startedAt: now, updatedAt: now, version: nil)
-    let c = ClaudeSession(pid: 3, sessionId: "c", name: "x-3", status: .busy, cwd: "/x", startedAt: now, updatedAt: now, version: nil)
-    let summary = ClaudeSessionsSnapshot(sessions: [a, b, c], capturedAt: now).turnSummary { $0.pid == 1 }
-    expect(summary == "1 working · 1 asks you · 1 done", "turn summary: \(summary)")
+    let summary = ClaudeSessionsSnapshot.turnSummary([.done, .asksYou, .working, .done])
+    expect(summary == "1 working · 1 asks you · 2 done", "turn summary: \(summary)")
     let quiet = SessionBurn(pid: 1, name: "x", cwd: "/x", counts: TokenCounts(), minutes: 15, lastContext: 230_000)
     expect(quiet.long == "no calls in the last 15 min, last context 230k (23%)",
            "without calls in the window the latest context still shows with % of 1M: \(quiet.long)")

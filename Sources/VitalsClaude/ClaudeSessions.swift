@@ -149,7 +149,7 @@ public struct ClaudeSessionsSnapshot: Sendable, Equatable {
         public var needsUser: Bool { self == .needsYou || self == .asksYou }
 
         /// The order of the counts in a summary line.
-        public static let summaryOrder: [Turn] = [.working, .needsYou, .asksYou, .done, .open, .terminalClosed, .unknown]
+        fileprivate static let summaryOrder: [Turn] = [.working, .needsYou, .asksYou, .done, .open, .terminalClosed, .unknown]
     }
 
     public static func turn(_ status: ClaudeSession.Status, asksUser: Bool, terminalClosed: Bool = false) -> Turn {
@@ -164,14 +164,9 @@ public struct ClaudeSessionsSnapshot: Sendable, Equatable {
     }
 
     /// `1 working · 1 asks you · 2 done`, only the parts that occur.
-    public func turnSummary(asking: (ClaudeSession) -> Bool) -> String {
-        if sessions.isEmpty { return "none running" }
-        var counts: [Turn: Int] = [:]
-        for session in sessions {
-            let turn = Self.turn(session.status, asksUser: asking(session), terminalClosed: session.terminalClosed)
-            counts[turn, default: 0] += 1
-        }
-        return Turn.summaryOrder.compactMap { turn in counts[turn].map { "\($0) \(turn.rawValue)" } }.joined(separator: " · ")
+    public static func turnSummary(_ turns: [Turn]) -> String {
+        let counts = Dictionary(grouping: turns, by: { $0 })
+        return Turn.summaryOrder.compactMap { turn in counts[turn].map { "\($0.count) \(turn.rawValue)" } }.joined(separator: " · ")
     }
 
     /// `2 busy · 1 waiting · 3 idle`; the waiting part only when a session waits.

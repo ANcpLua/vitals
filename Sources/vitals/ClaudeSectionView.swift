@@ -492,10 +492,7 @@ final class ClaudeSectionView: NSView {
 
     private func apply() {
         let turns = model.rows.map { model.status($0) }.filter { !$0.turnText.isEmpty && !$0.isHosted }.map(\.turn)
-        let counts = Dictionary(grouping: turns, by: { $0 })
-        sessionsDetail.stringValue = model.rows.isEmpty ? activeAgyNote ?? "none running" : ClaudeSessionsSnapshot.Turn.summaryOrder.compactMap { turn in
-            counts[turn].map { "\($0.count) \(turn.rawValue)" }
-        }.joined(separator: " · ")
+        sessionsDetail.stringValue = model.rows.isEmpty ? activeAgyNote ?? "none running" : ClaudeSessionsSnapshot.turnSummary(turns)
         sessionsDetail.toolTip = sessionsDetail.stringValue
         sessionsDetail.textColor = turns.contains(where: \.needsUser) ? Palette.amber
             : turns.contains(.working) ? Palette.blue : Palette.detail
