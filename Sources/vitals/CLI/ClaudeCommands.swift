@@ -259,7 +259,7 @@ enum ClaudeCommands {
             let running = model.rows.map { $0.primary(title: model.title($0)) }.joined(separator: ", ")
             throw CommandError.failure("""
             no agent called \(named[0]) runs here. Running: \(running.isEmpty ? "none" : running). \
-            The subagents of a chat that has ended lie in the folder beside its log that has the log's name.
+            The subagents of a Claude chat that has ended lie in the folder beside its log that has the log's name.
             """)
         }
         Printer.out(model.copyText(for: row, full: arguments.contains("--full")))

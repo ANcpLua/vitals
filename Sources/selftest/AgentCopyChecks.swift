@@ -89,9 +89,9 @@ func runAgentCopyChecks() {
         "  its note to itself, no orders for you: ~/.local/state/interoception/notes/\(before).md (DATE)",
         "  rucksack, a long paste: ~/.local/state/rucksack/bricks/1a838101-1798000000000-1.txt (DATE)",
         "  trail, with the files it wrote and its repositories: ~/.local/state/interoception/trails/\(now).json",
-        "  long results of its tools: ~/\(project)/\(now)/tool-results (1 files)",
-        "  its workflows, with scripts and results: ~/\(project)/\(now)/workflows (1 files)",
-        "  files it was sent: ~/.claude/uploads/\(now) (1 files)"
+        "  long results of its tools: ~/\(project)/\(now)/tool-results (1 entries)",
+        "  its workflows, with scripts and results: ~/\(project)/\(now)/workflows (1 entries)",
+        "  files it was sent: ~/.claude/uploads/\(now) (1 entries)"
     ]
     guard expected.allSatisfy(lines.contains), !["Hanyo", "local-44.md", "ffffffff", "--full", "journal"].contains(where: full.contains) else {
         fail("Copy full of a Claude chat lacks \(expected.filter { !lines.contains($0) }), or has what is another chat's:\n\(full)")

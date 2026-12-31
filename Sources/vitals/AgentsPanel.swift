@@ -724,6 +724,15 @@ private struct AgentDrawer: View {
                 .accessibilityLabel("Copy the command that resumes this session")
             }
 
+            // A card has it beside its title, a helper's line has no room for it. In a row of its own, as in the menu: among
+            // the others it cut "Copy full" to "Copy f…".
+            if model.place(row).isHelper, let peer = row.messagePeer, let write = store.onMessage {
+                Button { write(peer) } label: { Label("Message", systemImage: "bubble.left").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel("Message @\(peer.messagingName)")
+            }
+
             // In a narrow column the symbols go before the words do: two buttons that both say "Copy…" are no choice.
             ViewThatFits(in: .horizontal) {
                 actions(logPath: logPath, exitKey: exitKey).labelStyle(.titleAndIcon)
@@ -769,14 +778,6 @@ private struct AgentDrawer: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-            }
-
-            // A card has it beside its title, a helper's line has no room for it.
-            if model.place(row).isHelper, let peer = row.messagePeer, let write = store.onMessage {
-                Button { write(peer) } label: { Label("Message", systemImage: "bubble.left") }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityLabel("Message @\(peer.messagingName)")
             }
 
             Spacer()

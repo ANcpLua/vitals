@@ -72,7 +72,7 @@ public struct AgentCopy: Sendable {
                     ("files it was sent", home.appendingPathComponent(".claude/uploads/\(session.lastPathComponent)"))
                 ] {
                     let count = Self.contents(folder).count
-                    if count > 0 { add(label, folder, " (\(count) files)") }
+                    if count > 0 { add(label, folder, " (\(count) entries)") }
                 }
             }
         }
