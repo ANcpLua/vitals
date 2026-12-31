@@ -237,12 +237,10 @@ public struct FxTwitterResponse: Decodable, Sendable {
 public struct FxAuthor: Decodable, Sendable {
     public let screenName: String
     public let name: String?
-    public let url: String?
-    public let id: String?
 
     enum CodingKeys: String, CodingKey {
         case screenName = "screen_name"
-        case name, url, id
+        case name
     }
 }
 
@@ -256,7 +254,6 @@ public struct FxTextFacet: Decodable, Sendable {
     public let indices: [Int]?
     public let original: String?
     public let replacement: String?
-    public let display: String?
 }
 
 public struct FxMedia: Decodable, Sendable {
@@ -265,10 +262,7 @@ public struct FxMedia: Decodable, Sendable {
 }
 
 public struct FxPhoto: Decodable, Sendable {
-    public let id: String?
     public let url: String
-    public let width: Int?
-    public let height: Int?
     public let altText: String?
 }
 
@@ -287,23 +281,18 @@ public struct FxVideoFormat: Decodable, Sendable {
     public let url: String
     public let bitrate: Int?
     public let container: String?
-    public let codec: String?
 }
 
 public struct FxVideo: Decodable, Sendable {
-    public let id: String?
     public let url: String?
     public let thumbnailURL: String?
     public let duration: Double?
-    public let width: Int?
-    public let height: Int?
     public let format: String?
-    public let type: String?
     public let variants: [FxVideoVariant]?
     public let formats: [FxVideoFormat]?
 
     enum CodingKeys: String, CodingKey {
-        case id, url, duration, width, height, format, type, variants, formats
+        case url, duration, format, variants, formats
         case thumbnailURL = "thumbnail_url"
     }
 
@@ -362,50 +351,37 @@ public struct FxVideo: Decodable, Sendable {
 }
 
 public struct FxArticle: Decodable, Sendable {
-    public let id: String?
     public let title: String
     public let previewText: String?
     public let createdAt: String?
-    public let modifiedAt: String?
     public let coverMedia: FxArticleMedia?
     public let content: FxArticleContent?
     public let mediaEntities: [FxArticleMedia]?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, content
+        case title, content
         case previewText = "preview_text"
         case createdAt = "created_at"
-        case modifiedAt = "modified_at"
         case coverMedia = "cover_media"
         case mediaEntities = "media_entities"
     }
 }
 
 public struct FxArticleMedia: Decodable, Sendable {
-    public let id: String?
     public let mediaId: String?
-    public let mediaKey: String?
     public let mediaInfo: FxArticleMediaInfo?
 
     enum CodingKeys: String, CodingKey {
-        case id
         case mediaId = "media_id"
-        case mediaKey = "media_key"
         case mediaInfo = "media_info"
     }
 }
 
 public struct FxArticleMediaInfo: Decodable, Sendable {
-    public let typename: String?
     public let originalImgURL: String?
-    public let originalImgWidth: Int?
-    public let originalImgHeight: Int?
 
     enum CodingKeys: String, CodingKey {
-        case typename = "__typename"
         case originalImgURL = "original_img_url"
-        case originalImgWidth = "original_img_width"
-        case originalImgHeight = "original_img_height"
     }
 }
 
@@ -466,7 +442,6 @@ public struct FxArticleEntityMap: Decodable, Sendable {
 
 public struct FxArticleEntity: Decodable, Sendable {
     public let type: String
-    public let mutability: String?
     public let data: FxArticleEntityData?
 }
 
@@ -480,12 +455,9 @@ public struct FxArticleEntityData: Decodable, Sendable {
 
 public struct FxArticleEntityMediaItem: Decodable, Sendable {
     public let mediaId: String?
-    public let localMediaId: String?
-    public let mediaCategory: String?
 }
 
 public struct FxArticleBlock: Decodable, Sendable {
-    public let key: String?
     public let text: String
     public let type: String
     public let inlineStyleRanges: [FxInlineStyleRange]?
@@ -534,35 +506,21 @@ public struct FxQuotedTweet: Decodable, Sendable {
 }
 
 public struct FxTweet: Decodable, Sendable {
-    public let url: String?
     public let id: String
     public let text: String?
     public let rawText: FxRawText?
     public let author: FxAuthor
     public let createdAt: String?
     public let createdTimestamp: Double?
-    public let lang: String?
-    public let isNoteTweet: Bool?
-    public let likes: Int?
-    public let retweets: Int?
-    public let replies: Int?
-    public let bookmarks: Int?
-    public let quotes: Int?
-    public let views: Int?
-    public let replyingTo: String?
-    public let replyingToStatus: String?
     public let media: FxMedia?
     public let article: FxArticle?
     public let quote: FxQuotedTweet?
 
     enum CodingKeys: String, CodingKey {
-        case url, id, text, author, lang, likes, retweets, replies, bookmarks, quotes, views, media, article, quote
+        case id, text, author, media, article, quote
         case rawText = "raw_text"
         case createdAt = "created_at"
         case createdTimestamp = "created_timestamp"
-        case isNoteTweet = "is_note_tweet"
-        case replyingTo = "replying_to"
-        case replyingToStatus = "replying_to_status"
     }
 }
 
