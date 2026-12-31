@@ -1188,8 +1188,8 @@ enum MenuInteractionChecks {
               model.rows[1].primary(title: nil) == sessions[1].name,
               model.status(model.rows[1]).turn == .needsYou,
               model.status(model.rows[2]).turn == .asksYou,
-              !model.detailLines(first, width: 320).contains(where: { $0.plain.contains("Explore desktop store") }),
-              model.cacheTooltip(sessions[0])?.contains("Explore desktop store") == true else {
+              sample.caches[sessions[0].pid]?.subagents.contains(where: { $0.label == "Explore desktop store" }) == true,
+              !model.detailLines(first, width: 320).contains(where: { $0.plain.contains("Explore desktop store") }) else {
             throw CommandError.failure("Agent identity, question or main-thread cache disagrees across menu surfaces.")
         }
 
@@ -1361,11 +1361,10 @@ enum MenuInteractionChecks {
                   "jsonl: transcript.jsonl (+full)"
               ],
               // An agy chat draws no fake countdown gauge bar: the variable band (5-90m) is amber
-              // and the tooltip explains that Gemini has no fixed TTL.
+              // and says that Gemini has no fixed TTL.
               model.detailLines(agyRow, width: 320)[0].segments.contains(where: {
                   $0.color == Palette.amber && $0.text == "◐ 22m idle (no TTL)" && $0.gauge == nil
               }),
-              model.tooltipLines(for: agyRow).contains(where: { $0.contains("implicit cache (no fixed TTL)") }),
               let webRow = AgentSessionRow.merge([], gemini: [webSession], peers: [], hiddenSessions: []).first,
               webRow.primary(title: model.title(webRow)) == "Fixture Web Chat",
               webRow.context == "gemini.app · Chrome",

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Labeled, unambiguous multi-line plain-text summary of an agent row for clipboard copies and hover tooltips.
+/// Labeled, unambiguous multi-line plain-text summary of an agent row for clipboard copies.
 public struct AgentSessionCopy: Equatable, Sendable {
     public struct LabeledValue: Equatable, Sendable {
         public let label: String
@@ -29,7 +29,6 @@ public struct AgentSessionCopy: Equatable, Sendable {
     public var contextBurn: String?
     public var autoFixLines: [String]
     public var cacheStats: String?
-    public var cacheDetailLines: [String]
     public var cacheHint: String?
     public var transcriptPaths: [String]
 
@@ -51,7 +50,6 @@ public struct AgentSessionCopy: Equatable, Sendable {
         contextBurn: String? = nil,
         autoFixLines: [String] = [],
         cacheStats: String? = nil,
-        cacheDetailLines: [String] = [],
         cacheHint: String? = nil,
         transcriptPaths: [String] = []
     ) {
@@ -75,7 +73,6 @@ public struct AgentSessionCopy: Equatable, Sendable {
         self.contextBurn = Self.nonEmpty(contextBurn)
         self.autoFixLines = autoFixLines.compactMap(Self.nonEmpty)
         self.cacheStats = Self.nonEmpty(cacheStats)
-        self.cacheDetailLines = cacheDetailLines.compactMap(Self.nonEmpty)
         self.cacheHint = Self.nonEmpty(cacheHint)
         self.transcriptPaths = transcriptPaths.compactMap(Self.nonEmpty)
     }
@@ -87,7 +84,7 @@ public struct AgentSessionCopy: Equatable, Sendable {
         return ["xhigh", "high", "medium", "low"].contains(last)
     }
 
-    public func lines() -> [String] {
+    private func lines() -> [String] {
         var result: [String] = []
         let subject = isAddress ? "Address" : "Name"
         if let primaryText = Self.nonEmpty(primary) {
@@ -150,14 +147,6 @@ public struct AgentSessionCopy: Equatable, Sendable {
 
         if let cacheStats {
             result.append("Cache stats: \(cacheStats)")
-            for detail in cacheDetailLines {
-                result.append("  \(detail)")
-            }
-        } else if let first = cacheDetailLines.first {
-            result.append("Cache stats: \(first)")
-            for detail in cacheDetailLines.dropFirst() {
-                result.append("  \(detail)")
-            }
         }
         if let cacheHint {
             result.append("Cache hint: \(cacheHint)")

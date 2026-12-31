@@ -81,7 +81,6 @@ func runAgentSessionCopyChecks() {
         ],
         autoFixLines: ["Working · PR #42", "2 checks passed"],
         cacheStats: "● 45m left · 12 reqs · hit 88%",
-        cacheDetailLines: ["prompt cache: TTL 1h"],
         cacheHint: "subagents get 5m",
         transcriptPaths: ["jsonl: ~/.claude/projects/-example/8fda8e42.jsonl"]
     )
@@ -98,7 +97,6 @@ func runAgentSessionCopyChecks() {
     Auto-fix: Working · PR #42
       2 checks passed
     Cache stats: ● 45m left · 12 reqs · hit 88%
-      prompt cache: TTL 1h
     Cache hint: subagents get 5m
     Transcript paths:
       jsonl: ~/.claude/projects/-example/8fda8e42.jsonl

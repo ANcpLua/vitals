@@ -856,61 +856,14 @@ struct ClaudeSectionModel: Equatable {
         return SessionLine(segments: segments)
     }
 
-    /// Hover text: effective TTL and where it came from, expiry, request counts.
-    func cacheTooltip(_ session: ClaudeSession) -> String? {
-        guard let cache = caches[session.pid], let main = cache.main else { return nil }
-        return cacheTooltip(main, subagents: cache.subagents)
-    }
-
-    func cacheTooltip(_ main: PromptCache, subagents: [SubagentCache] = []) -> String {
-        let clock = DateFormatter.localizedString(from: main.expiresAt, dateStyle: .none, timeStyle: .short)
-        let lifetime = PromptCacheText.ttl(main.ttl)
-        var text: String
-        switch main.ttlSource {
-        case .estimated:
-            let elapsed = PromptCacheText.idle(now.timeIntervalSince(main.lastRequestAt))
-            text = "implicit cache (no fixed TTL): last call \(elapsed) ago"
-            if let lastHit = main.lastHitRatio {
-                text += " (last hit \(Int((lastHit * 100).rounded()))%)"
-            }
-            text += "; overall hit \(Int((main.hitRatio * 100).rounded()))% across \(main.requests) requests, \(main.misses) evictions"
-            if main.missRecacheTokens > 0 { text += " (re-paid \(PromptCacheText.kilo(main.missRecacheTokens)))" }
-            if main.compactions > 0 {
-                text += ", \(main.compactions) \(main.compactions == 1 ? "compaction" : "compactions")"
-            }
-            text += "; measured Neon eviction risk: <5m ~1%, 5-30m ~17%, 30-60m ~29%, 60-90m ~44%, 90m+ ~97%"
-            return text
-        case .observed, .setting, .standard:
-            let source: String
-            switch main.ttlSource {
-            case .observed: source = "from the cache bucket the last request wrote"
-            case .setting: source = "from promptCacheTtl / CLAUDE_CODE_PROMPT_CACHE_TTL"
-            default: source = "default for the main conversation"
-            }
-            text = "prompt cache: TTL \(lifetime) \(source); "
-                + (main.isWarm(now: now) ? "expires \(clock)" : "went cold \(clock)")
-        }
-        text += "; \(main.requests) requests, hit \(Int((main.hitRatio * 100).rounded()))%, \(main.misses) misses"
-        if main.missRecacheTokens > 0 { text += " re-paid \(PromptCacheText.kilo(main.missRecacheTokens))" }
-        for subagent in subagents {
-            text += "\n" + PromptCacheText.subagentLine(subagent, now: now)
-        }
-        if !subagents.isEmpty { text += "\nsubagents get 5m unless subagentPromptCacheTtl says otherwise" }
-        return text
-    }
-
-    /// Structured labeled summary used by row click copy, Copy all, and hover tooltips.
-    func sessionCopy(
-        for row: AgentSessionRow,
-        maxSubagents: Int? = nil,
-        includeCacheDetail: Bool = false
-    ) -> AgentSessionCopy {
+    /// Structured labeled summary used by row click copy and Copy all.
+    func sessionCopy(for row: AgentSessionRow) -> AgentSessionCopy {
         let primary = row.primary(title: title(row))
         let isAddress = row.peer != nil
         let rowStatus = status(row)
         let cacheText = rowStatus.cacheText(at: now)
         let group = transcriptGroup(for: row)
-        let transcriptPaths = group?.detailPathLines(maxSubagents: maxSubagents) ?? []
+        let transcriptPaths = group?.detailPathLines() ?? []
 
         if row.addressOnly {
             return AgentSessionCopy(
@@ -933,7 +886,6 @@ struct ClaudeSectionModel: Equatable {
         var contextBurn: String?
         var autoFixLines: [String] = []
         var cacheStats: String?
-        var cacheDetailLines: [String] = []
         var cacheHint: String?
 
         switch row.subject {
@@ -955,9 +907,6 @@ struct ClaudeSectionModel: Equatable {
             if let burn = burns[session.pid] { contextBurn = burn.long }
             autoFixLines = autoFixSummaryLines(for: session)
             cacheStats = cacheText
-            if includeCacheDetail, let detail = cacheTooltip(session) {
-                cacheDetailLines = detail.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-            }
             cacheHint = caches[session.pid]?.hint
         case .antigravity(let gemini, let peer):
             harness = gemini.environment.rawValue
@@ -980,21 +929,13 @@ struct ClaudeSectionModel: Equatable {
             conversationId = gemini.sessionId
             if !gemini.shortBurn.isEmpty { contextBurn = gemini.shortBurn }
             cacheStats = cacheText
-            if includeCacheDetail, let cache = rowStatus.cache {
-                cacheDetailLines = [cacheTooltip(cache)]
-            }
         case .geminiWeb(let gemini):
             harness = [gemini.environment.rawValue, gemini.browser].compactMap { $0 }.joined(separator: " · ")
             var tabState = gemini.isActiveTab ? "active tab" : gemini.status.rawValue
-            if let at = gemini.lastActiveAt {
-                if !gemini.isActiveTab {
-                    let age = Format.age(since: at, now: now)
-                    let ageText = age == "just now" ? age : "\(age) ago"
-                    tabState += " · last active \(ageText)"
-                } else if includeCacheDetail {
-                    let clock = DateFormatter.localizedString(from: at, dateStyle: .none, timeStyle: .short)
-                    tabState += " · last active \(clock)"
-                }
+            if let at = gemini.lastActiveAt, !gemini.isActiveTab {
+                let age = Format.age(since: at, now: now)
+                let ageText = age == "just now" ? age : "\(age) ago"
+                tabState += " · last active \(ageText)"
             }
             state = tabState
             url = gemini.url
@@ -1040,7 +981,6 @@ struct ClaudeSectionModel: Equatable {
             contextBurn: contextBurn,
             autoFixLines: autoFixLines,
             cacheStats: cacheStats,
-            cacheDetailLines: cacheDetailLines,
             cacheHint: cacheHint,
             transcriptPaths: transcriptPaths
         )
@@ -1052,10 +992,6 @@ struct ClaudeSectionModel: Equatable {
 
     func copyAllText() -> String {
         AgentSessionCopy.joinBlocks(rows.map { copyText(for: $0) })
-    }
-
-    func tooltipLines(for row: AgentSessionRow) -> [String] {
-        sessionCopy(for: row, maxSubagents: 12, includeCacheDetail: true).lines()
     }
 
     private func autoFixSummaryLines(for session: ClaudeSession) -> [String] {
