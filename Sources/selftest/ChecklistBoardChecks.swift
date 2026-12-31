@@ -63,20 +63,18 @@ func runChecklistBoardChecks() {
         expect(board().entries(.red).map(\.id) == [ids[1], ids[0]], "what holds up more does not stand first")
         expect(board(keeping: [ids[0], ids[1]]).entries(.red).map(\.id) == [ids[0], ids[1]], "the order jumped while it was being read")
 
-        // Red ends with its reason, in another list too. Alexander's own red needs none.
+        // Red ends with its reason, in another list too.
         try second.set(true, item: far[0], actor: other)
         try second.set(true, item: far[1], actor: other)
         try list.set(true, item: ids[2], actor: agent)
         expect(board().entries.first { $0.id == ids[1] }?.colour == .yellow, "red stayed after what it held up was done")
-        try list.ask(ChecklistAsk(colour: .red), item: ids[1], open: open(), actor: .user)
-        expect(board().entries.first { $0.id == ids[1] }?.colour == .red, "Alexander could not make it red again")
 
         // A draft greys the item, refuses other agents and ends by itself. The text is the finished one all along.
         try list.draft(item: ids[0], doing: "splitting it", minutes: 500, actor: agent, date: start)
         let during = start + 59 * 60, after = start + 60 * 60
         expect(board(now: during).entries.first { $0.id == ids[0] }?.draft?.doing == "splitting it"
                && board(now: after).entries.first { $0.id == ids[0] }?.draft == nil, "a draft does not end after its hour")
-        expect(board(now: during).count == board(now: after).count - 1, "an item that is being changed counts")
+        expect(!board(now: during).isStuck && board(now: after).isStuck, "an item that is being changed counts")
         expect(refused(.drafted) { try list.edit(item: ids[0], text: "Human: mine", actor: other, date: during) }
                && refused(.drafted) { try list.ready(item: ids[0], actor: other, date: during) }, "another agent wrote into a draft")
         try list.ask(ChecklistAsk(short: "Pick a tree", why: "The saw is here", minutes: 5), item: ids[0], actor: agent, date: during)
@@ -88,6 +86,10 @@ func runChecklistBoardChecks() {
         try list.ask(ChecklistAsk(why: ""), item: ids[0], actor: agent)
         expect(list.items[0].why == nil && list.items[0].minutes == 5, "an empty text took nothing away, or too much")
         expect(refused(.invalidMinutes) { try list.ask(ChecklistAsk(minutes: 0), item: ids[0], actor: agent) }, "no time at all was accepted")
+
+        // Alexander's own red needs no reason.
+        try list.ask(ChecklistAsk(colour: .red), item: ids[1], open: open(), actor: .user)
+        expect(board().entries.first { $0.id == ids[1] }?.colour == .red, "Alexander could not make it red again")
 
         // An older Vitals knows none of this, and a value in another form costs only itself.
         let encoder = JSONEncoder(), decoder = JSONDecoder()

@@ -196,8 +196,7 @@ extension ChecklistPanel {
             guard condition else { throw CommandError.failure(message) }
         }
 
-        try expect(model.board.count == 0 && model.board.entries.isEmpty,
-                   "The board shows something although nothing waits for the person.")
+        try expect(model.board.entries.isEmpty, "The board shows something although nothing waits for the person.")
         model.selection = .board
         _ = try store.add("Run the build", to: list, actor: agent)
         try observe("the agent's item") { model.lists.first { $0.id == list }?.items.count == 1 }
@@ -206,7 +205,7 @@ extension ChecklistPanel {
         let decide = try store.add("Human: choose the release day", to: list, actor: agent).items.last!.id
         let other = try store.create(title: "Second list for the board", workspace: "", actor: agent)
         let sign = try store.add("Sign the form", to: other.id, forHuman: true, actor: agent).items.last!.id
-        try observe("both items that wait for the person") { model.board.count == 2 }
+        try observe("both items that wait for the person") { model.board.entries.count == 2 }
         try expect(model.board.entries.map(\.list.id).sorted() == [list, other.id].sorted()
                    && model.board.entries.map(\.id).sorted() == [decide, sign].sorted(),
                    "The block did not collect exactly the person's open items from both lists.")
@@ -222,11 +221,11 @@ extension ChecklistPanel {
         try expect(try store.load(list).items.last?.done == true
                    && store.load(list).audit.last?.actor == .user,
                    "A tick in the board did not reach the item's own list as the person's edit.")
-        try expect(model.board.count == 0 && model.selection == .board
+        try expect(model.board.entries.allSatisfy(\.item.done) && model.selection == .board
                    && model.board.entries.map(\.id).sorted() == [decide, sign].sorted(),
                    "Ticked items left the board before the person moved on.")
         model.setFromBoard(false, item: sign, in: other.id)
-        try expect(model.board.count == 1, "Taking a tick back in the board did not reopen the item.")
+        try expect(model.board.entries.filter { !$0.item.done }.map(\.id) == [sign], "Taking a tick back in the board did not reopen the item.")
         model.setFromBoard(true, item: sign, in: other.id)
 
         model.selection = .list(list)
@@ -250,19 +249,19 @@ extension ChecklistPanel {
         // "Hand back" with a reason: the reason becomes an item for the agents on the same list,
         // and the item stops waiting for the person. Without a reason only the item moves.
         let press = try store.add("Human: press the new button", to: list, actor: agent).items.last!
-        try observe("the item to hand back") { model.board.count == 1 }
+        try observe("the item to hand back") { model.board.entries.map(\.id) == [press.id] }
         model.handBack(item: press, in: list, reason: "  It opened nothing ")
         var after = try store.load(list)
         try expect(after.items.first { $0.id == press.id }?.forHuman == false
                    && after.items.last?.text == "Handed back \"press the new button\": It opened nothing"
-                   && after.items.last?.forHuman == false && after.audit.last?.actor == .user && model.board.count == 0,
+                   && after.items.last?.forHuman == false && after.audit.last?.actor == .user && model.board.entries.isEmpty,
                    "Handing an item back with a reason did not leave the reason on its list for the agents: \(after.items.last?.text ?? "nothing").")
         // Two more items: an agent makes the younger one yellow and Alexander the older one, by the menu on the card.
         // While the window is read the order in an area stays, and a new look at the board sorts it.
         let early = try store.add("Human: water the beds", to: list, actor: agent).items.last!.id
         usleep(2000) // The file keeps milliseconds.
         let late = try store.add("Human: buy stamps", to: list, actor: agent).items.last!.id
-        try observe("two items for the board") { model.board.count == 2 }
+        try observe("two items for the board") { model.board.entries.map(\.id) == [early, late] }
         model.isBeingRead = { true }
         _ = try store.ask(ChecklistAsk(colour: .yellow), item: late, in: list, actor: agent)
         try observe("the agent's yellow item on top") { model.board.entries.map(\.id) == [late, early] }
@@ -282,11 +281,11 @@ extension ChecklistPanel {
         model.raw = false
         for id in [early, late] { model.assign(item: id, toHuman: false, in: list) }
         let quiet = try store.add("Human: look at the colours", to: list, actor: agent).items.last!
-        try observe("the second item to hand back") { model.board.count == 1 }
+        try observe("the second item to hand back") { model.board.entries.map(\.id) == [quiet.id] }
         let count = try store.load(list).items.count
         model.handBack(item: quiet, in: list, reason: "   ")
         after = try store.load(list)
-        try expect(after.items.count == count && after.items.last?.forHuman == false && model.board.count == 0,
+        try expect(after.items.count == count && after.items.last?.forHuman == false && model.board.entries.isEmpty,
                    "Handing an item back without a reason added an item or left it with the person.")
     }
 

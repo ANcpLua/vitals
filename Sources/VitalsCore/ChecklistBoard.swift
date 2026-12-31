@@ -236,9 +236,6 @@ public struct ChecklistBoard: Sendable {
 
     public func entries(_ colour: ChecklistColour) -> [Entry] { entries.filter { $0.colour == colour } }
 
-    /// What still waits, without what is ticked or being changed.
-    public var count: Int { entries.lazy.filter { !$0.item.done && $0.draft == nil }.count }
-
     /// Whether something that Alexander can do holds others up.
     public var isStuck: Bool { entries.contains { $0.colour == .red && !$0.item.done && $0.draft == nil } }
 
