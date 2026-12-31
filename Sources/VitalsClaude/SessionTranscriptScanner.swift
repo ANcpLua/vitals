@@ -182,8 +182,8 @@ public final class SessionTranscriptScanner: Sendable {
         var ancestors: [URL: CachedAncestors] = [:]
         var metas: [URL: CachedMeta] = [:]
 
-        /// The transcripts below a session's folder. The saved results of its tools lie there too and
-        /// are none.
+        /// The transcripts below a session's folder. The saved results of its tools and the journal of each workflow lie
+        /// there too and are none.
         private static func transcripts(below folder: URL) -> [(url: URL, level: Int)] {
             guard let files = FileManager.default.enumerator(
                 at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
@@ -192,7 +192,7 @@ public final class SessionTranscriptScanner: Sendable {
             for case let url as URL in files {
                 if url.lastPathComponent == "tool-results" {
                     files.skipDescendants()
-                } else if url.pathExtension == "jsonl" {
+                } else if url.pathExtension == "jsonl", url.lastPathComponent != "journal.jsonl" {
                     found.append((url, files.level))
                 }
             }

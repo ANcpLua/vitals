@@ -993,7 +993,9 @@ do {
     let subLabels = Set((obs?.subagents ?? []).map(\.label))
     expect(subLabels == ["Old worker", "Nested workflow"],
            "subagents across current nested dir and ancestor session missing: \(subLabels)")
-    // The names are remembered between two scans, but not when a file changed. A tool's saved result is no transcript.
+    // The names are remembered between two scans, but not when a file changed. A tool's saved result and the journal of a
+    // workflow are no transcripts.
+    try Data("{}\n".utf8).write(to: curNestedDir.appendingPathComponent("journal.jsonl"))
     let results = altProject.appendingPathComponent("cur-sess/tool-results", isDirectory: true)
     try fm.createDirectory(at: results, withIntermediateDirectories: true)
     try Data("{}\n".utf8).write(to: results.appendingPathComponent("export.jsonl"))

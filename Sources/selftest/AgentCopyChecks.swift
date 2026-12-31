@@ -34,7 +34,7 @@ func runAgentCopyChecks() {
         }
     }
     let whole = LogCompaction.find(in: write("whole.jsonl", said + "\n"))
-    guard whole?.lines == ["in its context now: all of it"], LogCompaction.find(in: home.path + "/none.jsonl") == nil else {
+    guard whole?.lines == ["length: 1 lines, 0 KB", "in its context now: all of it"], LogCompaction.find(in: home.path + "/none.jsonl") == nil else {
         fail("a log that was never compacted reads as \(whole?.lines ?? [])")
     }
 
@@ -44,8 +44,11 @@ func runAgentCopyChecks() {
         link(now, write("\(project)/\(now).jsonl", log), current: true), link(before, write("\(project)/\(before).jsonl", said))
     ], subagents: [("a1", "Read the docs", 1), ("a2", "Try it", 2)].map { id, label, depth in
         SubagentTranscript(id: id, label: label, parentSessionId: now, path: write("\(project)/\(now)/subagents/agent-\(id).jsonl"), depth: depth)
-    } + [SubagentTranscript(id: "a3", label: "Alone", parentSessionId: before, path: write("\(project)/\(before)/subagents/agent-a3.jsonl"))])
-    write("\(project)/\(now)/tool-results/b1.txt")
+    } + [
+        SubagentTranscript(id: "a3", label: "Alone", parentSessionId: before, path: write("\(project)/\(before)/subagents/agent-a3.jsonl")),
+        SubagentTranscript(id: "journal", label: "journal", parentSessionId: now, path: write("\(project)/\(now)/subagents/workflows/wf_1/journal.jsonl"))
+    ])
+    for kept in ["\(project)/\(now)/tool-results/b1.txt", "\(project)/\(now)/workflows/wf_1.json", ".claude/uploads/\(now)/plan.md"] { write(kept) }
     for note in ["local-441", "dino", before, "local-44", "Hanyo"] { write(".local/state/interoception/notes/\(note).md", "a note") }
     write(".local/state/interoception/trails/\(now).json")
     write(".local/state/rucksack/bricks/1a838101-1798000000000-1.txt")
@@ -61,29 +64,36 @@ func runAgentCopyChecks() {
     PID: 7
     Transcript paths:
       jsonl: ~/\(project)/\(now).jsonl
+        length: 7 lines, \(log.utf8.count / 1_000) KB
         in its context now: from line 5
         before the last compaction: lines 2 to 4
     Earlier logs, subagents, notes and the rest: vitals copy @dino --full
     """ else { fail("Copy of a Claude chat reads:\n\(short)") }
 
-    let full = copy.text(full: true, home: home)
+    /// When a file was written is as it is.
+    func dateless(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\)"#, with: "(DATE)", options: .regularExpression)
+    }
+    let full = dateless(copy.text(full: true, home: home))
     let lines = full.components(separatedBy: "\n")
     let expected = [
         "    before the last compaction: lines 2 to 4",
         "  earlier jsonl: ~/\(project)/\(before).jsonl",
-        "  2 subagents in ~/\(project)/\(now)/subagents:",
+        "  2 subagents, the newest first, in ~/\(project)/\(now)/subagents:",
         "    ↳ Read the docs: agent-a1.jsonl",
         "      ↳ Try it: agent-a2.jsonl",
         "  ↳ Alone: ~/\(project)/\(before)/subagents/agent-a3.jsonl",
         "Beside the logs:",
-        "  note to itself: ~/.local/state/interoception/notes/dino.md",
-        "  note to itself: ~/.local/state/interoception/notes/local-441.md",
-        "  note to itself: ~/.local/state/interoception/notes/\(before).md",
-        "  rucksack, a long paste: ~/.local/state/rucksack/bricks/1a838101-1798000000000-1.txt",
+        "  its note to itself, no orders for you: ~/.local/state/interoception/notes/dino.md (DATE)",
+        "  its note to itself, no orders for you: ~/.local/state/interoception/notes/local-441.md (DATE)",
+        "  its note to itself, no orders for you: ~/.local/state/interoception/notes/\(before).md (DATE)",
+        "  rucksack, a long paste: ~/.local/state/rucksack/bricks/1a838101-1798000000000-1.txt (DATE)",
         "  trail, with the files it wrote and its repositories: ~/.local/state/interoception/trails/\(now).json",
-        "  long results of its tools: ~/\(project)/\(now)/tool-results (1 files)"
+        "  long results of its tools: ~/\(project)/\(now)/tool-results (1 files)",
+        "  its workflows, with scripts and results: ~/\(project)/\(now)/workflows (1 files)",
+        "  files it was sent: ~/.claude/uploads/\(now) (1 files)"
     ]
-    guard expected.allSatisfy(lines.contains), !["Hanyo", "local-44.md", "ffffffff", "--full"].contains(where: full.contains) else {
+    guard expected.allSatisfy(lines.contains), !["Hanyo", "local-44.md", "ffffffff", "--full", "journal"].contains(where: full.contains) else {
         fail("Copy full of a Claude chat lacks \(expected.filter { !lines.contains($0) }), or has what is another chat's:\n\(full)")
     }
 
@@ -96,20 +106,28 @@ func runAgentCopyChecks() {
     ])
     for name in ["task-1.log", "task-2.log"] { write("\(brain)/.system_generated/tasks/\(name)") }
     write(".local/state/interoception/agy-trails/\(chat).json")
-    let neo = AgentCopy(summary: AgentSessionCopy(primary: "Read the menu", isAddress: false, harness: "agy"), logs: agyLogs)
-    let agy = neo.text(full: true, home: home)
+    // The note is from the time when the chat ran on the other model.
+    write(".local/state/interoception/notes/neon-example-0123456789.md", "a note")
+    write(".local/state/interoception/notes/neon-example-9876543210.md", "a note")
+    let neo = AgentCopy(summary: AgentSessionCopy(primary: "@Neo", isAddress: true, harness: "agy",
+                                                  originalAddress: "@helium-example-0123456789"), logs: agyLogs)
+    let unnamed = AgentCopy(summary: AgentSessionCopy(primary: "Read the menu", isAddress: false, harness: "agy"), logs: agyLogs)
+    let agy = dateless(neo.text(full: true, home: home))
     guard agy == """
-    Name & harness: Read the menu · agy
+    Address & harness: @Neo · agy
+    Original address: @helium-example-0123456789
     Transcript paths:
       jsonl: ~/\(brain)/.system_generated/logs/transcript.jsonl
+        length: 3 lines, \(steps.utf8.count / 1_000) KB
         in its context now: from line 2
         before the last compaction: lines 1 to 1
       jsonl full: ~/\(brain)/.system_generated/logs/transcript_full.jsonl
     Beside the logs:
+      its note to itself, no orders for you: ~/.local/state/interoception/notes/neon-example-0123456789.md (DATE)
       trail, with the files it wrote and its repositories: ~/.local/state/interoception/agy-trails/\(chat).json
       output of its commands: ~/\(brain)/.system_generated/tasks (2 .log)
       brain: ~/\(brain)
-    """, neo.text(full: false, home: home).hasSuffix("vitals copy \(chat) --full") else { fail("Copy full of an agy chat reads:\n\(agy)") }
+    """, unnamed.text(full: false, home: home).hasSuffix("vitals copy \(chat) --full") else { fail("Copy full of an agy chat reads:\n\(agy)") }
 
     let web = AgentSessionCopy(primary: "@cloud-example", isAddress: true, harness: "cloud")
     guard AgentCopy(summary: web, logs: nil).text(full: true, home: home) == web.text else { fail("a chat without a log offers one") }

@@ -146,7 +146,8 @@ public struct AgentTranscriptGroup: Codable, Equatable, Sendable {
     ) {
         self.entityKey = entityKey
         self.files = files
-        self.subagents = subagents
+        // A workflow's journal was taken for a subagent until 2026-12-31, and the ledger forgets no file.
+        self.subagents = subagents.filter { !$0.path.hasSuffix("/journal.jsonl") }
         self.stickyCustomTitle = stickyCustomTitle.flatMap {
             let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
@@ -232,7 +233,7 @@ public struct AgentTranscriptGroup: Codable, Equatable, Sendable {
             let together = folders[folder(first)] ?? []
             let isShared = together.count > 1
             if isShared {
-                lines.append("\(together.count) subagents in \(AgentTranscriptFormat.abbreviate(folder(first), homeDirectory: homeDirectory)):")
+                lines.append("\(together.count) subagents, the newest first, in \(AgentTranscriptFormat.abbreviate(folder(first), homeDirectory: homeDirectory)):")
             }
             for sub in together {
                 let indent = String(repeating: "  ", count: min(max(sub.depth - 1, 0), 4) + (isShared ? 1 : 0))

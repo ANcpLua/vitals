@@ -7,11 +7,15 @@ public struct LogCompaction: Equatable, Sendable {
     public private(set) var last: Int?
     /// The one before it.
     public private(set) var previous: Int?
+    /// How long the log is. One had 491 MB on 2026-12-31, and nobody should open that as a whole.
+    public private(set) var count = 0
+    public private(set) var bytes = 0
 
     /// What **Copy** says below the path of the log.
     public var lines: [String] {
-        guard let last else { return ["in its context now: all of it"] }
-        var lines = ["in its context now: from line \(last)"]
+        let length = "length: \(count) lines, \(bytes < 1_000_000 ? "\(bytes / 1_000) KB" : "\(bytes / 1_000_000) MB")"
+        guard let last else { return [length, "in its context now: all of it"] }
+        var lines = [length, "in its context now: from line \(last)"]
         let start = previous ?? 1
         if start < last { lines.append("before the last compaction: lines \(start) to \(last - 1)") }
         return lines
@@ -43,10 +47,10 @@ public struct LogCompaction: Equatable, Sendable {
         private static let marks = [Data(#""subtype":"compact_boundary""#.utf8), Data(#""type":"CHECKPOINT""#.utf8)]
 
         var found = LogCompaction()
-        private var number = 1
         private var line = Data()
 
         mutating func read(_ piece: Data) {
+            found.bytes += piece.count
             piece.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
                 guard let base = bytes.baseAddress else { return }
                 var at = 0
@@ -55,11 +59,11 @@ public struct LogCompaction: Equatable, Sendable {
                     let end = newline ?? bytes.count
                     line.append(contentsOf: bytes[at..<min(end, at + Self.beginning - line.count)])
                     guard newline != nil else { return }
+                    found.count += 1
                     if Self.marks.contains(where: { line.range(of: $0) != nil }) {
                         found.previous = found.last
-                        found.last = number
+                        found.last = found.count
                     }
-                    number += 1
                     line.removeAll(keepingCapacity: true)
                     at = end + 1
                 }

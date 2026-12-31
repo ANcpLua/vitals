@@ -38,19 +38,16 @@ public struct AgentCopy: Sendable {
             lines.append("  \(label): \(AgentTranscriptFormat.abbreviate(url.path, homeDirectory: home.path))\(count)")
         }
 
-        // The mod `note` calls the file by the agent's number, which stays when its role changes, by its name or by its session.
+        // The mod `note` calls the file by the agent's number, by its name or by its session.
         let names = summary.isAddress ? [summary.primary, summary.originalAddress].compactMap(\.self) + summary.earlierNames : []
-        let known = Set(ids + names.map {
-            $0.lowercased().replacingOccurrences(of: "^@", with: "", options: .regularExpression)
-                .replacingOccurrences(of: "^local(orchestrator|worker)-", with: "local-", options: .regularExpression)
-        })
+        let known = Set((ids + names).map(Self.lasting))
         for note in Self.contents(mods.appendingPathComponent("interoception/notes"))
-        where note.pathExtension == "md" && known.contains(note.deletingPathExtension().lastPathComponent.lowercased()) {
-            add("note to itself", note)
+        where note.pathExtension == "md" && known.contains(Self.lasting(note.deletingPathExtension().lastPathComponent)) {
+            add("its note to itself, no orders for you", note, " (\(Self.written(note)))")
         }
         for paste in Self.contents(mods.appendingPathComponent("rucksack/bricks"))
         where ids.contains(where: { paste.lastPathComponent.hasPrefix($0.prefix(8) + "-") }) {
-            add("rucksack, a long paste", paste)
+            add("rucksack, a long paste", paste, " (\(Self.written(paste)))")
         }
         for folder in ["trails", "agy-trails"] {
             for trail in Self.contents(mods.appendingPathComponent("interoception/\(folder)"))
@@ -68,12 +65,26 @@ public struct AgentCopy: Sendable {
                 if count > 0 { add("output of its commands", tasks, " (\(count) .log)") }
                 add("brain", brain)
             } else {
-                let results = log.deletingPathExtension().appendingPathComponent("tool-results")
-                let count = Self.contents(results).count
-                if count > 0 { add("long results of its tools", results, " (\(count) files)") }
+                let session = log.deletingPathExtension()
+                for (label, folder) in [
+                    ("long results of its tools", session.appendingPathComponent("tool-results")),
+                    ("its workflows, with scripts and results", session.appendingPathComponent("workflows")),
+                    ("files it was sent", home.appendingPathComponent(".claude/uploads/\(session.lastPathComponent)"))
+                ] {
+                    let count = Self.contents(folder).count
+                    if count > 0 { add(label, folder, " (\(count) files)") }
+                }
             }
         }
         return lines.isEmpty ? [] : ["Beside the logs:"] + lines
+    }
+
+    /// What stays of a name when the agent changes its role or its model: `local-7` of `localWorker-7`, and the end of
+    /// `neon-vitals-0123456789`, which is `helium-vitals-0123456789` later.
+    private static func lasting(_ name: String) -> String {
+        name.lowercased().replacingOccurrences(of: "^@", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "^local(orchestrator|worker)-", with: "local-", options: .regularExpression)
+            .replacingOccurrences(of: "^.*-(?=[0-9a-f]{10}$)", with: "", options: .regularExpression)
     }
 
     /// The newest first. Empty where there is no such folder. By name, because the list of URLs has `/private/var` for `/var`,
@@ -81,7 +92,15 @@ public struct AgentCopy: Sendable {
     private static func contents(_ folder: URL) -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return names.filter { !$0.hasPrefix(".") }.map { folder.appendingPathComponent($0) }
-            .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
-            .sorted { $0.1 > $1.1 }.map(\.0)
+            .map { ($0, changed($0)) }.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    private static func changed(_ file: URL) -> Date {
+        (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+    }
+
+    private static func written(_ file: URL) -> String {
+        changed(file).formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateTimeSeparator(.space)
+            .time(includingFractionalSeconds: false))
     }
 }
