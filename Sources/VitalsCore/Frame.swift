@@ -102,11 +102,6 @@ public struct DiskFrame: Sendable, Equatable {
         let clampedImportant = min(important, totalBytes)
         return clampedImportant > free ? clampedImportant - free : 0
     }
-
-    /// Real free plus purgeable capacity, clamped to `[free, total]`.
-    public var availableBytes: UInt64 {
-        min(freeBytes, totalBytes) + purgeableBytes
-    }
 }
 
 public struct Frame: Sendable {

@@ -85,8 +85,6 @@ public struct AwakeDecision: Sendable, Equatable {
         self.reason = reason
         self.warning = warning
     }
-
-    public var holdsAnything: Bool { holdSystem || holdDisplay || overrideLidSleep }
 }
 
 public enum Awake {

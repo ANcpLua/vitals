@@ -39,11 +39,6 @@ guard second.processes.count > 100 else { fail("implausibly few processes sample
 guard second.disk.freeBytes <= second.disk.totalBytes else {
     fail("immediate disk capacity exceeds total capacity")
 }
-guard second.disk.freeBytes <= second.disk.availableBytes,
-      second.disk.availableBytes <= second.disk.totalBytes,
-      second.disk.purgeableBytes == second.disk.availableBytes - second.disk.freeBytes else {
-    fail("important-usage disk capacity out of bounds")
-}
 guard refetched < second.processes.count / 10 else {
     fail("capture B re-read \(refetched) names — memoization not effective")
 }
@@ -80,17 +75,14 @@ do {
 print("ok    lightweight capture omits process footprint while keeping process CPU samples")
 print(
     "ok    disk: \(second.disk.freeBytes) bytes free now, "
-        + "\(second.disk.purgeableBytes) bytes purgeable "
-        + "(\(second.disk.availableBytes) bytes available for important usage)"
+        + "\(second.disk.purgeableBytes) bytes purgeable"
 )
 
 let diskFetchesBefore = Sampler.purgeableDiskFetches.withLock { $0 }
 guard case let .success(cachedDisk) = Sampler.disk("/System/Volumes/Data", refreshPurgeable: false) else {
     fail("cached disk read errored")
 }
-guard cachedDisk.freeBytes <= cachedDisk.availableBytes,
-      cachedDisk.availableBytes <= cachedDisk.totalBytes,
-      cachedDisk.purgeableBytes == cachedDisk.availableBytes - cachedDisk.freeBytes else {
+guard cachedDisk.freeBytes <= cachedDisk.totalBytes else {
     fail("cached disk capacity out of bounds")
 }
 guard Sampler.purgeableDiskFetches.withLock({ $0 }) == diskFetchesBefore else {
@@ -180,12 +172,13 @@ guard ranked[0].isAlive else { fail("live process reported as exited") }
 for _ in 0..<5 {
     history.record([worker(8, 50, name: "steady")])
 }
-guard let lingering = history.track(ProcessCPUHistory.Identity(worker(7, 0, name: "bursty"))),
+let exited = ProcessCPUHistory.Identity(worker(7, 0, name: "bursty"))
+guard let lingering = history.tracks().first, lingering.last.name == "bursty", history.contains(exited),
       !lingering.isAlive, lingering.samples.suffix(5).allSatisfy({ $0 == nil }) else {
     fail("exited process did not linger for the grace period")
 }
 history.record([worker(8, 50, name: "steady")])
-guard history.track(ProcessCPUHistory.Identity(worker(7, 0, name: "bursty"))) == nil else {
+guard history.tracks().map(\.last.name) == ["steady"], !history.contains(exited) else {
     fail("exited process outlived the grace period")
 }
 let grouped = history.series([
@@ -234,7 +227,10 @@ let docked = PowerContext(lidClosed: true, lidClosesSleep: false, source: .ac, e
 let unplugged = PowerContext(lidClosed: true, lidClosesSleep: true, source: .battery, externalDisplays: 0)
 let open = PowerContext(lidClosed: false, lidClosesSleep: true, source: .battery, externalDisplays: 0)
 let openDocked = PowerContext(lidClosed: false, lidClosesSleep: true, source: .battery, externalDisplays: 2)
-guard Awake.decide(mode: .off, context: docked) == AwakeDecision(holdSystem: false, holdDisplay: false, overrideLidSleep: false, reason: "off", warning: false) else {
+func nothingHeld(_ reason: String, warning: Bool = false) -> AwakeDecision {
+    AwakeDecision(holdSystem: false, holdDisplay: false, overrideLidSleep: false, reason: reason, warning: warning)
+}
+guard Awake.decide(mode: .off, context: docked) == nothingHeld("off") else {
     fail("off mode must hold nothing")
 }
 guard Awake.decide(mode: .lidClosed, context: docked) == AwakeDecision(holdSystem: true, holdDisplay: true, overrideLidSleep: true, reason: "holding · lid closed · AC · 1 external display", warning: false) else {
@@ -243,8 +239,7 @@ guard Awake.decide(mode: .lidClosed, context: docked) == AwakeDecision(holdSyste
 guard Awake.decide(mode: .lidClosed, context: openDocked) == AwakeDecision(holdSystem: false, holdDisplay: false, overrideLidSleep: true, reason: "armed · lid open · battery · 2 external displays", warning: false) else {
     fail("lid-closed mode must arm the override before the lid closes: \(Awake.decide(mode: .lidClosed, context: openDocked))")
 }
-guard !Awake.decide(mode: .lidClosed, context: open).holdsAnything,
-      Awake.decide(mode: .lidClosed, context: open).reason == "idle · lid open · battery · 0 external displays" else {
+guard Awake.decide(mode: .lidClosed, context: open) == nothingHeld("idle · lid open · battery · 0 external displays") else {
     fail("lid-closed mode held with the lid open and no display")
 }
 let bagged = Awake.decide(mode: .lidClosed, context: unplugged)
@@ -256,7 +251,7 @@ guard headless.holdSystem, !headless.holdDisplay, headless.overrideLidSleep, !he
       headless.reason == "holding · lid closed · battery · 0 external displays · display may sleep" else {
     fail("always must override lid sleep on battery too: \(headless)")
 }
-guard Awake.decide(mode: .externalDisplay, context: open).holdsAnything == false,
+guard Awake.decide(mode: .externalDisplay, context: open) == nothingHeld("idle · lid open · battery · 0 external displays"),
       Awake.decide(mode: .externalDisplay, context: docked) == AwakeDecision(holdSystem: true, holdDisplay: true, overrideLidSleep: true, reason: "holding · lid closed · AC · 1 external display", warning: false) else {
     fail("external-display mode follows the display count")
 }
@@ -265,8 +260,8 @@ guard Awake.decide(mode: .externalDisplay, context: open).holdsAnything == false
 func charge(_ percent: Int?, _ source: PowerContext.Source = .battery, displays: Int = 0, lidClosed: Bool = true, warning: Bool = false) -> PowerContext {
     PowerContext(lidClosed: lidClosed, lidClosesSleep: true, source: source, externalDisplays: displays, batteryPercent: percent, lowBatteryWarning: warning)
 }
-let released = AwakeDecision(holdSystem: false, holdDisplay: false, overrideLidSleep: false, reason: "released · lid closed · battery 10% · 0 external displays · at or below 10%", warning: true)
-guard Awake.decide(mode: .always, context: charge(10)) == released else {
+guard Awake.decide(mode: .always, context: charge(10))
+        == nothingHeld("released · lid closed · battery 10% · 0 external displays · at or below 10%", warning: true) else {
     fail("always must release everything at the 10% floor: \(Awake.decide(mode: .always, context: charge(10)))")
 }
 let above = Awake.decide(mode: .always, context: charge(11))
@@ -283,11 +278,12 @@ guard Awake.decide(mode: .always, context: charge(5, .unknown)).holdSystem,
     fail("an unknown power source or a missing battery reading must not release")
 }
 let warned = Awake.decide(mode: .always, context: charge(18, warning: true))
-guard !warned.holdsAnything, warned.warning, warned.reason.hasSuffix("macOS low battery warning") else {
+guard warned == nothingHeld("released · lid closed · battery 18% · 0 external displays · macOS low battery warning", warning: true) else {
     fail("the macOS low battery warning must release above the floor: \(warned)")
 }
 guard Awake.decide(mode: .always, context: charge(3, warning: true), batteryFloor: 0).overrideLidSleep,
-      Awake.decide(mode: .always, context: charge(25), batteryFloor: 30).holdsAnything == false else {
+      Awake.decide(mode: .always, context: charge(25), batteryFloor: 30)
+        == nothingHeld("released · lid closed · battery 25% · 0 external displays · at or below 30%", warning: true) else {
     fail("a floor of 0 turns the rule off, and another floor moves it")
 }
 guard Awake.decide(mode: .off, context: charge(3)).reason == "off",
@@ -295,7 +291,7 @@ guard Awake.decide(mode: .off, context: charge(3)).reason == "off",
     fail("a mode that holds nothing must not report a release")
 }
 let armedLow = Awake.decide(mode: .externalDisplay, context: charge(8, displays: 1))
-guard !armedLow.holdsAnything, armedLow.reason.hasPrefix("released") else {
+guard armedLow == nothingHeld("released · lid closed · battery 8% · 1 external display · at or below 10%", warning: true) else {
     fail("the floor must clear the lid override of the display modes too: \(armedLow)")
 }
 let presenting = Awake.decide(mode: .externalDisplay, context: charge(60, displays: 1))

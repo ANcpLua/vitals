@@ -116,10 +116,6 @@ public struct ProcessCPUHistory: Sendable {
     /// Whether the window still holds samples of this identity.
     public func contains(_ identity: Identity) -> Bool { rings[identity] != nil }
 
-    public func track(_ identity: Identity) -> Track? {
-        rings[identity].map(Self.track)
-    }
-
     /// Every tracked identity, ranked by window peak, then window total,
     /// then footprint. Ranking by the window rather than the latest sample
     /// keeps the list from reshuffling on every tick.
