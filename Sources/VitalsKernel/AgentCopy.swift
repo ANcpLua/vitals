@@ -76,11 +76,12 @@ public struct AgentCopy: Sendable {
         return lines.isEmpty ? [] : ["Beside the logs:"] + lines
     }
 
-    /// The newest first. Empty where there is no such folder.
+    /// The newest first. Empty where there is no such folder. By name, because the list of URLs has `/private/var` for `/var`,
+    /// and then nothing would be shortened to `~`.
     private static func contents(_ folder: URL) -> [URL] {
-        let key = URLResourceKey.contentModificationDateKey
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [key], options: [.skipsHiddenFiles])) ?? []
-        return files.map { ($0, (try? $0.resourceValues(forKeys: [key]).contentModificationDate) ?? .distantPast) }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.filter { !$0.hasPrefix(".") }.map { folder.appendingPathComponent($0) }
+            .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
             .sorted { $0.1 > $1.1 }.map(\.0)
     }
 }
