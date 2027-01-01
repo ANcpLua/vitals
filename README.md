@@ -33,16 +33,17 @@ opening it: the colour of its face, a badge with a count or a mark (✓ fine, ! 
 
 | Button | Opens | Shows while closed |
 | --- | --- | --- |
-| **RELAY ON** pill | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up, not running |
+| **RELAY** pill, **Hosted** on page 2 | Hosted agents: the switch, the passphrase copy, what the link shares | the link: off, connecting, on, not set up, not running |
 | Pressure pill (**GREEN**, **YELLOW**, **RED**) | System: CPU, memory and disk, the top processes with 60 s of history, the network switch | memory pressure |
 | Placement | the hotspot placement window | nothing; it measures only while open |
 | Checklists | Progress checklists | how many lists are open |
+| I have time | what waits for you in all the checklists, by colour | ! while something red waits |
 | Clipboard | the clipboard history | what stops the history, if anything |
 | API keys | the key register as a list | keys that are missing or want a look |
 | Dotfiles | the dotfiles checks | in sync, or how many checks failed |
 | Stay awake | the modes | holding, off, or why it cannot hold |
 | MCP | Claude Code's MCP servers | servers and tools |
-| Messages | one page: write to agents, and below it your mailbox and the mail between agents | how many mails no chat has read yet |
+| Messages | **Message agents**, a window of the app Pigeon: write to agents, your mailbox and the mail between agents | how many mails no chat has read yet |
 | Transcripts | each running agent's `.jsonl` files | how many files |
 | X Clips | the human-only X clipper window (`~/Desktop/x-clips`) | nothing at rest; fetches via FxTwitter and syncs git only on Extract or Save manually |
 | Sketch | the sketch pad, and switches drawing on the screen on | whether drawing on the screen is on |
@@ -79,11 +80,11 @@ the button, VoiceOver reads it, and `vitals hotkeys` prints them all.
 | ⌃⇧X | X Clips | ⌃⇧H | Hosted |
 
 **Other keys.** Press **Hotkeys** on page 2, click a window's row and press its new keys. They work at once. Vitals takes
-two of ⌃ ⌥ ⇧ ⌘ with a letter or a digit, one of the two ⌃ or ⌘, and says why it refuses keys that another window, drawing on the screen
+two of ⌃ ⌥ ⇧ ⌘ with a letter, a digit or a sign, one of the two ⌃ or ⌘, and says why it refuses keys that another window, drawing on the screen
 or macOS has. It cannot see the keys of other apps. Escape keeps the old keys, Delete goes back to the standard,
 **Undo** takes the last change back and **Reset all hotkeys** all of them.
 In the shell the same is `vitals hotkeys set messages ctrl+shift+j`, `reset messages`, `reset all` and `undo`, and
-`vitals hotkeys free` lists keys that nobody has. An agent suggests a change and sets it once Alexander agreed.
+`vitals hotkeys free` lists keys that nobody has. Y, Z and signs are for the window alone, because keyboards have them in different places. An agent suggests a change and sets it once Alexander agreed.
 
 In a window, a row with **›** opens further choices on a click, and what used to be a tooltip
 is printed under its row. A window opens with no row in keyboard focus: Tab and Shift-Tab move
@@ -453,8 +454,8 @@ one on show is read in the size of the window, and leaving the gallery or closin
 
 **A canary warns.** When tests are what keeps the Mac busy, an angry canary comes by itself in a small window below the menu
 bar and asks **All the tests again?!** It says how busy the Mac is and which test commands run, and **Canaries** has a **!**.
-It comes when the whole Mac was more than 50 % busy for 30 seconds, or at once when macOS says that it is hot (level 2, where
-interoception's thermostat begins), and only when test runs use at least half of what all processes use and more than one core.
+It comes when the whole Mac was more than 50 % busy for 30 seconds, or when macOS says that it is hot (level 2, where
+interoception's thermostat begins), and only when a test has run for 30 seconds and test runs use at least half of what all processes use and more than one core.
 A build alone is no test. It comes once for each run and goes when the load is over. **Close**, Escape after a click in it or
 the **Canaries** button closes it sooner. It makes no sound, takes no keyboard and ends nothing, and while a full-screen app
 hides the menu bar it waits. It cannot tell a needed run from one that is not, so it asks. `vitals canaries tests` says what
@@ -563,7 +564,7 @@ Vitals may use that folder. Without **Allow** the list stays empty and nothing i
 
 | Window | What you can see or do |
 | --- | --- |
-| System | Read CPU, memory pressure and disk headroom. Inspect 60 seconds of CPU history for a process and click it to stop, resume, interrupt or kill it. What runs in a terminal tab is one row with the program and its folder, such as `claude · website  ×12`. **Network per process** adds per-process rates; it runs `nettop` every 2 s while the window is open. |
+| System | Read CPU, memory pressure and disk headroom. Inspect 60 seconds of CPU history for a process and click it to resume, interrupt or kill it. What runs in a terminal tab is one row with the program and its folder, such as `claude · website  ×12`. **Network per process** adds per-process rates; it runs `nettop` every 2 s while the window is open. |
 | Stay awake | Hold the Mac awake always, with the lid closed or with an external display attached. Lid and display modes allow closed-lid operation with an external display. Always also allows it without one. On battery the built-in screen may sleep while the Mac stays awake, and at 10% charge or at the macOS low battery warning Vitals holds nothing, so a closed Mac sleeps. `defaults write dev.ancplua.vitals awakeBatteryFloor -int 20` moves the floor and `0` turns it off. |
 | MCP servers | Inspect Claude Code's servers and cached tool names. Click a server to change its state for a project. |
 | API keys | See credential presence and the latest authentication evidence, one key per row with its results under it. See [credential checks](docs/agent-setup.md#verify-results). |
@@ -571,7 +572,6 @@ Vitals may use that folder. Without **Allow** the list stays empty and nothing i
 
 Use `vitals snapshot`, `vitals awake`, `vitals mcp`, `vitals keys`,
 `vitals adapters`, `vitals checklist list`, `vitals mail-queue` or `vitals dotfiles` for the
-corresponding terminal view. Use `vitals keys set anthropic-agents-token` to store or rotate the local
-Anthropic agent key. The shared credential skill resolves its file on demand for
-Claude Code API work. See [credential setup](docs/agent-setup.md#restore-local-credentials).
+corresponding terminal view. Use `vitals keys set NAME` to store or rotate a key that lies in a file. The shared
+credential skill finds the file on demand. See [credential setup](docs/agent-setup.md#restore-local-credentials).
 For development and release checks, read [CLAUDE.md](CLAUDE.md).

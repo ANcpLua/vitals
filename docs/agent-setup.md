@@ -51,17 +51,16 @@ Install a build that supports a new registry field before adding it. Versions th
 
 Restore the values from Keychain, a protected file backup or the provider's login or token-creation flow. Keep credential files owner-only (`0600`) and keep values out of command arguments, logs, chat, Git and the registry. GitHub Actions exposes secret names and update times through its API. Recover the value from its original source if a local copy is needed.
 
-Use `vitals keys set anthropic-agents-token` to enter the local Anthropic agent key.
+Use `vitals keys set NAME --variable ANTHROPIC_API_KEY` to enter a local Anthropic agent key.
 The terminal hides the input. Vitals atomically publishes the file at
-`~/.config/vitals/anthropic-agents-token` with mode `0600` and registers its path.
+`~/.config/vitals/NAME` with mode `0600` and registers its path.
 Future rotations reuse the entry, including an existing entry with a different
 display name that points to the same file. Entering an empty value or cancelling
 the prompt leaves the previous key available.
 
 Local agents read the shared [credential skill](../skills/vitals-keys/SKILL.md).
-For a requested Anthropic API job it selects `anthropic-agents-token` by convention
-and runs `vitals keys path anthropic-agents-token` to get the current absolute
-path. The worker reads the file or binds its contents to `ANTHROPIC_API_KEY` in
+For a requested Anthropic API job they look up in `vitals keys` which key is in use and
+run `vitals keys path NAME` to get its absolute path. The worker reads the file or binds its contents to `ANTHROPIC_API_KEY` in
 its own process. This takes effect on the next lookup.
 
 Use a simple filename for other file keys. On first registration,

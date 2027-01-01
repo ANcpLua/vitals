@@ -110,7 +110,7 @@ CI runs all of them for each push to `main` and for no branch or pull request (s
 and `./install.sh` leave out:
 
 - `enforce.py` and `seal_test.py`, which run real processes for four minutes, when the core is the installed one,
-- the three checks that open windows, one of which takes the keyboard for seconds; `VITALS_WINDOW_CHECKS=yes` runs them,
+- the checks that open windows, some of which take the keyboard for seconds; `VITALS_WINDOW_CHECKS=yes` runs them,
 - the example adapters, one of which is slow on purpose.
 
 The automatic update runs no tests itself and installs the newest commit on `main` that CI has passed: the updater is a throttled job on a
@@ -148,11 +148,6 @@ others gets a second try by itself.
   minute, because nobody can tell which window starts them. The limit holds, and so do the menu bar and the alarms.
 - If the guard is killed while it holds a window, and the menu bar ends before launchd has started the guard
   again, that window stays stopped until it is ended by hand or the Mac restarts. Only root can kill the guard.
-- Any program that runs as Alexander can let a paused menu bar go on. The guard pauses it again each time it looks,
-  but does not end it for that.
-- While the menu bar process itself is over its budget it moves in short steps, with pauses of one to four
-  seconds, and of up to 25 seconds after something used all cores at once. Then a click and the three seconds of the
-  mail list can come late.
 - Memory can only be given back by ending something.
 
 ## Changing the core
