@@ -411,8 +411,15 @@ struct ClaudeSectionModel: Equatable {
             break
         }
         if let orderer = orderers[row.stableID] { parts.append("↳ for \(AgentPlace.short(orderer))") }
-        if let subagents = workingSubagents(row) { parts.append(subagents) }
+        if let subagents = workingSubagents(row) { parts.append("\(subagents) working") }
         if let title = chatTitle(row) { parts.append(title) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// What stands small behind a helper's name. How many subagents work comes first, because the line is cut off at its end,
+    /// and without "working", which the state beside it says already.
+    func helperSubtitle(_ row: AgentSessionRow, below main: String?) -> String? {
+        let parts = [workingSubagents(row), lead(row, below: main).whose, chatTitle(row)].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -423,7 +430,7 @@ struct ClaudeSectionModel: Equatable {
     func workingSubagents(_ row: AgentSessionRow) -> String? {
         let count = row.gemini?.subagents.count { $0.status == "working" }
             ?? row.session.flatMap { caches[$0.pid] }?.unfinished.count { now.timeIntervalSince($0) < Self.subagentQuiet } ?? 0
-        return count == 0 ? nil : "\(count) \(count == 1 ? "subagent" : "subagents") working"
+        return count == 0 ? nil : "\(count) \(count == 1 ? "subagent" : "subagents")"
     }
 
     /// The inbox of an agent, as agent-mail's store names it.

@@ -28,9 +28,10 @@ enum AgentRosterChecks {
     }
 
     /// The small line of a card counts the subagents while one works, before the title, and without the sign for given work.
+    /// A helper's line has the number right behind the name.
     private static func checkWorkingSubagents() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let chats = (1...3).map { ClaudeSession(pid: $0, sessionId: "s\($0)", name: "Sort the files", status: .busy, cwd: "/example", startedAt: now, updatedAt: now, version: nil) }
+        let chats = (1...4).map { ClaudeSession(pid: $0, sessionId: "s\($0)", name: "Sort the files", status: .busy, cwd: "/example", startedAt: now, updatedAt: now, version: nil) }
         let quiet = now.addingTimeInterval(-601)
         let helpers = ["working", "working", "idle", "stopped"].enumerated().map {
             SubagentTranscript(id: "h\($0)", label: "x", parentSessionId: "a", path: "/example/h\($0).jsonl", status: $1)
@@ -39,12 +40,17 @@ enum AgentRosterChecks {
             telemetry: ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .unavailable, label: "x", detail: ""), usage: .unavailable("x"), capturedAt: now),
             sessions: ClaudeSessionsSnapshot(sessions: chats, capturedAt: now), now: now,
             caches: [1: SessionCache(main: nil, unfinished: Array(repeating: now, count: 12) + [quiet]), 2: SessionCache(main: nil, unfinished: [now]),
-                     3: SessionCache(main: nil, unfinished: [quiet])],
-            gemini: [GeminiSession(environment: .antigravity, sessionId: "a", pid: 90, title: "Sort the files", status: .working, subagents: helpers)])
-        let lines = Set(model.rows.map { "\($0.session?.pid ?? 90): \(model.cardSubtitle($0) ?? "")" })
+                     3: SessionCache(main: nil, unfinished: [quiet]), 4: SessionCache(main: nil, unfinished: [now, now, now])],
+            gemini: [GeminiSession(environment: .antigravity, sessionId: "a", pid: 90, title: "Sort the files", status: .working, subagents: helpers)],
+            peers: [AgentMailPeer(name: "claude-example-4", label: "x", harness: "claude", session: "s4", live: true, cwd: "/example",
+                                  address: "localWorker-04", chain: ["@river", "@localWorker-04"])])
+        let lines = Set(model.rows.map { row in
+            let line = model.place(row).isHelper ? model.helperSubtitle(row, below: nil) : model.cardSubtitle(row)
+            return "\(row.session?.pid ?? 90): \(line ?? "")"
+        })
         guard lines == ["1: 12 subagents working · Sort the files", "2: 1 subagent working · Sort the files", "3: Sort the files",
-                        "90: 2 subagents working · Sort the files"] else {
-            throw CommandError.failure("The cards count their subagents like this: \(lines.sorted()).")
+                        "4: 3 subagents · for @river · Sort the files", "90: 2 subagents working · Sort the files"] else {
+            throw CommandError.failure("The agents count their subagents like this: \(lines.sorted()).")
         }
     }
 

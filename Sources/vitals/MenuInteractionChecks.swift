@@ -262,6 +262,8 @@ enum MenuInteractionChecks {
         let foreign = ["Label of", "earlier-", "-example-", "Explore desktop"]
         let titles = ["@localOrchestrator-01": "Sessions view", "Not in the mail list": "Sort the example files",
                       "@nightly-analyzer": "input needed · ↳ for @local-01 · Nightly analyzer run"]
+        // What VoiceOver hears first of a helper: their state, and how many subagents work.
+        let states = ["@localWorker-02": "working, 3 subagents", "@localWorker-10": "done", "@neon-skill-check": "done"]
         var heights: [String: Set<CGFloat>] = [:]
         let attached = model.attachedHelpers(in: rows)
         guard Set(rows.filter { attached[$0.stableID] != nil }.map(model.boardName)) == ["@localWorker-02", "@localWorker-10", "@neon-skill-check"] else {
@@ -323,8 +325,9 @@ enum MenuInteractionChecks {
                     }
                 case .helper(let name):
                     if !expanded { heights["helper", default: []].insert(card.frame.height) }
-                    guard card.accessibilityLabel() == "Helper \(name)", shown.contains(where: { $0.hasPrefix("↳ " + name) }), card.copyButton.isHidden else {
-                        throw CommandError.failure("The helper \(name) reads \(String(describing: card.accessibilityLabel())), \(shown).")
+                    let spoken = (card.accessibilityValue() as? String)?.components(separatedBy: "\n").first
+                    guard card.accessibilityLabel() == "Helper \(name)", spoken == states[name], shown.contains(where: { $0.hasPrefix("↳ " + name) }), card.copyButton.isHidden else {
+                        throw CommandError.failure("The helper \(name) reads \(String(describing: card.accessibilityLabel())), \(spoken ?? "nothing"), \(shown).")
                     }
                 case .unlisted:
                     // It opens like any other card, by click and by VoiceOver.

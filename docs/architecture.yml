@@ -804,7 +804,7 @@ words:
   "↳": {means: "works for another agent: the one right above, or the one behind `for`. Nothing else has this sign"}
   "◦": {means: works for another agent, and nobody knows which}
   Renamed: {means: "the column of the chats on this Mac that a person named, Claude Code and agy mixed. Each stands there and in no other column", in_code: AgentPlatformLane.renamed}
-  subagent: {means: "runs inside another agent's session and has no address of its own. While some work, the small line of the agent's card, or the line of a helper, says how many, `3 subagents working`, without `↳` (since 2027-01-01). Its transcript stands in Transcripts"}
+  subagent: {means: "runs inside another agent's session and has no address of its own. While some work, the small line of the agent's card says how many, `3 subagents working`, and the line of a helper `3 subagents`, both without `↳` (since 2027-01-01). Its transcript stands in Transcripts"}
   chain: {means: "who gave whom the order, from left to right"}
   warm: {means: the agent's prompt cache still holds}
   cold: {means: the prompt cache is gone, and the next message costs the full context}

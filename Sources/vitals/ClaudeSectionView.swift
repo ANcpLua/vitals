@@ -1420,12 +1420,11 @@ final class AgentCardView: NSView {
         nameLabel.stringValue = (helper ? lead.mark + " " : "") + model.boardName(row)
         nameLabel.font = NSFont.systemFont(ofSize: helper ? 11 : 12.5, weight: helper ? .medium : .semibold)
         nameLabel.textColor = place == .unlisted ? Palette.secondary : helper ? Palette.primary.withAlphaComponent(0.85) : Palette.primary
-        let beside = [lead.whose, model.workingSubagents(row), model.chatTitle(row)].compactMap(\.self)
-        if helper, !beside.isEmpty {
+        if helper, let beside = model.helperSubtitle(row, below: main) {
             let oneLine = NSMutableParagraphStyle()
             oneLine.lineBreakMode = .byTruncatingTail
             let line = NSMutableAttributedString(string: nameLabel.stringValue, attributes: [.font: nameLabel.font as Any, .foregroundColor: nameLabel.textColor as Any])
-            line.append(NSAttributedString(string: "  " + beside.joined(separator: " · "), attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: Palette.secondary]))
+            line.append(NSAttributedString(string: "  " + beside, attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: Palette.secondary]))
             line.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: line.length))
             nameLabel.attributedStringValue = line
         }
@@ -1433,7 +1432,7 @@ final class AgentCardView: NSView {
         accentBar.isHidden = helper
 
         statusPill.stringValue = status.boardText
-        statusWord = status.boardWord
+        statusWord = [status.boardWord, helper ? model.workingSubagents(row) : nil].compactMap(\.self).joined(separator: ", ")
         statusPill.textColor = accentColor
         statusPill.layer?.backgroundColor = helper ? NSColor.clear.cgColor
             : accentColor.withAlphaComponent(Palette.increaseContrast ? 0.24 : 0.14).cgColor
@@ -1619,7 +1618,7 @@ final class AgentCardView: NSView {
         return lines
     }
 
-    /// The state as it is spoken, without the mark.
+    /// The state as it is spoken, without the mark, and for a helper how many subagents work. A card says that in its second line.
     private var statusWord = ""
 
     /// The row under the name, with the title and **Message**. A helper has none.

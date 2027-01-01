@@ -580,7 +580,7 @@ private struct AgentHelperLine: View {
         let status = store.section.status(row)
         let name = store.section.boardName(row)
         let lead = store.section.lead(row, below: main)
-        let beside = [lead.whose, store.section.workingSubagents(row), store.section.chatTitle(row)].compactMap(\.self).joined(separator: " · ")
+        let beside = store.section.helperSubtitle(row, below: main)
         let expanded = store.options.isExpanded(row.stableID)
         VStack(alignment: .leading, spacing: 4) {
             Button { store.options.toggleExpanded(row.stableID) } label: {
@@ -591,7 +591,7 @@ private struct AgentHelperLine: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .layoutPriority(1)
-                    if !beside.isEmpty {
+                    if let beside {
                         Text(beside).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     }
                     Spacer(minLength: 6)
@@ -601,7 +601,7 @@ private struct AgentHelperLine: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(["Helper", name, lead.whose].compactMap(\.self).joined(separator: " "))
-            .accessibilityValue("\(status.turnText), \(expanded ? "expanded" : "collapsed")")
+            .accessibilityValue([status.turnText, store.section.workingSubagents(row), expanded ? "expanded" : "collapsed"].compactMap(\.self).joined(separator: ", "))
             if expanded { AgentDrawer(row: row, store: store) }
         }
         .font(.system(size: 11))
