@@ -144,7 +144,7 @@ features:
     shows: "a lamp with a number for each colour of which something waits, red first. Red is an octagon, yellow a square, green round"
     spoken: "For you: 1 stuck, 2 ready, 3 if you like"
     opens: I have time, as its button and its key do. It has no window of its own
-    counts: what waits there. Not a draft, and not a dead letter, which only tells of mail that reached nobody, unless Alexander made it red or yellow
+    counts: what waits there. Not a draft. A dead letter, which only tells of mail that reached nobody, is not on that board either
     files: [ForYouItem.swift, ../VitalsCore/ForYou.swift, ../VitalsCore/WaitingPlace.swift]
     not: [YOU n, Waiting for you]
   clipboard:

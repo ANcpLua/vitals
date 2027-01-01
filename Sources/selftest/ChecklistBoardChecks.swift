@@ -214,20 +214,15 @@ func runForYouChecks() {
         let dead = "Human: dead letter from @one to @two, request expired: hello"
         var stopped = try WorkChecklist(title: WorkChecklist.deadLettersTitle, workspace: "", actor: bridge, date: start)
         try stopped.add(dead, forHuman: true, actor: bridge, date: start)
-        expect(light([stopped]) == nil, "mail that reached nobody counts, although nothing waits behind it")
+        expect(light([stopped]) == nil && ChecklistBoard([stopped], now: start).entries.isEmpty && ChecklistBoard.waiting([stopped]).isEmpty,
+               "mail that reached nobody is shown or announced, although nothing waits behind it")
         try stopped.add("Human: continue hop-limit mail from @one to @two: hello", forHuman: true, actor: bridge, date: start + 60)
         var held = try WorkChecklist(title: WorkChecklist.heldMailTitle, workspace: "", actor: bridge, date: start)
         try held.add("Human: held mail from @cloud-one (claude.ai) to @two: hello", forHuman: true, actor: bridge, date: start)
         expect(lamps(light([stopped])) == ["green 1"] && lamps(light([stopped, held])) == ["green 2"],
                "mail that waits for a click does not count: \(lamps(light([stopped, held])))")
-        expect(ChecklistBoard([stopped, list], now: start).entries.last?.id == stopped.items[0].id,
-               "a dead letter stands among what counts, because it is older")
-        let read = ChecklistBoard([stopped], now: start).entries.map(\.id)
-        expect(ChecklistBoard([stopped, held], keeping: read, now: start).entries.map(\.id) == read + [held.items[0].id],
-               "a new item moved the dead letters while the board was being read")
-        try stopped.ask(ChecklistAsk(colour: .red), item: stopped.items[0].id, actor: .user, date: start)
-        expect(lamps(light([stopped])) == ["red 1", "green 1"] && ChecklistBoard([stopped], now: start).isStuck,
-               "a dead letter that Alexander made red is missing in the light: \(lamps(light([stopped])))")
+        expect(ChecklistBoard.waiting([stopped, held]).map(\.item) == [stopped.items[1].id, held.items[0].id],
+               "mail that waits for a click is not announced")
         var other = try WorkChecklist(title: "Post", workspace: "", actor: agent, date: start)
         try other.add(dead, actor: agent, date: start)
         expect(lamps(light([other])) == ["green 1"], "an agent's own line disappeared because of its words")

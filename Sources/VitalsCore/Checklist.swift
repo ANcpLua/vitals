@@ -618,9 +618,10 @@ public struct WorkChecklist: Codable, Sendable {
     /// Open items the person has to act on. A finished list has none, because finishing needs every item done.
     public var waitingForHuman: [ChecklistItem] { items.filter { $0.forHuman && !$0.done } }
 
+    /// What is announced, and what the board shows: no dead letters.
     public var waiting: [ChecklistWaiting] {
         let owner = creator
-        return waitingForHuman.map {
+        return waitingForHuman.filter { !isDeadLetter($0) }.map {
             ChecklistWaiting(list: id, title: title, workspace: workspace, item: $0.id, text: $0.text, short: $0.short,
                              createdBy: owner, waitingBy: waitingCause(of: $0.id))
         }
