@@ -65,7 +65,7 @@ final class LockButton: NSButton {
 /// with a key, and then until something else has it. Unlocked it takes the keyboard, so that the next click elsewhere
 /// closes it. The readings, Escape and ⌘W close it in either state, and the lock is remembered.
 ///
-/// Locked or not, it has the size and the edge of the open menu: what the lock changes is the lock.
+/// Locked or not, it has the size of the open menu and no line around it: what the lock changes is the lock.
 @MainActor
 final class LockedMenu: NSPanel {
     /// The room over the rows and under them, as macOS 27.3 has it: the open menu was 529 points high on Alexander's picture of
@@ -104,7 +104,8 @@ final class LockedMenu: NSPanel {
         appearance = NSAppearance(named: .darkAqua)
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // With a shadow macOS draws a light line of one point around a dark window without a title bar (27.3, 2027-01-01).
+        hasShadow = false
         level = .floating
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
@@ -260,7 +261,6 @@ final class LockedMenu: NSPanel {
             if row.view.superview !== ground { ground.addSubview(row.view) }
         }
         showKeys()
-        invalidateShadow()
     }
 
     /// Locked, the app in front has the keyboard, and ⌘Q would quit that one.
@@ -292,7 +292,7 @@ final class LockedMenu: NSPanel {
     }
 
     /// The window's ground. A click on a card's surface goes to the card, which takes it without the keyboard. It draws no edge of
-    /// its own: macOS gives the window a fine one, and a white line over that made the menu look bigger than the open one.
+    /// its own, because a line around it made the menu look bigger than the open one.
     private final class Ground: NSVisualEffectView {
         init() {
             super.init(frame: .zero)

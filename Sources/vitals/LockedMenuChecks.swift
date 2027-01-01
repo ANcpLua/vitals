@@ -186,7 +186,7 @@ enum LockedMenuChecks {
         guard window.level == .floating, window.isVisible else { throw fail("The locked menu did not come forward again.") }
     }
 
-    /// Locked, and unlocked again, it is as big as the menu that macOS draws from the same rows.
+    /// Locked, and unlocked again, it is as big as the menu that macOS draws from the same rows, and has no line around it.
     private static func checkSize() throws {
         guard let visible = NSScreen.main?.visibleFrame else { return }
         let sample = sample(lock: MenuLock(isLocked: true), screen: visible.height - 40), window = sample.window
@@ -196,6 +196,9 @@ enum LockedMenuChecks {
         let frame = window.frame
         guard frame.width == menu.width, abs(frame.height - menu.height) < 1 else {
             throw fail("The locked menu is \(frame.size), and the open one \(menu).")
+        }
+        guard !window.hasShadow, window.contentView?.layer?.borderWidth == 0 else {
+            throw fail("The locked menu has a line around it: its own, or the one that comes with a shadow.")
         }
         guard let quit = window.contentView?.subviews.last as? MenuListRow, quit.title == "Quit Vitals", !quit.showsKey else {
             throw fail("The locked menu names a key that goes to the app in front.")
