@@ -18,7 +18,7 @@ while read -r _; do
     mail=$(/usr/bin/sqlite3 -readonly "$store" "
         WITH chats AS (SELECT id, name, address, hosted_address, CASE WHEN id LIKE 'cloud:%' THEN last_call
                               WHEN signed_out > 0 THEN signed_out WHEN until < unixepoch() THEN until END AS last FROM peers)
-        SELECT json_group_object('@' || lower(who), last) FROM (SELECT name AS who, last FROM chats
+        SELECT json_group_object('@' || lower(who), last ORDER BY last IS NULL, last) FROM (SELECT name AS who, last FROM chats
             UNION ALL SELECT address, last FROM chats UNION ALL SELECT hosted_address, last FROM chats
             UNION ALL SELECT aliases.address, last FROM aliases JOIN chats USING (id)
             UNION ALL SELECT kind || printf('-%02d', n), last FROM names JOIN chats USING (id), (SELECT 'localOrchestrator' AS kind UNION SELECT 'localWorker'))
@@ -49,7 +49,7 @@ while read -r _; do
                   elif $free == 0 and length == 1 then "1 product, with an owner"
                   elif $free == 0 then "\(length) products, each with an owner"
                   else "\($free) of \(length) products without an owner" end)
-                 + (if $quiet == 0 then "" else ", \($quiet) of them quiet for days" end)),
+                 + (if $quiet == 0 then "" else ", \($quiet) quiet for days" end)),
            state: (if $free == 0 then "fine" else "look" end),
            rows: (sort_by(.owners != []) | map({
                text: (.product + ": " + (if .owners == [] then "no owner" else (.owners | map(.[0] | called) | join(" and ")) end)),

@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as home:
     write('c.json', 'Owner', 'Salt · Owner: @cloud-2 since 2.1.', 'Sand · Owner: @cloud-b since 2.1.', 'Ice · Owner: @localWorker-07 since 2.1.', 'Snow · Owner: @localWorker-08 since 2.1.',
           'Shovels · Owner: @digger since 2.1.', 'Boots · Owner: @long-gone since 2.1.', 'Hats · Owner: Alexander since 2.1.')
     def seven(ice):
-        expect('7 products, each with an owner, 3 of them quiet for days', 'fine', None, [
+        expect('7 products, each with an owner, 3 quiet for days', 'fine', None, [
             ('Salt: @cloud-2', f'since 2.1. · last heard {day(5)}'), ('Sand: @cloud-b', 'since 2.1.'), (f'Ice: {ice}', 'since 2.1.'), ('Snow: @localWorker-08', f'since 2.1. · last heard {day(3)}'),
             ('Shovels: @digger', 'since 2.1.'), ('Boots: @long-gone', 'since 2.1. · not on the mail list'), ('Hats: Alexander', 'since 2.1.')])
     seven('@localWorker-07')
@@ -75,6 +75,14 @@ with tempfile.TemporaryDirectory() as home:
     database.execute("UPDATE peers SET chosen=1 WHERE id='claude:c'")
     database.commit()
     seven('@Shoveler')
+    # A name goes on to the next chat. Whoever has it now counts, in whatever order the two stand, and then the one heard last.
+    database.executemany('INSERT INTO peers(id, name, address, until, signed_out) VALUES(?,?,?,?,?)', [
+        ('claude:e', 'claude-e', 'Skater', now + 600, 0), ('claude:f', 'claude-f', 'skater', now - 4 * 86400, 0),
+        ('claude:g', 'claude-g', 'Sledger', now + 600, now - 3 * 86400), ('claude:h', 'claude-h', 'sledger', now + 600, now - 5 * 86400)])
+    database.commit()
+    write('c.json', 'Owner', 'Skates · Owner: @skater since 2.1.', 'Sledges · Owner: @sledger since 2.1.', 'Ice · hat noch keinen Owner')
+    expect('1 of 3 products without an owner, 1 quiet for days', 'look', 1, [
+        ('Ice: no owner', ''), ('Skates: @skater', 'since 2.1.'), ('Sledges: @sledger', f'since 2.1. · last heard {day(3)}')])
     adapter.stdin.close()
     adapter.wait(5)
 print('ok    the owners: found by title, read in German and English, a product without one counts, who is quiet is named, and a number is the name a person gave')
