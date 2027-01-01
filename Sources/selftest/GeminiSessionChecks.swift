@@ -530,6 +530,14 @@ private func checkAgyTranscriptParsing() {
     guard asking.status == .idle, asking.asksUser else {
         fail("idle agy transcript ending with a question must set asksUser")
     }
+    // The turn ended while a subagent still works: they go on by themselves, unless they ask something first.
+    let waitingLog = askingLog.replacingOccurrences(of: "Should I push this commit?", with: "Waiting for the last subagent.")
+    let waitingStates = [(waitingLog, true), (waitingLog, false), (askingLog, true)].map { log, runs in
+        GeminiSessionParser.parseAgyTranscriptBody(log).facts(now: now, waitsForOwnWork: runs)
+    }
+    guard waitingStates.map(\.status) == [.working, .idle, .idle], waitingStates.map(\.asksUser) == [false, false, true] else {
+        fail("an agy chat that waits for its subagents reads \(waitingStates.map(\.status))")
+    }
 
     let codeQuestionLog = """
     {"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T09:59:00Z","model":"gemini-4-neon-high","content":"Updated helper.\\n```swift\\nlet x = a ? b : c\\n```"}
@@ -958,6 +966,24 @@ private func checkGeminiSessionStoreEndToEnd() {
               let detRun = byID[detachedRunID], detRun.isSharedServer, detRun.isDetached, detRun.status == .working, !detRun.terminalClosed,
               let detIdle = byID[detachedIdleID], detIdle.isSharedServer, detIdle.isDetached, detIdle.status == .idle, !detIdle.terminalClosed else {
             fail("shared-server discovery mismatch: \(sharedSnap.sessions)")
+        }
+
+        // agy calls a chat idle between two turns and says in a column of its own that a subagent of it still works.
+        var db3: OpaquePointer?
+        guard sqlite3_open(gHome.summariesDatabaseURL.path, &db3) == SQLITE_OK,
+              sqlite3_exec(db3, """
+                  ALTER TABLE conversation_summaries ADD not_fully_idle INTEGER DEFAULT 0;
+                  UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE', not_fully_idle = 1
+                  WHERE conversation_id IN ('\(detachedIdleID)', '\(childID)');
+                  """, nil, nil, nil) == SQLITE_OK, sqlite3_close(db3) == SQLITE_OK else {
+            fail("could not say in the fixture that subagents work")
+        }
+        let waiting = GeminiSessionStore.load(
+            home: gHome, browsers: [browser], agyPIDs: [pid], runningProcessNames: ["agy"], now: now, lostTerminal: { _ in true }
+        ).sessions
+        guard waiting.first(where: { $0.sessionId == detachedIdleID })?.status == .working,
+              waiting.first(where: { $0.sessionId == liveID })?.subagents.map(\.status) == ["working"] else {
+            fail("a chat that waits for its subagents is called done: \(waiting)")
         }
 
         // Stopping the shared server drops detached conversations immediately.

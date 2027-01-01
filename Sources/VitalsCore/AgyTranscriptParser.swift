@@ -241,7 +241,8 @@ extension GeminiSessionParser {
             now: Date,
             window: TimeInterval = 15 * 60,
             summaryStatus: String? = nil,
-            summaryUpdatedAt: Date? = nil
+            summaryUpdatedAt: Date? = nil,
+            waitsForOwnWork: Bool = false
         ) -> AgyTranscriptFacts {
             let cutoff = now.addingTimeInterval(-window)
             var recentCalls = 0
@@ -262,7 +263,7 @@ extension GeminiSessionParser {
                 return summaryUpdatedAt > lastActivityAt
             }()
 
-            let status = resolveStatus(now: now, summary: summary, summaryNewer: summaryNewer)
+            let status = resolveStatus(now: now, summary: summary, summaryNewer: summaryNewer, waitsForOwnWork: waitsForOwnWork)
             let asksUser = status == .idle && lastPlannerAsksQuestion
             let averageContext = recentContextCount > 0 ? recentContextSum / recentContextCount : nil
             let denominator = totalInput + totalCacheRead
@@ -297,14 +298,16 @@ extension GeminiSessionParser {
         private func resolveStatus(
             now: Date,
             summary: SummaryRunStatus?,
-            summaryNewer: Bool
+            summaryNewer: Bool,
+            waitsForOwnWork: Bool
         ) -> GeminiSession.Status {
             if summaryNewer, summary == .running { return .working }
             if lastStepStatus == .running { return .working }
             if lastStepStatus?.isAborted == true { return .idle }
             switch lastStepType {
             case .plannerResponse:
-                return lastStepToolCalls > 0 ? .working : .idle
+                // A turn that ends while a subagent or a command still runs goes on by itself. A question waits all the same.
+                return lastStepToolCalls > 0 || waitsForOwnWork && !lastPlannerAsksQuestion ? .working : .idle
             case .generic:
                 return lastPlannerStatus?.isAborted == true ? .idle : .working
             case .userInput:

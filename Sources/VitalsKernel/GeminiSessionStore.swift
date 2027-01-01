@@ -505,9 +505,10 @@ public enum GeminiSessionStore {
                 var detachedIDs: [String] = []
                 var detachedLower = Set<String>()
                 var preloadedSummaries: [String: SummaryRow] = [:]
+                guard let ownWork = ownWorkColumn(db: db) else { return nil }
                 if let server = sharedServer {
                     let cutoff = server.startedAt.addingTimeInterval(-5)
-                    guard let running = readRunningTopLevelSummaries(db: db) else { return nil }
+                    guard let running = readRunningTopLevelSummaries(db: db, ownWork: ownWork) else { return nil }
                     for (id, row) in running {
                         let lower = id.lowercased()
                         guard !lockedLower.contains(lower) else { continue }
@@ -522,7 +523,7 @@ public enum GeminiSessionStore {
                 }
                 let allIDs = activeIDs + detachedIDs
                 guard !allIDs.isEmpty else { return (detachedIDs, detachedLower, [:], [], [:]) }
-                guard var summaries = readSummaries(db: db, ids: Set(allIDs)) else { return nil }
+                guard var summaries = readSummaries(db: db, ids: Set(allIDs), ownWork: ownWork) else { return nil }
                 for (id, row) in preloadedSummaries where summaries[id] == nil {
                     summaries[id] = row
                 }
@@ -530,7 +531,7 @@ public enum GeminiSessionStore {
                     guard let summary = summaries[id] else { return true }
                     return !summary.killed && summary.nestingDepth == 0 && summary.parentId.isEmpty
                 }
-                guard let childrenByRoot = readDescendantSummaries(db: db, rootIDs: topLevelIDs) else { return nil }
+                guard let childrenByRoot = readDescendantSummaries(db: db, rootIDs: topLevelIDs, ownWork: ownWork) else { return nil }
                 return (detachedIDs, detachedLower, summaries, topLevelIDs, childrenByRoot)
             }) {
                 return opened
@@ -573,7 +574,8 @@ public enum GeminiSessionStore {
                 cachedTranscript(at: transcriptURL).facts(
                     now: now,
                     summaryStatus: summary?.status,
-                    summaryUpdatedAt: summary?.lastModifiedAt
+                    summaryUpdatedAt: summary?.lastModifiedAt,
+                    waitsForOwnWork: summary?.ownWorkRuns == true
                 )
             }
             let pid: Int32? = isDetached ? sharedServer?.pid : lockPaths[id].flatMap { owners[$0] }
@@ -610,7 +612,7 @@ public enum GeminiSessionStore {
                     path: childTranscriptURL.path,
                     fullPath: childFullExists ? childFullURL.path : nil,
                     depth: max(1, child.depth),
-                    status: subagentStatus(child.row.status, killed: child.row.killed),
+                    status: subagentStatus(child.row),
                     modifiedAt: modified,
                     exists: childExists
                 )
@@ -841,6 +843,8 @@ public enum GeminiSessionStore {
         let parentId: String
         let nestingDepth: Int
         let killed: Bool
+        /// A subagent or a command in the background that the chat started still runs, whatever `status` says.
+        let ownWorkRuns: Bool
         let agentName: String?
     }
 
@@ -850,9 +854,10 @@ public enum GeminiSessionStore {
         let row: SummaryRow
     }
 
-    private static func subagentStatus(_ raw: String?, killed: Bool) -> String? {
-        if killed { return "stopped" }
-        guard let raw, !raw.isEmpty else { return nil }
+    private static func subagentStatus(_ row: SummaryRow) -> String? {
+        if row.killed { return "stopped" }
+        if row.ownWorkRuns { return "working" }
+        guard let raw = row.status, !raw.isEmpty else { return nil }
         let lower = raw.lowercased()
         if lower.contains("running") || lower.contains("working") || lower.contains("in_progress") {
             return "working"
@@ -863,30 +868,29 @@ public enum GeminiSessionStore {
         return nil
     }
 
-    private static func readRunningTopLevelSummaries(db: OpaquePointer) -> [String: SummaryRow]? {
-        guard let hasNotFullyIdle = tableHasColumn(db: db, table: "conversation_summaries", column: "not_fully_idle") else {
-            return nil
-        }
-        let runningClause = hasNotFullyIdle
-            ? "(status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle != 0)"
-            : "status = 'CASCADE_RUN_STATUS_RUNNING'"
+    /// The column behind ``SummaryRow/ownWorkRuns``, or 0 for a list without it.
+    private static func ownWorkColumn(db: OpaquePointer) -> String? {
+        tableHasColumn(db: db, table: "conversation_summaries", column: "not_fully_idle").map { $0 ? "not_fully_idle" : "0" }
+    }
+
+    private static func readRunningTopLevelSummaries(db: OpaquePointer, ownWork: String) -> [String: SummaryRow]? {
         let sql = """
             SELECT conversation_id, title, status, workspace_uris, last_modified_time,
-                   parent_conversation_id, nesting_depth, killed
+                   parent_conversation_id, nesting_depth, killed, \(ownWork)
             FROM conversation_summaries
             WHERE killed = 0 AND nesting_depth = 0
               AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
-              AND \(runningClause)
+              AND (status = 'CASCADE_RUN_STATUS_RUNNING' OR \(ownWork) != 0)
             """
         return querySummaries(db: db, sql: sql, bindings: [])
     }
 
-    private static func readSummaries(db: OpaquePointer, ids: Set<String>) -> [String: SummaryRow]? {
+    private static func readSummaries(db: OpaquePointer, ids: Set<String>, ownWork: String) -> [String: SummaryRow]? {
         guard !ids.isEmpty else { return [:] }
         let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
         let sql = """
             SELECT conversation_id, title, status, workspace_uris, last_modified_time,
-                   parent_conversation_id, nesting_depth, killed
+                   parent_conversation_id, nesting_depth, killed, \(ownWork)
             FROM conversation_summaries
             WHERE conversation_id IN (\(placeholders))
             """
@@ -898,6 +902,7 @@ public enum GeminiSessionStore {
     private static func readDescendantSummaries(
         db: OpaquePointer,
         rootIDs: [String],
+        ownWork: String,
         maxDepth: Int = 8
     ) -> [String: [DescendantSummary]]? {
         guard !rootIDs.isEmpty else { return [:] }
@@ -918,7 +923,7 @@ public enum GeminiSessionStore {
             let placeholders = Array(repeating: "?", count: frontier.count).joined(separator: ",")
             let directSQL = """
                 SELECT conversation_id, title, status, workspace_uris, last_modified_time,
-                       parent_conversation_id, nesting_depth, killed\(agentColumn)
+                       parent_conversation_id, nesting_depth, killed, \(ownWork)\(agentColumn)
                 FROM conversation_summaries
                 WHERE parent_conversation_id IN (\(placeholders))
                 """
@@ -928,7 +933,7 @@ public enum GeminiSessionStore {
             if hasParentsTable {
                 let linkSQL = """
                     SELECT s.conversation_id, s.title, s.status, s.workspace_uris, s.last_modified_time,
-                           p.parent_id, s.nesting_depth, s.killed\(hasAgentName ? ", s.agent_name" : "")
+                           p.parent_id, s.nesting_depth, s.killed, \(ownWork)\(hasAgentName ? ", s.agent_name" : "")
                     FROM conversation_parents p
                     JOIN conversation_summaries s ON s.conversation_id = p.conversation_id
                     WHERE p.parent_id IN (\(placeholders))
@@ -1050,7 +1055,7 @@ public enum GeminiSessionStore {
             let parent = columnText(stmt, 5)
             let depth = Int(sqlite3_column_int(stmt, 6))
             let killed = sqlite3_column_int(stmt, 7) != 0
-            let agentName = includesAgentName ? columnText(stmt, 8) : ""
+            let agentName = includesAgentName ? columnText(stmt, 9) : ""
             result[id] = SummaryRow(
                 title: title.isEmpty ? nil : title,
                 status: status.isEmpty ? nil : status,
@@ -1059,6 +1064,7 @@ public enum GeminiSessionStore {
                 parentId: parent,
                 nestingDepth: depth,
                 killed: killed,
+                ownWorkRuns: sqlite3_column_int(stmt, 8) != 0,
                 agentName: agentName.isEmpty ? nil : agentName
             )
         }

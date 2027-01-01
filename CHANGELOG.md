@@ -2,6 +2,8 @@
 
 ## 2027-01-01
 
+- **An agy chat that waits for its subagents is working, not done.** On 2027-01-01 a card said **done** and "2m idle" while the chat waited for three subagents that were at work. agy writes that a chat is idle as soon as its turn ends, and in a column of its own (`not_fully_idle`) that a subagent or a command in the background still runs. Vitals read that column only to find chats. A chat that ended on a question still says **asks you**, whatever runs behind it.
+  - **Checks.** `selftest`, on invented logs and an invented list of agy's: a chat that waits, one that does not, and one that asks. **Not proven yet:** the card on the installed app.
 - **Canaries: Test runs is gone.** The list was there to see whether a whisper to agents about whole test suites would help. From 2026-12-28 to 2027-01-01 it had 122 runs, without those of its own trial, and none was proven needless; nine looked at one by one were all in order. So agents are told nothing, interoception writes no such lines any more, and `vitals canaries runs` went with the button. The canary that warns, the birds and the pictures stay as they were.
 
 - **The open menu fits when a column comes or goes.** On the built-in display, 1470 points wide, from two pictures of Alexander's with an agy chat that ended and one that started while the menu was open.
