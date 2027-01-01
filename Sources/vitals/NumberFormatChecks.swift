@@ -119,6 +119,9 @@ enum NumberFormatChecks {
         for row in ages where Format.age(since: now.addingTimeInterval(-row.seconds), now: now) != row.text {
             throw CommandError.failure("age of \(row.seconds) s: got \(Format.age(since: now.addingTimeInterval(-row.seconds), now: now)), want \(row.text)")
         }
+        guard try SystemObservation.capture(refreshPurgeableDisk: false).get().snapshot.cpuPercent != nil else {
+            throw CommandError.failure("a single reading of the CPU comes back empty")
+        }
     }
 
     private static func table<Input>(
