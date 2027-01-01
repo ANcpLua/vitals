@@ -126,7 +126,8 @@ vitals checklist add "$list_id" "Human: Say which garden gets the shed. 1. Open 
 - `vitals checklist board` prints what they see, in their order.
 - `assign` with `human` or `agents` moves an existing item. Each item's `forHuman` shows
   whose it is, and `vitals checklist waiting` lists open items waiting on Alexander (with
-  `waitingBy`).
+  `waitingBy`), but no dead letters, which stand only on the list **Agent mail: dead
+  letters** (since 2027-01-01).
 - Agents may also check a `Human:` line (for example, once Alexander confirms in chat that
   it is done). Its text is reworded by the agent that wrote it, because Alexander may be in
   the middle of it. The CLI takes an edit from any agent, except while another one's `draft`
