@@ -381,16 +381,18 @@ final class MenuListRow: NSView {
     private var hovered = false { didSet { needsDisplay = true } }
 
     private static let inset: CGFloat = 16
-    private static let markWidth: CGFloat = 18
+    private let markWidth: CGFloat
 
     /// A row acts when its item has an action or further choices. The rest is text.
     var isActionable: Bool { item.isEnabled && (item.action != nil || item.hasSubmenu) }
 
     var title: String { item.title }
 
-    init(item: NSMenuItem, afterAction: @escaping @MainActor () -> Void) {
+    /// - Parameter hasMarks: Whether the title leaves room for a check mark. macOS 27.3 leaves none in a menu without any.
+    init(item: NSMenuItem, hasMarks: Bool = true, afterAction: @escaping @MainActor () -> Void) {
         self.item = item
         self.afterAction = afterAction
+        markWidth = hasMarks ? 18 : 0
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 6
@@ -450,7 +452,7 @@ final class MenuListRow: NSView {
     required init?(coder: NSCoder) { nil }
 
     private func textWidth(_ width: CGFloat) -> CGFloat {
-        max(40, width - Self.inset * 2 - Self.markWidth - (item.hasSubmenu ? 18 : 0))
+        max(40, width - Self.inset * 2 - markWidth - (item.hasSubmenu ? 18 : 0))
     }
 
     private func heights(for width: CGFloat) -> (title: CGFloat, detail: CGFloat) {
@@ -469,12 +471,12 @@ final class MenuListRow: NSView {
     override func layout() {
         super.layout()
         let (title, detail) = heights(for: bounds.width)
-        let x = Self.inset + Self.markWidth
+        let x = Self.inset + markWidth
         let width = textWidth(bounds.width)
         // The view is not flipped: the title sits at the top.
         titleLabel.frame = NSRect(x: x, y: bounds.height - 4 - title, width: width, height: title)
         detailLabel.frame = NSRect(x: x, y: 4, width: width, height: detail)
-        mark.frame = NSRect(x: Self.inset, y: bounds.height - 4 - 17, width: Self.markWidth, height: 17)
+        mark.frame = NSRect(x: Self.inset, y: bounds.height - 4 - 17, width: markWidth, height: 17)
         chevron.frame = NSRect(x: bounds.width - Self.inset - 12, y: bounds.height - 4 - 19, width: 12, height: 19)
         invalidateIntrinsicContentSize()
     }

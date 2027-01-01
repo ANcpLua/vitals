@@ -5,8 +5,9 @@ import Foundation
 /// MacBook Air, 1470 points wide, a menu of 926 points stood 39 points past the right edge (2026-12-26,
 /// seen with a real click on the installed app).
 public enum MenuFit {
-    /// Room kept between the menu and the screen's right edge.
-    public static let margin: Double = 8
+    /// Room kept between the menu and the screen's right edge, as much as macOS 27.3 keeps (a menu of 674 points stood from 790 to
+    /// 1464 of 1470 on 2027-01-01). With 8 the menu jumped two points to the left when it was locked.
+    public static let margin: Double = 6
 
     /// The width macOS 27.3 gives a menu at most: three fifths of the screen, 882 of 1470 points (measured on 2027-01-01 with a
     /// test menu of 926). What is drawn wider is cut off, and "Quit Vitals" became "Quit", because the title lost what was too much.

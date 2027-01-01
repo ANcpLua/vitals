@@ -13,7 +13,7 @@ func runLauncherChecks() {
     }
     // The open menu ends before its screen does. The numbers are those of 2026-12-26: a screen of 1470
     // points and a menu of 926 that stood from 583 to 1509.
-    expect(MenuFit.widthLimit(menuLeft: 583, menuRight: 1509, screenRight: 1470, drawn: 926, least: 388) == 879,
+    expect(MenuFit.widthLimit(menuLeft: 583, menuRight: 1509, screenRight: 1470, drawn: 926, least: 388) == 881,
            "a menu past the screen's right edge was not told the width that fits from its left edge on")
     expect(MenuFit.widthLimit(menuLeft: 544, menuRight: 1470, screenRight: 1470, drawn: 926, least: 388) == nil
                && MenuFit.widthLimit(menuLeft: 544, menuRight: 1470.4, screenRight: 1470, drawn: 926, least: 388) == nil
@@ -43,6 +43,8 @@ func runLauncherChecks() {
     expect(there.x == 300 && there.y == 323, "the locked menu moved although it had room")
     let moved = MenuFit.corner(left: 1100, top: 950, width: 674, height: 600, screen: screen)
     expect(moved.x + 674 == 1470 - MenuFit.margin && moved.y == 323, "the locked menu ends past the screen's edge or under the menu bar")
+    let locked790 = MenuFit.corner(left: 790, top: 923, width: 674, height: 600, screen: screen)
+    expect(locked790.x == 790, "the menu jumps sideways when it is locked")
     let wide = MenuFit.corner(left: 20, top: 923, width: 1480, height: 940, screen: screen)
     expect(wide.x == 0 && wide.y == 0, "a locked menu larger than its screen does not begin on it")
     let unlocked = MenuLock(isLocked: false), locked = unlocked.toggled

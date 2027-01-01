@@ -280,7 +280,7 @@ final class LockedMenu: NSPanel {
         if item.isSeparatorItem { return MenuListSeparator() }
         if let view = item.view { return MenuListViewRow(hosting: view, submenu: nil, title: item.title) }
         // Without its key: ⌘W and ⌘Q would close and quit the app in front, which has the keyboard.
-        return MenuListRow(item: item) {}
+        return MenuListRow(item: item, hasMarks: false) {}
     }
 
     /// The window's ground. A click on a card's surface goes to the card, which takes it without the keyboard.
