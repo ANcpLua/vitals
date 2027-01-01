@@ -93,12 +93,12 @@ public enum AgentMailReach: Equatable, Sendable {
     public var phrase: String? {
         switch self {
         case .readsNow: nil
-        case .wakes: "Mail wakes it"
-        case .nextTurn: "Reads it with its next message"
-        case .hosted: "Reads it at its next turn there"
+        case .wakes: "Mail wakes them"
+        case .nextTurn: "Reads it with their next message"
+        case .hosted: "Reads it at their next turn there"
         case .none(.ended): "Ended"
         case .none(.oneShot): "One-shot run, reads no mail"
-        case .none(.closed): "Idle, and agent-mail has closed its address"
+        case .none(.closed): "Idle, and agent-mail has closed their address"
         }
     }
 

@@ -151,8 +151,8 @@ to assign it to yourself or to hand it back. Agents mark such an item by startin
 A click on an item is told to the chat that wrote the line, or else to the one that made the list,
 a web or cloud chat included, and a line under the item says what came of it before you wait for
 that chat: **@name reads it now**, **@name was woken**, **@name is woken through the relay** for a
-Claude Code cloud session, **Nothing wakes @name: it reads this with its next turn** for an idle
-chat without a waiter, such as most sessions of Claude.app, or **at its next turn there** for a web
+Claude Code cloud session, **Nothing wakes @name: they read this with their next turn** for an idle
+chat without a waiter, such as most sessions of Claude.app, or **at their next turn there** for a web
 chat, and **@name can't be reached**, with **nobody was told** when no chat has it. When the writer
 does not act on it at once and somebody else made the list, that chat is told as well, with who the
 writer is, and the line names both, the one that acts first. A change a web chat makes itself is told to the list's maker, not
@@ -197,7 +197,7 @@ names of each chat, the words on each row and the sentence that says where the m
 JSON. It names the 20 mails that have waited longest and counts the rest in `mailsLeftOut`;
 `--unlimited`, for an orchestrator that needs them all, names every one. A mail you removed is
 in the group `removed` with `undoUntil`, the time until which Undo puts it back. It prints no
-mail text; a chat reads its own mail with agent-mail. A dead letter's reason is printed where
+mail text; chats read their own mail with agent-mail. A dead letter's reason is printed where
 agent-mail wrote it; one a chat wrote itself is mail text and stays in the window.
 
 A web chat reads that list through the relay's tool `mail_queue`, once its relay offers it. Vitals
@@ -225,7 +225,7 @@ The **Clean** default scope keeps the list calm while keeping everything reachab
 - **`Close all N agy`** ends every `agy` chat at once, those a filter hides too. The first click asks and names how many are working; the second closes their windows, signs them out of agent-mail, runs `agy server stop` and copies the commands that open them again.
 - Switching to **`All N`** shows every agent; **`Details`** opens and closes every card's drawer; and **`↗`** opens the resizable SwiftUI **Agents** window with live search, the same filters and cards, plus **Show in Finder** to jump to a transcript `.jsonl` in Finder.
 - **`Copy`**, also the quick icon on a card, hands one agent to another: labeled headers (`Address & harness` or `Name & harness`, `Model & effort`, `State & PID`, `Workspace`, `Conversation`/`Session`/`URL`, titles, `Context & burn`, `Cache stats`) and the log of the chat itself, with the line from which it is in the agent's context now and the lines of the stretch before the last compaction.
-- **`Copy full`** adds everything else that is there: the earlier logs, every subagent with its log, the agent's note, its trail and long pastes from the mods `interoception` and `rucksack`, long results of its tools, its workflows, the files it was sent, and for `agy` also `transcript_full.jsonl`, the output of its commands (`.log`) and its `brain` folder. `vitals copy NAME [--full]` prints both texts for an agent. They name files and hold nothing out of them, so 150 subagents still fit into one message, and no key out of a log gets into the clipboard.
+- **`Copy full`** adds everything else that is there: the earlier logs, every subagent with its log, the agent's note, their trail and long pastes from the mods `interoception` and `rucksack`, long results of their tools, their workflows, the files they were sent, and for `agy` also `transcript_full.jsonl`, the output of their commands (`.log`) and their `brain` folder. `vitals copy NAME [--full]` prints both texts for an agent. They name files and hold nothing out of them, so 150 subagents still fit into one message, and no key out of a log gets into the clipboard.
 - **`Copy all`** gives **every** agent (cold sessions too) as **Copy** does.
 
 **Needs you** marks a blocked turn. **Asks you** marks a pending question

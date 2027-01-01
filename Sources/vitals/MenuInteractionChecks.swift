@@ -179,7 +179,7 @@ enum MenuInteractionChecks {
         }
         close.press()
         guard log.ended == [[41_003]], log.copied.count == 1, close.currentTitle == "closed 1 · copied",
-              log.copied[0].hasPrefix("1 Claude Code session was closed because its prompt cache was cold."),
+              log.copied[0].hasPrefix("1 Claude Code session was closed because the prompt cache was cold."),
               log.copied[0].contains("@localOrchestrator-06 · /Users/example/RiderProjects/example"),
               log.copied[0].contains("resume: cd '/Users/example/RiderProjects/example' && claude --resume '00000000-0000-4000-8000-000000041003'") else {
             throw CommandError.failure("The second click did not end the cold session and copy its handoff prompt: \(log.ended), \(log.copied.first?.prefix(200) ?? "nothing copied").")

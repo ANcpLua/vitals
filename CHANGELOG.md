@@ -1,5 +1,10 @@
 # Vitals changes
 
+## 2027-01-01
+
+- **An agent is "they" and not "it".** Alexander read "Mail wakes it" and "a chat reads and sends as itself" in a window and does not want agents to be called a thing or a tool. Every text that somebody reads now says they, them and their about an agent, a chat or a session: "Mail wakes them", "their note to themselves". A mail, a window and a file stay "it". New texts are written the same way.
+  - **agent-mail** says it the same way since today. Its reason "the chat ended before it read this" is "the chat ended before reading this" now, and Vitals knows both, because older mail keeps the first.
+
 ## 2026-12-31
 
 - **Renamed: a column for the chats you named.** Alexander names the chats they work with themselves and wanted them together in a third column, Claude Code and agy mixed. **Renamed** stands beside **Claude Code** and **agy**, in the menu and in the **Agents** window. A chat stands in one column only, and the badge on its card says what it runs on. Without a named chat the column is not there.

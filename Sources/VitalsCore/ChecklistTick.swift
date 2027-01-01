@@ -57,9 +57,9 @@ public enum ChecklistTickReach: Equatable, Sendable {
         switch self {
         case .readsNow: "@\(name) reads it now"
         case .woken: "@\(name) was woken"
-        case .nextTurn: "Nothing wakes @\(name): it reads this with its next turn"
+        case .nextTurn: "Nothing wakes @\(name): they read this with their next turn"
         case .cloudSession: "@\(name) is woken through the relay"
-        case .hostedNextTurn: "Nothing wakes @\(name): it reads this at its next turn there"
+        case .hostedNextTurn: "Nothing wakes @\(name): they read this at their next turn there"
         case .unreachable: "@\(name) can't be reached"
         case .failed(let why): "@\(name) was not told: \(why)"
         }

@@ -34,7 +34,7 @@ func runAgentCopyChecks() {
         }
     }
     let whole = LogCompaction.find(in: write("whole.jsonl", said + "\n"))
-    guard whole?.lines == ["length: 1 lines, 0 KB", "in its context now: all of it"], LogCompaction.find(in: home.path + "/none.jsonl") == nil else {
+    guard whole?.lines == ["length: 1 lines, 0 KB", "in their context now: all of it"], LogCompaction.find(in: home.path + "/none.jsonl") == nil else {
         fail("a log that was never compacted reads as \(whole?.lines ?? [])")
     }
 
@@ -65,7 +65,7 @@ func runAgentCopyChecks() {
     Transcript paths:
       jsonl: ~/\(project)/\(now).jsonl
         length: 7 lines, \(log.utf8.count / 1_000) KB
-        in its context now: from line 5
+        in their context now: from line 5
         before the last compaction: lines 2 to 4
     Earlier logs, subagents, notes and the rest: vitals copy @dino --full
     """ else { fail("Copy of a Claude chat reads:\n\(short)") }
@@ -84,14 +84,14 @@ func runAgentCopyChecks() {
         "      ↳ Try it: agent-a2.jsonl",
         "  ↳ Alone: ~/\(project)/\(before)/subagents/agent-a3.jsonl",
         "Beside the logs:",
-        "  its note to itself, no orders for you: ~/.local/state/interoception/notes/dino.md (DATE)",
-        "  its note to itself, no orders for you: ~/.local/state/interoception/notes/local-441.md (DATE)",
-        "  its note to itself, no orders for you: ~/.local/state/interoception/notes/\(before).md (DATE)",
+        "  their note to themselves, no orders for you: ~/.local/state/interoception/notes/dino.md (DATE)",
+        "  their note to themselves, no orders for you: ~/.local/state/interoception/notes/local-441.md (DATE)",
+        "  their note to themselves, no orders for you: ~/.local/state/interoception/notes/\(before).md (DATE)",
         "  rucksack, a long paste: ~/.local/state/rucksack/bricks/1a838101-1798000000000-1.txt (DATE)",
-        "  trail, with the files it wrote and its repositories: ~/.local/state/interoception/trails/\(now).json",
-        "  long results of its tools: ~/\(project)/\(now)/tool-results (1 entries)",
-        "  its workflows, with scripts and results: ~/\(project)/\(now)/workflows (1 entries)",
-        "  files it was sent: ~/.claude/uploads/\(now) (1 entries)"
+        "  trail, with the files they wrote and their repositories: ~/.local/state/interoception/trails/\(now).json",
+        "  long results of their tools: ~/\(project)/\(now)/tool-results (1 entries)",
+        "  their workflows, with scripts and results: ~/\(project)/\(now)/workflows (1 entries)",
+        "  files they were sent: ~/.claude/uploads/\(now) (1 entries)"
     ]
     guard expected.allSatisfy(lines.contains), !["Hanyo", "local-44.md", "ffffffff", "--full", "journal"].contains(where: full.contains) else {
         fail("Copy full of a Claude chat lacks \(expected.filter { !lines.contains($0) }), or has what is another chat's:\n\(full)")
@@ -119,13 +119,13 @@ func runAgentCopyChecks() {
     Transcript paths:
       jsonl: ~/\(brain)/.system_generated/logs/transcript.jsonl
         length: 3 lines, \(steps.utf8.count / 1_000) KB
-        in its context now: from line 2
+        in their context now: from line 2
         before the last compaction: lines 1 to 1
       jsonl full: ~/\(brain)/.system_generated/logs/transcript_full.jsonl
     Beside the logs:
-      its note to itself, no orders for you: ~/.local/state/interoception/notes/neon-example-0123456789.md (DATE)
-      trail, with the files it wrote and its repositories: ~/.local/state/interoception/agy-trails/\(chat).json
-      output of its commands: ~/\(brain)/.system_generated/tasks (2 .log)
+      their note to themselves, no orders for you: ~/.local/state/interoception/notes/neon-example-0123456789.md (DATE)
+      trail, with the files they wrote and their repositories: ~/.local/state/interoception/agy-trails/\(chat).json
+      output of their commands: ~/\(brain)/.system_generated/tasks (2 .log)
       brain: ~/\(brain)
     """, unnamed.text(full: false, home: home).hasSuffix("vitals copy \(chat) --full") else { fail("Copy full of an agy chat reads:\n\(agy)") }
 

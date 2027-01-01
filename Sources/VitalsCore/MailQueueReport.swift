@@ -103,7 +103,7 @@ public struct MailQueueReport: Encodable, Equatable, Sendable {
             Elsewhere(to: chat(rest.recipient, also: rest.recipientAlso, inbox: rest.recipientID),
                       count: rest.count, state: rest.sentence)
         }
-        mailText = "Not printed. The Mail queue window shows it to Alexander, and a chat reads its own mail with agent-mail."
+        mailText = "Not printed. The Mail queue window shows it to Alexander, and chats read their own mail with agent-mail."
     }
 
     /// The report with the `AnswerLimit.rows` mails that have waited longest, over all groups together.

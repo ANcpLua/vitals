@@ -164,11 +164,11 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
         /// The full state, for the detail and the accessibility value.
         public func sentence(recipient: String) -> String {
             switch self {
-            case .waiting: "Waits in the inbox of \(recipient), which gets it with its next step."
-            case .parked: "Waits in the inbox of \(recipient) without waking it; it gets it when its next turn starts."
-            case .shown: "Was shown to \(recipient); its log has not confirmed yet that the mail arrived."
+            case .waiting: "Waits in the inbox of \(recipient), who gets it with their next step."
+            case .parked: "Waits in the inbox of \(recipient) without waking them; they get it when their next turn starts."
+            case .shown: "Was shown to \(recipient); their log has not confirmed yet that the mail arrived."
             case .leaving: "On this Mac, on its way to the relay for \(recipient)."
-            case .atRelay: "At the relay until \(recipient) reads its mail, which a web chat does when its next turn starts."
+            case .atRelay: "At the relay until \(recipient) reads their mail, which a web chat does when the next turn starts."
             case .held: "Held back for you. Release or drop it under I have time."
             case .stopped: "Stopped at the hop limit. Continue or dismiss it under I have time."
             case .unanswered: "\(recipient) has read it and has not answered yet."
@@ -177,9 +177,9 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
                 "You removed it from the inbox of \(recipient). Undo puts it back for \(MailRemoval.undoMinutes) minutes "
                     + "after the removal; then only a sender that asked for an answer is told."
             case .neverRead:
-                "Never read: \(recipient) ended before this mail was put before it. It is in your archive, which no chat reads."
+                "Never read: \(recipient) ended before this mail was put before them. It is in your archive, which no chat reads."
             case .maybeRead:
-                "Maybe read: this mail was put before \(recipient), and its log shows no trace of it. "
+                "Maybe read: this mail was put before \(recipient), and their log shows no trace of it. "
                     + "It is in your archive, which no chat reads."
             }
         }
@@ -375,11 +375,12 @@ public struct QueuedMail: Equatable, Identifiable, Sendable {
 
     /// The reasons agent-mail and the relay write themselves (dotfiles 64a341d and agents-relay,
     /// read 2026-12-26). A reason that is not among them counts as a chat's own words, so a new
-    /// reason of agent-mail is left out of the list for agents until it is added here.
+    /// reason of agent-mail is left out of the list for agents until it is added here. Mail from before 2027-01-01 has
+    /// "before it read this".
     public static let ownReasons: Set<String> = [
         "request expired", "superseded", "inbox expired", "delivery expired", "not released",
         "hop limit", "hop limit: Alexander was told", "dropped by Alexander", "removed by Alexander",
-        "the chat ended before it read this", "unknown recipient", "ambiguous recipient", "recipient_gone",
+        "the chat ended before reading this", "the chat ended before it read this", "unknown recipient", "ambiguous recipient", "recipient_gone",
     ]
 
     init(_ row: MailQueueRow, place: Place, recipient: String, sender: String, note: String? = nil,
@@ -463,15 +464,15 @@ extension QueuedMail {
                 // agent-mail writes these itself, and `addressed` names the mail they are about.
                 let recipient = shown("", id: row.recipientID)
                 let about = row.addressed.isEmpty ? "another chat" : shown(row.addressed, id: "")
-                let undelivered = "Tells \(recipient) that its mail to \(about) was not delivered"
+                let undelivered = "Tells \(recipient) that their mail to \(about) was not delivered"
                 let note = row.kind == "released"
-                    ? "Tells \(recipient) that you released its mail to \(about)."
+                    ? "Tells \(recipient) that you released their mail to \(about)."
                     : undelivered + (row.reason.isEmpty ? "." : ": \(row.reason).")
                 let chatsWords = row.kind != "released" && !row.reason.isEmpty
                     && !QueuedMail.ownReasons.contains(row.reason)
                 return QueuedMail(row, place: place, recipient: recipient, sender: "agent-mail", note: note,
                                   noteWithoutChatText: chatsWords
-                                      ? undelivered + ", for a reason its chat wrote. The Mail queue window shows it."
+                                      ? undelivered + ", for a reason the chat wrote. The Mail queue window shows it."
                                       : nil,
                                   recipientAlso: recipientAlso)
             case .vitalsEvent:

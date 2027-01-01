@@ -746,7 +746,7 @@ struct ClaudeSectionModel: Equatable {
         switch row.subject {
         case .claude(let session, _):
             if session.terminalClosed {
-                lines.append(SessionLine("its terminal is gone, nobody can type to it · pid \(session.pid)", Palette.coral))
+                lines.append(SessionLine("their terminal is gone, nobody can type to them · pid \(session.pid)", Palette.coral))
             }
             lines += sessionDetails(session)
             lines.append(status.cache.map { cacheLine(cacheText, $0) } ?? SessionLine(cacheText, Palette.detail))
@@ -756,7 +756,7 @@ struct ClaudeSectionModel: Equatable {
         case .antigravity(let gemini, _):
             if gemini.terminalClosed {
                 let suffix = gemini.pid.map { " · pid \($0)" } ?? ""
-                lines.append(SessionLine("its terminal is gone, nobody can type to it\(suffix)", Palette.coral))
+                lines.append(SessionLine("their terminal is gone, nobody can type to them\(suffix)", Palette.coral))
             }
             lines.append(status.cache.map { cacheLine(cacheText, $0) } ?? SessionLine(cacheText, Palette.detail))
         case .geminiWeb(let gemini):
@@ -996,8 +996,8 @@ struct ClaudeSectionModel: Equatable {
         AgentCopy(summary: sessionCopy(for: row), logs: transcriptGroup(for: row))
     }
 
-    static let copyHelp = "Copy who this agent is and the log of its chat, for another agent"
-    static let copyFullHelp = "Copy all of it: earlier logs, every subagent's log, its note and what else is kept of it"
+    static let copyHelp = "Copy who this agent is and the log of their chat, for another agent"
+    static let copyFullHelp = "Copy all of it: earlier logs, every subagent's log, their note and what else is kept of them"
 
     func copyText(for row: AgentSessionRow, full: Bool = false) -> String {
         agentCopy(for: row).text(full: full)

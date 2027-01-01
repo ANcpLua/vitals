@@ -24,8 +24,8 @@ enum MailQueueCommand {
       testQueue, store                          whether this is the invented queue, and its file
 
     `address` is the name agents write to, such as @localWorker-35. `also` is the chat's other
-    name: its session's on this Mac, or a web chat's own. No mail text is printed. The window
-    shows it, and a chat reads its own mail with agent-mail. A dead letter's note names its
+    name: the session's on this Mac, or a web chat's own. No mail text is printed. The window
+    shows it, and chats read their own mail with agent-mail. A dead letter's note names its
     reason where agent-mail wrote it, and not where a chat wrote it. The group `removed` holds
     the mail Alexander took out of an inbox, until `undoUntil`: so long Undo in the window puts
     it back, and no count includes it.

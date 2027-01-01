@@ -318,7 +318,7 @@ final class ClaudeSectionView: NSView {
         addButton.toolTip = "Copy a claude.ai or gemini.google.com chat address, then click + to list that chat"
         addButton.onClick = { [weak self] in self?.addWebChat() }
 
-        copyAllButton.toolTip = "Copy every agent, cold ones too, each with the log of its chat"
+        copyAllButton.toolTip = "Copy every agent, cold ones too, each with the log of their chat"
         copyAllButton.onClick = { [weak self] in
             guard let model = self?.model else { return }
             Clipboard.read({ model.copyAllText() }) { text in
@@ -500,7 +500,7 @@ final class ClaudeSectionView: NSView {
             : turns.contains(.working) ? Palette.blue : Palette.detail
 
         copyAllButton.isHidden = model.rows.isEmpty
-        copyAllButton.toolTip = "Copy all \(model.rows.count) agents, cold ones too, each with the log of its chat"
+        copyAllButton.toolTip = "Copy all \(model.rows.count) agents, cold ones too, each with the log of their chat"
         applyFilterBar()
         needsLayout = true
     }
@@ -1167,7 +1167,7 @@ final class AgentCardView: NSView {
             self.onMessage?(peer)
         }
         readButton.accentTone = .blue
-        readButton.toolTip = "Read the question to you and the mail that waits for this agent. The agent still gets its mail"
+        readButton.toolTip = "Read the question to you and the mail that waits for this agent. The agent still gets their mail"
         readButton.onClick = { [weak self] in
             guard let self, let row = self.row else { return }
             self.onRead?(row)
@@ -1579,7 +1579,7 @@ final class AgentCardView: NSView {
         if expanded, let key = exitKey {
             exitButton.isHidden = false
             exitButton.toolTip = key.hasPrefix("agy:")
-                ? "Click twice: copies the command that opens this agy chat again, then closes it, and mail wakes it no more"
+                ? "Click twice: copies the command that opens this agy chat again, then closes the window, and mail wakes them no more"
                 : "Click twice: copies the command that resumes this session, then sends SIGINT"
             showExitState(key: key)
         } else {

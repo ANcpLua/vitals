@@ -51,17 +51,17 @@ public enum MailContact: Equatable, Sendable {
 
     public var sentence: String {
         switch self {
-        case .works: "Working: reads it with its next step."
-        case .wakes: "Idle: your message wakes it."
+        case .works: "Working: reads it with their next step."
+        case .wakes: "Idle: your message wakes them."
         case .cold(let idle, let tokens):
-            "Cold, idle for \(AgentMailAudience.span(idle)): your message wakes it, and it reads about "
+            "Cold, idle for \(AgentMailAudience.span(idle)): your message wakes them, and they read about "
                 + "\(max(1, Int((Double(tokens) / 1_000).rounded())))k tokens again at full price."
-        case .nextTurn: "Idle, and nothing wakes it: reads it with its next turn."
-        case .hosted: "Web or cloud chat: reads it at its next turn there."
-        case .ended(.some): "Ended. Reopen it in a terminal, then you can message it."
-        case .ended(nil): "Ended: it takes no mail."
-        case .closed: "Not reachable: agent-mail takes no mail for it now."
-        case .gone: "No longer there: agent-mail has no inbox for it."
+        case .nextTurn: "Idle, and nothing wakes them: reads it with their next turn."
+        case .hosted: "Web or cloud chat: reads it at their next turn there."
+        case .ended(.some): "Ended. Reopen the chat in a terminal, then you can message them."
+        case .ended(nil): "Ended: takes no mail."
+        case .closed: "Not reachable: agent-mail takes no mail for them now."
+        case .gone: "No longer there: agent-mail has no inbox for them."
         }
     }
 

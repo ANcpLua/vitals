@@ -158,7 +158,7 @@ private func checkAudienceAndReceipt() throws {
           reach["closed"] == AgentMailReach.none(.closed), reach["ended"] == AgentMailReach.none(.ended),
           reach["run-over"] == AgentMailReach.none(.oneShot), reach["run"] == .readsNow,
           reach["coordinator"] == .hosted, reach["working"]?.phrase == nil,
-          reach["desktop"]?.phrase == "Reads it with its next message", reach["closed"]?.takesMail == false else {
+          reach["desktop"]?.phrase == "Reads it with their next message", reach["closed"]?.takesMail == false else {
         throw MailCheckFailure("how mail reaches an inbox: \(reach)")
     }
     // A roster from an agent-mail before 2026-12-26 has no `parked`: an idle session of Claude.app is out of reach there.
@@ -203,10 +203,10 @@ private func checkAudienceAndReceipt() throws {
     // last call, is no quiet agent; an agent out of reach that worked five minutes ago is named, an ended one is not.
     // A subagent out of reach is named only while subagents are not ignored.
     guard filtered.to == ["working", "run", "waiter", "desktop", "coordinator", "notes", "old"],
-          filtered.out == ["child: subagent", "closed: idle, and agent-mail has closed its address", "sleeper: quiet for 3 h"],
+          filtered.out == ["child: subagent", "closed: idle, and agent-mail has closed their address", "sleeper: quiet for 3 h"],
           unfiltered.to == ["working", "child", "run", "waiter", "desktop", "coordinator", "sleeper", "notes", "old"],
-          unfiltered.out == ["child-closed: idle, and agent-mail has closed its address",
-                             "closed: idle, and agent-mail has closed its address"] else {
+          unfiltered.out == ["child-closed: idle, and agent-mail has closed their address",
+                             "closed: idle, and agent-mail has closed their address"] else {
         throw MailCheckFailure("who gets a message and who is left out: \(filtered) \(unfiltered)")
     }
 
@@ -267,10 +267,10 @@ func checkTickNotice() throws {
     guard said.map(\.text) == [
         "@localWorker-07 reads it now",
         "@localWorker-07 was woken",
-        "Nothing wakes @localWorker-07: it reads this with its next turn",
+        "Nothing wakes @localWorker-07: they read this with their next turn",
         "@localWorker-07 is woken through the relay",
-        "Nothing wakes @localWorker-07: it reads this at its next turn there",
-        "Nothing wakes @localWorker-07: it reads this at its next turn there",
+        "Nothing wakes @localWorker-07: they read this at their next turn there",
+        "Nothing wakes @localWorker-07: they read this at their next turn there",
         "@localWorker-07 can't be reached",
         "@localWorker-07 was not told: agent-mail answered held",
     ], said.map(\.reach.actsNow) == [true, true, false, true, false, false, false, false],
@@ -279,7 +279,7 @@ func checkTickNotice() throws {
     }
     // The writer does not act at once and the list's maker was told too: who acts now stands first.
     let both = [said[4], ChecklistTickNotice(recipient: "coord1", reach: .woken)]
-    guard ChecklistTickNotice.line(both) == "@coord1 was woken; Nothing wakes @localWorker-07: it reads this at its next turn there",
+    guard ChecklistTickNotice.line(both) == "@coord1 was woken; Nothing wakes @localWorker-07: they read this at their next turn there",
           ChecklistTickNotice.symbol(both) == "bell.fill", ChecklistTickNotice.symbol([said[6]]) == "exclamationmark.triangle",
           ChecklistTickNotice.line([said[0]]) == said[0].text,
           // "nobody was told" only when no chat has the click.
@@ -287,7 +287,7 @@ func checkTickNotice() throws {
           ChecklistTickNotice.line([said[6], ChecklistTickNotice(recipient: "coord1", reach: .readsNow)])
               == "@coord1 reads it now; @localWorker-07 can't be reached",
           ChecklistTickNotice.line([said[6], ChecklistTickNotice(recipient: "coord1", reach: .nextTurn)])
-              == "@localWorker-07 can't be reached; Nothing wakes @coord1: it reads this with its next turn",
+              == "@localWorker-07 can't be reached; Nothing wakes @coord1: they read this with their next turn",
           ChecklistTickNotice.line([said[7]]) == said[7].text else {
         throw MailCheckFailure("the line for two who were told: \(ChecklistTickNotice.line(both))")
     }

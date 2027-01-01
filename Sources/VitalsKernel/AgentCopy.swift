@@ -43,7 +43,7 @@ public struct AgentCopy: Sendable {
         let known = Set((ids + names).map(Self.lasting))
         for note in Self.contents(mods.appendingPathComponent("interoception/notes"))
         where note.pathExtension == "md" && known.contains(Self.lasting(note.deletingPathExtension().lastPathComponent)) {
-            add("its note to itself, no orders for you", note, " (\(Self.written(note)))")
+            add("their note to themselves, no orders for you", note, " (\(Self.written(note)))")
         }
         for paste in Self.contents(mods.appendingPathComponent("rucksack/bricks"))
         where ids.contains(where: { paste.lastPathComponent.hasPrefix($0.prefix(8) + "-") }) {
@@ -52,7 +52,7 @@ public struct AgentCopy: Sendable {
         for folder in ["trails", "agy-trails"] {
             for trail in Self.contents(mods.appendingPathComponent("interoception/\(folder)"))
             where ids.contains(trail.deletingPathExtension().lastPathComponent.lowercased()) {
-                add("trail, with the files it wrote and its repositories", trail)
+                add("trail, with the files they wrote and their repositories", trail)
             }
         }
         for file in files {
@@ -62,14 +62,14 @@ public struct AgentCopy: Sendable {
                 let brain = URL(fileURLWithPath: String(log.deletingLastPathComponent().path.dropLast(agyLogs.count)))
                 let tasks = brain.appendingPathComponent(".system_generated/tasks")
                 let count = Self.contents(tasks).filter { $0.pathExtension == "log" }.count
-                if count > 0 { add("output of its commands", tasks, " (\(count) .log)") }
+                if count > 0 { add("output of their commands", tasks, " (\(count) .log)") }
                 add("brain", brain)
             } else {
                 let session = log.deletingPathExtension()
                 for (label, folder) in [
-                    ("long results of its tools", session.appendingPathComponent("tool-results")),
-                    ("its workflows, with scripts and results", session.appendingPathComponent("workflows")),
-                    ("files it was sent", home.appendingPathComponent(".claude/uploads/\(session.lastPathComponent)"))
+                    ("long results of their tools", session.appendingPathComponent("tool-results")),
+                    ("their workflows, with scripts and results", session.appendingPathComponent("workflows")),
+                    ("files they were sent", home.appendingPathComponent(".claude/uploads/\(session.lastPathComponent)"))
                 ] {
                     let count = Self.contents(folder).count
                     if count > 0 { add(label, folder, " (\(count) entries)") }

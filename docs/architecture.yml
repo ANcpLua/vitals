@@ -263,7 +263,7 @@ actions:
 
   copy_full:
     label: Copy full
-    does: copies all that belongs to an agent, where Copy keeps to the log of its chat. Both name files and hold nothing out of them
+    does: copies all that belongs to an agent, where Copy keeps to the log of their chat. Both name files and hold nothing out of them
     symbol: as for copy
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Copy full", accessibility: "Copy full"'}
@@ -410,7 +410,7 @@ actions:
 
   read:
     label: Read
-    does: shows in the card what a session asks Alexander and the mail that waits for the agent, with their number. The agent still gets its mail. Pressed again it closes the card
+    does: shows in the card what a session asks Alexander and the mail that waits for the agent, with their number. The agent still gets their mail. Pressed again it closes the card
     symbol: envelope.open
     uses:
       - {window: menu, file: ClaudeSectionView.swift, code: 'title: "Read", accessibility: "Read"'}

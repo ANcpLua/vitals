@@ -14,8 +14,8 @@ public struct LogCompaction: Equatable, Sendable {
     /// What **Copy** says below the path of the log.
     public var lines: [String] {
         let length = "length: \(count) lines, \(bytes < 1_000_000 ? "\(bytes / 1_000) KB" : "\(bytes / 1_000_000) MB")"
-        guard let last else { return [length, "in its context now: all of it"] }
-        var lines = [length, "in its context now: from line \(last)"]
+        guard let last else { return [length, "in their context now: all of it"] }
+        var lines = [length, "in their context now: from line \(last)"]
         let start = previous ?? 1
         if start < last { lines.append("before the last compaction: lines \(start) to \(last - 1)") }
         return lines

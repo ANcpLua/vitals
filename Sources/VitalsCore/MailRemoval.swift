@@ -161,7 +161,7 @@ public enum MailRemoval {
         case .stopped:
             return .refused("Stopped mail is dismissed under I have time.")
         case .shown:
-            return .refused("\(mail.recipient) was shown this mail already. If its prompt is taken back, "
+            return .refused("\(mail.recipient) was shown this mail already. If their prompt is taken back, "
                 + "the mail counts as unread again and can be removed.")
         case .unanswered:
             return .refused("\(mail.recipient) has read it.")
@@ -297,7 +297,7 @@ public enum MailRemoval {
         // Nobody waits for mail in the archive: agent-mail told its asker when it archived it.
         // Alexander's own request tells nobody: they see the removal themselves.
         guard !mail.isArchived, mail.kind == .request, mail.senderID != "human:local" else { return "Nobody is told." }
-        return "When the time for Undo is over, \(mail.sender), which asked for an answer, is told if its chat is still there."
+        return "When the time for Undo is over, \(mail.sender), who asked for an answer, is told if their chat is still there."
     }
 
     /// What the window says of an opened mail that is no longer in the queue. Vitals knows why

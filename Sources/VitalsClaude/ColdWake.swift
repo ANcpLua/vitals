@@ -32,7 +32,7 @@ public enum ColdWake {
         let others = live.isEmpty
             ? "No Claude Code session is live right now."
             : "Live now: " + live.joined(separator: ", ") + "."
-        return "@\(peer.messagingName) has been idle for \(duration(state.idle)) and its prompt cache is cold: "
+        return "@\(peer.messagingName) has been idle for \(duration(state.idle)) and their prompt cache is cold: "
             + "a wake re-reads about \(PromptCacheText.kilo(state.recacheTokens)) tokens at full price. Not sent. "
             + others + " Send to a live session, queue the work in the Agent Outbox, "
             + "or repeat with wake_cold when the person named this session."

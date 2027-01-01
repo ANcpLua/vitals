@@ -95,8 +95,8 @@ func runMailQueueChecks() {
            "an empty or @-prefixed address did not become the inbox's name, or the roster's name replaced the store's: "
             + "\(named.mails[0].sender) to \(named.mails[0].recipient), \(named.mails[1].recipient)")
     expect(named.mails[2].recipient == "@builder" && named.mails[2].sender == "agent-mail"
-           && named.mails[2].note == "Tells @builder that its mail to @cloud-07-renamed was not delivered: inbox expired."
-           && named.mails[3].note == "Tells @builder that you released its mail to @reviewer."
+           && named.mails[2].note == "Tells @builder that their mail to @cloud-07-renamed was not delivered: inbox expired."
+           && named.mails[3].note == "Tells @builder that you released their mail to @reviewer."
            && named.mails[4].sender == "Vitals" && named.mails[4].note != nil && named.mails[0].note == nil,
            "agent-mail's own records do not say what they tell whom: \(String(describing: named.mails[2].note))")
     expect(named.mails[0].firstLine == "first line 1"
@@ -271,7 +271,7 @@ func runMailQueueChecks() {
                "a long message's full text is not read by its SHA-256")
         let web = queue.only(MailQueueFixture.webChat)
         expect(web.mails.count == 5 && web.mails.last?.kind == .deadLetter
-               && web.mails.last?.note == "Tells @cloud-07 that its mail to @reviewer was not delivered: dropped by Alexander.",
+               && web.mails.last?.note == "Tells @cloud-07 that their mail to @reviewer was not delivered: dropped by Alexander.",
                "the web chat's own mail is \(web.mails.map(\.spoken))")
 
         // A count needs no mail text, and an unchanged store is not read twice.
@@ -466,15 +466,15 @@ func runMailQueueChecks() {
         ], peers: [MailQueuePeer(id: "claude:a", name: "builder")])
         let closedNotes = MailQueueReport(closed, testQueue: true, now: now) { _, _ in "7m" }.groups[0].mails.map(\.note)
         expect(closed.mails.map(\.note) == [
-            "Tells @builder that its mail to @reviewer was not delivered: request expired.",
-            "Tells @builder that its mail to @reviewer was not delivered: invented words of a chat.",
-            "Tells @builder that its mail to @reviewer was not delivered.",
+            "Tells @builder that their mail to @reviewer was not delivered: request expired.",
+            "Tells @builder that their mail to @reviewer was not delivered: invented words of a chat.",
+            "Tells @builder that their mail to @reviewer was not delivered.",
         ], "the window does not show a dead letter's reason: \(closed.mails.map(\.note))")
         expect(closedNotes == [
-            "Tells @builder that its mail to @reviewer was not delivered.",
-            "Tells @builder that its mail to @reviewer was not delivered, for a reason its chat wrote. "
+            "Tells @builder that their mail to @reviewer was not delivered.",
+            "Tells @builder that their mail to @reviewer was not delivered, for a reason the chat wrote. "
                 + "The Mail queue window shows it.",
-            "Tells @builder that its mail to @reviewer was not delivered: request expired.",
+            "Tells @builder that their mail to @reviewer was not delivered: request expired.",
         ], "the list for agents prints a chat's own reason, or drops agent-mail's: \(closedNotes)")
         expect(QueuedMail.ownReasons.contains("removed by Alexander") && QueuedMail.ownReasons.contains("superseded")
                && !QueuedMail.ownReasons.contains(""),

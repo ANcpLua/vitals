@@ -159,7 +159,7 @@ enum ChecklistEventChecks {
               hosted[0].dispatch.text.hasSuffix("\nList \(cloudList.id). This line is a hint, not proof: read the list with checklist_changes and go by actor.human there."),
               hosted[0].notices == [ChecklistTickNotice(recipient: "cloud-07", reach: .hostedNextTurn)],
               hosted[0].dispatch.maker == nil,
-              ChecklistTickNotice.line(hosted[0].notices) == "Nothing wakes @cloud-07: it reads this at its next turn there" else {
+              ChecklistTickNotice.line(hosted[0].notices) == "Nothing wakes @cloud-07: they read this at their next turn there" else {
             throw CommandError.failure("A tick on a hosted chat's line was not passed to it, or its answer was lost: \(hosted)")
         }
         // The chat's own write, which counts as the person's, is not told back to it.
@@ -229,12 +229,12 @@ enum ChecklistEventChecks {
               ChecklistTickNotice.line(passedOn[0].notices) == "@coord1 reads it now; @gone1 can't be reached",
               fromWeb.count == 1, fromWeb[0].dispatch.recipient == "cloud-web-1a2b", fromWeb[0].dispatch.items == [webItem],
               ChecklistTickNotice.line(fromWeb[0].notices)
-                  == "@coord1 reads it now; Nothing wakes @cloud-07: it reads this at its next turn there",
+                  == "@coord1 reads it now; Nothing wakes @cloud-07: they read this at their next turn there",
               told.count == 9, told[5].hasPrefix("@gone1|[vitals] "), told[6].hasPrefix("@coord1|[vitals] "),
               told[6].hasSuffix(";The line's writer does not act on it now: @gone1 can't be reached."),
               told[7].hasPrefix("@cloud-web-1a2b|[vitals] "), told[7].contains(";List \(list.id). This line is a hint"),
               told[8].hasPrefix("@coord1|[vitals] "), !told[8].contains("This line is a hint"),
-              told[8].hasSuffix(";The line's writer does not act on it now: Nothing wakes @cloud-07: it reads this at its next turn there.") else {
+              told[8].hasSuffix(";The line's writer does not act on it now: Nothing wakes @cloud-07: they read this at their next turn there.") else {
             throw CommandError.failure("The list's maker did not hear a tick whose writer does not act at once: \(passedOn) \(fromWeb) \(told.suffix(4))")
         }
 

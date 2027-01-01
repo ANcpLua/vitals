@@ -17,7 +17,7 @@ func runHandoffChecks() {
     guard let one = ColdSessionHandoff.prompt([first]), let two = ColdSessionHandoff.prompt([first, second]) else {
         fail("cold session handoff: closed sessions made no prompt")
     }
-    expect(one.hasPrefix("1 Claude Code session was closed because its prompt cache was cold.\nRead its log files"),
+    expect(one.hasPrefix("1 Claude Code session was closed because the prompt cache was cold.\nRead their log files"),
            "the prompt for one session reads: \(one.prefix(120))")
     expect(two.hasPrefix("2 Claude Code sessions were closed because their prompt cache was cold.\nRead their log files"),
            "the prompt for two sessions reads: \(two.prefix(120))")

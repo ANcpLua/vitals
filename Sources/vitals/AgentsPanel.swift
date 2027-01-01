@@ -352,7 +352,7 @@ private struct AgentsBrowser: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .disabled(store.section.rows.isEmpty)
-            .help("Copy every agent, cold ones too, each with the log of its chat")
+            .help("Copy every agent, cold ones too, each with the log of their chat")
             .accessibilityLabel("Copy all agents")
         }
         .padding(.horizontal, 16)
