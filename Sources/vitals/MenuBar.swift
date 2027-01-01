@@ -108,15 +108,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    /// A window's key does what its button does, on whichever page that stands, also while the menu is open.
-    private func windowKeyPressed(_ feature: String) {
+    /// A window's key does what its button does, on whichever page that stands, also while the menu is open. So does the
+    /// light in the menu bar for **I have time**.
+    private func press(_ feature: String) {
         leaveMenu()
         slices.first { $0.id == feature }?.entry()?.open()
     }
 
-    /// Kept current by a watch on the checklist folder, for the launcher and the banner.
+    private lazy var forYou = ForYouItem(beside: statusItem) { [weak self] in self?.press("board") }
+
+    /// Kept current by a watch on the checklist folder, for the light in the menu bar, the launcher and the banner.
     private var openChecklists = 0
     private var boardIsStuck = false
+    private var draftEnd: Task<Void, Never>?
     private let checklistStore = ChecklistStore()
     private var checklistWatch: DispatchSourceFileSystemObject?
     private var checklistReloadTask: Task<Void, Never>?
@@ -170,7 +174,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         checklistWatch = try? checklistStore.observe(on: .main) { [weak self] in
             MainActor.assumeIsolated { self?.checklistsChanged() }
         }
-        hotkeys.start(window: { [weak self] in self?.windowKeyPressed($0) }, drawing: { [weak self] in self?.sketchMode.toggle() })
+        hotkeys.start(window: { [weak self] in self?.press($0) }, drawing: { [weak self] in self?.sketchMode.toggle() })
 
         // A feature whose state changes while the menu is open redraws its button.
         let launcherChanged: @MainActor () -> Void = { [weak self] in self?.updateLauncher() }
@@ -205,6 +209,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             let window = (notification.object as? NSWindow).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {
                 guard let self, let window else { return }
+                // The readings may be back in view, or the light folded away: both are windows too.
+                self.forYou.findPlace()
                 if self.usesWindow, window == ObjectIdentifier(self.lockedMenu) { return self.lockedMenuSeen(self.lockedMenu.isInView) }
                 guard window == self.agentsPanel.map(ObjectIdentifier.init) else { return }
                 self.agentMail.setAgentsOpen(self.agentsPanel?.isInView == true)
@@ -303,7 +309,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                         UserDefaults.standard.set(self.waitingWatch.known.map(Array.init), forKey: WaitingAlert.knownKey)
                     }
                     let open = lists.filter { $0.finishedAt == nil && !$0.allTicked }.count
-                    let stuck = ChecklistBoard(lists).isStuck
+                    let board = ChecklistBoard(lists), stuck = board.isStuck
+                    self.forYou.show(ForYou(board))
+                    self.draftEnd?.cancel()
+                    self.draftEnd = board.whenDraftEnds { [weak self] in self?.checklistsChanged() }
                     if open != self.openChecklists || stuck != self.boardIsStuck {
                         self.openChecklists = open
                         self.boardIsStuck = stuck

@@ -169,3 +169,112 @@ func runChecklistBoardChecks() {
     }
     print("ok    checklist board: colours, what stands still behind an item, drafts, Alexander's words, and the bell for red alone")
 }
+
+// The light in the menu bar is what brings Alexander to the board. An item too many makes it noise, and with one too few
+// somebody waits and nobody sees it.
+func runForYouChecks() {
+    let agent = ChecklistActor(name: "Test agent", human: false)
+    let start = Date(timeIntervalSince1970: 1_796_342_400)
+    func expect(_ condition: Bool, _ message: String) {
+        if !condition { fail("for you: \(message)") }
+    }
+    func light(_ lists: [WorkChecklist], ticked: Set<String> = [], now: Date = start) -> ForYou? {
+        ForYou(ChecklistBoard(lists, ticked: ticked, now: now))
+    }
+    func lamps(_ light: ForYou?) -> [String] { (light?.lamps ?? []).map { "\($0.colour.rawValue) \($0.count)" } }
+    do {
+        var list = try WorkChecklist(title: "Garden", workspace: "", actor: agent, date: start)
+        try list.add("Build", actor: agent, date: start)
+        expect(light([list]) == nil && light([]) == nil, "the menu bar has a light although nothing waits for Alexander")
+
+        // Made green, yellow and red in this order, and read red first.
+        for text in ["Human: plain", "Human: also plain", "Human: and a third", "Human: ready", "Human: ready too", "Human: stuck"] {
+            try list.add(text, actor: agent, date: start)
+        }
+        let ids = list.items.map(\.id)
+        expect(lamps(light([list])) == ["green 6"], "a colour of which nothing waits has a lamp: \(lamps(light([list])))")
+        for id in ids[4...5] { try list.ask(ChecklistAsk(colour: .yellow), item: id, actor: agent, date: start) }
+        try list.ask(ChecklistAsk(colour: .red, blocks: [ids[0]]), item: ids[6], open: Set(ids), actor: agent, date: start)
+        expect(lamps(light([list])) == ["red 1", "yellow 2", "green 3"], "the light shows \(lamps(light([list])))")
+        expect(light([list])?.spoken == "For you: 1 stuck, 2 ready, 3 if you like", "VoiceOver reads \(light([list])?.spoken ?? "nothing")")
+
+        // What is ticked stays on the board for a while, and what is being changed is grey there. Neither counts.
+        try list.set(true, item: ids[4], actor: .user, date: start)
+        try list.draft(item: ids[6], doing: "splitting it", minutes: 10, actor: agent, date: start)
+        let during = lamps(light([list], ticked: [ids[4]]))
+        expect(during == ["yellow 1", "green 3"], "a ticked item or one that is being changed counts: \(during)")
+        // Nobody ends the draft, and no file changes when it runs out.
+        let end = ChecklistBoard([list], now: start).nextDraftEnd
+        expect(end == start + 600 && light([list], now: start + 600)?.lamps.first?.colour == .red,
+               "red stays away after the draft ran out, or nobody knows when that is")
+        expect(ChecklistBoard([list], now: start + 600).nextDraftEnd == nil, "a draft that ran out ends once more")
+
+        // Of the lines about mail only those count behind which a mail waits for a click. The texts are Pigeon's.
+        let bridge = ChecklistActor.mailBridge
+        let dead = "Human: dead letter from @one to @two, request expired: hello"
+        var stopped = try WorkChecklist(title: WorkChecklist.deadLettersTitle, workspace: "", actor: bridge, date: start)
+        try stopped.add(dead, forHuman: true, actor: bridge, date: start)
+        expect(light([stopped]) == nil, "mail that reached nobody counts, although nothing waits behind it")
+        try stopped.add("Human: continue hop-limit mail from @one to @two: hello", forHuman: true, actor: bridge, date: start + 60)
+        var held = try WorkChecklist(title: WorkChecklist.heldMailTitle, workspace: "", actor: bridge, date: start)
+        try held.add("Human: held mail from @cloud-one (claude.ai) to @two: hello", forHuman: true, actor: bridge, date: start)
+        expect(lamps(light([stopped])) == ["green 1"] && lamps(light([stopped, held])) == ["green 2"],
+               "mail that waits for a click does not count: \(lamps(light([stopped, held])))")
+        expect(ChecklistBoard([stopped, list], now: start).entries.last?.id == stopped.items[0].id,
+               "a dead letter stands among what counts, because it is older")
+        let read = ChecklistBoard([stopped], now: start).entries.map(\.id)
+        expect(ChecklistBoard([stopped, held], keeping: read, now: start).entries.map(\.id) == read + [held.items[0].id],
+               "a new item moved the dead letters while the board was being read")
+        try stopped.ask(ChecklistAsk(colour: .red), item: stopped.items[0].id, actor: .user, date: start)
+        expect(lamps(light([stopped])) == ["red 1", "green 1"] && ChecklistBoard([stopped], now: start).isStuck,
+               "a dead letter that Alexander made red is missing in the light: \(lamps(light([stopped])))")
+        var other = try WorkChecklist(title: "Post", workspace: "", actor: agent, date: start)
+        try other.add(dead, actor: agent, date: start)
+        expect(lamps(light([other])) == ["green 1"], "an agent's own line disappeared because of its words")
+    } catch {
+        fail("for you: \(error.localizedDescription)")
+    }
+    print("ok    for you: a lamp for each colour that waits, red first, without drafts and dead letters, and the words for VoiceOver")
+}
+
+// For you looks for a place in a stand-in for the menu bar: what is saved at `foldedFrom` or more stays folded, and below
+// `readingsAt` the light stands right of the readings, which are folded then when there is no room for both. The numbers
+// are those of 2026-12-26: the readings' left edge 415 points from the right, 430 folded, 215 drawn left of them.
+func runForYouPlaceChecks() {
+    func expect(_ condition: Bool, _ message: String) {
+        if !condition { fail("for you, place: \(message)") }
+    }
+    func search(from start: Double? = nil, foldedFrom: Double = 400, readingsAt: Double = 150, room: Bool = true)
+        -> (places: [Double], light: Double?, readings: Double?) {
+        var search = WaitingPlace(at: start), place = start, places: [Double] = []
+        while true {
+            let isRight = place.map { $0 < readingsAt } ?? false
+            let light: Double? = isRight ? 200 : room && place.map { $0 < foldedFrom } ?? false ? 500 : nil
+            let readings: Double? = isRight && !room ? nil : 415
+            guard case .move(let next) = search.look(light: light, readings: readings) else { return (places, light, readings) }
+            place = next
+            places.append(next)
+        }
+    }
+    expect(search().places == [515, 257.5], "the light was not drawn at the second place: \(search().places)")
+    expect(search(from: 257.5).places.isEmpty && search(from: 100).places.isEmpty, "a light that is drawn at its saved place was moved")
+    // Whatever the bar is like, the search ends, never folds the readings away, and finds the gap on their left if there is one.
+    for readingsAt in stride(from: 20.0, through: 400, by: 7) {
+        for gap in [1.3, 1.5, 2, 4] {
+            for start in [nil, 2, 9, 60, 128.75, 257.5, 515, 900] as [Double?] {
+                for room in [true, false] {
+                    let end = search(from: start, foldedFrom: readingsAt * gap, readingsAt: readingsAt, room: room)
+                    let isRight = end.places.isEmpty ? room : end.light == (room ? 500 : nil)
+                    expect(end.places.count <= 13 && end.readings != nil && isRight,
+                           "from \(start ?? 0), with the readings at \(readingsAt), a gap of \(gap) and \(room ? "" : "no ")room it ended at \(end)")
+                }
+            }
+        }
+    }
+    var hidden = WaitingPlace(at: 515), lost = WaitingPlace(at: 1), broken = WaitingPlace(at: nil)
+    expect(hidden.look(light: nil, readings: nil) == .wait, "the light was moved while nobody sees the menu bar")
+    expect(lost.look(light: nil, readings: 415) == .move(to: 515), "after a search that found nothing the next one does not begin anew")
+    while case .move = broken.look(light: 200, readings: nil) {}
+    expect(broken.moves <= 13, "a search in a bar that never shows the readings goes on")
+    print("ok    for you, place: the search ends, never takes the readings' room, and finds the gap beside them")
+}

@@ -138,6 +138,15 @@ features:
     window: ChecklistPanel
     files: [ChecklistBoardViews.swift, BoardLilies.swift]
     cli: [checklist board]
+  for-you:
+    name: For you
+    place: the menu bar, left of the readings. A status item of its own, there exactly while something waits under I have time
+    shows: "a lamp with a number for each colour of which something waits, red first. Red is an octagon, yellow a square, green round"
+    spoken: "For you: 1 stuck, 2 ready, 3 if you like"
+    opens: I have time, as its button and its key do. It has no window of its own
+    counts: what waits there. Not a draft, and not a dead letter, which only tells of mail that reached nobody, unless Alexander made it red or yellow
+    files: [ForYouItem.swift, ../VitalsCore/ForYou.swift, ../VitalsCore/WaitingPlace.swift]
+    not: [YOU n, Waiting for you]
   clipboard:
     name: Clipboard
     caption: Clipboard
@@ -811,6 +820,7 @@ words:
   "@human": {means: Alexander's mailbox}
   "Human:": {means: the start of a checklist item that waits for Alexander}
   I have time: {means: "every open Human: item, from all checklists, sorted by how much it needs Alexander", before: Waiting for you}
+  For you: {means: "what waits for Alexander: the lamps in the menu bar for all checklists, and the items that are theirs inside one"}
   red, yellow, green: {means: "an open Human: item holds up named work, is ready and waits only for Alexander, or is for when they like"}
   slice: {means: a built-in feature with its button and window}
   most important sentence: {means: "the one sentence Alexander holds most important for everybody. It stands in the menu and in no rule file", in_code: ImportantSentence}

@@ -52,6 +52,15 @@ enum Palette {
         }
     }
 
+    /// The ground of a colour on **I have time** and in the menu bar. What stands on it is black.
+    static func ground(_ colour: ChecklistColour) -> NSColor {
+        switch colour {
+        case .red: coral
+        case .yellow: amber
+        case .green: mint
+        }
+    }
+
     static func processCPU(_ percent: Double) -> NSColor {
         if percent >= 100 { return coral }
         if percent >= 50 { return amber }

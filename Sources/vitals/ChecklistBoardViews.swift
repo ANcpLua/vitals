@@ -75,13 +75,7 @@ struct ChecklistColourLabel: View {
 
 @MainActor
 private extension ChecklistColour {
-    var ground: Color {
-        switch self {
-        case .red: Color(nsColor: Palette.coral)
-        case .yellow: Color(nsColor: Palette.amber)
-        case .green: Color(nsColor: Palette.mint)
-        }
-    }
+    var ground: Color { Color(nsColor: Palette.ground(self)) }
 }
 
 private struct ChecklistBoardCard: View {

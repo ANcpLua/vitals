@@ -138,6 +138,14 @@ and after that the older one. The order stays while the window has the keyboard.
 colour of every item, on the card or with `vitals checklist ask`, and the card says who did. An agent's red has to name
 an open item that waits, and turns yellow by itself once all of them are done.
 
+**For you** in the menu bar, left of the readings, is a traffic light for it: a lamp with a number for each colour of which
+something waits, first a red octagon, then a yellow square and a round green one. One click opens **I have time**, as its
+button does. When nothing waits, the light is gone. An item that an agent is just rewording does not count, and a dead
+letter does not either: it tells of mail that reached nobody, and nothing waits behind it, so it stands last on the
+board. Made red or yellow it counts. Held mail and mail that stopped at the hop limit wait for your click and do count.
+Beside a notch macOS hides what does not fit behind an arrow. Vitals looks for a place where the light shows, and when there
+is no room at all, the readings stay.
+
 A card says in one sentence what to do, how long it takes and what it is good for, and shows numbered steps one at a
 time. Commits, pull requests and rule tags are left out. **Raw** at the top right shows every text in the window as the
 agents read it, with the folder and **Activity**; it is off again at every opening. While an agent rewords or splits an

@@ -190,7 +190,8 @@ public struct ChecklistWords: Encodable, Sendable, Equatable {
 }
 
 /// Everything that waits for Alexander from all lists, sorted by how much it needs them: first the colour, then how
-/// much open work stands still because of it, counted over any number of steps, then how long it has waited.
+/// much open work stands still because of it, counted over any number of steps, then how long it has waited. Notices
+/// stand last in green.
 public struct ChecklistBoard: Sendable {
     public struct Entry: Sendable, Identifiable {
         public let list: WorkChecklist
@@ -203,7 +204,12 @@ public struct ChecklistBoard: Sendable {
         public let waiting: [String]
         /// Somebody is changing the item now. It is grey and does not count until that ends.
         public let draft: ChecklistDraft?
+        /// A dead letter tells of mail that reached nobody, and nothing waits behind it. One that Alexander made red or
+        /// yellow is no mere notice any more.
+        public let isNotice: Bool
         public var id: String { item.id }
+        /// Whether it counts as something for Alexander.
+        public var waits: Bool { !item.done && draft == nil && !isNotice }
     }
 
     public let entries: [Entry]
@@ -218,16 +224,19 @@ public struct ChecklistBoard: Sendable {
         for list in lists {
             for item in list.items where item.forHuman && (!item.done || ticked.contains(item.id)) {
                 let waiting = (item.blocks ?? []).compactMap { open[$0] }.filter { $0.id != item.id }
-                entries.append(Entry(list: list, item: item, words: ChecklistWords.of(item, in: list), colour: Self.colour(of: item, open: open),
+                let colour = Self.colour(of: item, open: open)
+                entries.append(Entry(list: list, item: item, words: ChecklistWords.of(item, in: list), colour: colour,
                                      holdsUp: Self.holdsUp(item, open: open),
                                      waiting: waiting.map { ChecklistWords($0).headline },
-                                     draft: item.done ? nil : item.draft.flatMap { $0.holds(at: now) ? $0 : nil }))
+                                     draft: item.done ? nil : item.draft.flatMap { $0.holds(at: now) ? $0 : nil },
+                                     isNotice: colour == .green && list.isDeadLetter(item)))
             }
         }
         self.entries = entries.sorted { one, two in
             if one.colour != two.colour { return Self.rank(one.colour) < Self.rank(two.colour) }
             let (left, right) = (place[one.id] ?? Int.max, place[two.id] ?? Int.max)
             if left != right { return left < right }
+            if one.isNotice != two.isNotice { return two.isNotice }
             if one.holdsUp != two.holdsUp { return one.holdsUp > two.holdsUp }
             let (since, other) = (one.item.addedAt ?? one.list.createdAt, two.item.addedAt ?? two.list.createdAt)
             return since != other ? since < other : one.id < two.id
@@ -237,7 +246,10 @@ public struct ChecklistBoard: Sendable {
     public func entries(_ colour: ChecklistColour) -> [Entry] { entries.filter { $0.colour == colour } }
 
     /// Whether something that Alexander can do holds others up.
-    public var isStuck: Bool { entries.contains { $0.colour == .red && !$0.item.done && $0.draft == nil } }
+    public var isStuck: Bool { entries(.red).contains(where: \.waits) }
+
+    /// When the first draft runs out. It does so by itself, and no file changes then.
+    public var nextDraftEnd: Date? { entries.compactMap(\.draft?.until).min() }
 
     /// The items that wait for Alexander in the lists' order, each with the colour it has now.
     public static func waiting(_ lists: [WorkChecklist]) -> [ChecklistWaiting] {

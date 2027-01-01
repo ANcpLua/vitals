@@ -96,7 +96,8 @@ Any agent may add a `Human:` line directly, workers included; with a `Report to:
 also mail the line to each report target. Choices an agent can make on its own (release
 day, implementation detail, routine cleanup) stay under your Vollmacht and go on agent
 lines with the reading noted. Vitals gathers every `Human:` line under **I have
-time** and announces each new one with a banner, which rings for red alone, so keep records, results, notes, and agent decisions on agent lines.
+time**, adds it to the number of its colour in Alexander's menu bar (**For you**, since 2027-01-01), and announces each
+new one with a banner, which rings for red alone, so keep records, results, notes, and agent decisions on agent lines.
 
 ```sh
 vitals checklist add "$list_id" "Human: confirm the passkey prompt in Chrome for the GitHub App"

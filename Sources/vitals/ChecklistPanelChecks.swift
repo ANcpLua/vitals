@@ -213,6 +213,7 @@ extension ChecklistPanel {
         try expect(readings.hasSuffix("G") && !readings.contains("YOU"),
                    "The menu bar readings are \"\(readings)\"; they count nothing else.")
         try NumberFormatChecks.checkStatusBarDisk()
+        try ForYouItem.selftest()
         try alertSelftest()
 
         model.selection = .board

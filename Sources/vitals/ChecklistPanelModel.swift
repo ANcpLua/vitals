@@ -31,6 +31,19 @@ enum ChecklistPane {
     case unavailable
 }
 
+extension ChecklistBoard {
+    /// Calls back once the first draft has run out, because no file changes then.
+    @MainActor
+    func whenDraftEnds(_ changed: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
+        nextDraftEnd.map { end in
+            Task {
+                try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow + 0.1))
+                if !Task.isCancelled { changed() }
+            }
+        }
+    }
+}
+
 @MainActor
 final class ChecklistPanelModel: ObservableObject {
     @Published private(set) var lists: [WorkChecklist] = []
@@ -104,17 +117,10 @@ final class ChecklistPanelModel: ObservableObject {
     }
 
     private func makeBoard() {
-        let now = Date()
-        board = ChecklistBoard(lists, ticked: tickedHere, keeping: boardOrder, now: now)
+        board = ChecklistBoard(lists, ticked: tickedHere, keeping: boardOrder)
         boardOrder = board.entries.map(\.id)
-        // A draft ends by itself, and no file changes then.
         draftEnd?.cancel()
-        draftEnd = board.entries.compactMap(\.draft?.until).min().map { end in
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(end.timeIntervalSince(now) + 0.1))
-                if !Task.isCancelled { self?.makeBoard() }
-            }
-        }
+        draftEnd = board.whenDraftEnds { [weak self] in self?.makeBoard() }
     }
 
     /// An item in the words for whoever looks: Alexander's, or as it is written.

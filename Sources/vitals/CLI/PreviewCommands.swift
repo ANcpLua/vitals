@@ -155,6 +155,7 @@ enum PreviewCommands {
             guard let png = rep?.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
             try png.write(to: directory.appendingPathComponent("\(name).png"))
         }
+        try write(ForYouItem.previewImage(), "for-you")
         try write(SystemWindow().previewImage(MenuInteractionChecks.processSnapshot(), folder: MenuInteractionChecks.sampleFolder, home: "/example"), "system-window")
         try write(MenuInteractionChecks.sampleListPanel().previewImage(), "list-window")
         try write(MenuListPanel(title: "Disk", autosaveName: "VitalsAdapterPreview", height: 240,
@@ -172,7 +173,7 @@ enum PreviewCommands {
         // The menu's top with the open lock, and the locked menu as a whole.
         try write(LockedMenuChecks.sample(lock: MenuLock(isLocked: false), now: now).window.previewImage(), "menu-unlocked")
         try write(LockedMenuChecks.sample(lock: MenuLock(isLocked: true), now: now).window.previewImage(), "menu-locked")
-        let names = ["menu-unlocked", "menu-locked"] + launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
+        let names = ["for-you", "menu-unlocked", "menu-locked"] + launchers.map(\.0) + ["system-window", "list-window", "adapter-window"] + checklists.map(\.name)
             + ["agents-menu"]
         Printer.out("wrote \(names.joined(separator: ", ")) to \(directory.path)")
     }

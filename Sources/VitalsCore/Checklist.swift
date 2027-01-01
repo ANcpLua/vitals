@@ -87,8 +87,8 @@ extension ChecklistActor.Origin {
     }
 }
 
-/// What a line on one of the two agent-mail lists stands for. Vitals keeps it beside the lists
-/// (`agent-mail-links.json`); the line's text never decides it.
+/// What a line on one of the two agent-mail lists stands for. Pigeon keeps it beside the lists
+/// (`agent-mail-links.json`); the line's text never decides what a click does to the mail.
 public enum AgentMailItemKind: String, Codable, Sendable, Equatable, CaseIterable {
     case held
     case hopLocal = "hop_local"
@@ -600,11 +600,19 @@ public struct WorkChecklist: Codable, Sendable {
     /// undelivered message, and the person's tick or removal releases, continues or drops it.
     public static let heldMailTitle = "Agent mail: held"
     public static let deadLettersTitle = "Agent mail: dead letters"
+    /// Pigeon writes these lines (its `AgentMailBridge.deadLetterLine`).
+    private static let deadLetterStart = "Human: dead letter from "
 
     /// What such an item says is what the person agrees to with a tick, so `edit` there is the
     /// person's click alone, and so is `remove`, except for a dead letter in ``apply(_:actor:kind:date:)``.
     public var isKeptForAgentMail: Bool {
         title == Self.heldMailTitle || title == Self.deadLettersTitle
+    }
+
+    /// Mail that stopped at the hop limit stands on the same list and waits for a click. Only the text tells them apart
+    /// here: Pigeon notes an item's ``AgentMailItemKind`` after it wrote the line, and in no file of the lists' folder.
+    func isDeadLetter(_ item: ChecklistItem) -> Bool {
+        title == Self.deadLettersTitle && item.text.hasPrefix(Self.deadLetterStart)
     }
 
     /// Open items the person has to act on. A finished list has none, because finishing needs every item done.
