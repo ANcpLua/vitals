@@ -70,6 +70,9 @@ enum LockedMenuChecks {
 
     private static func fail(_ reason: String) -> CommandError { .failure(reason) }
 
+    /// The view with the rows, in the glass that the open menu stands on too.
+    private static func ground(of window: LockedMenu) -> NSView? { (window.contentView as? NSGlassEffectView)?.contentView }
+
     /// Lets the app work until something is so, for 5 seconds at most: GitHub's runner can be slow.
     private static func wait(until holds: () -> Bool) {
         let end = Date().addingTimeInterval(5)
@@ -133,7 +136,7 @@ enum LockedMenuChecks {
             throw fail("The locked menu does not lie on its screen as a whole: \(window.frame) on \(visible).")
         }
         let shown = sample.menu.items.filter { !$0.isHidden }
-        guard let ground = window.contentView, ground.subviews.count == shown.count,
+        guard let ground = ground(of: window), ground.subviews.count == shown.count,
               shown.compactMap(\.view).allSatisfy({ $0.window === window }) else {
             throw fail("The locked menu does not show each row of the menu.")
         }
@@ -156,11 +159,11 @@ enum LockedMenuChecks {
         // Without the keyboard the first click has to count, on a card's surface as on a button.
         ground.layoutSubtreeIfNeeded()
         let board = (sample.menu.items.compactMap { $0.view as? AgentsBoardView } + sample.menu.items.compactMap { ($0.view as? AgentsBoardScrollView)?.board }).first
-        guard let card = board?.allCards.first, let superview = ground.superview else { throw fail("The locked menu shows no agent.") }
+        guard let card = board?.allCards.first, let content = window.contentView, let superview = content.superview else { throw fail("The locked menu shows no agent.") }
         let targets: [NSView] = [card, sample.usage.lockButton] + ground.subviews.compactMap { $0 as? MenuListRow }
         for target in targets {
             let spot = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.maxY - 3), to: superview)
-            guard let hit = ground.hitTest(spot), hit === target || hit.isDescendant(of: target), hit.acceptsFirstMouse(for: nil) else {
+            guard let hit = content.hitTest(spot), hit === target || hit.isDescendant(of: target), hit.acceptsFirstMouse(for: nil) else {
                 throw fail("A first click on \(type(of: target)) is lost while another app has the keyboard.")
             }
         }
@@ -197,10 +200,10 @@ enum LockedMenuChecks {
         guard frame.width == menu.width, abs(frame.height - menu.height) < 1 else {
             throw fail("The locked menu is \(frame.size), and the open one \(menu).")
         }
-        guard !window.hasShadow, window.contentView?.layer?.borderWidth == 0 else {
-            throw fail("The locked menu has a line around it: its own, or the one that comes with a shadow.")
+        guard !window.hasShadow, let ground = ground(of: window), (ground.layer?.borderWidth ?? 0) == 0 else {
+            throw fail("The locked menu does not stand on the glass of the open one, or has a line around it: its own, or the one that comes with a shadow.")
         }
-        guard let quit = window.contentView?.subviews.last as? MenuListRow, quit.title == "Quit Vitals", !quit.showsKey else {
+        guard let quit = ground.subviews.last as? MenuListRow, quit.title == "Quit Vitals", !quit.showsKey else {
             throw fail("The locked menu names a key that goes to the app in front.")
         }
         window.lock = MenuLock(isLocked: false)
@@ -233,7 +236,7 @@ enum LockedMenuChecks {
         guard !window.canBecomeKey, window.isVisible, closed == 0 else { throw fail("Locked again, the menu can keep the keyboard from other apps.") }
         window.lock = MenuLock(isLocked: false)
         window.resignKey()
-        guard !window.isVisible, closed == 1, window.contentView?.subviews.isEmpty == true else {
+        guard !window.isVisible, closed == 1, ground(of: window)?.subviews.isEmpty == true else {
             throw fail("The unlocked menu stays open at a click elsewhere, or keeps its rows.")
         }
         window.lock = MenuLock(isLocked: true)

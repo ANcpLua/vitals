@@ -116,7 +116,11 @@ final class LockedMenu: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         autorecalculatesKeyViewLoop = true
         setAccessibilitySubrole(.floatingWindow)
-        contentView = ground
+        // The glass that macOS 27.3 draws its open menus on. The material `.menu` is darker: gray 26 where the open menu has 37.
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = 12
+        glass.contentView = ground
+        contentView = glass
 
         let center = NotificationCenter.default
         for name in [NSMenu.didAddItemNotification, NSMenu.didRemoveItemNotification] {
@@ -275,7 +279,7 @@ final class LockedMenu: NSPanel {
         ground.layoutSubtreeIfNeeded()
         guard let rep = ground.bitmapImageRepForCachingDisplay(in: ground.bounds) else { return nil }
         ground.cacheDisplay(in: ground.bounds, to: rep)
-        // The window's material does not draw off screen; a plain dark ground stands in for it.
+        // The window's glass does not draw off screen; a plain dark ground stands in for it.
         let image = NSImage(size: ground.bounds.size, flipped: false) { rect in
             NSColor(srgbRed: 0.13, green: 0.13, blue: 0.14, alpha: 1).setFill()
             rect.fill()
@@ -291,21 +295,9 @@ final class LockedMenu: NSPanel {
         return MenuListRow(item: item, hasMarks: false) {}
     }
 
-    /// The window's ground. A click on a card's surface goes to the card, which takes it without the keyboard. It draws no edge of
-    /// its own, because a line around it made the menu look bigger than the open one.
-    private final class Ground: NSVisualEffectView {
-        init() {
-            super.init(frame: .zero)
-            material = .menu
-            state = .active
-            blendingMode = .behindWindow
-            wantsLayer = true
-            layer?.cornerRadius = 12
-            layer?.masksToBounds = true
-        }
-
-        required init?(coder: NSCoder) { nil }
-
+    /// Holds the rows. A click on a card's surface goes to the card, which takes it without the keyboard. It draws no edge, because
+    /// a line around it made the menu look bigger than the open one.
+    private final class Ground: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? {
             let hit = super.hitTest(point)
             var view = hit
