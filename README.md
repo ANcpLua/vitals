@@ -57,8 +57,8 @@ The buttons stand on two pages. The menu opens on the first. **Page 2** at the b
 **The lock** at the top right, or ⌘L, decides when the menu closes. Unlocked, it closes when you click elsewhere, like any menu.
 Locked, it stays open in front of other apps, also when you change the app or the Space, and leaves them the keyboard. The button is red
 with a closed lock then, as in **Clipboard** and **Messages**. macOS closes every open menu at the next click, so the locked one is a
-window with the same rows in the same place. A window that one of its buttons opens comes to lie in front of it. A click on the readings
-or on **Close menu** closes it. The lock is remembered: the next click on the readings opens the locked menu again, and one that was open
+window with the same rows in the same place and size. A window that one of its buttons opens comes to lie in front of it. A click on the
+readings closes it. The lock is remembered: the next click on the readings opens the locked menu again, and one that was open
 comes back after a restart. Unlock it, and the next click elsewhere closes it. The locked menu has the keyboard only when a key or
 VoiceOver opened it, and until something else has it. Then, and after unlocking, Escape and ⌘W close it and ⌘L turns the lock.
 While it stays open it counts **Messages** and reads the sentence again every 30 seconds, and nothing while nobody can see it.

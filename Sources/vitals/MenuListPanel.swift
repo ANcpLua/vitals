@@ -368,7 +368,7 @@ final class MenuListSeparator: NSView {
 }
 
 /// One menu item as a row: its title in its colour, a check mark while it is on, a chevron when
-/// it opens further choices, and under it what its tooltip said.
+/// it opens further choices, its key where that works, and under it what its tooltip said.
 @MainActor
 final class MenuListRow: NSView {
     private let item: NSMenuItem
@@ -377,6 +377,7 @@ final class MenuListRow: NSView {
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
     private let mark = NSTextField(labelWithString: "")
     private let chevron = NSTextField(labelWithString: "›")
+    private let key = NSTextField(labelWithString: "")
     private var tracking: NSTrackingArea?
     private var hovered = false { didSet { needsDisplay = true } }
 
@@ -387,6 +388,9 @@ final class MenuListRow: NSView {
     var isActionable: Bool { item.isEnabled && (item.action != nil || item.hasSubmenu) }
 
     var title: String { item.title }
+
+    /// Whether the item's ⌘ key stands at the right, as in a menu.
+    var showsKey = false { didSet { key.isHidden = !showsKey } }
 
     /// - Parameter hasMarks: Whether the title leaves room for a check mark. macOS 27.3 leaves none in a menu without any.
     init(item: NSMenuItem, hasMarks: Bool = true, afterAction: @escaping @MainActor () -> Void) {
@@ -431,8 +435,12 @@ final class MenuListRow: NSView {
         chevron.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         chevron.textColor = Palette.secondary
         chevron.isHidden = !item.hasSubmenu
+        key.stringValue = item.keyEquivalent.isEmpty ? "" : "⌘" + item.keyEquivalent.uppercased()
+        key.font = NSFont.systemFont(ofSize: 13)
+        key.textColor = Palette.secondary
+        key.isHidden = true
 
-        for view in [mark, titleLabel, detailLabel, chevron] {
+        for view in [mark, titleLabel, detailLabel, chevron, key] {
             view.setAccessibilityElement(false)
             addSubview(view)
         }
@@ -479,6 +487,8 @@ final class MenuListRow: NSView {
         detailLabel.frame = NSRect(x: x, y: 4, width: width, height: detail)
         mark.frame = NSRect(x: Self.inset, y: bounds.height - 4 - 17, width: max(0, markWidth), height: 17)
         chevron.frame = NSRect(x: bounds.width - Self.inset - 12, y: bounds.height - 4 - 19, width: 12, height: 19)
+        let keyWidth = ceil(key.fittingSize.width)
+        key.frame = NSRect(x: bounds.width - Self.inset - keyWidth, y: bounds.height - 4 - title, width: keyWidth, height: title)
         invalidateIntrinsicContentSize()
     }
 

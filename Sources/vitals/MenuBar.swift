@@ -531,8 +531,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var maxMenuWidth: CGFloat {
         let screen = statusItem.button?.window?.screen ?? NSScreen.main
         let visible = (screen?.visibleFrame.width ?? 1_280) - 24
-        // The locked menu is a window of its own, which macOS does not cut off.
-        let onScreen = max(Self.menuWidth, usesWindow ? visible : min(visible, MenuFit.widest(screen: Double(screen?.frame.width ?? 1_280))))
+        // The locked menu is a window of its own, which macOS does not cut off, and gets no wider than the open one all the same.
+        let onScreen = max(Self.menuWidth, min(visible, MenuFit.widest(screen: Double(screen?.frame.width ?? 1_280))))
         return min(onScreen, fitLimit ?? onScreen)
     }
 
@@ -648,10 +648,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// Only in the locked menu, so that nobody quits Vitals to get rid of it.
+    /// The key that closes the locked menu. As a row it made that menu higher than the open one.
     private func closeItem() -> NSMenuItem {
         let item = NSMenuItem(title: "Close menu", action: #selector(closeLockedMenu), keyEquivalent: "w")
         item.target = self
+        item.isHidden = true
+        item.allowsKeyEquivalentWhenHidden = true
         return item
     }
 

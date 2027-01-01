@@ -63,10 +63,14 @@ final class LockButton: NSButton {
 ///
 /// It stays in front of other apps and leaves them the keyboard: locked, it cannot get it, except when it was opened
 /// with a key, and then until something else has it. Unlocked it takes the keyboard, so that the next click elsewhere
-/// closes it. The readings, **Close menu**, Escape and ⌘W close it in either state, and the lock is remembered.
+/// closes it. The readings, Escape and ⌘W close it in either state, and the lock is remembered.
+///
+/// Locked or not, it has the size and the edge of the open menu: what the lock changes is the lock.
 @MainActor
 final class LockedMenu: NSPanel {
-    private static let inset: CGFloat = 5
+    /// The room over the rows and under them, as macOS 27.3 has it: the open menu was 529 points high on Alexander's picture of
+    /// 2027-01-01, 15:58.
+    private static let above: CGFloat = 5, below: CGFloat = 4
     private let rows: NSMenu
     private let ground = Ground()
     private var drawn: [(item: NSMenuItem, view: NSView)] = []
@@ -81,6 +85,7 @@ final class LockedMenu: NSPanel {
     var lock: MenuLock {
         didSet {
             becomesKeyOnlyIfNeeded = lock.isLocked
+            showKeys()
             guard lock.isLocked, !oldValue.isLocked else { return }
             openedWithKey = false
             // Leaving the screen is the supported way for such a panel to give the keyboard back.
@@ -136,7 +141,6 @@ final class LockedMenu: NSPanel {
         self.place = place
         openedWithKey = keyboard
         level = .floating
-        ground.drawEdge()
         drawRows()
         if keyboard || !lock.isLocked { makeKeyAndOrderFront(nil) }
         // Vitals is not the active app.
@@ -243,24 +247,29 @@ final class LockedMenu: NSPanel {
             row.view.frame.size.width = width
             return row.view.intrinsicContentSize.height
         }
-        let height = heights.reduce(Self.inset * 2, +)
+        let height = heights.reduce(Self.above + Self.below, +)
         let screen = NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(place) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1_280, height: 800)
         let corner = MenuFit.corner(left: place.x, top: place.y, width: width, height: height,
                                     screen: (visible.minX, visible.maxX, visible.minY, visible.maxY))
         setFrame(NSRect(x: corner.x, y: corner.y, width: width, height: height), display: false)
-        var top = height - Self.inset
+        var top = height - Self.above
         for (row, height) in zip(drawn, heights) {
             top -= height
             row.view.frame = NSRect(x: 0, y: top, width: width, height: height)
             if row.view.superview !== ground { ground.addSubview(row.view) }
         }
+        showKeys()
         invalidateShadow()
+    }
+
+    /// Locked, the app in front has the keyboard, and ⌘Q would quit that one.
+    private func showKeys() {
+        for row in drawn { (row.view as? MenuListRow)?.showsKey = !lock.isLocked }
     }
 
     /// The window's content without showing it, for previews with invented agents.
     func previewImage() -> NSBitmapImageRep? {
-        ground.drawEdge()
         drawRows()
         layoutIfNeeded()
         ground.layoutSubtreeIfNeeded()
@@ -279,11 +288,11 @@ final class LockedMenu: NSPanel {
     private static func row(for item: NSMenuItem) -> NSView {
         if item.isSeparatorItem { return MenuListSeparator() }
         if let view = item.view { return MenuListViewRow(hosting: view, submenu: nil, title: item.title) }
-        // Without its key: ⌘W and ⌘Q would close and quit the app in front, which has the keyboard.
         return MenuListRow(item: item, hasMarks: false) {}
     }
 
-    /// The window's ground. A click on a card's surface goes to the card, which takes it without the keyboard.
+    /// The window's ground. A click on a card's surface goes to the card, which takes it without the keyboard. It draws no edge of
+    /// its own: macOS gives the window a fine one, and a white line over that made the menu look bigger than the open one.
     private final class Ground: NSVisualEffectView {
         init() {
             super.init(frame: .zero)
@@ -293,11 +302,7 @@ final class LockedMenu: NSPanel {
             wantsLayer = true
             layer?.cornerRadius = 12
             layer?.masksToBounds = true
-            layer?.borderWidth = 1
         }
-
-        /// Read at each opening, as the setting can change.
-        func drawEdge() { layer?.borderColor = NSColor.white.withAlphaComponent(Palette.increaseContrast ? 0.45 : 0.14).cgColor }
 
         required init?(coder: NSCoder) { nil }
 

@@ -54,8 +54,8 @@ enum LockedMenuChecks {
                                      ("Quit Vitals", "q", #selector(Presses.quit))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
             item.target = presses
-            item.isHidden = key == "l"
-            item.allowsKeyEquivalentWhenHidden = key == "l"
+            item.isHidden = key != "q"
+            item.allowsKeyEquivalentWhenHidden = key != "q"
             menu.addItem(item)
         }
         return Sample(menu: menu, usage: usage, section: section, presses: presses, window: LockedMenu(rows: menu, lock: lock))
@@ -64,6 +64,7 @@ enum LockedMenuChecks {
     static func run() throws {
         try checkButton()
         try checkWindow()
+        try checkSize()
         try checkWaysOut()
     }
 
@@ -183,6 +184,26 @@ enum LockedMenuChecks {
         guard window.level == .normal else { throw fail("The locked menu lies in front of the window that its button opens.") }
         wait { window.level == .floating }
         guard window.level == .floating, window.isVisible else { throw fail("The locked menu did not come forward again.") }
+    }
+
+    /// Locked, and unlocked again, it is as big as the menu that macOS draws from the same rows.
+    private static func checkSize() throws {
+        guard let visible = NSScreen.main?.visibleFrame else { return }
+        let sample = sample(lock: MenuLock(isLocked: true), screen: visible.height - 40), window = sample.window
+        let menu = sample.menu.size
+        window.open(at: NSPoint(x: visible.minX + 40, y: visible.maxY), keyboard: false)
+        defer { window.close() }
+        let frame = window.frame
+        guard frame.width == menu.width, abs(frame.height - menu.height) <= 1 else {
+            throw fail("The locked menu is \(frame.size), and the open one \(menu).")
+        }
+        guard let quit = window.contentView?.subviews.last as? MenuListRow, quit.title == "Quit Vitals", !quit.showsKey else {
+            throw fail("The locked menu names a key that goes to the app in front.")
+        }
+        window.lock = MenuLock(isLocked: false)
+        guard window.frame == frame, quit.window === window, quit.showsKey else {
+            throw fail("Unlocked again, the menu went from \(frame) to \(window.frame), or does not name the key of Quit.")
+        }
     }
 
     private static func checkWaysOut() throws {
