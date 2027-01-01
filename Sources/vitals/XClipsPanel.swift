@@ -34,6 +34,7 @@ final class XClipsModel: ObservableObject {
     @Published private(set) var lastClip: XClipResult?
     @Published private(set) var gitBadge: GitBadge = .idle
     @Published private(set) var copyNotice: String?
+    /// All of them, for their number. The list shows the first thirty.
     @Published private(set) var recentClips: [XClipIndexEntry] = []
 
     private var clipTask: Task<Void, Never>?
@@ -100,7 +101,7 @@ final class XClipsModel: ObservableObject {
         let store = self.store
         reloadTask = Task { [weak self] in
             let loaded = await Task.detached(priority: .utility) {
-                store.recentClips(limit: 30)
+                store.recentClips(limit: .max)
             }.value
             guard !Task.isCancelled, let self else { return }
             self.recentClips = loaded
@@ -234,7 +235,7 @@ final class XClipsModel: ObservableObject {
         detectedFromClipboard = false
         writePasteboard(result.postMarkdownURL.path)
         copyNotice = "Copied \(abbreviatedPath(result.postMarkdownURL.path))"
-        recentClips = store.recentClips(limit: 30)
+        recentClips = store.recentClips(limit: .max)
 
         // Commit and push asynchronously so UI stays responsive and offline pushes never fail the clip.
         gitBadge = .syncing
@@ -507,7 +508,7 @@ private struct XClipsView: View {
                 .lineLimit(2)
 
             HStack(spacing: 8) {
-                Text(assetSummary(result.meta.assets))
+                Text(assetSummary(result.meta))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let copyNotice = model.copyNotice {
@@ -599,7 +600,7 @@ private struct XClipsView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(model.recentClips) { entry in
+                        ForEach(model.recentClips.prefix(30)) { entry in
                             HStack(alignment: .center, spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
@@ -648,8 +649,8 @@ private struct XClipsView: View {
         }
     }
 
-    private func assetSummary(_ assets: [XClipAssetRecord]) -> String {
-        let valid = assets.filter { $0.error == nil }
+    private func assetSummary(_ meta: XClipMeta) -> String {
+        let valid = meta.savedAssets
         if valid.isEmpty { return "Text only" }
         let videos = valid.filter { $0.kind == .video }.count
         let images = valid.count - videos

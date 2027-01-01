@@ -2,6 +2,8 @@
 
 ## 2027-01-01
 
+- **X Clips counts what is there.** A post with one video said "1 image, 1 video" and "2 assets", because the still of the video counted as a picture. And the number of archived clips ended at 30, which is how many the list shows.
+  - **Checks.** `selftest` has the video with its still. **Not proven yet:** both numbers in the window.
 - **API keys: what is missing or refused is coral.** A key that is gone and one that its provider refused had the amber of a key that nobody has tested yet, as soon as it had a check.
   - **Checks.** `vitals keys-menu-selftest` has the four colours.
 - **Owners: a name that two chats had.** When a chat ends and the next one gets its name, agent-mail knows the name twice, and the window could say "last heard" with the day on which the first one ended, although the owner is there. Whoever has the name now counts. When nobody has it any more, it is the one heard last. And "1 of 4 products without an owner, 1 of them quiet for days" spoke of another product: it is "1 quiet for days" now.

@@ -654,6 +654,8 @@ public struct XClipMeta: Codable, Equatable, Sendable {
     public let note: String?
     public let source: String
     public let assets: [XClipAssetRecord]
+    /// The pictures and videos of the post that are saved. The still of a video is no picture of its own.
+    public var savedAssets: [XClipAssetRecord] { assets.filter { $0.error == nil && $0.kind != .videoPoster } }
 
     public init(schemaVersion: Int = 1, url: String, postID: String, authorHandle: String, authorName: String,
                 createdAt: String?, clippedAt: String, kind: XClipKind, title: String?, summary: String,
@@ -1186,7 +1188,6 @@ public enum XClipNormalizer {
 
     public static func indexEntry(meta: XClipMeta, folderName: String) -> XClipIndexEntry {
         let day = dateDayPrefix(meta.createdAt) ?? dateDayPrefix(meta.clippedAt) ?? "0000-00-00"
-        let validAssets = meta.assets.filter { $0.error == nil }.count
         return XClipIndexEntry(
             postID: meta.postID,
             folderName: folderName,
@@ -1195,7 +1196,7 @@ public enum XClipNormalizer {
             kind: meta.kind,
             summary: meta.summary,
             clippedAt: meta.clippedAt,
-            assetCount: validAssets
+            assetCount: meta.savedAssets.count
         )
     }
 

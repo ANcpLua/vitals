@@ -416,6 +416,7 @@ func runXClipChecks() async throws {
         "1000000000000000003",
         "1000000000000000002"
     ], "recent clips order wrong: \(recent.map(\.postID))")
+    expect(recent[3].assetCount == 1, "a video and its still count as \(recent[3].assetCount)")
 
     // Verify git sync in a local repo ignores video binaries while tracking post.md, meta.json, images, and INDEX.md.
     func runGit(_ args: [String]) -> Int32 {
