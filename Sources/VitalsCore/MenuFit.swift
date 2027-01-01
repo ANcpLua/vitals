@@ -8,6 +8,10 @@ public enum MenuFit {
     /// Room kept between the menu and the screen's right edge.
     public static let margin: Double = 8
 
+    /// The width macOS 27.3 gives a menu at most: three fifths of the screen, 882 of 1470 points (measured on 2027-01-01 with a
+    /// test menu of 926). What is drawn wider is cut off, and "Quit Vitals" became "Quit", because the title lost what was too much.
+    public static func widest(screen: Double) -> Double { (screen * 0.6).rounded(.down) }
+
     /// Nil while the open menu lies within the screen and shows all of what was `drawn`. Otherwise the width it may have
     /// from its left edge on, where macOS keeps it. Never less than `least`, the width of the menu with one column,
     /// which macOS places by itself.

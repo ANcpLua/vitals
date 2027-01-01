@@ -530,7 +530,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private var maxMenuWidth: CGFloat {
         let screen = statusItem.button?.window?.screen ?? NSScreen.main
-        let onScreen = max(Self.menuWidth, (screen?.visibleFrame.width ?? 1_280) - 24)
+        let visible = (screen?.visibleFrame.width ?? 1_280) - 24
+        // The locked menu is a window of its own, which macOS does not cut off.
+        let onScreen = max(Self.menuWidth, usesWindow ? visible : min(visible, MenuFit.widest(screen: Double(screen?.frame.width ?? 1_280))))
         return min(onScreen, fitLimit ?? onScreen)
     }
 
@@ -572,7 +574,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private var shownWidth: CGFloat = 0
 
-    /// The locked menu is a window of its own, which also gets narrower.
+    /// The locked menu also gets narrower.
     private func menuWidth(_ model: ClaudeSectionModel, options: AgentViewOptions) -> CGFloat {
         let wanted = model.menuWidth(for: options, maxWidth: maxMenuWidth)
         guard menuIsOpen, !usesWindow else { return wanted }

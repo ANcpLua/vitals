@@ -24,6 +24,7 @@ func runLauncherChecks() {
     // Since macOS 27.3 the window ends before the screen does, and the third column is cut off (2027-01-01).
     expect(MenuFit.widthLimit(menuLeft: 583, menuRight: 1465, screenRight: 1470, drawn: 926, least: 388) == 882,
            "a menu that macOS cut off at the screen's edge was not drawn narrower")
+    expect(MenuFit.widest(screen: 1470) == 882, "the menu is drawn wider than macOS shows it")
     // A column goes while the menu is open. macOS leaves the window at 882 points, and the two columns need 674.
     expect(MenuFit.openWidth(wanted: 674, shown: 882, limit: 1446) == 882, "the open menu stands empty where a column was")
     expect(MenuFit.openWidth(wanted: 674, shown: 0, limit: 1446) == 674 && MenuFit.openWidth(wanted: 926, shown: 674, limit: 1446) == 926,
