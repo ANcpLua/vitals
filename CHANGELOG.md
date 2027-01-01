@@ -2,6 +2,8 @@
 
 ## 2027-01-01
 
+- **Canaries: Test runs is gone.** The list was there to see whether a whisper to agents about whole test suites would help. From 2026-12-28 to 2027-01-01 it had 122 runs, without those of its own trial, and none was proven needless; nine looked at one by one were all in order. So agents are told nothing, interoception writes no such lines any more, and `vitals canaries runs` went with the button. The canary that warns, the birds and the pictures stay as they were.
+
 - **The open menu fits when a column comes or goes.** On the built-in display, 1470 points wide, from two pictures of Alexander's with an agy chat that ended and one that started while the menu was open.
   - **A column goes.** The menu stayed as wide as for three columns, with nothing in its right quarter, until the next opening. macOS keeps the window that wide, so the columns that are left share the width now until the menu closes. The locked menu gets narrower as before, because it is a window of its own.
   - **A column comes.** The menu was drawn 926 points wide, and macOS 27.3 gives a menu three fifths of the screen at most, 882 here. So the third column, the quotas and **Details** were cut off, and "Quit Vitals" read "Quit". Vitals looked only for a window that runs past the screen, as on 2026-12-26. Now it draws no wider than that from the start, and narrower still when it finds the window cut off.

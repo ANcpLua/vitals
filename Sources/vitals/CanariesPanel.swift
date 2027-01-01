@@ -10,7 +10,6 @@ final class CanariesFeature {
     var onStatusChange: (@MainActor () -> Void)?
 
     private var watch = TestWatch()
-    private let testRuns = TestRunsMenu()
     private(set) var warningPanel: CanaryWarningPanel?
 
     var slice: LauncherSlice {
@@ -32,7 +31,6 @@ final class CanariesFeature {
         }
         let panel = panel ?? CanariesPanel(sound: activating ? CanarySound() : nil)
         self.panel = panel
-        panel.openTestRuns = { [testRuns] in testRuns.toggle() }
         panel.onClosed = { [weak self, weak panel] in
             if self?.panel === panel { self?.panel = nil }
         }
@@ -74,7 +72,6 @@ final class CanariesPanel: NSPanel {
     private let paintingsFolder: URL
     private let sound: CanarySound?
     private var singing: [Int: Task<Void, Never>] = [:]
-    var openTestRuns: @MainActor () -> Void = {}
     fileprivate var onClosed: (@MainActor () -> Void)?
 
     init(sound: CanarySound?, paintings: URL = CanaryPaintingFile.folder) {
@@ -96,8 +93,6 @@ final class CanariesPanel: NSPanel {
         for (index, bird) in scene.birds.enumerated() { bird.press = { [weak self] in self?.sing(index) } }
         scene.singAll.target = self
         scene.singAll.action = #selector(singAllPressed)
-        scene.testRuns.target = self
-        scene.testRuns.action = #selector(testRunsPressed)
         scene.paintings.target = self
         scene.paintings.action = #selector(paintingsPressed)
     }
@@ -141,8 +136,6 @@ final class CanariesPanel: NSPanel {
     override func keyDown(with event: NSEvent) {
         if gallery?.take(event) != true { super.keyDown(with: event) }
     }
-
-    @objc private func testRunsPressed() { openTestRuns() }
 
     @objc private func singAllPressed() {
         for index in scene.birds.indices { sing(index, after: Canaries.start(ofBird: index)) }
@@ -229,7 +222,6 @@ final class CanaryScene: NSView {
     let birds = zip(Canaries.birds, perches).map { CanaryView($0, looksLeft: $1.looksLeft) }
     let pictures = Canaries.pictures.map { CanaryPictureView($0) }
     let singAll = CanaryButton(title: Canaries.singAll, target: nil, action: nil)
-    let testRuns = CanaryButton(title: "Test runs", target: nil, action: nil)
     let paintings = CanaryButton(title: "Pictures", target: nil, action: nil)
     private let headline = CanaryScene.label(Canaries.headline)
     private let hint = CanaryScene.label(Canaries.hint)
@@ -240,10 +232,10 @@ final class CanaryScene: NSView {
         super.init(frame: NSRect(origin: .zero, size: Self.design))
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
-        for view in [headline, hint, singAll, testRuns, paintings] + birds + [dayTitle] + pictures + captions { addSubview(view) }
+        for view in [headline, hint, singAll, paintings] + birds + [dayTitle] + pictures + captions { addSubview(view) }
         // The picture says its caption itself.
         captions.forEach { $0.alignment = .center; $0.setAccessibilityElement(false) }
-        for button in [singAll, testRuns, paintings] {
+        for button in [singAll, paintings] {
             button.isBordered = false
             button.focusRingType = .none
         }
@@ -278,13 +270,12 @@ final class CanaryScene: NSView {
         headline.font = font(46, .bold)
         hint.font = font(21, .medium)
         dayTitle.font = font(32, .bold)
-        [singAll, testRuns, paintings].forEach { $0.font = font(19, .semibold) }
+        [singAll, paintings].forEach { $0.font = font(19, .semibold) }
         captions.forEach { $0.font = font(17, .semibold) }
         place(headline, Self.side - 2, 26, 700, 58)
         place(hint, Self.side, 86, 600, 30)
         place(singAll, Self.side - 6, 126, 226, 60)
-        place(testRuns, Self.side + 226, 126, 150, 60)
-        place(paintings, Self.side + 382, 126, 150, 60)
+        place(paintings, Self.side + 226, 126, 150, 60)
         for (bird, perch) in zip(birds, Self.perches) {
             let size = CanaryArt.birdSize
             place(bird, perch.looksLeft ? perch.x - size.width * perch.scale : perch.x, CanaryArt.branch - 184 * perch.scale,
