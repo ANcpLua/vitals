@@ -194,7 +194,7 @@ enum LockedMenuChecks {
         window.open(at: NSPoint(x: visible.minX + 40, y: visible.maxY), keyboard: false)
         defer { window.close() }
         let frame = window.frame
-        guard frame.width == menu.width, abs(frame.height - menu.height) <= 1 else {
+        guard frame.width == menu.width, abs(frame.height - menu.height) < 1 else {
             throw fail("The locked menu is \(frame.size), and the open one \(menu).")
         }
         guard let quit = window.contentView?.subviews.last as? MenuListRow, quit.title == "Quit Vitals", !quit.showsKey else {
