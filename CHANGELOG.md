@@ -2,6 +2,9 @@
 
 ## 2027-01-01
 
+- **`sing` belongs to agent-mail, and the agent "notruf" is gone.** Alexander found `notruf` among their agents, with unread mail, wrote to it and got no answer. It was no agent. It was the mailbox into which the chats said "da" when Alexander sang, and two that were compacting said it after `sing` had ended. Now agent-mail makes the call itself (`agent-mail sing`) and sees in each chat's own log who has read it. Nobody answers, which saves each chat a step, and a step reads the whole context again.
+  - **Friends** calls through it too and keeps what is its own: the corner of the screen, ending Vitals, the report. `sing loud` and `sing vitals` are still this program. The command `sing`, `/sing` and the waking live in the dotfiles.
+  - **Checks.** `notruf selftest`, and on GitHub the whole run with an invented Vitals and agent-mail. `agent-mail sing` on the Mac, with two chats made for it: asleep, between two steps, in a long command, during a compact, and one that no mail wakes. **Not proven yet:** a whole Friends with this version on the Mac.
 - **An agent is "they" and not "it".** Alexander read "Mail wakes it" and "a chat reads and sends as itself" in a window and does not want agents to be called a thing or a tool. Every text that somebody reads now says they, them and their about an agent, a chat or a session: "Mail wakes them", "their note to themselves". A mail, a window and a file stay "it". New texts are written the same way.
   - **agent-mail** says it the same way since today. Its reason "the chat ended before it read this" is "the chat ended before reading this" now, and Vitals knows both, because older mail keeps the first.
 

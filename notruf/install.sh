@@ -10,6 +10,11 @@ icon="$HOME/Desktop/Friends"
 
 "$here/build.sh"
 "$root/.build/notruf" selftest >/dev/null
+# Das Wecken macht agent-mail. Eines, das `sing` noch nicht kennt, ließe im Notfall alle schlafen.
+"$HOME/.local/bin/agent-mail" sing --help >/dev/null 2>&1 || {
+    echo "agent-mail kennt hier noch kein sing. Zuerst: chezmoi apply ~/.agents/skills/agent-messaging" >&2
+    exit 1
+}
 stage="$(mktemp -d "${TMPDIR:-/tmp}/notruf.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 new="$stage/Friends.app"
@@ -39,9 +44,6 @@ cat > "$new/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 plutil -lint -s "$new/Contents/Info.plist"
-cp -R "$here/skill" "$new/Contents/Resources/skill"
-printf '#!/bin/bash\nexec "%s/Contents/Resources/notruf" sing "$@"\n' "$app" > "$new/Contents/Resources/sing"
-chmod 0755 "$new/Contents/Resources/sing"
 codesign --force --sign - "$new/Contents/Resources/notruf"
 codesign --force --sign - "$new"
 codesign --verify --strict "$new"
@@ -56,9 +58,10 @@ touch "$app"
 echo "Installiert: $app"
 
 # Was unter dem alten Namen liegt, zeigt auf das alte Programm. Nur eigene Verweise gehen weg, das Programm in den Papierkorb.
+# `sing` und `/sing` lagen bis zum 1.1.2027 hier und kommen seither aus den dotfiles.
 old="$HOME/Applications/Notruf.app"
 for link in "$HOME/Desktop/Notruf" "$HOME/.local/bin/sing" "$HOME/.claude/skills/sing"; do
-    case "$(readlink "$link" 2>/dev/null || true)" in "$old"|"$old"/*) rm "$link" ;; esac
+    case "$(readlink "$link" 2>/dev/null || true)" in "$old"|"$old"/*|"$app"/*) rm "$link" ;; esac
 done
 if [ -d "$old" ]; then mv "$old" "$HOME/.Trash/Notruf $(date +%Y-%m-%d-%H%M%S).app"; fi
 
@@ -73,5 +76,3 @@ lege() {  # ZIEL ORT NAME
     fi
 }
 lege "$app" "$icon" "Symbol auf dem Schreibtisch"
-lege "$app/Contents/Resources/sing" "$HOME/.local/bin/sing" "Befehl sing"
-lege "$app/Contents/Resources/skill" "$HOME/.claude/skills/sing" "/sing in Claude Code"

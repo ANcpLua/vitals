@@ -11,19 +11,13 @@ mkdir -p "$app" "$home/.local/bin" "$home/Library"
 printf '#include <unistd.h>\nint main(void) { for (;;) pause(); }\n' | clang -x c - -o "$app/vitals"
 cat > "$home/.local/bin/agent-mail" <<'MAIL'
 #!/bin/sh
-d=$(dirname "$0")
-case "$*" in
-"list --json") echo '[{"address":"ruht-1","harness":"claude","reachable":true,"parked":true,"label":"Ruht","ref":"000001"},{"address":"ruht-2","harness":"agy","reachable":true,"parked":true,"label":"Schläft"},{"address":"wach-1","harness":"claude","reachable":true,"label":"Wach"},{"address":"wach-2","harness":"claude","reachable":true,"live":true},{"address":"weg-1","harness":"claude","reachable":true}]' ;;
-*"@weg-1 "*) exit 1 ;;
-*" send "*) for w in "$@"; do case $w in @*) n=${w#@} ;; esac; done; echo "{\"state\":\"parked\",\"requestID\":\"frage-$n\"}" ;;
-*" read") [ -e "$d/geweckt" ] && r=',{"from":"ruht-1","text":"da","in_reply_to":"frage-ruht-1"}'; echo "[{\"from\":\"wach-1\",\"text\":\"da\",\"in_reply_to\":\"frage-wach-1\"}$r]" ;;
-esac
+case "$1 $2 $3 $4" in "sing --typed --call Alexander ruft mit Friends alle"*) ;; *) echo "agent-mail: $*" >&2; exit 2 ;; esac
+echo "  Karte ist wach (1 s)"
+echo "Wach: Karte"
+echo "Rührt sich nicht: Entwurf"
+exit 1
 MAIL
-cat > "$home/.local/bin/claude" <<'CLAUDE'
-#!/bin/sh
-case "$*" in *'"Ruht [000001]"'*) touch "${0%claude}geweckt"; echo fertig ;; esac
-CLAUDE
-chmod +x "$home/.local/bin/agent-mail" "$home/.local/bin/claude"
+chmod +x "$home/.local/bin/agent-mail"
 
 menu=$( ("$app/vitals" bar >/dev/null 2>&1 & echo $!) )
 tool=$( ("$app/vitals" checklist >/dev/null 2>&1 & echo $!) )
@@ -37,10 +31,11 @@ kill "$tool"
 
 bericht=("$home/Library/Application Support/Notruf/"*.txt)
 grep -v 'ppid=' "${bericht[0]}" | cut -f4-
-for wort in "SIGKILL gesendet" "wach-1.quittiert" "wach-2.arbeitet noch" "ruht-1.liegt im Postfach" "ruht-1.quittiert" "ruht-2.still" "weg-1.Postfach nicht erreicht" "zustand=angehalten"; do
-    grep -q "$wort" "${bericht[0]}" || { echo "FEHLER: im Bericht fehlt $wort"; exit 1; }
+for wort in "SIGKILL gesendet" "Karte ist wach (1 s)" "Rührt sich nicht: Entwurf" "zustand=angehalten"; do
+    grep -qF "$wort" "${bericht[0]}" || { echo "FEHLER: im Bericht fehlt $wort"; exit 1; }
 done
-for zeile in "Arbeitet schon, liest es beim nächsten Schritt: wach-2" "Angeschrieben, rührt sich nicht: Schläft" "Nicht erreicht: weg-1"; do
+for zeile in "Wach: Karte" "Rührt sich nicht: Entwurf"; do
     grep -qxF "$zeile" "$home/fenster.txt" || { echo "FEHLER: im Fenster fehlt: $zeile"; exit 1; }
 done
+if grep "Problem beim Wecken" "$home/fenster.txt"; then echo "FEHLER: ein Chat, der schläft, ist kein Problem beim Wecken"; exit 1; fi
 echo "Durchlauf bestanden"
