@@ -2,8 +2,8 @@
 
 ## 2027-01-01
 
-- **The copies of `~/.claude.json` are for nobody else to read.** When **MCP** switches a server, Vitals keeps a copy of the file beside it the first time. That copy was readable for other accounts of the Mac, and the file can hold keys. A copy from before keeps its rights: `chmod 600 ~/.claude.json.vitals-backup`.
-  - **Checks.** `mcp-selftest` switches a server in an invented file and looks at the rights of both.
+- **The copies of `~/.claude.json` are for nobody else to read.** When **MCP** switches a server, Vitals keeps a copy of the file beside it the first time. That copy was readable for other accounts of the Mac, and the file can hold keys. Now it is closed to them before anything stands in it, and so is the one that Vitals writes the change into. A copy from before keeps its rights: `chmod 600 ~/.claude.json.vitals-backup`.
+  - **Checks.** `mcp-selftest` switches a server in an invented file and looks at the rights of both and at what stands in them. The moment in which a copy is made was watched by hand over 60 switches.
 - **X Clips counts what is there.** A post with one video said "1 image, 1 video" and "2 assets", because the still of the video counted as a picture. And the number of archived clips ended at 30, which is how many the list shows.
   - **Checks.** `selftest` has the video with its still. **Not proven yet:** both numbers in the window.
 - **API keys: what is missing or refused is coral.** A key that is gone and one that its provider refused had the amber of a key that nobody has tested yet, as soon as it had a check.

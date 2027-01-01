@@ -70,11 +70,12 @@ public enum MCPToggle {
         _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
     }
 
-    /// For nobody but the owner, like the file it stands beside, which can hold keys.
+    /// For nobody but the owner, like the file it stands beside, which can hold keys. `createFile` takes the rights away only
+    /// from a file that is there: whoever opened it before, even empty, reads what is written later (2027-01-01).
     private static func save(_ data: Data, to url: URL) throws {
-        guard FileManager.default.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
-        }
+        let file = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o600)
+        guard file >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try FileHandle(fileDescriptor: file, closeOnDealloc: true).write(contentsOf: data)
     }
 
     static func isProjectFile(_ server: MCPServer) -> Bool {

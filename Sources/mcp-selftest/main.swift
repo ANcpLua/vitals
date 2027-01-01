@@ -140,10 +140,11 @@ try FileManager.default.createDirectory(at: configFolder, withIntermediateDirect
 try Data("{}".utf8).write(to: configFolder.appendingPathComponent(".claude.json"))
 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configFolder.appendingPathComponent(".claude.json").path)
 try MCPToggle.write(.disable, server: byName["global-http"]!, project: home, home: ClaudeHome(environment: ["CLAUDE_CONFIG_DIR": configFolder.path]))
-let modes = try [".claude.json", ".claude.json.vitals-backup"].map {
-    try FileManager.default.attributesOfItem(atPath: configFolder.appendingPathComponent($0).path)[.posixPermissions] as? Int
-}
+let written = [".claude.json", ".claude.json.vitals-backup"].map { configFolder.appendingPathComponent($0).path }
+let modes = try written.map { try FileManager.default.attributesOfItem(atPath: $0)[.posixPermissions] as? Int }
 expect(modes == [0o600, 0o600], "others can read a copy of ~/.claude.json: \(modes)")
+let texts = written.map { String(decoding: FileManager.default.contents(atPath: $0) ?? Data(), as: UTF8.self) }
+expect(texts[0].contains("global-http") && texts[1] == "{}", "the change or the copy of what was before it is not whole: \(texts)")
 
 if failures.isEmpty {
     print("mcp selftest: ok")
