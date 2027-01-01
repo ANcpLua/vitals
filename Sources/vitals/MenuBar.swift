@@ -210,7 +210,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             MainActor.assumeIsolated {
                 guard let self, let window else { return }
                 // The readings may be back in view, or the light folded away: both are windows too.
-                self.forYou.findPlace()
+                self.forYou.look()
                 if self.usesWindow, window == ObjectIdentifier(self.lockedMenu) { return self.lockedMenuSeen(self.lockedMenu.isInView) }
                 guard window == self.agentsPanel.map(ObjectIdentifier.init) else { return }
                 self.agentMail.setAgentsOpen(self.agentsPanel?.isInView == true)

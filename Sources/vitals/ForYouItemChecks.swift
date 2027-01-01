@@ -27,34 +27,38 @@ extension ForYouItem {
         try expect(button.image.map { $0.size.width <= 70 } == true, "with three colours it is \(button.image?.size.width ?? 0) points wide.")
 
         // Somebody drags it, and AppKit forgets the place with the item.
-        scratch.defaults.set(300.0, forKey: placeKeys[0])
+        func place() -> Double { scratch.defaults.double(forKey: keptKey) }
+        func forget() { for key in [placeKey, keptKey] { scratch.defaults.removeObject(forKey: key) } }
+        scratch.defaults.set(300.0, forKey: placeKey)
         item.show(nil)
         try expect(item.button == nil, "it stayed although nothing waits.")
-        scratch.defaults.removeObject(forKey: placeKeys[0])
+        scratch.defaults.removeObject(forKey: placeKey)
         item.show(try sample(green: 1))
-        try expect(scratch.defaults.double(forKey: placeKeys[0]) == 300, "it came back at another place than the one it was dragged to.")
+        try expect(place() == 300 && scratch.defaults.double(forKey: placeKey) == 300, "it came back at another place than the one it was dragged to.")
         item.show(nil)
 
         // The search, with a stand-in for what macOS draws: the readings always, and the light at a place below 400.
-        for key in placeKeys { scratch.defaults.removeObject(forKey: key) }
-        func place() -> Double { scratch.defaults.double(forKey: placeKeys[1]) }
-        let bar = NSStatusBar(), readings = bar.statusItem(withLength: 40)
-        let folded = ForYouItem(statusBar: bar, defaults: scratch.defaults, beside: readings, left: { item in
-            item === readings ? 415 : item != nil && place() > 0 && place() < 400 ? 500 : nil
-        }) {}
+        func searching() -> ForYouItem {
+            forget()
+            let bar = NSStatusBar(), readings = bar.statusItem(withLength: 40)
+            return ForYouItem(statusBar: bar, defaults: scratch.defaults, beside: readings, left: { item in
+                item === readings ? 415 : item != nil && place() > 0 && place() < 400 ? 500 : nil
+            }) {}
+        }
+        let folded = searching()
         folded.show(try sample(green: 1))
         let end = Date(timeIntervalSinceNow: 10)
         while place() != 257.5, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
         try expect(place() == 257.5 && folded.button?.accessibilityLabel() == "For you: 1 if you like", "the search for a place ended at \(place()).")
-        // Everything is ticked while the main thread is busy and the next look is due.
         folded.show(nil)
-        for key in placeKeys { scratch.defaults.removeObject(forKey: key) }
-        folded.show(try sample(green: 1))
+        // Everything is ticked while the main thread is busy and the next look is due.
+        let gone = searching()
+        gone.show(try sample(green: 1))
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
         Thread.sleep(forTimeInterval: 1)
-        folded.show(nil)
+        gone.show(nil)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-        try expect(folded.button == nil && place() == 0, "a look that came too late brought an empty item back.")
+        try expect(gone.button == nil && place() == 0, "a look that came too late brought an empty item back.")
 
         // The same number in each colour differs without the colours too.
         let masks = try [sample(red: 1), sample(yellow: 1), sample(green: 1)].compactMap(\.self).map { light in

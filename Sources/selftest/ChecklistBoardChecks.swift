@@ -241,40 +241,81 @@ func runForYouChecks() {
 // `readingsAt` the light stands right of the readings, which are folded then when there is no room for both. The numbers
 // are those of 2026-12-26: the readings' left edge 415 points from the right, 430 folded, 215 drawn left of them.
 func runForYouPlaceChecks() {
-    func expect(_ condition: Bool, _ message: String) {
-        if !condition { fail("for you, place: \(message)") }
+    func expect(_ condition: Bool, _ message: @autoclosure () -> String) {
+        if !condition { fail("for you, place: \(message())") }
     }
-    func search(from start: Double? = nil, foldedFrom: Double = 400, readingsAt: Double = 150, room: Bool = true)
-        -> (places: [Double], light: Double?, readings: Double?) {
-        var search = WaitingPlace(at: start), place = start, places: [Double] = []
-        while true {
-            let isRight = place.map { $0 < readingsAt } ?? false
-            let light: Double? = isRight ? 200 : room && place.map { $0 < foldedFrom } ?? false ? 500 : nil
-            let readings: Double? = isRight && !room ? nil : 415
-            guard case .move(let next) = search.look(light: light, readings: readings) else { return (places, light, readings) }
-            place = next
-            places.append(next)
+    struct Bar {
+        var foldedFrom = 400.0, readingsAt = 150.0, room = true
+        func look(at place: Double?) -> (light: Double?, readings: Double?) {
+            if let place, place < readingsAt { return (200, room ? 415 : nil) }
+            return (room && place.map { $0 < foldedFrom } ?? false ? 500 : nil, 415)
         }
     }
-    expect(search().places == [515, 257.5], "the light was not drawn at the second place: \(search().places)")
-    expect(search(from: 257.5).places.isEmpty && search(from: 100).places.isEmpty, "a light that is drawn at its saved place was moved")
-    // Whatever the bar is like, the search ends, never folds the readings away, and finds the gap on their left if there is one.
-    for readingsAt in stride(from: 20.0, through: 400, by: 7) {
+    /// Looks until nothing moves any more.
+    /// - Parameters:
+    ///   - dragged: Where somebody drags the light to before the first look.
+    ///   - early: The number of a look at which macOS does not draw the light yet.
+    func search(_ bar: Bar = Bar(), from start: Double? = nil, dragged: Double? = nil, early: Int? = nil)
+        -> (tried: [Double], light: Double?, readings: Double?) {
+        var places = WaitingPlace(at: start), tried: [Double] = [], looks = 0, quiet = 0
+        if let dragged { places.drag(to: dragged) }
+        while quiet < 2 {
+            let seen = bar.look(at: places.place)
+            let moved = places.look(light: looks == early ? nil : seen.light, readings: seen.readings)
+            if moved { tried.append(places.place ?? 0) }
+            (looks, quiet) = (looks + 1, moved ? 0 : quiet + 1)
+        }
+        let end = bar.look(at: places.place)
+        return (tried, end.light, end.readings)
+    }
+    expect(search().tried == [515, 257.5], "the light was not drawn at the second place: \(search().tried)")
+    expect(search(from: 257.5).tried.isEmpty, "a light that is drawn at its saved place was moved")
+    expect(search(from: 1).tried.isEmpty == false && WaitingPlace(at: 1).place == nil, "after a search that found nothing the next one goes on from there")
+    let dragged = search(dragged: 100), full = search(Bar(room: false), dragged: 100)
+    expect(dragged.tried.isEmpty && full.readings != nil && full.light == nil,
+           "a light did not stay where somebody dragged it, or it keeps the readings folded there")
+
+    // Whatever the bar is like, the search ends, never leaves the readings folded, and finds the gap on their left if there is one.
+    for readingsAt in stride(from: 20.0, through: 400, by: 19) {
         for gap in [1.3, 1.5, 2, 4] {
-            for start in [nil, 2, 9, 60, 128.75, 257.5, 515, 900] as [Double?] {
+            for start in [nil, 1, 9, 60, 257.5, 900] as [Double?] {
                 for room in [true, false] {
-                    let end = search(from: start, foldedFrom: readingsAt * gap, readingsAt: readingsAt, room: room)
-                    let isRight = end.places.isEmpty ? room : end.light == (room ? 500 : nil)
-                    expect(end.places.count <= 13 && end.readings != nil && isRight,
-                           "from \(start ?? 0), with the readings at \(readingsAt), a gap of \(gap) and \(room ? "" : "no ")room it ended at \(end)")
+                    for early in [nil, 0, 1, 2, 4] as [Int?] {
+                        let bar = Bar(foldedFrom: readingsAt * gap, readingsAt: readingsAt, room: room)
+                        let end = search(bar, from: start, early: early)
+                        expect(end.tried.count <= 13 && end.readings != nil && end.light == (room ? 500 : nil),
+                               "from \(start ?? 0) in \(bar), with look \(early ?? -1) too early, it ended at \(end)")
+                    }
                 }
             }
         }
     }
-    var hidden = WaitingPlace(at: 515), lost = WaitingPlace(at: 1), broken = WaitingPlace(at: nil)
-    expect(hidden.look(light: nil, readings: nil) == .wait, "the light was moved while nobody sees the menu bar")
-    expect(lost.look(light: nil, readings: 415) == .move(to: 515), "after a search that found nothing the next one does not begin anew")
-    while case .move = broken.look(light: 200, readings: nil) {}
-    expect(broken.moves <= 13, "a search in a bar that never shows the readings goes on")
+
+    expect(search(Bar(foldedFrom: 4, readingsAt: 3, room: false), from: 9_000).readings != nil, "without moves left the readings stay folded")
+    var found = WaitingPlace(at: 257.5)
+    expect(!found.look(light: 500, readings: 415) && !found.look(light: nil, readings: 415) && found.place == 257.5,
+           "a light that only waits for room beside the readings was moved")
+
+    // The readings come back late each time, and each time a window of Vitals calls for the next look.
+    var slow = WaitingPlace(at: 257.5), moves = 0
+    for turn in 0..<200 {
+        let seen = Bar(room: false).look(at: slow.place)
+        if slow.look(light: seen.light, readings: turn.isMultiple(of: 2) ? nil : seen.readings) { moves += 1 }
+    }
+    expect(moves <= 13 && Bar(room: false).look(at: slow.place).readings != nil, "the readings blink \(moves) times")
+    // Should macOS ever write another place by itself, that looks like a drag each time.
+    var rewritten = WaitingPlace(at: nil), made = 0
+    for _ in 0..<200 {
+        let seen = Bar(room: false).look(at: rewritten.place)
+        if rewritten.look(light: seen.light, readings: seen.readings) { made += 1 }
+        if let place = rewritten.place { rewritten.drag(to: place + 0.5) }
+    }
+    expect(made <= 13, "a place that macOS changes makes the light anew \(made) times")
+    rewritten.beginAnew()
+    expect(rewritten.look(light: nil, readings: 415), "a new display does not begin a new search")
+    var hidden = WaitingPlace(at: 515), broken = WaitingPlace(at: nil), tried = 0
+    expect(!hidden.look(light: nil, readings: nil), "the light was moved while nobody sees the menu bar")
+    while tried < 99, broken.look(light: 200, readings: nil) { tried += 1 }
+    expect(tried <= 13, "a search in a bar that never shows the readings goes on")
     print("ok    for you, place: the search ends, never takes the readings' room, and finds the gap beside them")
 }

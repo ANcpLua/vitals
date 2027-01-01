@@ -10,6 +10,11 @@ import VitalsCore
 @MainActor
 final class ForYouItem: NSObject {
     private static let name = "dev.ancplua.vitals.for-you"
+    /// AppKit reads an item's place under the first when it makes the item, and writes it there when somebody drags the
+    /// item. With an item that is removed or hidden it forgets the place (macOS 27.3, 2027-01-01), so Vitals keeps it
+    /// under the second.
+    static let placeKey = "NSStatusItem Preferred Position \(name)", keptKey = "ForYouPlace"
+
     private let statusBar: NSStatusBar
     private let defaults: UserDefaults
     /// The app's own item, beside which the light belongs.
@@ -19,9 +24,8 @@ final class ForYouItem: NSObject {
     private let open: () -> Void
     private var item: NSStatusItem?
     private var light: ForYou?
-    private var search: Task<Void, Never>?
-    /// One search for each run and display. So a light that somebody drags behind the arrow comes out once and then stays.
-    private var searched = false
+    private var places: WaitingPlace
+    private var looking: Task<Void, Never>?
 
     init(statusBar: NSStatusBar = .system, defaults: UserDefaults = .standard,
          beside readings: NSStatusItem? = nil, left: @escaping (NSStatusItem?) -> Double? = { ForYouItem.left(of: $0) }, open: @escaping () -> Void) {
@@ -30,14 +34,11 @@ final class ForYouItem: NSObject {
         self.readings = readings
         self.left = left
         self.open = open
+        places = WaitingPlace(at: defaults.object(forKey: Self.keptKey) as? Double)
         super.init()
-        // On 2026-12-26 the item was made at the desk, on a wide display, and folded away when the laptop was opened alone.
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.endSearch()
-                self?.findPlace()
-            }
+            MainActor.assumeIsolated { self?.searchAnew() }
         }
     }
 
@@ -47,18 +48,20 @@ final class ForYouItem: NSObject {
         guard light != self.light else { return }
         self.light = light
         if light == nil {
-            endSearch()
+            stopLooking()
+            adoptDrag()
             remove()
         } else if item == nil {
+            adoptDrag()
             make()
-            findPlace()
+            look()
         } else {
             draw()
         }
     }
 
     private func make() {
-        keepPlace()
+        if let place = places.place { for key in [Self.placeKey, Self.keptKey] { defaults.set(place, forKey: key) } }
         let item = statusBar.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = Self.name
         item.button?.imagePosition = .imageOnly
@@ -70,7 +73,6 @@ final class ForYouItem: NSObject {
 
     private func remove() {
         guard let item else { return }
-        keepPlace()
         self.item = nil
         statusBar.removeStatusItem(item)
     }
@@ -86,48 +88,48 @@ final class ForYouItem: NSObject {
 
     // MARK: The place
 
-    /// AppKit reads the first when it makes an item and writes it when somebody drags one. With an item that is removed or
-    /// hidden it forgets the place (macOS 27.3, 2027-01-01), so Vitals keeps it under the second.
-    static let placeKeys = ["NSStatusItem Preferred Position \(name)", "ForYouPlace"]
-    private var place: Double? { Self.placeKeys.lazy.compactMap { self.defaults.object(forKey: $0) as? Double }.first }
-
-    private func keepPlace(_ new: Double? = nil) {
-        guard let place = new ?? place else { return }
-        for key in Self.placeKeys { defaults.set(place, forKey: key) }
-    }
-
     /// Looks whether macOS draws the light, and else makes it again at other places (`WaitingPlace`). Called when the light
     /// comes, and when a window of Vitals comes into view or goes, which the two in the menu bar also do: after an app in
-    /// full screen, after a night with the display asleep, and when the readings grow and macOS folds the light away.
-    func findPlace() {
-        guard light != nil, !searched, search == nil else { return }
-        search = Task { [weak self] in
-            var places = WaitingPlace(at: self?.place)
+    /// full screen, after a night with the display asleep, and when macOS folds one of them away.
+    func look() {
+        guard light != nil, looking == nil else { return }
+        looking = Task { [weak self] in
             // macOS needs a moment to put a new item into the menu bar.
             while (try? await Task.sleep(for: .seconds(0.8))) != nil, !Task.isCancelled, let self {
-                let step = places.look(light: left(item), readings: left(readings))
-                guard case .move(let place) = step else {
-                    searched = step == .stay && places.moves > 0
-                    break
-                }
+                adoptDrag()
+                guard places.look(light: left(item), readings: left(readings)) else { break }
                 remove()
-                keepPlace(place)
                 make()
             }
-            if !Task.isCancelled { self?.search = nil }
+            if !Task.isCancelled { self?.looking = nil }
         }
+    }
+
+    private func stopLooking() {
+        looking?.cancel()
+        looking = nil
+    }
+
+    /// A display came or went. On 2026-12-26 the item was made at the desk, on a wide display, and folded away when the
+    /// laptop was opened alone.
+    private func searchAnew() {
+        stopLooking()
+        adoptDrag()
+        places.beginAnew()
+        look()
+    }
+
+    /// Another place than the one Vitals gave it is where somebody dragged the light.
+    private func adoptDrag() {
+        guard let place = defaults.object(forKey: Self.placeKey) as? Double, place != places.place else { return }
+        places.drag(to: place)
+        defaults.set(place, forKey: Self.keptKey)
     }
 
     private static func left(of item: NSStatusItem?) -> Double? {
         guard let window = item?.button?.window, window.occlusionState.contains(.visible),
               let screen = window.screen ?? NSScreen.main else { return nil }
         return Double(screen.frame.maxX - window.frame.minX)
-    }
-
-    private func endSearch() {
-        search?.cancel()
-        search = nil
-        searched = false
     }
 
     // MARK: The picture
