@@ -260,7 +260,7 @@ enum MenuInteractionChecks {
     private static func checkBoardLooks(_ model: ClaudeSectionModel, rows: [AgentSessionRow]) throws {
         // The title stands in the second line of a card and nowhere in the first; other names never show.
         let foreign = ["Label of", "earlier-", "-example-", "Explore desktop"]
-        let titles = ["@localOrchestrator-01": "Sessions view", "Not in the mail list": "Sort the example files",
+        let titles = ["@localOrchestrator-01": "12 subagents working · Sessions view", "Not in the mail list": "Sort the example files",
                       "@nightly-analyzer": "input needed · ↳ for @local-01 · Nightly analyzer run"]
         // What VoiceOver hears first of a helper: their state, and how many subagents work.
         let states = ["@localWorker-02": "working, 3 subagents", "@localWorker-10": "done", "@neon-skill-check": "done"]
