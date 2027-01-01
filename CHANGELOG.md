@@ -2,6 +2,8 @@
 
 ## 2027-01-01
 
+- **API keys: what is missing or refused is coral.** A key that is gone and one that its provider refused had the amber of a key that nobody has tested yet, as soon as it had a check.
+  - **Checks.** `vitals keys-menu-selftest` has the four colours.
 - **Owners: a name that two chats had.** When a chat ends and the next one gets its name, agent-mail knows the name twice, and the window could say "last heard" with the day on which the first one ended, although the owner is there. Whoever has the name now counts. When nobody has it any more, it is the one heard last. And "1 of 4 products without an owner, 1 of them quiet for days" spoke of another product: it is "1 quiet for days" now.
   - **Checks.** `scripts/test_owners_adapter.py`, with names that were given twice, the older chat last.
 - **One reading of the CPU is right the first time.** `vitals`, `vitals json`, `vitals predict` and `vitals canaries tests` look twice and compare. Between the looks were 0.3 seconds, and macOS answers with the same counters for up to a second when it is asked often. So about one call in six had no CPU at all, which `vitals canaries tests` printed as "0 % busy", and others had half of it. Now it is one second, and these commands take 0.7 seconds longer. The readings in the menu bar compare over two seconds or more and were right; only their first one after a start comes later.

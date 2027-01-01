@@ -232,6 +232,13 @@ final class CredentialMenu: NSObject {
         guard controller.activeCheck == nil, controller.keyStatuses.last?.presence == .present else {
             throw MetricsError.unexpected(name: "newly registered file key presence", value: 0)
         }
+        let entry = KeyEntry(name: "Sample key", storage: .file(path: "/example"))
+        let colors = [(.missing, "unchecked"), (.present, "invalid"), (.present, "unchecked"), (.present, "valid")].map { (presence: KeyPresence, state: String) in
+            color(KeyStatus(entry: entry, presence: presence, authentication: [KeyAuthentication(label: "x", state: state, detail: "", checkedAt: "")]))
+        }
+        guard colors == [Palette.coral, Palette.coral, Palette.amber, Palette.mint] else {
+            throw MetricsError.unexpected(name: "a missing or refused key looks like one that nobody tested", value: 0)
+        }
     }
 
     private func updateKeysItem() {
@@ -245,6 +252,13 @@ final class CredentialMenu: NSObject {
         keysItem.setTitle(title, color: color)
         keysItem.toolTip = "Credential presence and authentication results. Remote values stay in GitHub; local authentication is tested on request. \(registryURL.path)"
         keysItem.submenu = keysSubmenu()
+    }
+
+    /// Missing or refused before "wants a look", which a key that nobody has tested yet does too.
+    private static func color(_ status: KeyStatus) -> NSColor {
+        if status.presence == .missing || status.authentication.contains(where: \.failed) { return Palette.coral }
+        if status.authentication.contains(where: \.needsAttention) { return Palette.amber }
+        return status.presence == .present ? Palette.mint : Palette.secondary
     }
 
     private func keysSubmenu() -> NSMenu {
@@ -266,13 +280,7 @@ final class CredentialMenu: NSObject {
                 row.target = self
                 row.representedObject = entry.url
                 row.isEnabled = entry.url != nil
-                let baseColor: NSColor = switch status.presence {
-                case .present: Palette.mint
-                case .missing: Palette.coral
-                case .unchecked: Palette.secondary
-                }
-                let color = status.authentication.contains { $0.needsAttention } ? Palette.amber : baseColor
-                row.setTitle(line, color: color, size: 12.5)
+                row.setTitle(line, color: Self.color(status), size: 12.5)
                 row.toolTip = [entry.note, entry.url.map { "Click opens \($0)" }, status.authentication.map(\.line).joined(separator: "\n")].compactMap { $0 }.joined(separator: "\n")
                 submenu.addItem(row)
             }
