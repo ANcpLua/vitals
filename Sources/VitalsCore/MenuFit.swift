@@ -8,10 +8,14 @@ public enum MenuFit {
     /// Room kept between the menu and the screen's right edge.
     public static let margin: Double = 8
 
-    /// Nil while the open menu lies within the screen. Otherwise the width it may have from its left edge
-    /// on, where macOS keeps it. Never less than `least`, the width of the menu with one column, which
-    /// macOS places by itself.
-    public static func widthLimit(menuLeft: Double, menuRight: Double, screenRight: Double, least: Double) -> Double? {
+    /// Nil while the open menu lies within the screen and shows all of what was `drawn`. Otherwise the width it may have
+    /// from its left edge on, where macOS keeps it. Never less than `least`, the width of the menu with one column,
+    /// which macOS places by itself.
+    public static func widthLimit(menuLeft: Double, menuRight: Double, screenRight: Double, drawn: Double, least: Double) -> Double? {
+        // macOS 27.3 ends the window at the screen's edge and cuts off what is wider: 882 of 926 points on Alexander's
+        // picture of 2027-01-01, 14:12.
+        let window = menuRight - menuLeft
+        if window < drawn - 0.5 { return max(least, window) }
         guard menuRight > screenRight + 0.5 else { return nil }
         return max(least, screenRight - menuLeft - margin)
     }

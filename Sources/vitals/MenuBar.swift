@@ -541,7 +541,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var fitCheck: Timer?
 
     /// Looks where macOS put the open menu, a moment after it was drawn anew, and draws it narrower when it
-    /// ends past the screen's right edge. Three times per opening at most.
+    /// ends past the screen's right edge or is cut off there. Three times per opening at most.
     private func checkMenuFit() {
         guard menuIsOpen, !usesWindow, fitCheck == nil, fitChecks < 3 else { return }
         let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
@@ -550,8 +550,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.fitCheck = nil
                 guard self.menuIsOpen, let window = self.launcherView?.window ?? self.claudeView?.window,
                       let visible = (window.screen ?? NSScreen.main)?.visibleFrame,
-                      let limit = MenuFit.widthLimit(menuLeft: window.frame.minX, menuRight: window.frame.maxX,
-                                                     screenRight: visible.maxX, least: Self.menuWidth) else { return }
+                      let limit = MenuFit.widthLimit(menuLeft: window.frame.minX, menuRight: window.frame.maxX, screenRight: visible.maxX,
+                                                     drawn: self.menu.minimumWidth, least: Self.menuWidth) else { return }
                 self.fitChecks += 1
                 self.fitLimit = CGFloat(limit)
                 self.render()
