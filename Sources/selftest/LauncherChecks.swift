@@ -21,6 +21,11 @@ func runLauncherChecks() {
            "a menu that lies within its screen was made narrower")
     expect(MenuFit.widthLimit(menuLeft: 1300, menuRight: 1688, screenRight: 1470, least: 388) == 388,
            "a menu was made narrower than its one column")
+    // A column goes while the menu is open. macOS leaves the window at 879 points, and the two columns need 674.
+    expect(MenuFit.openWidth(wanted: 674, shown: 879, limit: 1446) == 879, "the open menu stands empty where a column was")
+    expect(MenuFit.openWidth(wanted: 674, shown: 0, limit: 1446) == 674 && MenuFit.openWidth(wanted: 926, shown: 674, limit: 1446) == 926,
+           "the menu opens wider than it needs, or has no room for a new column")
+    expect(MenuFit.openWidth(wanted: 926, shown: 926, limit: 879) == 879, "the width that ran past the screen's edge came back")
     // The agents' columns leave room for the quotas (202), the Agents header (68) and Quit, on the built-in
     // display as on a large one.
     for screen in [923.0, 1121] {

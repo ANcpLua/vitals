@@ -2,6 +2,8 @@
 
 ## 2027-01-01
 
+- **The open menu has no empty side when a column goes.** Alexander ended an agy chat with the menu open. **agy** went, and the menu stayed as wide as for three columns, with nothing in its right quarter. The next opening was right again. macOS keeps the window that wide, so the columns that are left share the width now until the menu closes. The locked menu gets narrower as before, because it is a window of its own.
+  - **Checks.** `selftest` holds the rule on the numbers of Alexander's picture, and `menu-overflow-selftest` ends two of three columns in a menu. **Not proven yet:** an agy chat that ends while the installed app's menu is open.
 - **For you is back in the menu bar, as a traffic light.** Since the count was taken out on 2026-12-26 Alexander had not read one checklist, and they like the colours of **I have time**. Left of the readings stands a lamp with a number for each colour of which something waits: first a red octagon, then a yellow square and a round green one. One click opens **I have time**. When nothing waits, the light is gone.
   - **What counts.** What waits for Alexander there. A draft does not, and neither does a dead letter: it tells of mail that reached nobody, and nothing waits behind it. That was 17 of the 30 items on this day, so the light says 1 and 12 and not 1 and 29. Held mail and mail that stopped at the hop limit wait for a click and do count, and so does a dead letter that Alexander makes red or yellow.
   - **On the board** dead letters stand last in green. They stood between the others, sorted by age.

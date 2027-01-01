@@ -567,6 +567,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         fitCheck = nil
         fitLimit = nil
         fitChecks = 0
+        shownWidth = 0
+    }
+
+    private var shownWidth: CGFloat = 0
+
+    /// The locked menu is a window of its own, which also gets narrower.
+    private func menuWidth(_ model: ClaudeSectionModel, options: AgentViewOptions) -> CGFloat {
+        let wanted = model.menuWidth(for: options, maxWidth: maxMenuWidth)
+        guard menuIsOpen, !usesWindow else { return wanted }
+        shownWidth = MenuFit.openWidth(wanted: wanted, shown: shownWidth, limit: maxMenuWidth)
+        return shownWidth
     }
 
     /// The menu holds three things: the launcher, the Claude + Agents block and Quit.
@@ -574,7 +585,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func render() {
         let options = menuIsOpen || usesWindow ? activeAgentViewOptions : AgentViewOptions()
         let model = claude.model()
-        let targetWidth = model.menuWidth(for: options, maxWidth: maxMenuWidth)
+        let targetWidth = menuWidth(model, options: options)
         let scrolled = claudeView?.boardOffset ?? 0
 
         clearMenu()
@@ -656,7 +667,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func updateClaudeView(model prebuilt: ClaudeSectionModel? = nil) {
         guard menuIsOpen else { return }
         let model = prebuilt ?? claude.model()
-        let targetWidth = model.menuWidth(for: activeAgentViewOptions, maxWidth: maxMenuWidth)
+        let targetWidth = menuWidth(model, options: activeAgentViewOptions)
         usagePanelView?.setRefreshHint(Self.refreshCaption(claude.refreshHint))
         guard usagePanelView?.update(model) == true,
               claudeView?.update(model, options: activeAgentViewOptions, targetWidth: targetWidth) == true else { return render() }

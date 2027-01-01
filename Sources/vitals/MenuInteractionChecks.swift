@@ -1092,6 +1092,16 @@ enum MenuInteractionChecks {
             throw CommandError.failure("Details did not close the cards again.")
         }
 
+        // Columns go while the menu is open, which keeps its width (`MenuFit.openWidth`): the one that is left fills it.
+        let three = SessionsPreview.samples(now: now, telemetry: telemetry), width = three.menuWidth(for: AgentViewOptions())
+        let open = ClaudeSectionView(model: three, width: width), openMenu = NSMenu()
+        open.add(to: openMenu)
+        let updated = open.update(model, targetWidth: width), left = openMenu.items.last?.view as? AgentsBoardView
+        left?.layoutSubtreeIfNeeded()
+        guard updated, left?.columns.map(\.frame.minX) == [12], left?.columns.map(\.frame.maxX) == [width - 12] else {
+            throw CommandError.failure("The column that is left does not fill the open menu: \(left?.columns.map(\.frame) ?? []) of \(width).")
+        }
+
         // Verify the standalone SwiftUI AgentsPanel model (search, scope, Copy all).
         let panelModel = AgentsPanelModel(section: SessionsPreview.samples(now: now, telemetry: telemetry))
         var panelCopied: String?

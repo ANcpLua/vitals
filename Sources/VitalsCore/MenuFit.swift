@@ -16,6 +16,13 @@ public enum MenuFit {
         return max(least, screenRight - menuLeft - margin)
     }
 
+    /// The width to draw the open menu with. When a column goes, macOS leaves the window as wide as it was, and its
+    /// right side stood empty (Alexander's picture of 2027-01-01, 13:42). So the columns that are left share the width.
+    /// - Parameters:
+    ///   - shown: The width it was drawn with since it opened, 0 before that.
+    ///   - limit: The width it may have at most.
+    public static func openWidth(wanted: Double, shown: Double, limit: Double) -> Double { min(max(wanted, shown), limit) }
+
     /// What the menu holds beside its own views: two separators, Quit, and the space macOS keeps above and
     /// below, with some to spare.
     public static let chrome: Double = 84
