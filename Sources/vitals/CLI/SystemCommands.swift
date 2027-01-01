@@ -46,9 +46,11 @@ enum SystemCommands {
         }
         let thresholds = Thresholds(diskFreeBytes: alert, diskRecoverFreeBytes: recover)
         var alarms = AlarmState()
+        var last: Frame?
         while true {
             let started = ProcessInfo.processInfo.systemUptime
-            let snapshot = try sample()
+            let (frame, snapshot) = try SystemObservation.capture(previous: last).get()
+            last = frame
             let decision = Derive.evaluateAlarms(snapshot: snapshot, thresholds: thresholds, previous: alarms)
             alarms = decision.state
             Printer.dashboard(snapshot, alarms: alarms, top: 15)

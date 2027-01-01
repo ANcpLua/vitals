@@ -266,7 +266,8 @@ enum ClaudeCommands {
     }
 
     private static func scan(now: Date, peers: [AgentMailPeer]) -> ClaudeMonitor.Scan {
-        let processes = (try? SystemCommands.sample())?.processes
+        // Who runs, and not their CPU: that takes two readings, a second apart.
+        let processes = (try? Sampler.capture().get())?.processes
         return ClaudeMonitor.scanSessions(
             candidates: (processes ?? []).filter { $0.name == "claude" }.map(\.pid),
             agyPIDs: processes?.filter { $0.name == "agy" }.map(\.pid),
