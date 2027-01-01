@@ -392,7 +392,8 @@ final class MenuListRow: NSView {
     init(item: NSMenuItem, hasMarks: Bool = true, afterAction: @escaping @MainActor () -> Void) {
         self.item = item
         self.afterAction = afterAction
-        markWidth = hasMarks ? 18 : 0
+        // The label begins two points into its frame.
+        markWidth = hasMarks ? 18 : -2
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 6
@@ -476,7 +477,7 @@ final class MenuListRow: NSView {
         // The view is not flipped: the title sits at the top.
         titleLabel.frame = NSRect(x: x, y: bounds.height - 4 - title, width: width, height: title)
         detailLabel.frame = NSRect(x: x, y: 4, width: width, height: detail)
-        mark.frame = NSRect(x: Self.inset, y: bounds.height - 4 - 17, width: markWidth, height: 17)
+        mark.frame = NSRect(x: Self.inset, y: bounds.height - 4 - 17, width: max(0, markWidth), height: 17)
         chevron.frame = NSRect(x: bounds.width - Self.inset - 12, y: bounds.height - 4 - 19, width: 12, height: 19)
         invalidateIntrinsicContentSize()
     }
