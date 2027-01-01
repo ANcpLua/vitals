@@ -506,7 +506,8 @@ private struct SessionFiles {
         let instructions = PromptCacheScanner.instructionFiles(home: home, cwd: session.cwd, agentsFiles: agentsFiles)
         let hint = PromptCacheText.hint(mainCache, runningVersion: session.version,
                                         instructionsEdited: PromptCacheScanner.edited(instructions, after: session.startedAt), now: now)
-        return SessionCache(main: mainCache, subagents: Array(subagents), hint: hint)
+        return SessionCache(main: mainCache, subagents: Array(subagents),
+                            unfinished: children.filter { !$0.file.tail.ended }.map(\.file.revision.modified), hint: hint)
     }
 
     func observation(for session: ClaudeSession, burn: SessionBurn, now: Date) -> AgentTranscriptObservation {

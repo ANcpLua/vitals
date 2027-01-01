@@ -5,11 +5,15 @@ import VitalsCore
 struct TranscriptTail: Sendable {
     private(set) var facts = TranscriptFacts()
     private(set) var events: [TranscriptUsageEvent] = []
+    /// The last answer calls no tool any more, or only the one that hands over a result.
+    private(set) var ended = false
     /// Where the line of each event starts in the file, so that old ones can be dropped.
     private var offsets: [Int] = []
     private var latestUsage: Date?
     private static let usageKey = Data("\"usage\"".utf8)
     private static let compactionMarker = Data("compact_boundary".utf8)
+    /// The tools with which a subagent hands over its result. Nothing but that tool's own answer follows.
+    private static let lastTools: Set = ["StructuredOutput", "SubagentHandback"]
     private static let factMarkers = ["\"ai-title\"", "\"custom-title\"", "\"assistant\"", "\"user\""].map { Data($0.utf8) }
 
     init() {}
@@ -72,6 +76,8 @@ struct TranscriptTail: Sendable {
                 latestUsage = max(latestUsage ?? at, at)
                 let id = (message?["id"] as? String) ?? (object["requestId"] as? String)
                 let creation = usage["cache_creation"] as? [String: Any]
+                let tools = (message?["content"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+                ended = !["tool_use", nil].contains(message?["stop_reason"] as? String) || !Self.lastTools.isDisjoint(with: tools)
                 add(.request(TranscriptRequest(
                     at: at, burnKey: id ?? (object["uuid"] as? String) ?? stamp, cacheKey: id ?? stamp,
                     sidechain: sidechain, model: message?["model"] as? String, effort: object["effort"] as? String,

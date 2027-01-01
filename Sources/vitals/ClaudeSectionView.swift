@@ -1420,7 +1420,7 @@ final class AgentCardView: NSView {
         nameLabel.stringValue = (helper ? lead.mark + " " : "") + model.boardName(row)
         nameLabel.font = NSFont.systemFont(ofSize: helper ? 11 : 12.5, weight: helper ? .medium : .semibold)
         nameLabel.textColor = place == .unlisted ? Palette.secondary : helper ? Palette.primary.withAlphaComponent(0.85) : Palette.primary
-        let beside = [lead.whose, model.chatTitle(row)].compactMap(\.self)
+        let beside = [lead.whose, model.workingSubagents(row), model.chatTitle(row)].compactMap(\.self)
         if helper, !beside.isEmpty {
             let oneLine = NSMutableParagraphStyle()
             oneLine.lineBreakMode = .byTruncatingTail

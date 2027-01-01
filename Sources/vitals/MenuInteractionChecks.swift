@@ -561,7 +561,7 @@ enum MenuInteractionChecks {
         }
         guard lanes.map(\.lane) == [.claudeCode, .antigravity, .renamed], lanes.map({ read($0.rows) }) == [
             ["@localOrchestrator-01 s1", "↳ @localWorker-04 for @stone"],
-            // Whoever gave the order may have ended, and a subagent is not to be seen.
+            // Whoever gave the order may have ended, and a subagent that does not work is not to be seen.
             ["@localOrchestrator-09 x", "↳ @localWorker-08 for @local-77", "◦ @localWorker-10"],
             ["@river s2", "↳ @stone", "@maple ↳ for @local-01 · x"]
         ] else {

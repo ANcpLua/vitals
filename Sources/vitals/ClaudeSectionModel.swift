@@ -396,8 +396,8 @@ struct ClaudeSectionModel: Equatable {
 
     /// The small second line: what the chat is about, since its address alone does not tell one from another
     /// (Alexander, 2026-12-24). A blocked turn says first what it waits for, a card that works for another agent then for
-    /// whom, and a hosted chat has only its mail. What runs inside an agent is not here: Alexander wants no subagents to see
-    /// (2026-12-31).
+    /// whom, and a hosted chat has only its mail. How many subagents work stands before the title, which is what a narrow
+    /// card cuts off.
     /// - Parameter countsMail: False where **Read** beside it has the number.
     func cardSubtitle(_ row: AgentSessionRow, countsMail: Bool = true) -> String? {
         var parts: [String] = []
@@ -411,8 +411,19 @@ struct ClaudeSectionModel: Equatable {
             break
         }
         if let orderer = orderers[row.stableID] { parts.append("↳ for \(AgentPlace.short(orderer))") }
+        if let subagents = workingSubagents(row) { parts.append(subagents) }
         if let title = chatTitle(row) { parts.append(title) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// A subagent of Claude Code that wrote nothing for this long is taken for stopped. A command may run that long.
+    private static let subagentQuiet: TimeInterval = 600
+
+    /// How many subagents an agent has at work right now, nil for none. Nobody says so for Claude Code, so their logs tell.
+    func workingSubagents(_ row: AgentSessionRow) -> String? {
+        let count = row.gemini?.subagents.count { $0.status == "working" }
+            ?? row.session.flatMap { caches[$0.pid] }?.unfinished.count { now.timeIntervalSince($0) < Self.subagentQuiet } ?? 0
+        return count == 0 ? nil : "\(count) \(count == 1 ? "subagent" : "subagents") working"
     }
 
     /// The inbox of an agent, as agent-mail's store names it.

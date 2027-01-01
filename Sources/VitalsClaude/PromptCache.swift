@@ -112,12 +112,16 @@ public struct SessionCache: Codable, Equatable, Sendable {
     public let main: PromptCache?
     /// Of its latest subagents, newest first.
     public let subagents: [PromptCache]
+    /// For each subagent whose log does not end on its result, when it last wrote there: all of them, also those of a
+    /// workflow and of another subagent.
+    public let unfinished: [Date]
     /// At most one, and only where it applies.
     public let hint: String?
 
-    public init(main: PromptCache?, subagents: [PromptCache] = [], hint: String? = nil) {
+    public init(main: PromptCache?, subagents: [PromptCache] = [], unfinished: [Date] = [], hint: String? = nil) {
         self.main = main
         self.subagents = subagents
+        self.unfinished = unfinished
         self.hint = hint
     }
 }

@@ -156,8 +156,10 @@ enum SessionsPreview {
             caches: [
                 warm.pid: SessionCache(
                     main: cache(ttl: 3_600, ago: 22 * 60, requests: 48, hit: 0.91, prompt: 240_000),
-                    subagents: [cache(ttl: 300, ago: 170, requests: 12, hit: 0.84, prompt: 61_000)]
+                    subagents: [cache(ttl: 300, ago: 170, requests: 12, hit: 0.84, prompt: 61_000)],
+                    unfinished: Array(repeating: now, count: 12)
                 ),
+                helper.pid: SessionCache(main: nil, unfinished: [now, now, now]),
                 expiring.pid: SessionCache(
                     main: cache(ttl: 3_600, ago: 52 * 60, requests: 30, misses: 1, hit: 0.88, prompt: 180_000),
                     subagents: [cache(ttl: 300, ago: 280, requests: 9, misses: 2, cause: .expired, hit: 0.41, prompt: 92_000)]

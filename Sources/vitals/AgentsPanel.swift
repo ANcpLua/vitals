@@ -580,7 +580,7 @@ private struct AgentHelperLine: View {
         let status = store.section.status(row)
         let name = store.section.boardName(row)
         let lead = store.section.lead(row, below: main)
-        let beside = [lead.whose, store.section.chatTitle(row)].compactMap(\.self).joined(separator: " · ")
+        let beside = [lead.whose, store.section.workingSubagents(row), store.section.chatTitle(row)].compactMap(\.self).joined(separator: " · ")
         let expanded = store.options.isExpanded(row.stableID)
         VStack(alignment: .leading, spacing: 4) {
             Button { store.options.toggleExpanded(row.stableID) } label: {

@@ -763,6 +763,22 @@ do {
     _ = scanner.scan([session], autoFix: [:], home: home, now: t0)
     expect(bytesRead() - readBeforeReopening == 2 * child.utf8.count, "closing a session releases its cached transcripts and skips stale subagents")
 
+    // Two of them work from above, four more than the three caches that are kept, one of these for a workflow. Three have
+    // ended, each in its own way.
+    let flow = agents.appendingPathComponent("workflows/wf_1")
+    try FileManager.default.createDirectory(at: flow, withIntermediateDirectories: true)
+    func answer(_ stop: String, _ tool: String) -> Data {
+        Data(child.replacingOccurrences(of: #""usage""#, with: #""stop_reason":"\#(stop)","content":[{"type":"tool_use","name":"\#(tool)"}],"usage""#).utf8)
+    }
+    try [(agents, "a", "tool_use", "Bash"), (agents, "b", "tool_use", "Read"), (agents, "c", "tool_use", "Bash"), (flow, "d", "tool_use", "Bash"),
+         (agents, "e", "end_turn", ""), (agents, "f", "tool_use", "SubagentHandback"), (flow, "g", "tool_use", "StructuredOutput")].forEach {
+        let file = $0.0.appendingPathComponent("\($0.1).jsonl")
+        try answer($0.2, $0.3).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: file.path)
+    }
+    let unfinished = scanner.scan([session], autoFix: [:], home: home, now: t0).caches[session.pid]?.unfinished
+    expect(unfinished == Array(repeating: t0, count: 6), "subagents that work are missing, or one that ended counts: \(unfinished ?? [])")
+
     let row = #"{"type":"ai-title","aiTitle":"Résumé"}"#
     try Data(("ignored €\n" + row).utf8).write(to: main)
     expect(ClaudeTranscripts.tail(main, bytes: row.utf8.count) == row

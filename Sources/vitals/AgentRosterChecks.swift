@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import VitalsClaude
 import VitalsCore
 import VitalsKernel
 import VitalsMail
@@ -12,6 +13,7 @@ enum AgentRosterChecks {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-roster-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        try checkWorkingSubagents()
         try checkTypingMark(in: directory)
         try checkObservation(in: directory)
         try checkBridgeObservation(in: directory)
@@ -23,6 +25,27 @@ enum AgentRosterChecks {
         return AgentRoster(client: client, database: MailDatabase(url: database), questions: AgentQuestionsModel(
             client: client, storage: directory.appendingPathComponent("polls-\(UUID().uuidString).json"),
             projects: directory.appendingPathComponent("projects")), pause: pause)
+    }
+
+    /// The small line of a card counts the subagents while one works, before the title, and without the sign for given work.
+    private static func checkWorkingSubagents() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let chats = (1...3).map { ClaudeSession(pid: $0, sessionId: "s\($0)", name: "Sort the files", status: .busy, cwd: "/example", startedAt: now, updatedAt: now, version: nil) }
+        let quiet = now.addingTimeInterval(-601)
+        let helpers = ["working", "working", "idle", "stopped"].enumerated().map {
+            SubagentTranscript(id: "h\($0)", label: "x", parentSessionId: "a", path: "/example/h\($0).jsonl", status: $1)
+        }
+        let model = ClaudeSectionModel(
+            telemetry: ClaudeTelemetrySnapshot(health: ClaudeHealth(level: .unavailable, label: "x", detail: ""), usage: .unavailable("x"), capturedAt: now),
+            sessions: ClaudeSessionsSnapshot(sessions: chats, capturedAt: now), now: now,
+            caches: [1: SessionCache(main: nil, unfinished: Array(repeating: now, count: 12) + [quiet]), 2: SessionCache(main: nil, unfinished: [now]),
+                     3: SessionCache(main: nil, unfinished: [quiet])],
+            gemini: [GeminiSession(environment: .antigravity, sessionId: "a", pid: 90, title: "Sort the files", status: .working, subagents: helpers)])
+        let lines = Set(model.rows.map { "\($0.session?.pid ?? 90): \(model.cardSubtitle($0) ?? "")" })
+        guard lines == ["1: 12 subagents working · Sort the files", "2: 1 subagent working · Sort the files", "3: Sort the files",
+                        "90: 2 subagents working · Sort the files"] else {
+            throw CommandError.failure("The cards count their subagents like this: \(lines.sorted()).")
+        }
     }
 
     /// The mark of the last key moves every two seconds at most.
