@@ -133,6 +133,18 @@ do {
 expect(ClaudeHome(environment: [:], homeDirectory: URL(fileURLWithPath: "/Users/x")).configFileURL.path == "/Users/x/.claude.json", "default ~/.claude.json path")
 expect(ClaudeHome(environment: ["CLAUDE_CONFIG_DIR": "/tmp/alt"]).configFileURL.path == "/tmp/alt/.claude.json", "CLAUDE_CONFIG_DIR config path")
 
+// The copies beside ~/.claude.json are for nobody else to read, as it is itself.
+let configFolder = FileManager.default.temporaryDirectory.appendingPathComponent("vitals-mcp-\(UUID().uuidString)")
+defer { try? FileManager.default.removeItem(at: configFolder) }
+try FileManager.default.createDirectory(at: configFolder, withIntermediateDirectories: true)
+try Data("{}".utf8).write(to: configFolder.appendingPathComponent(".claude.json"))
+try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configFolder.appendingPathComponent(".claude.json").path)
+try MCPToggle.write(.disable, server: byName["global-http"]!, project: home, home: ClaudeHome(environment: ["CLAUDE_CONFIG_DIR": configFolder.path]))
+let modes = try [".claude.json", ".claude.json.vitals-backup"].map {
+    try FileManager.default.attributesOfItem(atPath: configFolder.appendingPathComponent($0).path)[.posixPermissions] as? Int
+}
+expect(modes == [0o600, 0o600], "others can read a copy of ~/.claude.json: \(modes)")
+
 if failures.isEmpty {
     print("mcp selftest: ok")
     exit(0)

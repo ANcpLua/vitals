@@ -61,13 +61,20 @@ public enum MCPToggle {
         }
         let backup = url.deletingLastPathComponent().appendingPathComponent(".claude.json.vitals-backup")
         if !FileManager.default.fileExists(atPath: backup.path) {
-            try data.write(to: backup)
+            try save(data, to: backup)
         }
         let updated = apply(change, server: server, project: project, to: config)
         let output = try JSONSerialization.data(withJSONObject: updated, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         let temp = url.deletingLastPathComponent().appendingPathComponent(".claude.json.vitals-\(getpid())")
-        try output.write(to: temp)
+        try save(output, to: temp)
         _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
+    }
+
+    /// For nobody but the owner, like the file it stands beside, which can hold keys.
+    private static func save(_ data: Data, to url: URL) throws {
+        guard FileManager.default.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        }
     }
 
     static func isProjectFile(_ server: MCPServer) -> Bool {
