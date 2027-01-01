@@ -24,7 +24,7 @@ enum CanariesCommand {
         let busy = Double(warning.percent) > TestWatch.busy * 100 || heat >= TestWatch.hot
         Printer.out(runs.isEmpty ? "No test run is among the busiest processes."
             : !TestWatch.areTheReason(runs, used: used) ? "Tests run, and they are not the reason."
-            : busy ? "Tests are the reason. The bird warns when this lasts \(Int(TestWatch.lasting)) seconds, or at once when the heat is \(TestWatch.hot) or more."
+            : busy ? "Tests are the reason. The bird warns only when a test has run for \(Int(TestWatch.lasting)) seconds: if the Mac was busy for as long, or at a heat of \(TestWatch.hot) or more."
             : "Tests are what runs, and the Mac is not busy enough for the bird.")
     }
 
