@@ -6,7 +6,7 @@ registry entries, clipboard contents, transcripts and checklist data on the Mac.
 
 | Task | Start here |
 | --- | --- |
-| Name a button, window or term, choose its look or where a file goes | [Architecture and catalog](docs/architecture.yml), the only source for names: change it there first, or `scripts/test_catalog.py` stops the build |
+| Name a button, window or term, choose its look or where a file goes | [Architecture and catalog](docs/architecture.yml), the only source for names. Change the name of a button, or the name, caption or key of a window, there first, or `scripts/test_catalog.py` stops `./pack.sh check` |
 | Start or resume multi-step work | [Progress checklist skill](skills/vitals-checklist/SKILL.md) |
 | Find or register a credential | [Credential registry skill](skills/vitals-keys/SKILL.md) |
 | Install on a new Mac, restore a registry or configure provider checks | [Setup and recovery](docs/agent-setup.md) |
@@ -24,7 +24,8 @@ is an adapter, a folder with two small files: [adapters/README.md](adapters/READ
 
 [Package.swift](Package.swift) defines the modules and dependencies. Keep decisions in
 `VitalsCore` so they can be tested with sample data. `VitalsKernel` owns macOS readers
-and persistence. Claude session/transcript and MCP behavior have their own modules.
+and persistence. Claude session/transcript and MCP behavior have their own modules, and `VitalsMail`
+holds what Pigeon needs as well: an agent's open questions and what a message to it meets.
 The app target wires these into the AppKit menu, panels and CLI. Start at
 [MenuBar.swift](Sources/vitals/MenuBar.swift) for menu composition or
 [main.swift](Sources/vitals/main.swift) for command routing.

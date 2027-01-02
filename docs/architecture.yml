@@ -27,7 +27,7 @@ read_first: |
 about:
   asked_by: Alexander, 2026-12-27, because buttons for the same action had different names
   names_chosen_by: Claude, 2026-12-27. Alexander can change any of them here
-  checked_by: scripts/test_catalog.py, in ./pack.sh check and so in CI. It compares buttons and window names, not the other sections
+  checked_by: scripts/test_catalog.py, in ./pack.sh check and so in CI. It compares buttons and the code they quote, and the names, captions and keys of windows, not the other sections
   files: a file without a folder is in Sources/vitals
   menu: "`window: menu` is the menu under the readings in the menu bar"
   code: "`uses` quotes the source, so `grep -rF` finds each line"
@@ -59,13 +59,17 @@ modules:
     path: Sources/VitalsClaude
     depends_on: [VitalsCore]
     holds: Claude Code's sessions, transcripts, usage and prompt cache
+  VitalsMail:
+    path: Sources/VitalsMail
+    depends_on: [VitalsCore, VitalsKernel, VitalsClaude]
+    holds: what Vitals and Pigeon both know of an agent beyond the list, its open questions and what a message meets
   VitalsMCP:
     path: Sources/VitalsMCP
     depends_on: [VitalsClaude]
     holds: Claude Code's MCP servers
   vitals:
     path: Sources/vitals
-    depends_on: [VitalsCore, VitalsKernel, VitalsClaude, VitalsMCP]
+    depends_on: [VitalsCore, VitalsKernel, VitalsClaude, VitalsMail, VitalsMCP]
     holds: menu, windows and CLI, put together from the modules above
   selftests:
     path: [Sources/selftest, Sources/claude-selftest, Sources/mcp-selftest]
