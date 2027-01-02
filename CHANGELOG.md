@@ -1,5 +1,10 @@
 # Vitals changes
 
+## 2027-01-02
+
+- **The canary is geprocct: the agent with the tests hears of it.** When tests keep the Mac busy, Vitals writes down the runs and the processes above them, and interoception (`canary`, in the dotfiles) tells the one agent that started them, beside its next step. Agents that did nothing are left in peace, and nobody is woken. `canaries example` and the previews call nobody.
+  - **Checks.** `selftest` has the parents of a run, a small test beside a big one and a full-screen app. `vitals checklist-menu-selftest` wants one call per run.
+
 ## 2027-01-01
 
 - **The copies of `~/.claude.json` are for nobody else to read.** When **MCP** switches a server, Vitals keeps a copy of the file beside it the first time. That copy was readable for other accounts of the Mac, and the file can hold keys. Now it is closed to them before anything stands in it, and so is the one that Vitals writes the change into. A copy from before keeps its rights: `chmod 600 ~/.claude.json.vitals-backup`.

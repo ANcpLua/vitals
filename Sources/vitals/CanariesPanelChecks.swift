@@ -105,8 +105,8 @@ enum CanariesPanelChecks {
         let busy = Snapshot(cpuPercent: 800, attributedCpuPercent: sample.attributedCpuPercent, cores: 10,
                             memory: sample.memory, disk: sample.disk, processes: sample.processes)
         let run = TestRun(pid: 7, command: "dotnet test", cpuPercent: 600, seconds: 60)
-        var looks = 0
-        func read(_ now: Double, _ runs: [TestRun]) { feature.record(busy, now: now, heat: 0, runs: { _ in looks += 1; return runs }, mayShow: { true }) }
+        var looks = 0, calls: [CanaryCall] = []
+        func read(_ now: Double, _ runs: [TestRun]) { feature.record(busy, now: now, heat: 0, runs: { _ in looks += 1; return runs }, mayShow: { true }, call: { calls.append($0) }) }
         for now in stride(from: 0.0, to: 30, by: 5) { read(now, [run]) }
         try expect(looks == 0 && feature.warningPanel == nil && changes == 0, "command lines are read before the load has lasted.")
         read(30, [run])
@@ -115,6 +115,8 @@ enum CanariesPanelChecks {
         try expect(panel.contentView?.accessibilityLabel() == CanaryWarning(load: 0.8, cores: 10, runs: [run]).spoken,
                    "VoiceOver does not hear what the bird says.")
         try expect(feature.slice.entry()?.status.badge == "!" && changes == 1, "the button does not say that a bird warns.")
+        try expect(calls.count == 1 && calls[0].runs.map(\.command) == ["dotnet test"] && calls[0].percent == 80,
+                   "the agent whose tests they are is not called once.")
         panel.closeButton.performClick(nil)
         try expect(!panel.isVisible, "Close does not close the bird.")
         read(35, [run])

@@ -27,14 +27,7 @@ public enum TestLoad {
     ///   - age: Seconds since a process started.
     public static func runs(_ processes: [ProcessView], arguments: (Int32) -> [String]?, age: (Int32) -> Double?) -> [TestRun] {
         let byPID = Dictionary(processes.map { ($0.pid, $0) }) { first, _ in first }
-        func ancestry(_ pid: Int32) -> [Int32] {
-            var chain: [Int32] = [], next = pid
-            while next > 1, let process = byPID[next], !chain.contains(next) {
-                chain.append(next)
-                next = process.ppid
-            }
-            return chain
-        }
+        func ancestry(_ pid: Int32) -> [Int32] { self.ancestry(pid, byPID) }
         var commands: [Int32: String?] = [:]
         func command(_ pid: Int32) -> String? {
             if let known = commands[pid] { return known }
@@ -53,6 +46,19 @@ public enum TestLoad {
         }
         return roots.map { TestRun(pid: $0, command: command($0) ?? "", cpuPercent: cost[$0] ?? 0, seconds: age($0) ?? 0) }
             .sorted { ($1.cpuPercent, $0.pid) < ($0.cpuPercent, $1.pid) }
+    }
+
+    static func ancestry(of pid: Int32, in processes: [ProcessView]) -> [Int32] {
+        ancestry(pid, Dictionary(processes.map { ($0.pid, $0) }) { first, _ in first })
+    }
+
+    private static func ancestry(_ pid: Int32, _ byPID: [Int32: ProcessView]) -> [Int32] {
+        var chain: [Int32] = [], next = pid
+        while next > 1, let process = byPID[next], !chain.contains(next) {
+            chain.append(next)
+            next = process.ppid
+        }
+        return chain
     }
 
     /// The test command in a command line, nil for everything else. A build alone is none. What stands inside the text of
@@ -129,6 +135,32 @@ public struct CanaryWarning: Equatable, Sendable {
     ])
 }
 
+/// What the agent whose tests they are can read, which interoception tells it (`canary` in the dotfiles). Whose they are it
+/// finds among the parents, so nobody else has to hear of it.
+public struct CanaryCall: Codable, Equatable, Sendable {
+    public struct Run: Codable, Equatable, Sendable {
+        public let command: String
+        /// Of the whole Mac.
+        public let percent: Int
+        /// The run and every process above it, the nearest first.
+        public let pids: [Int32]
+    }
+
+    /// In milliseconds since 1970.
+    public let at: Int
+    public let percent: Int
+    public let runs: [Run]
+
+    public init(at: Date, load: Double, cores: Int, runs: [TestRun], processes: [ProcessView]) {
+        self.at = Int(at.timeIntervalSince1970 * 1000)
+        percent = Int((load * 100).rounded())
+        self.runs = runs.map {
+            Run(command: $0.command, percent: Int(($0.cpuPercent / Double(max(1, cores))).rounded()),
+                pids: TestLoad.ancestry(of: $0.pid, in: processes))
+        }
+    }
+}
+
 /// When the canary scolds: tests are what the Mac is busy with, and that lasts or makes it hot. Once for each run.
 public struct TestWatch: Sendable {
     /// Of all cores.
@@ -145,6 +177,10 @@ public struct TestWatch: Sendable {
     private var last: Double?
     private var lastReason: Double?
     private var told: Set<String> = []
+    private var called: Set<String> = []
+    /// The runs whose agents are to hear of it now. Empty at most readings, and also filled while a full-screen app holds the
+    /// bird back: an agent is disturbed by neither.
+    public private(set) var calls: [TestRun] = []
     public private(set) var warning: CanaryWarning?
 
     public init() {}
@@ -169,6 +205,7 @@ public struct TestWatch: Sendable {
     ///   - mayShow: False while a full-screen app is in front. The run is then told later.
     /// - Returns: True when the bird comes now.
     public mutating func step(at now: Double, load: Double, cores: Int, runs: [TestRun]?, used: Double, mayShow: @autoclosure () -> Bool) -> Bool {
+        calls = []
         guard let runs, Self.areTheReason(runs, used: used) else {
             if let reason = lastReason, now - reason < Self.calm { return false }
             warning = nil
@@ -177,6 +214,12 @@ public struct TestWatch: Sendable {
         }
         lastReason = now
         warning = CanaryWarning(load: load, cores: cores, runs: runs)
+        // Who uses less than a core beside a big run is not the reason.
+        let big = runs.filter { $0.seconds >= Self.lasting && $0.cpuPercent >= 100 }
+        if !called.isSuperset(of: big.map(Self.key)) {
+            calls = big
+            called.formUnion(big.map(Self.key))
+        }
         // One short test after the other is no long run.
         let new = runs.filter { $0.seconds >= Self.lasting && !told.contains(Self.key($0)) }
         guard !new.isEmpty, mayShow() else { return false }

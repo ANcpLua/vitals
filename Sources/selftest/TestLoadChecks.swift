@@ -51,6 +51,9 @@ func runTestLoadChecks() {
     expect(play(&watch, from: 100, to: 110, load: 0.1, runs: []).isEmpty && watch.warning != nil, "a short pause sends the bird away")
     expect(play(&watch, from: 110, to: 130, load: 0.1, runs: []).isEmpty && watch.warning == nil, "the bird stays after the load is gone")
     expect(play(&watch, from: 130, to: 200, load: 0.9, runs: runs).isEmpty && watch.warning != nil, "the bird comes twice for one run")
+    let call = CanaryCall(at: Date(timeIntervalSince1970: 2), load: 0.6, cores: 10, runs: runs, processes: processes)
+    expect(call.at == 2_000 && call.percent == 60 && call.runs == [CanaryCall.Run(command: "./pack.sh check", percent: 42, pids: [12, 11, 10])],
+           "the agent is told \(call)")
     let next = [TestRun(pid: 99, command: "bun test", cpuPercent: 420, seconds: 60)]
     expect(play(&watch, from: 200, to: 220, load: 0.9, runs: next) == [200], "the next run brings no bird")
 
@@ -61,6 +64,14 @@ func runTestLoadChecks() {
            "a test of four seconds brings the bird")
     expect(play(&film, from: 0, to: 60, load: 0.9, runs: runs, mayShow: false).isEmpty
                && play(&film, from: 60, to: 80, load: 0.9, runs: runs) == [60], "the bird disturbs a film, or is lost after it")
+    var away = TestWatch(), called: [[Int32]] = []
+    let small = TestRun(pid: 77, command: "bun test", cpuPercent: 40, seconds: 60)
+    for now in stride(from: 0.0, to: 100, by: 5) {
+        let look = away.wantsLook(at: now, load: 0.9, heat: 0)
+        _ = away.step(at: now, load: 0.9, cores: 10, runs: look ? runs + [small] : nil, used: 500, mayShow: false)
+        if !away.calls.isEmpty { called.append(away.calls.map(\.pid)) }
+    }
+    expect(called == [[12]], "behind a full-screen app, or beside a small test, the agents called are \(called)")
     _ = play(&slept, from: 0, to: 25, load: 0.9, runs: runs)
     expect(!slept.wantsLook(at: 4_000, load: 0.9, heat: 0), "sleep counts as load")
     expect(LauncherStatus.canaries(.example).badge == "!" && LauncherStatus.canaries(nil).badge == nil, "the button hides the warning")

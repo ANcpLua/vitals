@@ -41,12 +41,16 @@ final class CanariesFeature {
 extension CanariesFeature {
     /// Every reading of the menu bar passes through here. Command lines are read only once the load has lasted.
     func record(_ sample: Snapshot, now: Double = ProcessInfo.processInfo.systemUptime, heat: Int = ThermalPressure.level,
-                runs: (Snapshot) -> [TestRun] = TestRunReader.runs, mayShow: () -> Bool = { CanaryWarningPanel.menuBarIsShown }) {
+                runs: (Snapshot) -> [TestRun] = TestRunReader.runs, mayShow: () -> Bool = { CanaryWarningPanel.menuBarIsShown },
+                call: (CanaryCall) -> Void = CanaryCallFile.write) {
         guard let used = sample.cpuPercent else { return }
         let before = watch.warning, load = used / 100 / Double(max(1, sample.cores))
         let looks = watch.wantsLook(at: now, load: load, heat: heat)
         let found = looks ? runs(sample) : nil
         let comes = watch.step(at: now, load: load, cores: Int(sample.cores), runs: found, used: used, mayShow: mayShow())
+        if !watch.calls.isEmpty {
+            call(CanaryCall(at: Date(), load: load, cores: Int(sample.cores), runs: watch.calls, processes: sample.processes))
+        }
         if let warning = watch.warning {
             if comes {
                 let panel = warningPanel ?? CanaryWarningPanel()

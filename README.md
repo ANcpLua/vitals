@@ -461,6 +461,12 @@ the **Canaries** button closes it sooner. It makes no sound, takes no keyboard a
 hides the menu bar it waits. It cannot tell a needed run from one that is not, so it asks. `vitals canaries tests` says what
 it would see now, and `vitals canaries example` shows it with invented numbers.
 
+**The agent hears of it, too.** Alexander used to write "The canary is geprocct" to the agents, and could not while away from
+the Mac. So Vitals writes down which test runs brought the canary and whose process started each, and interoception tells that one
+agent beside its next step. Nobody else hears of it, nobody is woken, and for a run whose agent cannot be found nobody is told.
+Behind a full-screen app, where the canary waits, the agent is told all the same. The file `canary.json` in Vitals' folder
+holds the last time only: fixed words such as `dotnet test`, percentages and process numbers.
+
 ## Sketch
 
 Press Control+Option+H anywhere to show an agent what you mean on the screen. While Sketch is on, dragging with the **right mouse button** draws, over every app, over the
